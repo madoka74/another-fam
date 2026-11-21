@@ -215,7 +215,7 @@ struct HomeTab: View {
                 Image(systemName: p.breed.icon).font(.title2)
                 Text(p.name).font(.title.weight(.bold))
                 Text(PetState.ageText(age)).font(.title3).foregroundStyle(.secondary)
-                Text(p.breed.name + " · " + p.stage.title).font(.callout).padding(.horizontal, 10).padding(.vertical, 3).background(.white.opacity(0.12), in: Capsule())
+                Text(p.breed.name + " · " + p.stageTitle).font(.callout).padding(.horizontal, 10).padding(.vertical, 3).background(.white.opacity(0.12), in: Capsule())
                 if p.asleep { Label("자는 중", systemImage: "zzz").font(.callout).foregroundStyle(.secondary) }
                 Spacer()
                 Text("함께한 지 \(days)일").font(.caption).foregroundStyle(.secondary)
@@ -325,7 +325,7 @@ struct ScopeBadge: View {
 struct StorageTab: View {
     private var model: AppModel { AppModel.shared }
     private static let instant: Set<String> = ["vaccine", "checkup", "joint", "wipes", "toothpaste", "heartworm", "probiotic"]
-    private static let handy: Set<String> = ["bottle", "brush", "treat", "dental", "shampoo"]
+    private static let handy: Set<String> = ["bottle", "brush", "treat", "dental", "shampoo", "wand"]
 
     // 상점과 같은 갈래로 나눠 보여 줌 (0.10.7: 한 줄로 이어져 사료는 위·물병은 맨 아래라 오가기 번거로웠음)
     @State private var cat: ItemCat = .food
@@ -389,7 +389,12 @@ extension StorageTab {
         let s = model.session
         let h = model.family.home
         if StorageTab.instant.contains(it.id) { return (nil, nil) }          // 바로 쓰는 것은 줄 아래 팸 이름 단추로
-        if it.id == "leash" || it.id == "formula" { return (nil, nil) }
+        if it.id == "leash" || Catalog.isFormula(it.id) { return (nil, nil) }
+        if it.id == "litter" {
+            // 고양이 모래: 모래 봉지를 손 앞에 꺼냄(화장실 위에서 기울여 부음) / 꺼낸 봉지를 넣음 (0.12.0)
+            let out = s?.isOut("litterbag") == true
+            return (out ? nil : take("litter", h.count("litter") > 0), out ? put("litter") : nil)
+        }
         if it.cat == .food && !Catalog.isTreat(it.id) {
             // 사료: 사료 봉지를 손 앞에 꺼냄 / 꺼낸 봉지를 넣음
             let out = s?.isOut("foodbag") == true
@@ -476,6 +481,16 @@ struct TrickChips: View {
         Info(key: "beg", title: "애교", from: 120, how: "앉은 팸 머리 위로 간식을 조금 더 높게 → 앞발을 들고 1초 있으면 간식"),
         Info(key: "hind", title: "일어서", from: 150, how: "팸 바로 위, 머리보다 훨씬 높게 → 뒷발로 서면 간식 (노견은 안 함)"),
     ]
+    /// 고양이가 배우는 재주 (0.12.0): 앉아·손·코·야옹·돌아·일어서 — 엎드려·굴러·애교는 고양이에게 억지스러워 뺌
+    static let cat: [Info] = [
+        Info(key: "sit", title: "앉아", from: 42, how: "고양이 간식을 서 있는 팸 머리보다 조금 위로 → 앉아서 1초 있으면 간식"),
+        Info(key: "paw", title: "손", from: 56, how: "간식은 한 손에 들고, 앉은 팸 가슴 앞에 다른 빈 손바닥을 낮게 → 앞발을 올리면 간식"),
+        Info(key: "touch", title: "코", from: 42, how: "간식은 한 손에 들고, 서 있는 팸 코앞에 다른 빈 손바닥을 → 코를 대면 간식"),
+        Info(key: "speak", title: "야옹", from: 56, how: "간식을 내 얼굴 높이 이상으로 들고 기다림 → 야옹 하면 내려서 간식"),
+        Info(key: "spin", title: "돌아", from: 90, how: "서 있는 팸 머리 높이에서 간식으로 몸 둘레에 크게 원 → 한 바퀴 돌면 간식"),
+        Info(key: "hind", title: "일어서", from: 150, how: "팸 바로 위, 머리보다 훨씬 높게 → 뒷발로 서면 간식 (노묘는 안 함)"),
+    ]
+    static func list(_ k: Kind) -> [Info] { k == .cat ? cat : all }
 
     static func ageText(_ d: Double) -> String { d < 60 ? "생후 \(Int(d / 7))주" : "생후 \(Int((d / 30.4).rounded()))개월" }
 
@@ -484,8 +499,8 @@ struct TrickChips: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("재주").font(.callout).foregroundStyle(.secondary)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], alignment: .leading, spacing: 8) {
-                ForEach(TrickChips.all, id: \.key) { t in
-                    let open = age >= t.from && !(t.key == "hind" && Stage.of(age) == .senior)
+                ForEach(TrickChips.list(pet.breed.kind), id: \.key) { t in
+                    let open = age >= t.from && !(t.key == "hind" && Stage.of(age, pet.breed.kind) == .senior)
                     let skill = pet.tricks[t.key] ?? 0
                     Button { sel = sel == t.key ? nil : t.key } label: {
                         Text(skill > 0 ? "\(t.title) \(Int(skill * 100))%" : t.title)
@@ -504,8 +519,8 @@ struct TrickChips: View {
                     .buttonStyle(RingPress())                      // 시스템 단추 모양 없이 (한 줄 안 단추마다 따로 눌림)
                 }
             }
-            if let k = sel, let t = TrickChips.all.first(where: { $0.key == k }) {
-                let open = age >= t.from && !(t.key == "hind" && Stage.of(age) == .senior)
+            if let k = sel, let t = TrickChips.list(pet.breed.kind).first(where: { $0.key == k }) {
+                let open = age >= t.from && !(t.key == "hind" && Stage.of(age, pet.breed.kind) == .senior)
                 Text((open ? "" : "\(TrickChips.ageText(t.from))부터 · ") + t.how + " · 할 때 말을 하고 15초 안에 간식을 주면 그 말도 배워요")
                     .font(.footnote).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -550,7 +565,7 @@ struct SettingsTab: View {
                     TrickChips(pet: p)
                     let list = p.words.compactMap { w, m -> (String, String, Float)? in
                         guard let b = m.max(by: { $0.value < $1.value }), b.value >= 0.2 else { return nil }
-                        return (w, Dog.trickTitle(b.key), b.value)
+                        return (w, Dog.trickTitle(b.key, cat: p.breed.kind == .cat), b.value)
                     }.sorted { $0.2 > $1.2 }
                     if list.isEmpty { LabeledContent("배운 말", value: "아직 없음") }
                     ForEach(list.prefix(20), id: \.0) { it in

@@ -146,11 +146,11 @@ final class PlaySession {
         for p in fam.pets { makeBody(p) }
     }
 
-    /// 팸 종류에 맞는 몸 (지금은 강아지 — 새 종류는 Kind 와 여기 한 갈래를 더함)
+    /// 팸 종류에 맞는 몸 (강아지·고양이 — 같은 Dog 엔진에 종류별 모델·행동, 0.12.0. 새 종류는 Kind 와 여기 한 갈래를 더함)
     @discardableResult
     private func makeBody(_ p: PetState) -> Bool {
         switch p.breed.kind {
-        case .dog:
+        case .dog, .cat:
             guard let d = Dog(self, pid: p.id) else { toast("팸 모델을 읽지 못했어요"); return false }
             d.entity.isEnabled = false
             root.addChild(d.entity)
@@ -636,6 +636,7 @@ final class PlaySession {
         if p.base == "bowl_food", let o = ownerPet(p) { p.fill = o.foodBowl }
         if p.base == "bowl_water", let o = ownerPet(p) { p.fill = o.waterBowl }
         if p.base == "pad" { p.fill = 1 - Float(min(3, home.padUses)) / 3 }
+        if p.base == "litterbox" { p.fill = Float(min(PlaySession.litterPer, home.litterUses)) / Float(PlaySession.litterPer) }
     }
 
     /// 이 자리 둘레에 이미 놓인 바닥 물건이 있는지
@@ -668,7 +669,7 @@ final class PlaySession {
 
     /// 바닥에 놓인 것들을 차례로 내려앉힘 (깔개 먼저, 그 위에 그릇·패드·치울 것)
     private func settleFixed() {
-        let flat: Set<String> = ["blanket", "pad", "bed"]
+        let flat: Set<String> = ["blanket", "pad", "bed", "litterbox", "scratcher"]
         let list = props.filter { ($0.kind == .fixed || $0.kind == .mess) && $0.heldBy == nil }
         for p in list.filter({ flat.contains($0.base) }) + list.filter({ !flat.contains($0.base) }) {
             let q = p.pos
@@ -689,12 +690,13 @@ final class PlaySession {
     func removeProp(_ p: Prop) {
         for i in 0..<2 where held[i] === p { held[i] = nil }
         p.entity.removeFromParent()
+        p.removeExtras()
         props.removeAll { $0 === p }
     }
 
     // MARK: 보관함에서 꺼내기·넣기
     /// 손에 쥐고 쓰는 것 (0.10.0: 사료 봉지·물병·새 패드·배변 봉투도 실제처럼 손에 들고 씀)
-    static let handTools: Set<String> = ["bottle", "brush", "treat", "dental", "shampoo", "foodbag", "jug", "padsheet", "bag"]
+    static let handTools: Set<String> = ["bottle", "brush", "treat", "dental", "shampoo", "foodbag", "jug", "padsheet", "bag", "litterbag", "wand"]
 
     /// 반환: 안 될 때 까닭. id = 보관함 열쇠 (공용 물건 이름 · 따로 쓰는 물건은 '물건:팸')
     func takeOut(_ id: String) -> String? {
@@ -705,17 +707,25 @@ final class PlaySession {
         var foodId = ""
         let item = Own.item(id)
         // 보관함의 사료 = 사료 봉지, 패드 = 손에 든 새 패드 한 장, 배변 봉투 = 손에 든 봉투 한 장
-        if Catalog.item(item)?.cat == .food && !Catalog.isTreat(item) && item != "formula" { foodId = item; key = "foodbag" }
+        if Catalog.item(item)?.cat == .food && !Catalog.isTreat(item) && !Catalog.isFormula(item) { foodId = item; key = "foodbag" }
         if item == "pad" { key = "padsheet" }
+        // 고양이 모래 = 모래 봉지 (화장실 위에서 기울여 부음 — 0.12.0)
+        if item == "litter" {
+            if prop("litterbag") != nil { return nil }
+            guard home.count("litter") > 0 else { return "고양이 모래가 없어요" }
+            key = "litterbag"
+        }
         let kindProbe = Prop(key)
         if key == "foodbag" {
             if let b = prop("foodbag") { if !foodId.isEmpty { b.foodId = foodId }; return nil }
             if foodId.isEmpty {
                 let age = cardPet?.age() ?? 60
-                foodId = Catalog.foodFor(age).first(where: { $0 != "formula" && home.count($0) > 0 }) ?? ""
+                foodId = Catalog.foodFor(age, cardPet?.breed.kind ?? .dog).first(where: { !Catalog.isFormula($0) && home.count($0) > 0 }) ?? ""
             }
             guard !foodId.isEmpty else { return "맞는 사료가 없어요" }
             kindProbe.foodId = foodId
+        } else if key == "litterbag" {
+            // 붓는 동안 한 포를 씀 (pourLitter)
         } else if key == "padsheet" || key == "bag" {
             guard home.use(item) else { return item == "bag" ? "배변 봉투가 없어요" : "패드가 없어요" }
         } else if kindProbe.kind == .fixed || kindProbe.kind == .toy {
@@ -754,6 +764,7 @@ final class PlaySession {
         if Catalog.item(item)?.cat == .food && !Catalog.isTreat(item) { keys = ["foodbag"] }
         if item == "pad" { keys = ["pad", "padsheet"] }
         if item == "bag" { keys = ["bag"] }
+        if item == "litter" { keys = ["litterbag"] }
         for p in props.filter({ keys.contains($0.id) }) {
             if Catalog.isTreat(p.id) || (p.id == "padsheet" && !p.used) || (p.id == "bag" && !p.used) {
                 let inv = p.id == "padsheet" ? "pad" : p.id
@@ -859,8 +870,9 @@ final class PlaySession {
         guard let pet = view(cardPid) else { return }
         let pk = pet.key
         let age = pet.age()
-        if age < Catalog.weanAge && !(age >= 21 && pet.has("bowl_food") && Catalog.foodFor(age).contains(where: { $0 != "formula" && pet.count($0) > 0 })) {
-            guard pet.has("bottle"), pet.count("formula") > 0 || pet.bottle > 0.01 else { AppModel.shared.showMain(tab: 2, note: "\(pet.name) 젖병과 분유가 필요해요"); return }
+        let kd = pet.breed.kind
+        if age < Catalog.weanAge && !(age >= 21 && pet.has("bowl_food") && Catalog.foodFor(age, kd).contains(where: { !Catalog.isFormula($0) && pet.count($0) > 0 })) {
+            guard pet.has("bottle"), pet.count(Catalog.formula(kd)) > 0 || pet.bottle > 0.01 else { AppModel.shared.showMain(tab: 2, note: "\(pet.name) 젖병과 분유가 필요해요"); return }
             let k = Own.key("bottle", pk)
             if !isOut(k), let why = takeOut(k) { toast(why); return }
             toast("젖병을 집어 \(pet.name) 입에 대 주세요")
@@ -871,7 +883,7 @@ final class PlaySession {
         guard pet.has("bowl_food") else { AppModel.shared.showMain(tab: 2, note: "\(pet.name) 밥그릇이 필요해요"); return }
         let bk = Own.key("bowl_food", pk)
         if let b = prop(bk), b.fill > 0.95 { toast("\(pet.name) 밥그릇이 가득 차 있어요"); return }
-        guard Catalog.foodFor(age).contains(where: { $0 != "formula" && pet.count($0) > 0 }) else { AppModel.shared.showMain(tab: 2, note: "\(pet.name)에게 맞는 사료가 없어요"); return }
+        guard Catalog.foodFor(age, kd).contains(where: { !Catalog.isFormula($0) && pet.count($0) > 0 }) else { AppModel.shared.showMain(tab: 2, note: "\(pet.name)에게 맞는 사료가 없어요"); return }
         if !isOut(bk), let why = takeOut(bk) { toast(why); return }
         if !isOut("foodbag"), let why = takeOut("foodbag") { toast(why); return }
         toast("봉지를 집어 \(pet.name) 밥그릇 위에서 기울여 주세요")
@@ -924,6 +936,10 @@ final class PlaySession {
             if n >= 3 { toast("패드를 3번 다 썼어요 · " + new) }
             else if n == 0 { toast("새 패드예요 · 3번 쓸 수 있어요") }
             else { toast("패드를 \(n)번 썼어요 · \(3 - n)번 더 쓸 수 있어요") }
+        case "litterbox":
+            let n = home.litterUses
+            if n > 0 { toast("모래 화장실이 깨끗해요 · \(n)번 더 쓸 수 있어요") }
+            else { toast(home.count("litter") > 0 || isOut("litterbag") ? "모래가 더러워요 · 보관함에서 모래를 꺼내 화장실 위에서 기울여 부어 주세요" : "모래가 더러워요 · 고양이 모래가 필요해요") }
         case "poop": toast(home.count("bag") > 0 || isOut("bag") ? "배변 봉투를 들고 집어 주세요" : "배변 봉투가 필요해요")
         case "pee": toast(home.count("pad") > 0 || isOut("padsheet") ? "패드를 한 장 꺼내 들고 닦아 주세요" : "닦을 패드가 필요해요")
         default: break
@@ -1144,7 +1160,8 @@ final class PlaySession {
         for i in fam.pets.indices {
             var pet = fam.pets[i]
             let st = pet.stage
-            let d = st.decay
+            let kd = pet.breed.kind
+            let d = st.decay(kd)
             let sleeping = pet.asleep
             let k: Float = sleeping ? 0.45 : 1
             let a = dog(pet.id)?.act
@@ -1152,7 +1169,7 @@ final class PlaySession {
             pet.food = c(pet.food - d.food * h * k)
             pet.water = c(pet.water - d.water * h * k * (active > 1 ? 2 : 1))
             pet.potty = c(pet.potty - d.potty * h * k)
-            pet.energy = c(pet.energy + (sleeping ? 0.22 : -st.awakeDrain * active) * h)
+            pet.energy = c(pet.energy + (sleeping ? 0.22 : -st.awakeDrain(kd) * active) * h)
             if !sleeping { pet.fun = c(pet.fun - d.fun * h); pet.love = c(pet.love - d.love * h * 0.5) }
             pet.clean = c(pet.clean - 0.004 * h)
             if pet.food < 0.08 || (pet.water < 0.08 && d.water > 0) { pet.health = max(0.25, pet.health - 0.02 * h) } else { pet.health = min(1, pet.health + 0.012 * h) }
@@ -1299,8 +1316,59 @@ final class PlaySession {
             case "foodbag", "jug": pour(p, dt)
             case "padsheet": wipe(p, dt, fy)
             case "bag": scoop(p)
+            case "litterbag": pourLitter(p, dt)
             default: break
             }
+        }
+        // 낚싯대: 끝에 달린 깃털이 줄에 매달려 흔들림 (손에 들었든 바닥에 놓였든)
+        for p in props where p.item == "wand" { p.swingWand(dt, floor: fy) }
+    }
+
+    // MARK: 고양이 살림 (0.12.0)
+    /// 모래 한 포 = 화장실 8번
+    static let litterPer = 8
+
+    /// 손에 든 낚싯대 깃털 (세계 자리·빠르기) — 고양이가 노림
+    func wandTip() -> (tip: SIMD3<Float>, speed: Float)? {
+        guard let w = props.first(where: { $0.item == "wand" && $0.heldBy != nil }) else { return nil }
+        return (w.tip, simd_length(w.tipV))
+    }
+
+    /// 고양이가 모래 화장실을 한 번 씀
+    func useLitter(_ box: Prop) {
+        home.litterUses = max(0, home.litterUses - 1)
+        fillFromState(box)
+        for i in fam.pets.indices { fam.pets[i].litterUses = home.litterUses }
+        if home.litterUses == 0 { tell("모래 화장실이 더러워졌어요 · 모래를 갈아 주세요") }
+        publish()
+    }
+
+    /// 모래 봉지를 모래 화장실 위에서 기울이면 새 모래로 바뀜 (한 포를 다 부으면 8번)
+    private func pourLitter(_ p: Prop, _ dt: Float) {
+        let up = p.entity.convert(direction: SIMD3<Float>(0, 1, 0), to: nil)
+        let tilt = acos(min(1, max(-1, up.y)))
+        let mouth = p.entity.convert(position: p.spout, to: nil)
+        guard tilt > 1.13, let box = props.first(where: { $0.base == "litterbox" && $0.heldBy == nil }) else {
+            p.showStream(nil, nil, water: false); tools.litterT = 0; return
+        }
+        let l = box.entity.convert(position: mouth, from: nil)
+        let h = mouth.y - box.pos.y
+        guard abs(l.x) < 0.2 && abs(l.z) < 0.15 && h > 0.05 && h < 0.7 else { p.showStream(nil, nil, water: false); tools.litterT = 0; return }
+        guard home.count("litter") > 0 else { p.showStream(nil, nil, water: false); tell("고양이 모래가 다 떨어졌어요"); return }
+        p.showStream(mouth, SIMD3<Float>(mouth.x, box.pos.y + 0.045, mouth.z), water: false)
+        if now > tools.soundAt { tools.soundAt = now + 0.55; SoundBank.shared.play("kibble", on: box.entity, gain: -14) }
+        tools.litterT += dt
+        if tools.litterT > 1.6 {
+            tools.litterT = 0
+            guard home.use("litter") else { return }
+            home.litterUses = PlaySession.litterPer
+            for i in fam.pets.indices { fam.pets[i].litterUses = home.litterUses }
+            fillFromState(box)
+            p.showStream(nil, nil, water: false)
+            removeProp(p)
+            tell("모래를 새로 깔았어요 · \(PlaySession.litterPer)번 쓸 수 있어요")
+            saveLayout()
+            publish()
         }
     }
 
@@ -1331,7 +1399,10 @@ final class PlaySession {
         } else {
             if tools.credit <= 0.0001 {
                 let age = oi.map { fam.pets[$0].age() } ?? 365
-                let fid = !p.foodId.isEmpty && home.count(p.foodId) > 0 ? p.foodId : (Catalog.foodFor(age).first(where: { $0 != "formula" && home.count($0) > 0 }) ?? "")
+                let kd = oi.map { fam.pets[$0].breed.kind } ?? .dog
+                // 봉지 사료가 그 그릇 주인 종류에 맞지 않으면(강아지 사료를 고양이 그릇에) 그 팸에게 맞는 사료로
+                let fits = !p.foodId.isEmpty && home.count(p.foodId) > 0 && (Catalog.item(p.foodId)?.kinds?.contains(kd) ?? true)
+                let fid = fits ? p.foodId : (Catalog.foodFor(age, kd).first(where: { !Catalog.isFormula($0) && home.count($0) > 0 }) ?? "")
                 guard !fid.isEmpty, home.use(fid) else { p.showStream(nil, nil, water: false); tell("사료가 다 떨어졌어요"); return }
                 if let i = oi { fam.pets[i].foodKind = fid }
                 tools.credit = 1                       // 한 끼 = 빈 그릇 하나 가득

@@ -52,10 +52,13 @@ struct Growth: Sendable {
     var coatBody: Float, coatLong: Float
     var legY: Float { scale[5].y }
 
-    /// 나이 듦 정도 (7살부터 서서히 0 → 13살 1): 자세·눈·털·움직임에 씀
-    static func old(_ age: Float) -> Float { Q.interp(age, [2555, 3650, 4745], [0, 0.55, 1]) }
+    /// 나이 듦 정도 (강아지 7살부터 서서히 0 → 13살 1, 고양이 10살 → 14살): 자세·눈·털·움직임에 씀
+    static func old(_ age: Float, _ k: Kind = .dog) -> Float {
+        k == .cat ? Q.interp(age, [3650, 4380, 5110], [0, 0.55, 1]) : Q.interp(age, [2555, 3650, 4745], [0, 0.55, 1])
+    }
 
-    static func at(_ age: Float) -> Growth {
+    static func at(_ age: Float, _ k: Kind = .dog) -> Growth {
+        if k == .cat { return cat(age) }
         let a = max(0, age)
         let g = Q.interp(a, [0, 14, 28, 56, 90, 180, 300, 365], [0.30, 0.36, 0.42, 0.52, 0.64, 0.86, 0.97, 1.0])
         let head = Q.interp(a, [0, 28, 56, 120, 240, 365], [1.42, 1.36, 1.28, 1.17, 1.06, 1.0])
@@ -69,6 +72,25 @@ struct Growth: Sendable {
                                   SIMD3<Float>(repeating: ear * head), SIMD3<Float>(repeating: tail), SIMD3<Float>(legw, leg, legw)]
         let cb = Q.interp(a, [0, 14, 28, 56, 180, 365, 3650, 4745], [0.10, 0.16, 0.27, 0.46, 0.80, 1.0, 1.0, 0.92])
         let cl = Q.interp(a, [0, 28, 56, 180, 365, 540], [0.07, 0.14, 0.26, 0.60, 0.88, 1.0])
+        return Growth(g: g, scale: sc, coatBody: cb, coatLong: cl)
+    }
+
+    /// 페르시안 친칠라 (tools/dogrig.py growth_cat, preview.py coat 와 같음): 태어날 때 100g → 2살 4.2kg.
+    /// 아기 고양이는 머리·눈이 크고 주둥이·다리·꼬리가 짧음. 긴 털은 2살이 되어야 다 자람
+    private static func cat(_ age: Float) -> Growth {
+        let a = max(0, age)
+        let g = Q.interp(a, [0, 14, 28, 56, 90, 120, 180, 365, 548, 730], [0.29, 0.36, 0.45, 0.60, 0.70, 0.78, 0.87, 0.95, 0.985, 1.0])
+        let head = Q.interp(a, [0, 28, 56, 120, 240, 365, 548], [1.45, 1.38, 1.30, 1.18, 1.08, 1.03, 1.0])
+        let muz = Q.interp(a, [0, 56, 180, 365], [0.70, 0.85, 0.95, 1.0])
+        let ear = Q.interp(a, [0, 14, 56, 180], [0.55, 0.70, 0.95, 1.0])
+        let tail = Q.interp(a, [0, 56, 180, 365], [0.50, 0.75, 0.92, 1.0])
+        let leg = Q.interp(a, [0, 21, 56, 120, 240, 365], [0.50, 0.58, 0.78, 0.90, 0.97, 1.0])
+        let girth = Q.interp(a, [0, 28, 56, 120, 365, 2920, 4015, 5110], [1.12, 1.15, 1.10, 1.04, 1.0, 1.04, 0.98, 0.93])
+        let legw = Q.interp(a, [0, 56, 180, 365], [1.25, 1.15, 1.04, 1.0])
+        let sc: [SIMD3<Float>] = [SIMD3<Float>(girth, girth, 1), SIMD3<Float>(head, head, head), SIMD3<Float>(head * 0.96, head * 0.96, head * muz),
+                                  SIMD3<Float>(repeating: ear * head), SIMD3<Float>(repeating: tail), SIMD3<Float>(legw, leg, legw)]
+        let cb = Q.interp(a, [0, 14, 28, 56, 120, 180, 365, 730, 4380, 5110], [0.15, 0.22, 0.32, 0.45, 0.60, 0.72, 0.88, 1.0, 1.0, 0.90])
+        let cl = Q.interp(a, [0, 28, 56, 180, 365, 730], [0.08, 0.14, 0.25, 0.50, 0.75, 1.0])
         return Growth(g: g, scale: sc, coatBody: cb, coatLong: cl)
     }
 }
@@ -108,6 +130,13 @@ struct Clip: Sendable {
 /// 읽기 전용 자료 (다른 스레드에서도 씀)
 final class DogData: @unchecked Sendable {
     static let fps: Float = 30
+    let kind: Kind
+    /// 털 끝 빛깔 구역마다 삼각형 수 (차례로 담김) — 말티즈는 하나, 친칠라는 넷(흰색 ~ 진한 팁)
+    let zones: [Int]
+    /// 입 안·혀 자리와 크기 (머리·턱 뼈 기준이 아닌 쉬는 자세 자리)
+    let mouthP: SIMD3<Float>, mouthS: SIMD3<Float>, tongueP: SIMD3<Float>, tongueS: SIMD3<Float>
+    /// 털 무늬 그림 이름 앞부분 (fur → fur_c.png·fur_h.png)
+    let fur: String
     let nv: Int, nt: Int
     let pos: [SIMD3<Float>], nrm: [SIMD3<Float>], comb: [SIMD3<Float>]
     let uv: [SIMD2<Float>]
@@ -122,15 +151,19 @@ final class DogData: @unchecked Sendable {
     let frames: [Int16]
     let clips: [String: Clip]
 
-    static let shared: DogData? = load()
+    private static let dog: DogData? = load(.dog)
+    private static let cat: DogData? = load(.cat)
+    /// 종류마다 한 벌 (읽기 전용이라 여러 팸이 같이 씀)
+    static func of(_ k: Kind) -> DogData? { k == .cat ? cat : dog }
 
-    private init(nv: Int, nt: Int, pos: [SIMD3<Float>], nrm: [SIMD3<Float>], comb: [SIMD3<Float>], uv: [SIMD2<Float>], fur: [Float], lng: [Float],
+    private init(kind: Kind, zones: [Int], mouthP: SIMD3<Float>, mouthS: SIMD3<Float>, tongueP: SIMD3<Float>, tongueS: SIMD3<Float>, fur: String, nv: Int, nt: Int, pos: [SIMD3<Float>], nrm: [SIMD3<Float>], comb: [SIMD3<Float>], uv: [SIMD2<Float>], fur: [Float], lng: [Float],
                  bi: [Int32], bw: [Float], idx: [UInt32], parent: [Int], rest: [SIMD3<Float>], group: [Int], eye: SIMD3<Float>, eyeR: Float,
                  nose: SIMD3<Float>, noseS: SIMD3<Float>, pawFront: SIMD3<Float>, pawHind: SIMD3<Float>, hipY: Float, stride: Int, frames: [Int16], clips: [String: Clip]) {
         self.nv = nv; self.nt = nt; self.pos = pos; self.nrm = nrm; self.comb = comb; self.uv = uv; self.fur = fur; self.lng = lng
         self.bi = bi; self.bw = bw; self.idx = idx; self.parent = parent; self.rest = rest; self.group = group
         self.eye = eye; self.eyeR = eyeR; self.nose = nose; self.noseS = noseS; self.pawFront = pawFront; self.pawHind = pawHind; self.hipY = hipY
         self.stride = stride; self.frames = frames; self.clips = clips
+        self.kind = kind; self.zones = zones; self.mouthP = mouthP; self.mouthS = mouthS; self.tongueP = tongueP; self.tongueS = tongueS; self.fur = fur
         // 땅 맞춤용 겉면 점 (약 400개, 고르게)
         var g: [Int] = []
         let step = max(1, nv / 400)
@@ -157,8 +190,8 @@ final class DogData: @unchecked Sendable {
         return (js, d.subdata(in: (8 + len)..<d.count))
     }
 
-    private static func load() -> DogData? {
-        guard let c1 = chunk("dog", "AFD1"), let c2 = chunk("dog_anim", "AFA1") else { return nil }
+    private static func load(_ k: Kind) -> DogData? {
+        guard let c1 = chunk(k.model, "AFD1"), let c2 = chunk(k.model + "_anim", "AFA1") else { return nil }
         let m = c1.json, body = c1.body, am = c2.json, ab = c2.body
         let nv = (m["nv"] as? NSNumber)?.intValue ?? 0, nt = (m["nt"] as? NSNumber)?.intValue ?? 0
         guard nv > 0, nt > 0, body.count >= nv * 84 + nt * 12, let js = m["joints"] as? [[String: Any]], js.count == J.count else { return nil }
@@ -207,7 +240,14 @@ final class DogData: @unchecked Sendable {
             guard cl.off / 2 + cl.n * stride <= frames.count else { continue }
             clips[name] = cl
         }
-        return DogData(nv: nv, nt: nt, pos: pos, nrm: nrm, comb: comb, uv: uv, fur: fur, lng: lng, bi: bi, bw: bw, idx: idx,
+        var zones = ((m["zones"] as? [NSNumber]) ?? []).map(\.intValue)
+        if zones.reduce(0, +) != nt { zones = [nt] }
+        func v3d(_ key: String, _ d: SIMD3<Float>) -> SIMD3<Float> { m[key] == nil ? d : v3(m[key]) }
+        return DogData(kind: k, zones: zones,
+                       mouthP: v3d("mouth", SIMD3<Float>(0, 0.2165, 0.176)), mouthS: v3d("mouthS", SIMD3<Float>(0.0135, 0.0055, 0.017)),
+                       tongueP: v3d("tongue", SIMD3<Float>(0, 0.2215, 0.176)), tongueS: v3d("tongueS", SIMD3<Float>(0.0078, 0.0028, 0.014)),
+                       fur: (m["fur"] as? String) ?? "fur",
+                       nv: nv, nt: nt, pos: pos, nrm: nrm, comb: comb, uv: uv, fur: fur, lng: lng, bi: bi, bw: bw, idx: idx,
                        parent: parent, rest: rest, group: group, eye: v3(m["eye"]), eyeR: Float((m["eyeR"] as? NSNumber)?.doubleValue ?? 0.01),
                        nose: v3(m["nose"]), noseS: v3(m["noseS"]), pawFront: v3(m["pawFront"]), pawHind: v3(m["pawHind"]),
                        hipY: Float((m["hipY"] as? NSNumber)?.doubleValue ?? 0.137), stride: stride, frames: frames, clips: clips)

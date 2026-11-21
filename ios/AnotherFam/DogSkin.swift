@@ -53,6 +53,8 @@ final class DogSkin {
     private var shells: [ModelEntity] = []
     private let headPivot = Entity(), jawPivot = Entity()
     private var eyes: [ModelEntity] = [], eyeRest: [SIMD3<Float>] = []
+    private var eyeHolders: [Entity] = []
+    private var eyeInner: [[ModelEntity]] = []           // 고양이: 감을 때 더 납작해지는 홍채·동공
     private var tongue: ModelEntity?
     private var busy = false
     private var pending: SkinJob?
@@ -81,17 +83,19 @@ final class DogSkin {
         return MaterialParameters.Texture.Sampler(d)
     }()
 
-    private static var texC: TextureResource?
-    private static var texH: TextureResource?
-    private static var hBytes: [UInt8] = [], hW = 0, hH = 0
-    private static var masks: [Int: TextureResource] = [:]
+    /// 털 무늬 (종류마다: 말티즈 fur_*, 친칠라 cat_fur_* — 0.12.0)
+    private static var texC: [String: TextureResource] = [:]
+    private static var texH: [String: TextureResource] = [:]
+    private static var hBytes: [String: [UInt8]] = [:], hW: [String: Int] = [:], hH: [String: Int] = [:]
+    private static var masks: [String: TextureResource] = [:]
 
     /// 높이 무늬(fur_h)를 문턱으로 자른 흑백 무늬 (문턱 0.01 단위로 한 번만 만듦)
-    static func mask(_ thr: Float) -> TextureResource? {
+    static func mask(_ thr: Float, _ fur: String = "fur") -> TextureResource? {
         let key = Int((thr * 100).rounded())
-        if let t = masks[key] { return t }
-        if hBytes.isEmpty {
-            guard let url = Bundle.main.url(forResource: "fur_h", withExtension: "png", subdirectory: "Model"),
+        let mk = "\(fur)|\(key)"
+        if let t = masks[mk] { return t }
+        if hBytes[fur] == nil {
+            guard let url = Bundle.main.url(forResource: fur + "_h", withExtension: "png", subdirectory: "Model"),
                   let src = CGImageSourceCreateWithURL(url as CFURL, nil),
                   let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
             let w = cg.width, h = cg.height
@@ -103,46 +107,72 @@ final class DogSkin {
                 return true
             }
             guard ok else { return nil }
-            hBytes = buf; hW = w; hH = h
+            hBytes[fur] = buf; hW[fur] = w; hH[fur] = h
         }
+        guard let hb = hBytes[fur], let W = hW[fur], let H = hH[fur] else { return nil }
         let cut = UInt8(min(255, max(0, Float(key) * 2.55)))
-        var out = [UInt8](repeating: 0, count: hW * hH)
-        for i in 0..<out.count where hBytes[i] >= cut { out[i] = 255 }
+        var out = [UInt8](repeating: 0, count: W * H)
+        for i in 0..<out.count where hb[i] >= cut { out[i] = 255 }
         guard let prov = CGDataProvider(data: Data(out) as CFData),
-              let img = CGImage(width: hW, height: hH, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: hW,
+              let img = CGImage(width: W, height: H, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: W,
                                 space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
                                 provider: prov, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
               let tex = try? TextureResource.generate(from: img, options: .init(semantic: .raw)) else { return nil }
-        masks[key] = tex
+        masks[mk] = tex
         return tex
+    }
+
+    /// 단색 재질 (아이폰 앱에도 들어가는 파일이라 Props 의 Geo 를 쓰지 않음)
+    static func plain(_ c: SIMD3<Float>, rough: Float) -> PhysicallyBasedMaterial {
+        var m = PhysicallyBasedMaterial()
+        m.baseColor = .init(tint: color(c))
+        m.roughness = .init(floatLiteral: rough)
+        return m
     }
 
     static func color(_ c: SIMD3<Float>) -> UIColor {
         UIColor(red: CGFloat(min(1, max(0, c.x))), green: CGFloat(min(1, max(0, c.y))), blue: CGFloat(min(1, max(0, c.z))), alpha: 1)
     }
 
-    /// 겹 k 의 재질. clean(0~1)이 낮으면 누렇게, thin(노견)이면 털이 성김
-    private static func shellMat(_ k: Int, clean: Float, thin: Float) -> RealityKit.Material {
+    /// 친칠라 털 끝 물듦 (tools/preview.py catColor 와 같은 식): 구역(0 흰색 ~ 3 진함)마다 이 높이(겹 비율)부터 끝까지 은회색으로.
+    /// 아기 고양이는 끝털이 조금 더 짙음(친칠라 새끼는 짙게 태어나 옅어짐)
+    private static let tipStart: [Float] = [2, 0.62, 0.50, 0.38]
+    private static let tipColor: [SIMD3<Float>] = [SIMD3<Float>(1, 1, 1), SIMD3<Float>(0.64, 0.64, 0.66), SIMD3<Float>(0.50, 0.50, 0.52), SIMD3<Float>(0.36, 0.36, 0.38)]
+
+    /// 겹 k·구역 z 의 재질. clean(0~1)이 낮으면 누렇게, thin(노견)이면 털이 성김
+    private static func shellMat(_ k: Int, clean: Float, thin: Float, kind: Kind = .dog, zone: Int = 0, dark: Float = 0, fur: String = "fur") -> RealityKit.Material {
         let t = Float(k) / Float(N - 1)
         let dirt = SIMD3<Float>(0.80, 0.74, 0.62)
-        let base = SIMD3<Float>(0.80 + 0.20 * t, 0.75 + 0.24 * t, 0.70 + 0.27 * t)
+        var base = SIMD3<Float>(0.80 + 0.20 * t, 0.75 + 0.24 * t, 0.70 + 0.27 * t)
+        if kind == .cat {
+            // 페르시안 흰 털 (살짝 차가운 흰색) + 털 끝 은회색
+            let w = SIMD3<Float>(0.86 + 0.14 * t, 0.86 + 0.14 * t, 0.88 + 0.12 * t)
+            base = w
+            let z = max(0, min(3, zone))
+            let st = tipStart[z] - 0.08 * dark
+            if t > st {
+                let u = min(1, (t - st) / 0.30)
+                let tc = tipColor[z] * (1 - 0.25 * dark)
+                base = w + (tc - w) * u
+            }
+        }
         let mixv: SIMD3<Float> = dirt + (SIMD3<Float>(1, 1, 1) - dirt) * clean
         let c: SIMD3<Float> = base * mixv
         var m = PhysicallyBasedMaterial()
         m.roughness = .init(floatLiteral: 0.92)
         m.metallic = .init(floatLiteral: 0)
         if k == 0 {
-            m.baseColor = .init(tint: color(SIMD3<Float>(0.90, 0.86, 0.82) * mixv))
+            m.baseColor = .init(tint: color((kind == .cat ? SIMD3<Float>(0.90, 0.89, 0.90) : SIMD3<Float>(0.90, 0.86, 0.82)) * mixv))
             return m
         }
-        if let tc = texC, let th = texH {
+        if let tc = texC[fur], let th = texH[fur] {
             var pc = MaterialParameters.Texture(tc)
             pc.sampler = repeatSampler
             // 털 가닥 = 높이 무늬가 문턱을 넘는 곳. 그 자리는 완전히 불투명(0 아니면 1인 겹마다의 무늬)
             // 0.5.0 까지: 높이 무늬를 그대로 불투명도로 써서, 문턱을 넘은 가닥도 높이값(0.1~0.9)만큼 반투명 → 몸이 비쳐 보였음
             let thr = min(0.95, 0.08 + 0.84 * t * t + thin * 0.12 * t)
             m.baseColor = .init(tint: color(c), texture: pc)
-            if let mk = mask(thr) {
+            if let mk = mask(thr, fur) {
                 var pm = MaterialParameters.Texture(mk)
                 pm.sampler = repeatSampler
                 m.blending = .transparent(opacity: .init(scale: 1, texture: pm))
@@ -159,11 +189,17 @@ final class DogSkin {
         return m
     }
 
-    init?() {
-        guard let d = DogData.shared else { return nil }
+    /// 이 몸의 재질 (겹마다 구역 수만큼)
+    private func mats(_ k: Int, clean: Float, thin: Float) -> [RealityKit.Material] {
+        (0..<max(1, D.zones.count)).map { z in DogSkin.shellMat(k, clean: clean, thin: thin, kind: D.kind, zone: z, dark: dark, fur: D.fur) }
+    }
+    /// 아기 고양이 끝털 짙음 (0 ~ 1)
+    private var dark: Float = 0
+
+    init?(_ d: DogData) {
         D = d
-        if DogSkin.texC == nil { DogSkin.texC = DogSkin.texture("fur_c", raw: false) }
-        if DogSkin.texH == nil { DogSkin.texH = DogSkin.texture("fur_h", raw: true) }
+        if DogSkin.texC[d.fur] == nil { DogSkin.texC[d.fur] = DogSkin.texture(d.fur + "_c", raw: false) }
+        if DogSkin.texH[d.fur] == nil { DogSkin.texH[d.fur] = DogSkin.texture(d.fur + "_h", raw: true) }
         let attrs = [LowLevelMesh.Attribute(semantic: .position, format: .float3, offset: MemoryLayout<DogVert>.offset(of: \DogVert.p) ?? 0),
                      LowLevelMesh.Attribute(semantic: .normal, format: .float3, offset: MemoryLayout<DogVert>.offset(of: \DogVert.n) ?? 16),
                      LowLevelMesh.Attribute(semantic: .uv0, format: .float2, offset: MemoryLayout<DogVert>.offset(of: \DogVert.uv) ?? 32)]
@@ -176,10 +212,18 @@ final class DogSkin {
             m.withUnsafeMutableIndices { raw in
                 ids.withUnsafeBytes { src in raw.copyMemory(from: UnsafeRawBufferPointer(rebasing: src[0..<min(src.count, raw.count)])) }
             }
-            m.parts.replaceAll([LowLevelMesh.Part(indexCount: ids.count, topology: .triangle,
-                                                  bounds: BoundingBox(min: SIMD3<Float>(repeating: -0.7), max: SIMD3<Float>(repeating: 0.7)))])
+            // 털 끝 빛깔 구역마다 한 덩어리 (구역마다 재질이 다름 — 말티즈는 하나). indexOffset 은 바이트
+            let bb = BoundingBox(min: SIMD3<Float>(repeating: -0.7), max: SIMD3<Float>(repeating: 0.7))
+            var parts: [LowLevelMesh.Part] = []
+            var off = 0
+            for (z, n) in d.zones.enumerated() where n > 0 {
+                parts.append(LowLevelMesh.Part(indexOffset: off * 3 * MemoryLayout<UInt32>.stride, indexCount: n * 3, topology: .triangle, materialIndex: z, bounds: bb))
+                off += n
+            }
+            if parts.isEmpty { parts = [LowLevelMesh.Part(indexCount: ids.count, topology: .triangle, bounds: bb)] }
+            m.parts.replaceAll(parts)
             guard let res = try? MeshResource(from: m) else { return nil }
-            let e = ModelEntity(mesh: res, materials: [DogSkin.shellMat(k, clean: 1, thin: 0)])
+            let e = ModelEntity(mesh: res, materials: mats(k, clean: 1, thin: 0))
             if k == 10 { e.components.set(GroundingShadowComponent(castsShadow: true)) }
             meshes.append(m); shells.append(e)
             entity.addChild(e)
@@ -191,25 +235,42 @@ final class DogSkin {
 
     /// 털 빛깔 (깨끗함·노견 성김)이 눈에 띄게 달라졌을 때만 재질을 다시 만듦
     private var eyeOld: Float = -1
-    /// 노견의 눈: 수정체가 뿌옇게 푸른 잿빛으로 (핵경화)
-    func setEyeAge(_ old: Float) {
-        let k = (old * 10).rounded() / 10
+    /// 노견의 눈: 수정체가 뿌옇게 푸른 잿빛으로 (핵경화).
+    /// 고양이: 아기 때는 파란 눈 → 7주쯤부터 초록 눈 (친칠라는 에메랄드빛), 늙으면 조금 흐려짐
+    func setEyeAge(_ old: Float, age: Double = 400) {
+        let baby: Float = D.kind == .cat ? Q.interp(Float(age), [0, 35, 70], [1, 1, 0]) : 0
+        let k = (old * 10).rounded() / 10 + ((baby * 10).rounded() / 10) * 100
         guard k != eyeOld else { return }
         eyeOld = k
+        let o = (old * 10).rounded() / 10
         var em = PhysicallyBasedMaterial()
+        if D.kind == .cat {
+            let green = SIMD3<Float>(0.16, 0.50, 0.30), blue = SIMD3<Float>(0.36, 0.50, 0.66), cloud = SIMD3<Float>(0.45, 0.52, 0.50)
+            let b = (baby * 10).rounded() / 10
+            let c0 = green + (blue - green) * b
+            em.baseColor = .init(tint: DogSkin.color(c0 + (cloud - c0) * (0.35 * o)))
+            em.roughness = .init(floatLiteral: 0.08)
+            em.clearcoat = .init(scale: 1)
+            em.clearcoatRoughness = .init(scale: 0.02 + 0.1 * o)
+            for e in eyes { e.model?.materials = [em] }
+            return
+        }
         let young = SIMD3<Float>(0.035, 0.022, 0.016), cloud = SIMD3<Float>(0.34, 0.38, 0.44)
-        em.baseColor = .init(tint: DogSkin.color(young + (cloud - young) * (0.6 * k)))
-        em.roughness = .init(floatLiteral: 0.06 + 0.25 * k)
+        em.baseColor = .init(tint: DogSkin.color(young + (cloud - young) * (0.6 * o)))
+        em.roughness = .init(floatLiteral: 0.06 + 0.25 * o)
         em.clearcoat = .init(scale: 1)
-        em.clearcoatRoughness = .init(scale: 0.03 + 0.2 * k)
+        em.clearcoatRoughness = .init(scale: 0.03 + 0.2 * o)
         for e in eyes { e.model?.materials = [em] }
     }
 
-    func setTone(clean: Float, thin: Float) {
-        let key = (clean * 10).rounded() + (thin * 4).rounded() * 100
+    /// 털 빛깔 (깨끗함·노견 성김·아기 고양이 끝털 짙음)
+    func setTone(clean: Float, thin: Float, age: Double = 400) {
+        let dk: Float = D.kind == .cat ? (Q.interp(Float(age), [0, 90, 365], [1, 0.5, 0]) * 4).rounded() / 4 : 0
+        let key = (clean * 10).rounded() + (thin * 4).rounded() * 100 + dk * 10000
         guard key != tone else { return }
         tone = key
-        for k in 0..<DogSkin.N { shells[k].model?.materials = [DogSkin.shellMat(k, clean: clean, thin: thin)] }
+        dark = dk
+        for k in 0..<DogSkin.N { shells[k].model?.materials = mats(k, clean: clean, thin: thin) }
     }
 
     // MARK: 얼굴 (눈·눈꺼풀·코·입 안·혀)
@@ -220,16 +281,42 @@ final class DogSkin {
         em.roughness = .init(floatLiteral: 0.06)
         em.clearcoat = .init(scale: 1)
         em.clearcoatRoughness = .init(scale: 0.03)
+        let cat = D.kind == .cat
         for s: Float in [1, -1] {
             let c = SIMD3<Float>(s * D.eye.x, D.eye.y, D.eye.z) - hr
-            let e = ModelEntity(mesh: .generateSphere(radius: D.eyeR), materials: [em])
-            e.position = c
-            headPivot.addChild(e)
-            eyes.append(e)
+            // 눈 하나 = 받침(holder): 감을 때 받침을 위아래로 누름
+            let holder = Entity()
+            holder.position = c
+            headPivot.addChild(holder)
+            if cat {
+                // 고양이 눈 (0.12.0, tools/preview.py 와 같음): 앞이 납작한 초록 홍채 + 세로로 긴 검은 동공 + 눈 둘레 검은 테(친칠라의 '아이라인').
+                // 홍채·동공은 감을 때 더 빨리 납작해져, 다 감으면 검은 테만 가는 선으로 남음
+                holder.orientation = Q.ry(s * 0.10)
+                let iris = ModelEntity(mesh: .generateSphere(radius: D.eyeR), materials: [em])
+                iris.scale = SIMD3<Float>(1, 1, 0.6)
+                holder.addChild(iris)
+                let pupil = ModelEntity(mesh: .generateSphere(radius: 1), materials: [DogSkin.plain(SIMD3<Float>(0.02, 0.02, 0.02), rough: 0.1)])
+                pupil.position = SIMD3<Float>(0, 0, D.eyeR * 0.52)
+                pupil.scale = SIMD3<Float>(D.eyeR * 0.30, D.eyeR * 0.62, D.eyeR * 0.16)
+                holder.addChild(pupil)
+                let rim = ModelEntity(mesh: .generateSphere(radius: D.eyeR * 1.13), materials: [DogSkin.plain(SIMD3<Float>(0.08, 0.075, 0.075), rough: 0.5)])
+                rim.position = SIMD3<Float>(0, 0, -D.eyeR * 0.32)
+                rim.scale = SIMD3<Float>(1, 1, 0.6)
+                holder.addChild(rim)
+                eyes.append(iris)
+                eyeInner.append([iris, pupil])
+            } else {
+                let e = ModelEntity(mesh: .generateSphere(radius: D.eyeR), materials: [em])
+                holder.addChild(e)
+                eyes.append(e)
+                eyeInner.append([])
+            }
+            eyeHolders.append(holder)
             eyeRest.append(c)
         }
         var nm = PhysicallyBasedMaterial()
-        nm.baseColor = .init(tint: DogSkin.color(SIMD3<Float>(0.02, 0.018, 0.018)))
+        // 코: 말티즈는 검은 코, 친칠라는 벽돌빛 분홍 코
+        nm.baseColor = .init(tint: DogSkin.color(cat ? SIMD3<Float>(0.62, 0.35, 0.34) : SIMD3<Float>(0.02, 0.018, 0.018)))
         nm.roughness = .init(floatLiteral: 0.32)
         let nose = ModelEntity(mesh: .generateSphere(radius: 1), materials: [nm])
         nose.position = D.nose - hr
@@ -239,15 +326,15 @@ final class DogSkin {
         mm.baseColor = .init(tint: DogSkin.color(SIMD3<Float>(0.16, 0.05, 0.06)))
         mm.roughness = .init(floatLiteral: 0.6)
         let mouth = ModelEntity(mesh: .generateSphere(radius: 1), materials: [mm])
-        mouth.position = SIMD3<Float>(0, 0.2165, 0.176) - hr
-        mouth.scale = SIMD3<Float>(0.0135, 0.0055, 0.017)
+        mouth.position = D.mouthP - hr
+        mouth.scale = D.mouthS
         headPivot.addChild(mouth)
         var tm = PhysicallyBasedMaterial()
         tm.baseColor = .init(tint: DogSkin.color(SIMD3<Float>(0.92, 0.50, 0.55)))
         tm.roughness = .init(floatLiteral: 0.35)
         let tg = ModelEntity(mesh: .generateSphere(radius: 1), materials: [tm])
-        tg.position = SIMD3<Float>(0, 0.2215, 0.176) - jr
-        tg.scale = SIMD3<Float>(0.0078, 0.0028, 0.014)
+        tg.position = D.tongueP - jr
+        tg.scale = D.tongueS
         jawPivot.addChild(tg)
         tongue = tg
     }
@@ -310,15 +397,19 @@ final class DogSkin {
         let lidv = min(1, max(r.job.pose.lid, 1 - r.job.eyeOpen))
         let open: Float = 1 - lidv
         let h: Float = 0.14 + 0.86 * open
-        for (i, e) in eyes.enumerated() {
+        for (i, e) in eyeHolders.enumerated() {
             e.scale = SIMD3<Float>(1, h, 1)
             e.position = eyeRest[i] - SIMD3<Float>(0, D.eyeR * 0.35 * (1 - h), 0)
+            // 고양이: 홍채·동공은 더 빨리 납작해짐 (다 감으면 검은 테 선만)
+            let k: Float = max(0.02, (h - 0.14) / 0.86)
+            for c in eyeInner[i] { c.scale.y = (c === eyes[i] ? 1 : D.eyeR * 0.62) * k }
         }
         if let tg = tongue {
             let tv = min(1, max(0, r.job.pose.tongue))
             let jr = D.rest[J.jaw]
-            tg.position = SIMD3<Float>(0, 0.2215, 0.176 + 0.013 * tv) - jr
-            tg.scale = SIMD3<Float>(0.0078, 0.0028, 0.014 * (1 + 0.85 * tv))
+            let tl = D.tongueS.z
+            tg.position = D.tongueP + SIMD3<Float>(0, 0, tl * 0.93 * tv) - jr
+            tg.scale = SIMD3<Float>(D.tongueS.x, D.tongueS.y, tl * (1 + 0.85 * tv))
             tg.orientation = Q.rx(0.4 * tv)
         }
     }

@@ -29,6 +29,18 @@ final class SoundBank {
             while let l = base.last, l.isNumber { base.removeLast() }
             groups[base, default: []].append(name)
         }
+        // 고양이 소리 (0.12.0): Sounds/cat 폴더의 소리는 모두 'cat/이름' 으로 (강아지 소리와 이름이 겹치지 않게).
+        // 같은 이름 파일을 올리면 바뀌고, 끝 번호만 다르게 올리면 고를 소리가 늘어남 (meow1, meow2 …)
+        for u in Bundle.main.urls(forResourcesWithExtension: "wav", subdirectory: "Sounds/cat") ?? [] {
+            let name = "cat/" + u.deletingPathExtension().lastPathComponent
+            guard let r = try? AudioFileResource.load(contentsOf: u, withName: name,
+                                                      configuration: AudioFileResource.Configuration(loadingStrategy: .preload, shouldLoop: false)) else { continue }
+            res[name] = r
+            env[name] = SoundBank.envelope(u)
+            var base = name
+            while let l = base.last, l.isNumber { base.removeLast() }
+            groups[base, default: []].append(name)
+        }
         for k in Array(groups.keys) { groups[k]?.sort() }
     }
 

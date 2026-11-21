@@ -25,6 +25,7 @@ struct ToolWork {
     var soundAt: Double = 0
     var fullTold = false
     var wipeT: Float = 0
+    var litterT: Float = 0         // 모래를 부은 시간 (0.12.0)
 }
 
 @MainActor
@@ -121,7 +122,7 @@ final class Prop {
         self.base = Catalog.base(id)
         switch base {
         case "ball", "rope", "squeak", "chewbone", "blanky": kind = .toy
-        case "bottle", "brush", "treat", "shampoo", "dental", "foodbag", "jug", "padsheet", "bag": kind = .tool
+        case "bottle", "brush", "treat", "shampoo", "dental", "foodbag", "jug", "padsheet", "bag", "litterbag", "wand": kind = .tool
         case "poop", "pee": kind = .mess
         default: kind = .fixed
         }
@@ -204,6 +205,56 @@ final class Prop {
                     .offsetBy(rotation: simd_quatf(angle: a, axis: SIMD3<Float>(0, 1, 0)), translation: SIMD3<Float>(sin(a) * 0.076, 0.0235, cos(a) * 0.076)))
             }
             shapes = cs
+        // ---- 고양이 살림 (0.12.0) ----
+        case "litterbox":
+            // 모래 화장실: 얕은 플라스틱 통(46×36cm, 벽 11cm) + 안에 깔린 모래 (깨끗하면 밝은 모래, 다 쓰면 짙고 덩어리)
+            let pm = Geo.mat(SIMD3<Float>(0.62, 0.80, 0.78), rough: 0.45)
+            add(.generateBox(width: 0.46, height: 0.012, depth: 0.36, cornerRadius: 0.005), pm, at: SIMD3<Float>(0, 0.006, 0))
+            for sx: Float in [-1, 1] { add(.generateBox(width: 0.012, height: 0.11, depth: 0.36, cornerRadius: 0.004), pm, at: SIMD3<Float>(sx * 0.224, 0.055, 0)) }
+            for sz: Float in [-1, 1] { add(.generateBox(width: 0.46, height: sz > 0 ? 0.075 : 0.11, depth: 0.012, cornerRadius: 0.004), pm, at: SIMD3<Float>(0, sz > 0 ? 0.0375 : 0.055, sz * 0.174)) }
+            let sand = ModelEntity(mesh: .generateBox(width: 0.43, height: 0.03, depth: 0.33, cornerRadius: 0.004), materials: [Geo.fabric("plush", SIMD3<Float>(0.86, 0.80, 0.68))])
+            sand.position = SIMD3<Float>(0, 0.027, 0)
+            entity.addChild(sand)
+            content = sand
+            for k in 0..<5 {
+                let e = ModelEntity(mesh: .generateSphere(radius: 0.012), materials: [Geo.mat(SIMD3<Float>(0.55, 0.48, 0.38), rough: 0.95)])
+                e.position = SIMD3<Float>(Float(k % 3) * 0.1 - 0.1, 0.044, Float(k / 3) * 0.1 - 0.05 + Float(k) * 0.01)
+                e.scale = SIMD3<Float>(1, 0.55, 1.2)
+                entity.addChild(e)
+                padStains.append(e)
+            }
+            r = 0.24
+            shape = ShapeResource.generateBox(size: SIMD3<Float>(0.46, 0.04, 0.36)).offsetBy(translation: SIMD3<Float>(0, 0.02, 0))
+            var cs: [ShapeResource] = [shape]
+            for sx: Float in [-1, 1] { cs.append(ShapeResource.generateBox(size: SIMD3<Float>(0.012, 0.11, 0.36)).offsetBy(translation: SIMD3<Float>(sx * 0.224, 0.055, 0))) }
+            for sz: Float in [-1, 1] { cs.append(ShapeResource.generateBox(size: SIMD3<Float>(0.46, 0.11, 0.012)).offsetBy(translation: SIMD3<Float>(0, 0.055, sz * 0.174))) }
+            shapes = cs
+        case "scratcher":
+            // 골판지 스크래처: 45×22cm, 두께 5cm 판 — 위는 골판지 결(줄무늬), 옆은 갈색 종이
+            add(.generateBox(width: 0.22, height: 0.05, depth: 0.45, cornerRadius: 0.004), Geo.mat(SIMD3<Float>(0.62, 0.45, 0.28), rough: 0.9), at: SIMD3<Float>(0, 0.025, 0))
+            add(.generateBox(width: 0.205, height: 0.002, depth: 0.435), Geo.fabric("cardboard", SIMD3<Float>(0.80, 0.64, 0.44)), at: SIMD3<Float>(0, 0.0505, 0))
+            r = 0.2
+            shape = ShapeResource.generateBox(size: SIMD3<Float>(0.22, 0.05, 0.45)).offsetBy(translation: SIMD3<Float>(0, 0.025, 0))
+        case "litterbag":
+            // 고양이 모래 봉지: 회색 큰 봉지 + 모래색 띠, 위 모서리 입구 (기울여 부음)
+            add(.generateBox(width: 0.14, height: 0.19, depth: 0.06, cornerRadius: 0.014), Geo.mat(SIMD3<Float>(0.72, 0.74, 0.76), rough: 0.6))
+            add(.generateBox(width: 0.12, height: 0.06, depth: 0.062, cornerRadius: 0.006), Geo.mat(SIMD3<Float>(0.86, 0.78, 0.62), rough: 0.7), at: SIMD3<Float>(0, -0.03, 0))
+            add(.generateSphere(radius: 0.012), Geo.mat(SIMD3<Float>(0.55, 0.50, 0.42), rough: 0.9), at: SIMD3<Float>(0.052, 0.09, 0))
+            spout = SIMD3<Float>(0.058, 0.098, 0)
+            r = 0.11; mass = 0.5; bounce = 0.05
+        case "wand":
+            // 낚싯대 장난감: 손잡이 + 가는 막대(앞으로 45cm). 끝의 줄·깃털은 swingWand 가 매단 채 흔듦
+            let st = Geo.mat(SIMD3<Float>(0.92, 0.86, 0.55), rough: 0.5)
+            add(.generateBox(width: 0.016, height: 0.016, depth: 0.10, cornerRadius: 0.006), Geo.mat(SIMD3<Float>(0.85, 0.35, 0.45), rough: 0.6), at: SIMD3<Float>(0, 0, 0.02))
+            add(.generateBox(width: 0.006, height: 0.006, depth: 0.40, cornerRadius: 0.002), st, at: SIMD3<Float>(0, 0.0, -0.21))
+            r = 0.08; mass = 0.06; bounce = 0.1
+        case "cat_treat":
+            // 생선 모양 간식
+            let m = Geo.mat(SIMD3<Float>(0.80, 0.55, 0.32), rough: 0.85)
+            add(.generateSphere(radius: 1), m, at: .zero)
+            if let e = entity.children.last { e.scale = SIMD3<Float>(0.008, 0.006, 0.014) }
+            add(.generateBox(width: 0.012, height: 0.004, depth: 0.008, cornerRadius: 0.002), m, at: SIMD3<Float>(0, 0, -0.016))
+            r = 0.04; mass = 0.01; bounce = 0.1
         case "blanket":
             // 보들보들한 극세사 담요: 잔결 무늬 + 둥근 모서리 + 한쪽 끝 띠
             add(.generateBox(width: 0.54, height: 0.016, depth: 0.44, cornerRadius: 0.008), Geo.fabric("fleece", SIMD3<Float>(0.80, 0.72, 0.62)), at: SIMD3<Float>(0, 0.008, 0))
@@ -432,7 +483,10 @@ final class Prop {
     /// 사료 봉지 띠 색: 퍼피 주황, 어덜트 초록, 시니어 파랑
     private func paintBag() {
         guard let l = label else { return }
-        let c: SIMD3<Float> = foodId.contains("senior") ? SIMD3<Float>(0.30, 0.50, 0.80) : (foodId.contains("adult") ? SIMD3<Float>(0.35, 0.62, 0.35) : SIMD3<Float>(0.88, 0.52, 0.20))
+        var c: SIMD3<Float> = foodId.contains("senior") ? SIMD3<Float>(0.30, 0.50, 0.80) : (foodId.contains("adult") ? SIMD3<Float>(0.35, 0.62, 0.35) : SIMD3<Float>(0.88, 0.52, 0.20))
+        // 고양이 사료 (0.12.0): 키튼 분홍, 어덜트 청록, 시니어 보라
+        if foodId == "food_kitten" { c = SIMD3<Float>(0.90, 0.55, 0.65) }
+        else if foodId.hasPrefix("food_cat") { c = foodId.contains("senior") ? SIMD3<Float>(0.55, 0.45, 0.78) : SIMD3<Float>(0.25, 0.62, 0.65) }
         l.model?.materials = [Geo.mat(c, rough: 0.6)]
     }
 
@@ -594,6 +648,12 @@ final class Prop {
             let n = padUsed
             for (k, e) in padStains.enumerated() { e.isEnabled = n > k }
             for (k, e) in padDots.enumerated() { e.model?.materials = [Prop.padDotMat(k < n)] }
+        case "litterbox":
+            // 깨끗할수록 밝은 모래, 쓸수록 짙어지고 덩어리가 보임 (남은 번 = fill·8)
+            let used = 1 - min(1, max(0, fill))
+            let fresh = SIMD3<Float>(0.86, 0.80, 0.68), dirty = SIMD3<Float>(0.70, 0.62, 0.50)
+            c.model?.materials = [Geo.fabric("plush", fresh + (dirty - fresh) * used)]
+            for (k, e) in padStains.enumerated() { e.isEnabled = used > Float(k + 1) * 0.17 }
         case "pee":
             c.isEnabled = fill > 0.02
             c.scale = SIMD3<Float>(0.35 + 0.65 * fill, 1, 0.35 + 0.65 * fill)
@@ -657,6 +717,8 @@ final class Prop {
         case "cushion": return SIMD3<Float>(0.27, 0.015, 0.22)
         case "bed": return SIMD3<Float>(0.275, 0.05, 0.275)
         case "pad", "padsheet": return SIMD3<Float>(0.23, 0.003, 0.17)
+        case "litterbox": return SIMD3<Float>(0.23, 0.055, 0.18)
+        case "scratcher": return SIMD3<Float>(0.11, 0.025, 0.225)
         case "steps": return SIMD3<Float>(0.18, 0.14, 0.25)
         case "ball": return SIMD3<Float>(0.027, 0.027, 0.027)
         case "rope": return SIMD3<Float>(0.105, 0.02, 0.02)
@@ -688,6 +750,8 @@ final class Prop {
         case "blanket": return abs(l.x) < 0.27 && abs(l.z) < 0.22 ? 0.012 : nil       // 살짝 눌림
         case "cushion": return abs(l.x) < 0.27 && abs(l.z) < 0.22 ? 0.024 : nil       // 3cm 매트가 살짝 눌림
         case "pad": return abs(l.x) < 0.23 && abs(l.z) < 0.17 ? 0.005 : nil
+        case "litterbox": return abs(l.x) < 0.21 && abs(l.z) < 0.16 ? 0.04 : nil          // 모래 위 (고양이가 들어가 섬)
+        case "scratcher": return abs(l.x) < 0.11 && abs(l.z) < 0.225 ? 0.05 : nil
         case "bed":
             // 실제 모양대로: 가운데 방석 5.4cm, 둘레 도넛 쿠션은 가장 높은 곳 10cm (0.9 는 둘레를 7.5cm 로 봐 강아지 몸이 쿠션에 반쯤 묻혀 지나갔음)
             let r = (l.x * l.x + l.z * l.z).squareRoot()
@@ -697,6 +761,61 @@ final class Prop {
         default: return nil
         }
     }
+
+    // MARK: 낚싯대 깃털 (0.12.0)
+    /// 깃털 자리·빠르기 (세계) — 막대 끝에 28cm 줄로 매달려 무게로 처지고 흔들림
+    private(set) var tip = SIMD3<Float>(0, 0, 0)
+    private(set) var tipV = SIMD3<Float>(0, 0, 0)
+    private var tipE: Entity?, strE: ModelEntity?, tipStarted = false
+
+    func swingWand(_ dt: Float, floor: Float) {
+        guard item == "wand", let parent = entity.parent else { return }
+        let end = entity.convert(position: SIMD3<Float>(0, 0, -0.41), to: nil)
+        if tipE == nil {
+            let t = Entity()
+            let fm = Geo.mat(SIMD3<Float>(0.95, 0.45, 0.60), rough: 0.9), fm2 = Geo.mat(SIMD3<Float>(0.40, 0.75, 0.95), rough: 0.9)
+            for k in 0..<5 {
+                let e = ModelEntity(mesh: .generateSphere(radius: 1), materials: [k % 2 == 0 ? fm : fm2])
+                let a = Float(k) / 5 * 2 * .pi
+                e.position = SIMD3<Float>(cos(a) * 0.008, -0.02, sin(a) * 0.008)
+                e.scale = SIMD3<Float>(0.006, 0.03, 0.004)
+                e.orientation = simd_quatf(angle: 0.35, axis: SIMD3<Float>(cos(a + .pi / 2), 0, sin(a + .pi / 2)))
+                t.addChild(e)
+            }
+            parent.addChild(t)
+            tipE = t
+            let line = ModelEntity(mesh: .generateBox(width: 0.0015, height: 1, depth: 0.0015), materials: [Geo.mat(SIMD3<Float>(0.95, 0.95, 0.95), rough: 0.6)])
+            parent.addChild(line)
+            strE = line
+        }
+        if !tipStarted { tipStarted = true; tip = end - SIMD3<Float>(0, 0.28, 0); tipV = .zero }
+        let L: Float = 0.28
+        let h = max(0.001, min(0.05, dt))
+        tipV.y -= 9.8 * h
+        tipV *= max(0, 1 - 1.4 * h)
+        tip += tipV * h
+        let d = tip - end
+        let len = simd_length(d)
+        if len > L {
+            let n = d / len
+            tip = end + n * L
+            let vn = simd_dot(tipV, n)
+            if vn > 0 { tipV -= n * vn }
+        }
+        if tip.y < floor + 0.012 { tip.y = floor + 0.012; tipV.y = max(0, tipV.y); tipV.x *= 0.85; tipV.z *= 0.85 }
+        tipE?.setPosition(tip, relativeTo: nil)
+        if let s = strE {
+            let a = end, b = tip + SIMD3<Float>(0, 0.005, 0)
+            let v = b - a
+            let l = max(0.001, simd_length(v))
+            s.setPosition((a + b) / 2, relativeTo: nil)
+            s.scale = SIMD3<Float>(1, l, 1)
+            s.setOrientation(simd_quatf(from: SIMD3<Float>(0, 1, 0), to: v / l), relativeTo: nil)
+        }
+    }
+
+    /// 물건을 치울 때 깃털·줄도 함께
+    func removeExtras() { tipE?.removeFromParent(); strE?.removeFromParent(); tipE = nil; strE = nil; tipStarted = false }
 
     func setMode(_ m: PhysicsBodyMode) {
         guard var b = entity.components[PhysicsBodyComponent.self] else { return }
@@ -817,6 +936,7 @@ enum Geo {
                     let s1 = abs(v - 0.5 - 0.22 * sin(u * 4 * .pi))
                     k = s1 < 0.012 ? 2.0 : 0.88 + 0.12 * rnd()
                 case "rope": k = 0.80 + 0.2 * (0.5 + 0.5 * sin((u * 3 + v) * 2 * .pi * 6)) + 0.05 * rnd()
+                case "cardboard": k = 0.78 + 0.22 * (0.5 + 0.5 * sin(v * 2 * .pi * 40)) + 0.04 * rnd()        // 골판지 결
                 default: break
                 }
                 let i = (y * n + x) * 4

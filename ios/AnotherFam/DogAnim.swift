@@ -6,7 +6,7 @@ import simd
 @MainActor
 final class DogAnimator {
     let D: DogData
-    var age: Double = 400 { didSet { growth = Growth.at(Float(age)); stage = Stage.of(age) } }
+    var age: Double = 400 { didSet { growth = Growth.at(Float(age), D.kind); stage = Stage.of(age, D.kind) } }
     private(set) var growth = Growth.at(400)
     private(set) var stage: Stage = .adult
 
@@ -27,6 +27,11 @@ final class DogAnimator {
     private var ovHold = false
     // 늘 얹는 것
     var wagBoost: Float = 1                       // 기분 (0 안 흔듦 ~ 2 신남)
+    // 고양이 꼬리 (0.12.0): 강아지처럼 흔들지 않음 — 반가우면 꼬리를 하늘로 세우고(끝은 살짝 갈고리), 사냥감을 노리거나 언짢으면 천천히 좌우로 휘젓고,
+    // 편히 있을 땐 끝만 가끔 까딱. Dog 가 정함 (0 ~ 1)
+    var tailUp: Float = 0
+    var swish: Float = 0
+    private var tailUpS: Float = 0, swishS: Float = 0, swishPh: Float = 0
     var look: SIMD3<Float>?                       // 바라볼 곳 (개 기준, 성견 단위)
     var lookOn: Float = 1
     private var lookYP = SIMD2<Float>(0, 0)
@@ -293,6 +298,32 @@ final class DogAnimator {
         prevBodyOK = true
     }
 
+    /// 고양이 꼬리: 세우기(반가움) · 휘젓기(노림·언짢음) · 끝 까딱(편함). 서 있거나 걸을 때만 세움 (누운 자세에서 세우면 바닥·몸을 뚫음)
+    private func catTail(_ p: inout Pose, _ dt: Float, old: Float) {
+        let upright = (posture == "stand" && !inTransition) || gait != nil
+        let wantUp = asleep || !upright ? 0 : min(1, tailUp) * (1 - 0.4 * old)
+        tailUpS += (wantUp - tailUpS) * min(1, dt * 3)
+        if tailUpS > 0.005 {
+            let u = tailUpS
+            p.q[J.tail1] = p.q[J.tail1] * Q.rx(1.45 * u)
+            p.q[J.tail2] = p.q[J.tail2] * Q.rx(0.25 * u)
+            p.q[J.tail3] = p.q[J.tail3] * Q.rx(-0.15 * u)
+            p.q[J.tail4] = p.q[J.tail4] * Q.rx(-0.55 * u)          // 끝은 앞으로 살짝 굽음 (물음표 꼬리)
+        }
+        let wantS = asleep ? 0 : min(1, swish)
+        swishS += (wantS - swishS) * min(1, dt * 2.5)
+        // 휘젓기는 초당 0.8번 (큰 각도라 느리게 — 빠른 흔들기는 화면에서 도는 것처럼 보임), 편할 땐 끝만 0.35번
+        let f: Float = swishS > 0.05 ? 0.8 : 0.35
+        swishPh += dt * f * 2 * .pi
+        let calm: Float = asleep ? 0 : 0.12
+        let amp = max(calm, swishS)
+        let wk: [Float] = swishS > 0.05 ? [0.10, 0.22, 0.30, 0.38] : [0, 0, 0.25, 0.5]
+        for (k, j) in [J.tail1, J.tail2, J.tail3, J.tail4].enumerated() {
+            let w: Float = amp * wk[k] * sin(swishPh - Float(k) * 0.6)
+            p.q[j] = p.q[j] * Q.ry(w)
+        }
+    }
+
     private func extras(_ p: inout Pose, _ dt: Float) {
         // 숨 (잠들면 느리고 깊게)
         let br = asleep ? breathRate * 0.55 : breathRate
@@ -308,13 +339,15 @@ final class DogAnimator {
         } else { p.lid = 1 }
         // 꼬리: 나이 자세(갓난 강아지는 곧게) + 흔들기
         let a = Float(age)
+        let cat = D.kind == .cat
         let young = Q.interp(a, [0, 21, 90], [1, 0.6, 0])
         if young > 0 {
-            p.q[J.tail1] = p.q[J.tail1] * Q.rx(-0.9 * young)
-            for j in [J.tail2, J.tail3, J.tail4] { p.q[j] = p.q[j] * Q.rx(-0.35 * young) }
+            // 고양이 꼬리는 원래 아래로 내려 있어 조금만 (강아지처럼 많이 내리면 바닥을 뚫음)
+            p.q[J.tail1] = p.q[J.tail1] * Q.rx((cat ? -0.25 : -0.9) * young)
+            for j in [J.tail2, J.tail3, J.tail4] { p.q[j] = p.q[j] * Q.rx((cat ? -0.1 : -0.35) * young) }
         }
         // 나이 듦: 고개·꼬리가 처지고 몸이 조금 낮아지고 눈꺼풀이 무거움 (노견이 젊은 개와 똑같아 보였음)
-        let old = Growth.old(a)
+        let old = Growth.old(a, D.kind)
         if old > 0.01 {
             p.q[J.neck] = p.q[J.neck] * Q.rx(0.16 * old)
             p.q[J.head] = p.q[J.head] * Q.rx(0.06 * old)
@@ -323,7 +356,8 @@ final class DogAnimator {
             p.root.y -= 0.006 * old
             if !asleep { p.lid = max(p.lid, 0.22 * old) }
         }
-        let amp = min(1.4, p.wag * wagBoost) * (a < 14 ? 0 : (a < 21 ? 0.4 : 1)) * (1 - 0.45 * old)
+        if cat { catTail(&p, dt, old: old) }
+        let amp = cat ? 0 : min(1.4, p.wag * wagBoost) * (a < 14 ? 0 : (a < 21 ? 0.4 : 1)) * (1 - 0.45 * old)
         if amp > 0.02 && !asleep {
             wagPh += dt * (3.2 + 2.6 * min(1.2, amp)) * 2 * .pi
             let x = SIMD3<Float>(1, 0, 0)
@@ -381,10 +415,12 @@ final class DogAnimator {
         let push: SIMD2<Float> = acc * (-0.02) - earV * 9
         earV += push * dt
         earV = simd_clamp(earV, SIMD2<Float>(repeating: -0.5), SIMD2<Float>(repeating: 0.5))
-        let flap: Float = abs(earV.y) * 0.4
-        let outL: Float = max(0, earV.x) * 0.8 + flap
-        let outR: Float = min(0, earV.x) * 0.8 - flap
-        let back: Float = earV.x * 0.3
+        // 고양이 귀는 서 있어 출렁이지 않음 — 아주 조금만
+        let ek: Float = cat ? 0.12 : 1
+        let flap: Float = abs(earV.y) * 0.4 * ek
+        let outL: Float = (max(0, earV.x) * 0.8) * ek + flap
+        let outR: Float = (min(0, earV.x) * 0.8) * ek - flap
+        let back: Float = earV.x * 0.3 * ek
         p.q[J.earL] = p.q[J.earL] * Q.rz(outL) * Q.rx(back)
         p.q[J.earR] = p.q[J.earR] * Q.rz(outR) * Q.rx(-back)
         // 소리에 맞춘 입

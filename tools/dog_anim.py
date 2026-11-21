@@ -2,8 +2,10 @@
 """말티즈 움직임 만들기 → ios/AnotherFam/Model/dog_anim.bin
 자세(몸 높이·기울기, 등·목·머리, 발 닿는 점)를 적으면 다리는 풀어서(IK) 관절 돌림으로 바꾸고, 동작마다 초당 30장으로 구워 담음.
 앱은 이 동작들을 나이에 맞게 골라 이어 붙이고(몸 전체 동작 + 머리 동작 겹치기), 그 위에 숨·눈 깜빡임·꼬리 흔들기·귀 출렁임·바라보기·소리 맞춘 입을 얹음.
-사용: python3 tools/dog_anim.py [--sheet]"""
+사용: python3 tools/dog_anim.py [--sheet] [--cat]
+--cat: 페르시안 친칠라 → cat_anim.bin (같은 뼈 이름·같은 동작 이름 + 고양이다운 자세·고양이만의 동작, 0.12.0)"""
 import os, sys, json, struct, copy
+if '--cat' in sys.argv: os.environ["AF_SPECIES"] = "cat"
 import numpy as np
 from dogrig import *
 
@@ -11,9 +13,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'ios', 'AnotherFam', 'Model')
 FPS = 30
 LEGS = ("FL", "FR", "HL", "HR")
+# 몸 높이(dy)는 말티즈 다리 길이(엉덩 관절 높이 .137)로 적었음 — 다리 길이가 다른 종은 그 비율만큼 (고양이 .128 → 0.93)
+DYK = REST[IDX["HL0"]][1] / .137
 D = dict(dx=0., dy=0., dz=0., pitch=0., yaw=0., roll=0., sp=(0., 0., 0.), ch=(0., 0., 0.), nk=(0., 0., 0.), hd=(0., 0., 0.),
          jaw=0., ear=(0., 0.), tail=(0., 0.), FL=(0., 0., 0., 0.), FR=(0., 0., 0., 0.), HL=(0., 0., 0., 0.), HR=(0., 0., 0., 0.),
-         lid=0., tongue=0., wag=.3, sq=0., tailY=0.)
+         lid=0., tongue=0., wag=.3, sq=0., tailY=0., raw=0.)
 
 
 def S(base=None, **kw):
@@ -24,6 +28,9 @@ def S(base=None, **kw):
 
 def lerp(a, b, t):
     if isinstance(a, tuple):
+        # 고양이(0.12.0): 둘 다 직접 꺾는 다리('a')면 각을 이어서 섞음 — 반에서 툭 바뀌면 그 장에 다리가 휙 움직임
+        # (말티즈 동작은 예전 그대로 둠: 이미 맞춰 본 동작이 달라지지 않게)
+        if CAT and a and b and a[0] == 'a' and b[0] == 'a': return ('a',) + tuple(x + (y - x) * t for x, y in zip(a[1:], b[1:]))
         if a and a[0] == 'a' or b and b[0] == 'a': return a if t < .5 else b
         return tuple(x + (y - x) * t for x, y in zip(a, b))
     return a + (b - a) * t
@@ -41,13 +48,21 @@ def solve(s, pre=0.):
     for n, k in (("spine", "sp"), ("chest", "ch"), ("neck", "nk"), ("head", "hd")):
         q[IDX[n]] = qeuler(*s[k])
     q[IDX["jaw"]] = rx(s["jaw"])
-    q[IDX["earL"]] = qmul(rz(s["ear"][0]), rx(s["ear"][1])); q[IDX["earR"]] = qmul(rz(-s["ear"][0]), rx(s["ear"][1]))
+    eo, eb = s["ear"]
     L, C = s["tail"]
+    if CAT:
+        # 말티즈 자세값을 고양이에: 선 귀는 덜 젖히고(늘어진 귀처럼 크게 돌리면 비행기 귀가 됨),
+        # 꼬리는 말티즈(등 위로 말린 꼬리) 기준 각이라 반쯤만 (아래로 내린 꼬리가 바닥을 뚫지 않게).
+        # raw=1 은 고양이를 위해 적은 값 그대로 — 둘 사이를 잇는 동작에서 꼬리가 툭 바뀌지 않게 이어서 섞음
+        k = 1 - min(1., max(0., s["raw"]))
+        eo *= 1 - .65 * k; eb *= 1 - .5 * k; L *= 1 - .55 * k; C *= 1 - .5 * k
+    q[IDX["earL"]] = qmul(rz(eo), rx(eb)); q[IDX["earR"]] = qmul(rz(-eo), rx(eb))
     for n, a in (("tail1", L), ("tail2", C * .5), ("tail3", C * .3), ("tail4", C * .2)): q[IDX[n]] = rx(a)
     # 꼬리를 옆으로 (0.10.15): 누워 잘 때 꼬리를 바닥에 몸 옆으로 내려놓게 — 전엔 위아래로만 굽어 자는 동안에도 꼬리가 공중에 서 있었음
     if s["tailY"]:
         q[IDX["tail1"]] = qmul(ry(s["tailY"]), q[IDX["tail1"]]); q[IDX["tail2"]] = qmul(ry(s["tailY"] * .4), q[IDX["tail2"]])
-    pos = np.array([s["dx"], s["dy"] - pre, s["dz"]])
+        if CAT: q[IDX["tail3"]] = qmul(ry(s["tailY"] * .3), q[IDX["tail3"]]); q[IDX["tail4"]] = qmul(ry(s["tailY"] * .2), q[IDX["tail4"]])
+    pos = np.array([s["dx"], s["dy"] * DYK - pre, s["dz"]])
     for it in range(3):
         R, T, _ = fk(q, pos)
         for leg in LEGS:
@@ -107,7 +122,7 @@ def clip(name, keys, loop=False, speed=0., mod=None, events=(), mask=None, tag="
         fr.append((p, q, e)); st.append((s, swap, u, a, b))
     # 0.10.14: 디딘 발이 못 닿아 몸을 내린 만큼(solve)이 장마다 따로라, 걸음마다 몸이 1~2cm 내려갔다가 한 장 만에 툭 올라왔음
     # (걷기·종종걸음·몸 돌리기에서 덜컥거림) → 앞뒤 0.1초 안에서 가장 많이 내린 만큼을 고르게 이어 다시 풂 (발은 늘 땅에 닿음)
-    drop = np.array([st[f][0]["dy"] - fr[f][0][1] for f in range(n)])
+    drop = np.array([st[f][0]["dy"] * DYK - fr[f][0][1] for f in range(n)])
     if drop.max() > 5e-4:
         W = 3
         idx = lambda f: f % n if loop else min(n - 1, max(0, f))
@@ -163,6 +178,22 @@ HELD = S(dy=.0, pitch=-.35, sp=(.15, 0, 0), ch=(.1, 0, 0), nk=(.1, 0, 0), tail=(
          FL=('a', -.35, .05, .5, .5), FR=('a', -.3, .05, .6, .5), HL=('a', -.5, .1, -.5, .2), HR=('a', -.4, .1, -.6, .2))
 NEWBORN = S(DOWN, dy=-.10, nk=(.3, 0, 0), hd=(.25, 0, 0), lid=1, wag=0, tail=(-.3, 0),
             FL=('a', -.9, .7, .9, .2), FR=('a', -.9, .7, .9, .2), HL=('a', 1.0, .6, -.6, .5), HR=('a', 1.0, .6, -.6, .5))
+
+if CAT:
+    # 고양이 앉기: 앞다리는 곧게, 꼬리는 몸 옆으로 둘러 바닥에 (앉은 채 꼬리를 뒤로 내리면 바닥을 뚫음)
+    SIT = S(SIT, raw=1, nk=(.10, 0, 0), hd=(.10, 0, 0), tail=(-.7, .2), tailY=-1.6)
+    BEG = S(BEG, raw=1, tail=(-.7, .2), tailY=-1.6)
+    # 엎드리기·쉬기: 꼬리를 몸 왼쪽 바닥에 둘러 놓음 (오른쪽으로 눕는 옆으로 눕기·웅크리기와 같은 쪽이라 굴러도 꼬리가 몸 밑에 깔리지 않음)
+    DOWN = S(DOWN, raw=1, tail=(-.4, .5), tailY=-1.7)
+    REST_ = S(REST_, raw=1, tail=(-.4, .5), tailY=-1.7)
+    SPLOOT = S(SPLOOT, raw=1, tail=(-.1, 0))
+    # 뒷다리로 서기: 몸이 서면 꼬리가 바닥을 뚫으므로 꼬리를 들어 뒤 바닥에 눕힘
+    HIND = S(HIND, raw=1, tail=(1.0, .3))
+    # 웅크려 자기: 꼬리를 몸 앞쪽으로 둘러 감쌈
+    CURL = S(CURL, raw=1, tail=(-.2, .4), tailY=-1.9)
+    # 식빵 자세: 앞발을 가슴 밑으로 접어 넣고 꼬리를 옆에 둘러 엎드림
+    LOAF = S(DOWN, raw=1, dy=-.098, nk=(-.15, 0, 0), hd=(.15, 0, 0), tail=(-.4, .5), tailY=-1.7, wag=.1,
+             FL=('a', .3, .02, 1.9, 1.2), FR=('a', .3, .02, 1.9, 1.2))
 
 
 def sway(a=.01, f=.5, k="roll"):
@@ -565,6 +596,90 @@ head("suckle", [(0, dict(jaw=.08, nk=(-.2, 0, 0), hd=(-.2, 0, 0))), (.6, dict(ja
 head("confused", [(0, {}), (.5, dict(nk=(0, .3, 0), hd=(.1, .2, .2))), (.8, dict(nk=(0, -.3, 0), hd=(.1, -.2, -.15))), (.7, dict(nk=(.1, 0, 0), hd=(.1, 0, .25))), (.5, {})])
 
 
+# ---------------- 고양이만의 동작 (0.12.0, --cat) ----------------
+# 같은 이름의 동작은 고양이다운 것으로 바꿔 끼움 (앱이 부르는 이름은 같음): bow_wiggle = 덮치기 전 엉덩이 씰룩,
+# greet_jump = 다리에 몸 비비기, wiggle = 꼬리 세우고 머리 비비기, kick_back = 모래 덮기, ear_perk·ear_back = 선 귀
+if CAT:
+    def drop(*names):
+        CLIPS[:] = [c for c in CLIPS if c["name"] not in names]
+
+    hold("loaf", LOAF, 2.0, tag="pose")
+    # 달리기: 페르시안은 다리가 짧고 몸이 무거워 보폭을 줄임 (말티즈 보폭이면 몸이 바닥까지 내려앉음)
+    drop("run", "bound")
+    loco("bound", S(nk=(-.1, 0, 0), tail=(.1, 0), ear=(.4, .3), wag=.7), .36, .11, .38, BND, lift=.04, bob=.016, pitchA=.12, spineA=.12, nb=1, fp=.7)
+    loco("run", S(dy=-.008, nk=(.1, 0, 0), hd=(-.12, 0, 0), tail=(-.5, -.3), ear=(.5, .5), wag=.2), .30, .21, .34, GAL, lift=.034, bob=.012, pitchA=.09, spineA=.18, nb=1, fp=.9)
+    trans("down", "loaf", DOWN, LOAF, .8, [(.5, S(DOWN, dy=-.1, FL=('a', -.4, .02, 1.6, .9), FR=('a', -.6, .02, 1.2, .7)))])
+    trans("loaf", "down", LOAF, DOWN, .7, [(.5, S(DOWN, dy=-.1, FL=('a', -.4, .02, 1.6, .9), FR=('a', -.6, .02, 1.2, .7)))])
+    hold("sleep_loaf", S(LOAF, lid=1, nk=(.25, 0, 0), hd=(.25, 0, 0)), 4.0, tag="pose")
+    # 얼굴 씻기: 앉아서 앞발을 핥고 그 발로 얼굴·귀 뒤를 쓸어내림 (두 번)
+    lick_up = S(SIT, nk=(.35, -.25, 0), hd=(.35, -.15, .1), lid=.7, jaw=.1, FR=('a', -1.75, -.15, 2.1, 1.3))
+    wipe_a = S(SIT, nk=(.45, -.2, 0), hd=(.55, -.35, .45), lid=.9, FR=('a', -2.5, -.45, 2.2, 1.2))
+    wipe_b = S(SIT, nk=(.45, -.2, 0), hd=(.55, -.35, .45), lid=.9, FR=('a', -2.7, -.6, 1.9, 1.0))
+    def lickmod(t0, t1):
+        def m(s, t):
+            if t0 < t < t1: s["tongue"] = .5 + .5 * np.sin(2 * np.pi * (t - t0) / .35); s["hd"] = (s["hd"][0] + .05 * np.sin(2 * np.pi * (t - t0) / .35), s["hd"][1], s["hd"][2])
+            return s
+        return m
+    seq("groom_face", [(0, SIT), (.45, lick_up), (1.2, lick_up), (.35, wipe_a), (.35, wipe_b), (.3, wipe_a), (.35, wipe_b), (.3, lick_up), (.8, lick_up), (.45, SIT)],
+        mod=chain(lickmod(.45, 1.65), lickmod(3.15, 3.95)), events=[(.6, "lick"), (1.0, "lick"), (3.3, "lick")], tag="act")
+    # 몸 핥기: 엎드려 고개를 뒤로 돌려 옆구리를 핥음
+    hold("groom_body", S(DOWN, roll=.25, sp=(.05, .35, 0), ch=(.05, .3, 0), nk=(.45, 1.0, .1), hd=(.5, .55, .35), lid=.75, jaw=.12, wag=0), 1.4,
+         mod=lambda s, t: dict(s, tongue=.5 + .5 * np.sin(2 * np.pi * t / .35), nk=(.45 + .06 * np.sin(2 * np.pi * t / .7), 1.0, .1)), events=[(.1, "lick"), (.8, "lick")], tag="act")
+    # 꾹꾹이: 선 채로 앞발을 번갈아 눌렀다 뗌 (눈은 반쯤 감고)
+    hold("knead", S(dy=-.012, pitch=-.06, nk=(.05, 0, 0), hd=(.05, 0, 0), lid=.6, wag=.1, HL=(0, 0, .01, 0), HR=(0, 0, .01, 0)), 1.6,
+         mod=lambda s, t: dict(s, FL=(0, .016 * max(0, np.sin(2 * np.pi * t / .8)), .012 * np.sin(2 * np.pi * t / .8), -.5 * max(0, np.sin(2 * np.pi * t / .8))),
+                               FR=(0, .016 * max(0, np.sin(2 * np.pi * t / .8 + np.pi)), .012 * np.sin(2 * np.pi * t / .8 + np.pi), -.5 * max(0, np.sin(2 * np.pi * t / .8 + np.pi)))), tag="act")
+    # 스크래처 긁기: 앞으로 쭉 늘인 자세에서 앞발을 번갈아 뒤로 당겨 긁음 (초당 2.5번)
+    SCR = S(BOW, raw=1, pitch=.38, nk=(-.4, 0, 0), hd=(.1, 0, 0), tail=(.4, .3), wag=.2, FL=(.0, .02, .12, -1.2), FR=(.0, .02, .12, -1.2))
+    hold("scratch_pad", SCR, 1.6, mod=lambda s, t: dict(s, FL=(0, .02 + .006 * max(0, np.sin(2 * np.pi * t / .4)), .095 + .022 * np.cos(2 * np.pi * t / .4), -1.2),
+                                                          FR=(0, .02 + .006 * max(0, np.sin(2 * np.pi * t / .4 + np.pi)), .095 + .022 * np.cos(2 * np.pi * t / .4 + np.pi), -1.2)),
+         events=[(i * .2, "scratch") for i in range(8)], tag="act")
+    # 등 세우기(놀람·다툼): 등을 둥글게 솟구치고 다리를 곧게, 꼬리를 세움, 귀는 납작
+    ARCH = S(raw=1, dy=.018, pitch=-.32, sp=(.42, 0, 0), ch=(.38, 0, 0), nk=(-.35, 0, 0), hd=(.25, 0, 0), ear=(1.0, .55), tail=(1.7, -.4), wag=0, lid=0,
+             FL=(.0, 0, -.01, 0), FR=(.0, 0, -.01, 0), HL=(0, 0, .02, 0), HR=(0, 0, .02, 0))
+    hold("arch", ARCH, 2.0, mod=osc("dy", .0015, 4), tag="act")
+    seq("arch_hop", [(0, STAND), (.18, S(ARCH, dy=.03)), (.3, S(ARCH, dx=.03, dy=.04)), (.3, S(ARCH, dx=.05)), (.5, ARCH), (.4, STAND)], events=[(.48, "step")], tag="act")
+    # 덮치기 전 엉덩이 씰룩 (말티즈 '같이 놀자' 엎드려 엉덩이 들기 자리)
+    drop("bow_wiggle")
+    CROUCHC = S(raw=1, dy=-.055, pitch=.10, nk=(-.25, 0, 0), hd=(.05, 0, 0), ear=(-.1, -.2), tail=(-.3, .2), wag=.6,
+                FL=(.004, 0, .03, 0), FR=(.004, 0, .03, 0), HL=(.012, 0, .03, -.3), HR=(.012, 0, .03, -.3))
+    clip("bow_wiggle", [(0, CROUCHC), (1.6, CROUCHC)], loop=True, mod=chain(osc("yaw", .05, 1.6), osc("roll", .05, 1.6, .25), osc("sp", .08, 1.6, idx=1)), tag="act")
+    # 반기기: 다리에 몸 옆을 비비며 지나가듯 (꼬리는 세움 — 앱이 세움)
+    drop("greet_jump", "wiggle")
+    clip("greet_jump", [(0, STAND), (2.0, STAND)], loop=True, mod=lambda s, t: dict(s, roll=.12 * np.sin(2 * np.pi * t / 2.0), yaw=.18 * np.sin(2 * np.pi * t / 2.0),
+         sp=(0, -.2 * np.sin(2 * np.pi * t / 2.0), .05), nk=(.05, -.3 * np.sin(2 * np.pi * t / 2.0), .3 * np.sin(2 * np.pi * t / 2.0)), hd=(0, 0, .35 * np.sin(2 * np.pi * t / 2.0)), lid=.4), tag="act")
+    clip("wiggle", [(0, STAND), (1.6, STAND)], loop=True, mod=chain(osc("hd", .25, .62, idx=2), osc("nk", .12, .62, idx=1), osc("roll", .04, .62)), tag="act")
+    # 모래 덮기: 고개를 숙여 냄새를 맡으며 앞발로 모래를 앞에서 뒤로 긁어 덮음
+    drop("kick_back")
+    clip("kick_back", [(0, S(pitch=.1, nk=(.6, 0, 0), hd=(.4, 0, 0))), (1.6, S(pitch=.1, nk=(.6, 0, 0), hd=(.4, 0, 0)))],
+         mod=lambda s, t: dict(s, FL=(0, .012 * max(0, np.sin(2 * np.pi * t / .5)), .06 * np.cos(2 * np.pi * t / .5) ** 2 - .01, -.5),
+                               FR=(0, .012 * max(0, np.sin(2 * np.pi * t / .5 + np.pi)), .06 * np.cos(2 * np.pi * t / .5 + np.pi) ** 2 - .01, -.5)),
+         events=[(i * .25 + .1, "scratch") for i in range(6)], tag="act")
+    # 옆으로 누워 장난감을 앞발로 끌어안고 뒷발로 차기 (토끼 차기)
+    hold("bunny_kick", S(SIDE, raw=1, nk=(.3, 0, -.1), hd=(.35, 0, 0), jaw=.2, wag=.6, tail=(-.2, .3),
+                         FL=('a', -1.35, .15, 1.6, 1.0), FR=('a', -1.2, -.2, 1.7, 1.0)), 1.2,
+         mod=lambda s, t: dict(s, HL=('a', -.9 + .45 * np.sin(2 * np.pi * t / .4), .15, .3 + .4 * np.sin(2 * np.pi * t / .4), .2),
+                               HR=('a', -.8 + .45 * np.sin(2 * np.pi * t / .4 + 1.2), -.2, .35 + .4 * np.sin(2 * np.pi * t / .4 + 1.2), .2)), tag="act")
+    # 앞발로 톡톡 (공·낚싯대): 선 채로 한 발을 들어 빠르게 두 번 침
+    seq("bat", [(0, STAND), (.15, S(roll=.08, pitch=-.08, FR=(0, .07, .07, -.9))), (.1, S(roll=.08, pitch=-.08, FR=(-.01, .03, .12, -.3))), (.1, S(roll=.08, pitch=-.08, FR=(0, .07, .08, -.9))),
+                (.1, S(roll=.08, pitch=-.08, FR=(-.01, .03, .12, -.3))), (.25, STAND)], events=[(.25, "pat"), (.45, "pat")], tag="act")
+    # 뒷다리로 서서 앞발로 허공을 잡음 (낚싯대 깃털을 쫓아)
+    seq("swat_up", [(0, STAND), (.25, S(HIND, FL=('a', -1.9, .1, .8, .4), FR=('a', -1.6, .1, 1.0, .5))), (.15, S(HIND, FL=('a', -2.3, .15, .5, .2), FR=('a', -2.0, .15, .7, .3))),
+                    (.15, S(HIND, FL=('a', -1.7, .05, 1.2, .8), FR=('a', -1.9, .05, 1.0, .6))), (.35, STAND)], events=[(.75, "step")], tag="act")
+    # 움츠리기: 꼬리를 다리 사이 대신 몸 옆에 바짝 붙임 (말티즈처럼 다리 사이로 말면 바닥을 뚫음)
+    drop("cower")
+    hold("cower", S(dy=-.05, pitch=.05, nk=(.25, 0, 0), hd=(-.25, 0, 0), ear=(.9, .45), raw=1, tail=(-.3, .6), tailY=1.4, wag=.05, lid=.2), 2.0, mod=osc("dy", .0015, 9), tag="act")
+    # 선 귀 머리 동작 (같은 이름 바꿔 끼움) + 고양이 목소리·하악·채터링
+    drop("ear_perk", "ear_back")
+    head("ear_perk", [(0, {}), (.12, dict(raw=1, ear=(-.12, -.25), nk=(-.1, 0, 0))), (.9, dict(raw=1, ear=(-.12, -.25), nk=(-.1, 0, 0))), (.3, dict(raw=1))])
+    head("ear_back", [(0, {}), (.2, dict(raw=1, ear=(.9, .45), lid=.3)), (.9, dict(raw=1, ear=(.9, .45), lid=.3)), (.3, dict(raw=1))])
+    head("meow", [(0, {}), (.08, dict(nk=(-.12, 0, 0), hd=(-.18, 0, 0), jaw=.32)), (.35, dict(nk=(-.12, 0, 0), hd=(-.2, 0, 0), jaw=.4)), (.2, {})])
+    head("hiss", [(0, {}), (.15, dict(raw=1, nk=(.2, 0, 0), hd=(-.2, 0, 0), jaw=.55, tongue=.2, ear=(1.1, .5), lid=.0)), (1.0, dict(raw=1, nk=(.2, 0, 0), hd=(-.2, 0, 0), jaw=.5, tongue=.2, ear=(1.1, .5))), (.3, dict(raw=1))])
+    head("chatter", [(0, dict(raw=1, nk=(-.2, 0, 0), hd=(-.15, 0, 0), ear=(-.1, -.2))), (1.2, dict(raw=1, nk=(-.2, 0, 0), hd=(-.15, 0, 0), ear=(-.1, -.2)))], loop=True,
+         mod=lambda s, t: dict(s, jaw=.08 + .06 * np.sin(2 * np.pi * 4 * t)))
+    head("purr", [(0, dict(lid=.6)), (1.0, dict(lid=.6))], loop=True, mod=osc("hd", .015, 1.2, idx=2))
+
+
 def write():
     meta = []; blob = bytearray()
     for c in CLIPS:
@@ -574,10 +689,11 @@ def write():
             blob += np.round(a).astype('<i2').tobytes()
     js = json.dumps(dict(v=1, fps=FPS, nj=NJ, stride=3 + NJ * 4 + 4, clips=meta)).encode()
     js += b' ' * ((4 - len(js) % 4) % 4)
-    with open(os.path.join(OUT, 'dog_anim.bin'), 'wb') as f:
+    fn = 'cat_anim.bin' if CAT else 'dog_anim.bin'
+    with open(os.path.join(OUT, fn), 'wb') as f:
         f.write(b'AFA1' + struct.pack('<I', len(js)) + js + bytes(blob))
     nf = sum(c["n"] for c in CLIPS)
-    print(f"동작 {len(CLIPS)}개 (몸 {sum(1 for c in CLIPS if not c['mask'])}, 머리 {sum(1 for c in CLIPS if c['mask'])}) · {nf}장 · {os.path.getsize(os.path.join(OUT, 'dog_anim.bin')) // 1024} KB")
+    print(f"동작 {len(CLIPS)}개 (몸 {sum(1 for c in CLIPS if not c['mask'])}, 머리 {sum(1 for c in CLIPS if c['mask'])}) · {nf}장 · {os.path.getsize(os.path.join(OUT, fn)) // 1024} KB")
     json.dump([c["name"] for c in CLIPS], open(os.path.join(os.path.dirname(__file__), '_clips.json'), 'w'))
 
 

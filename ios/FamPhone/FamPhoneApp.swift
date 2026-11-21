@@ -209,7 +209,7 @@ enum Forecast {
     private static let maxAgain = 3
 
     private static func bad(_ k: String, _ p: PetState) -> Bool {
-        let st = Stage.of(p.age())
+        let st = Stage.of(p.age(), p.breed.kind)
         let grown = st.rawValue >= Stage.social.rawValue
         switch k {
         case "food": return p.food < 0.25
@@ -217,16 +217,31 @@ enum Forecast {
         case "fun": return grown && !p.asleep && p.fun < 0.2
         case "love": return !p.asleep && p.love < 0.2
         case "mess": return p.poops > 0
-        case "potty": return p.placed.contains("pad") && p.padUses == 0
+        case "potty": return p.breed.kind == .cat ? p.placed.contains("litterbox") && p.litterUses == 0 : p.placed.contains("pad") && p.padUses == 0
         default: return p.health < 0.5
         }
     }
 
     private static func text(_ k: String, _ p: PetState, _ n: Int) -> String {
         let nm = p.name + josa(p.name)
-        let baby = Stage.of(p.age()).rawValue < Stage.social.rawValue
+        let baby = Stage.of(p.age(), p.breed.kind).rawValue < Stage.social.rawValue
         // 같은 상황도 그때그때 다르게, 다시 알릴수록 더 간절하게
-        let say: [String]
+        var say: [String]
+        if p.breed.kind == .cat {
+            // 고양이 (0.12.0): 낑낑 대신 야옹, 놀자고 엉덩이 대신 장난감·창밖
+            switch k {
+            case "food":
+                say = baby ? (n == 0 ? ["젖을 찾아요", "가늘게 울며 젖을 찾고 있어요", "배가 고픈지 꼬물거려요"] : ["아직도 젖을 찾아요", "배고파서 크게 울어요"])
+                           : (n == 0 ? ["배고파해요", "밥그릇 앞에 앉아 기다리고 있어요", "야옹 하며 밥을 찾아요"] : ["아직 배고파해요", "빈 밥그릇 옆에서 기다리고 있어요", "배고파서 자꾸 야옹거려요"])
+            case "water": say = n == 0 ? ["목말라해요", "빈 물그릇 앞에 앉아 있어요"] : ["아직 목말라해요", "물그릇을 앞발로 건드려요"]
+            case "fun": say = n == 0 ? ["심심해해요", "창밖을 보며 꼬리를 까딱여요", "장난감을 앞발로 툭 치다 멈췄어요"] : ["많이 심심해해요", "낚싯대를 기다리고 있어요"]
+            case "love": say = n == 0 ? ["보고 싶어 해요", "문 쪽을 바라보며 기다려요", "작게 야옹 하며 기다리고 있어요"] : ["아직 기다리고 있어요", "많이 보고 싶어 해요"]
+            case "mess": say = n == 0 ? ["실수를 했어요. 치워 주세요", "바닥에 실수를 했어요"] : ["치울 것이 남아 있어요"]
+            case "potty": say = ["모래 화장실이 더러워요. 모래를 갈아 주세요"]
+            default: say = n == 0 ? ["기운이 없어 보여요", "웅크린 채 꼼짝하지 않아요"] : ["아직 기운이 없어요"]
+            }
+            return "\(p.name + josa(p.name)) " + (say.randomElement() ?? say[0])
+        }
         switch k {
         case "food":
             say = baby ? (n == 0 ? ["젖을 찾아요", "낑낑대며 젖을 찾고 있어요", "배가 고픈지 꼬물거려요"] : ["아직도 젖을 찾아요", "배고파서 크게 울어요"])

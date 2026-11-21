@@ -20,7 +20,18 @@ enum Sim {
 enum Stage: Int, CaseIterable {
     case neonatal, transitional, social, juvenile, adolescent, adult, mature, senior
 
-    static func of(_ age: Double) -> Stage {
+    /// 나이(그 종의 나이, 날) → 시기. 고양이(0.12.0): 사회화기 3~9주, 청소년기 6개월~1살 반(페르시안은 늦게 자람), 7살부터 중년, 11살부터 노묘
+    static func of(_ age: Double, _ k: Kind = .dog) -> Stage {
+        if k == .cat {
+            if age < 14 { return .neonatal }
+            if age < 21 { return .transitional }
+            if age < 63 { return .social }
+            if age < 180 { return .juvenile }
+            if age < 548 { return .adolescent }
+            if age < 2555 { return .adult }
+            if age < 4015 { return .mature }
+            return .senior
+        }
         if age < 14 { return .neonatal }
         if age < 21 { return .transitional }
         if age < 56 { return .social }
@@ -31,21 +42,38 @@ enum Stage: Int, CaseIterable {
         return .senior
     }
 
-    var title: String {
+    func title(_ k: Kind) -> String {
         switch self {
         case .neonatal: return "신생아기"
         case .transitional: return "눈 뜨는 시기"
-        case .social: return "아기 강아지"
-        case .juvenile: return "어린 강아지"
+        case .social: return k == .cat ? "아기 고양이" : "아기 강아지"
+        case .juvenile: return k == .cat ? "어린 고양이" : "어린 강아지"
         case .adolescent: return "청소년기"
-        case .adult: return "성견"
+        case .adult: return k == .cat ? "성묘" : "성견"
         case .mature: return "중년"
-        case .senior: return "노견"
+        case .senior: return k == .cat ? "노묘" : "노견"
         }
     }
 
+    /// 하루 중 자는 비율 — 고양이는 하루 12~16시간을 자서 강아지보다 많이 잠
+    func sleepShare(_ k: Kind) -> Float {
+        if k == .cat {
+            switch self {
+            case .neonatal: return 0.9
+            case .transitional: return 0.86
+            case .social: return 0.78
+            case .juvenile: return 0.7
+            case .adolescent: return 0.62
+            case .adult: return 0.62
+            case .mature: return 0.66
+            case .senior: return 0.72
+            }
+        }
+        return dogSleepShare
+    }
+
     /// 하루 중 자는 비율 (갓난 강아지는 거의 하루 종일)
-    var sleepShare: Float {
+    private var dogSleepShare: Float {
         switch self {
         case .neonatal: return 0.9
         case .transitional: return 0.85
@@ -58,8 +86,14 @@ enum Stage: Int, CaseIterable {
         }
     }
 
-    /// 시간당 줄어드는 양 (밥, 물, 배변 참기, 놀이, 사랑)
-    var decay: (food: Float, water: Float, potty: Float, fun: Float, love: Float) {
+    /// 시간당 줄어드는 양 (밥, 물, 배변 참기, 놀이, 사랑). 고양이는 물을 적게 마시고(사막 동물), 혼자 있는 시간을 잘 견딤
+    func decay(_ k: Kind) -> (food: Float, water: Float, potty: Float, fun: Float, love: Float) {
+        let d = dogDecay
+        if k == .cat { return (d.food, d.water * 0.6, d.potty * 0.9, d.fun * 0.85, d.love * 0.7) }
+        return d
+    }
+
+    private var dogDecay: (food: Float, water: Float, potty: Float, fun: Float, love: Float) {
         switch self {
         case .neonatal: return (0.30, 0, 0.5, 0, 0.10)                 // 2~3시간마다 젖, 물은 안 마심
         case .transitional: return (0.25, 0, 0.45, 0.02, 0.10)
@@ -74,8 +108,8 @@ enum Stage: Int, CaseIterable {
 
     /// 깨어 있을 때 시간당 줄어드는 기운: 하루 중 자는 비율(sleepShare)에 맞게 — 밤잠(8시간)을 뺀 낮 동안 그 비율만큼 낮잠을 잠.
     /// (0.9 까지는 모든 나이가 시간당 0.06 이라, 7주 강아지도 낮에 13시간을 깨어 있어 하루 대부분 멀쩡했음)
-    var awakeDrain: Float {
-        let day = max(0.08, min(0.8, (sleepShare * 24 - 8) / 16))
+    func awakeDrain(_ k: Kind) -> Float {
+        let day = max(0.08, min(0.8, (sleepShare(k) * 24 - 8) / 16))
         return 0.22 * day / (1 - day)
     }
 
@@ -93,11 +127,15 @@ enum Stage: Int, CaseIterable {
 // MARK: - 팸 종류 (0.10.15): 새 팸(강아지·고양이·다른 동물)은 여기 한 줄과 그 몸(모델·움직임)만 더하면 보금자리에 나와 바로 입양·함께하기가 됨
 enum Kind: String, Codable {
     case dog                    // 몸·움직임·행동 = DogData/DogSkin/DogAnimator/Dog (말티즈 모델)
+    case cat                    // 같은 몸·움직임 코드에 고양이 모델(cat.bin·cat_anim.bin)과 고양이 행동 (0.12.0 페르시안 친칠라)
     var title: String {
         switch self {
         case .dog: return "강아지"
+        case .cat: return "고양이"
         }
     }
+    /// 모델 파일 이름 (Model/<이름>.bin, <이름>_anim.bin)
+    var model: String { rawValue }
 }
 
 struct Breed: Identifiable {
@@ -118,6 +156,9 @@ enum Breeds {
         Breed(id: "maltese", name: "말티즈", kind: .dog, icon: "dog.fill", note: "희고 작은 친구 · 다 자라면 3kg",
               about: "하얀 털이 보송한 작은 강아지예요. 사람을 좋아하고 애교가 많아 곁에 붙어 있기를 좋아해요. 갓 태어난 아기로 와서 13살까지 자라요",
               lifeYears: 13),
+        Breed(id: "persian_chinchilla", name: "페르시안 친칠라", kind: .cat, icon: "cat.fill", note: "은빛 끝털의 긴 털 고양이 · 다 자라면 4kg",
+              about: "하얀 긴 털 끝이 은빛으로 물든 고양이예요. 얌전하고 느긋해서 조용히 곁에 머물기를 좋아하고, 마음이 내키면 다가와 몸을 비벼요. 갓 태어난 아기로 와서 14살까지 자라요",
+              lifeYears: 14),
     ]
     static func of(_ id: String) -> Breed { all.first { $0.id == id } ?? all[0] }
 }
@@ -143,6 +184,7 @@ struct Household: Codable, Equatable {
     var layout: [String: [Float]] = [:]
     var poops = 0
     var padUses = 0
+    var litterUses = 0                                               // 모래 화장실에 남은 쓸 수 있는 번 (0.12.0 고양이)
 
     init() {}
     init(from d: Decoder) throws {
@@ -150,6 +192,7 @@ struct Household: Codable, Equatable {
         func g<T: Decodable>(_ k: CodingKeys, _ def: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? def }
         points = g(.points, 0); pointFrac = g(.pointFrac, 0); usedSec = g(.usedSec, 0)
         inv = g(.inv, [:]); placed = g(.placed, []); layout = g(.layout, [:]); poops = g(.poops, 0); padUses = g(.padUses, 0)
+        litterUses = g(.litterUses, 0)
     }
 
     func has(_ k: String) -> Bool { (inv[k] ?? 0) > 0 }
@@ -192,6 +235,7 @@ struct PetState: Codable, Equatable {
     var foodKind = ""
     var poops = 0
     var padUses = 0
+    var litterUses = 0                                               // 가족 살림의 모래 화장실 (with(home) 으로 비춤)
     var vaccines = 0
     var checkupAge: Double = -1
     var jointUntil: Double = 0
@@ -224,6 +268,7 @@ struct PetState: Codable, Equatable {
         p.points = h.points
         p.poops = h.poops
         p.padUses = h.padUses
+        p.litterUses = h.litterUses
         return p
     }
 
@@ -239,7 +284,7 @@ struct PetState: Codable, Equatable {
         lastSim = g(.lastSim, z.lastSim); points = g(.points, z.points); pointFrac = g(.pointFrac, z.pointFrac); usedSec = g(.usedSec, z.usedSec)
         inv = g(.inv, z.inv); placed = g(.placed, z.placed); layout = g(.layout, z.layout)
         foodBowl = g(.foodBowl, z.foodBowl); waterBowl = g(.waterBowl, z.waterBowl); foodKind = g(.foodKind, z.foodKind)
-        poops = g(.poops, z.poops); padUses = g(.padUses, z.padUses); vaccines = g(.vaccines, z.vaccines)
+        poops = g(.poops, z.poops); padUses = g(.padUses, z.padUses); litterUses = g(.litterUses, z.litterUses); vaccines = g(.vaccines, z.vaccines)
         checkupAge = g(.checkupAge, z.checkupAge); jointUntil = g(.jointUntil, z.jointUntil); asleep = g(.asleep, z.asleep)
         walkM = g(.walkM, z.walkM); walkDay = g(.walkDay, z.walkDay); meals = g(.meals, z.meals)
         bottle = g(.bottle, z.bottle); together = g(.together, z.together)
@@ -260,7 +305,8 @@ struct PetState: Codable, Equatable {
         let b = breed
         return min(b.maxAge, max(0, (now - born) / 86400 * b.rate))
     }
-    var stage: Stage { Stage.of(age()) }
+    var stage: Stage { Stage.of(age(), breed.kind) }
+    var stageTitle: String { stage.title(breed.kind) }
 
     static func ageText(_ a: Double) -> String {
         if a < 14 { return "생후 \(Int(a))일" }
@@ -297,8 +343,9 @@ struct PetState: Codable, Equatable {
         while left > 0 {
             let dt = min(left, 900)
             let h = Float(dt / 3600)
-            let st = Stage.of(age(t))
-            let d = st.decay
+            let kd = breed.kind
+            let st = Stage.of(age(t), kd)
+            let d = st.decay(kd)
             let cal = Calendar.current.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: t))
             let hour = Double(cal.hour ?? 12) + Double(cal.minute ?? 0) / 60
             let sleeping = PetState.sleepy(hour: hour, stage: st, energy: energy) || (energy < 0.9 && asleep)
@@ -307,7 +354,7 @@ struct PetState: Codable, Equatable {
             food = PetState.clamp(food - d.food * h * k)
             water = PetState.clamp(water - d.water * h * k)
             potty = PetState.clamp(potty - d.potty * h * k)
-            energy = PetState.clamp(energy + (sleeping ? 0.22 : -st.awakeDrain) * h)
+            energy = PetState.clamp(energy + (sleeping ? 0.22 : -st.awakeDrain(kd)) * h)
             if !sleeping {
                 fun = PetState.clamp(fun - d.fun * h)
                 love = PetState.clamp(love - d.love * h)
@@ -327,7 +374,11 @@ struct PetState: Codable, Equatable {
             }
             if potty < 0.12 {
                 potty = 1
-                if padUses > 0 { padUses -= 1; if padUses == 0, use("pad") { padUses = 3 } }
+                if kd == .cat {
+                    // 고양이: 깨끗한 모래 화장실이 있으면 거기, 없거나 더러우면 바닥에 실수 (패드는 쓰지 않음)
+                    if placed.contains("litterbox") && litterUses > 0 { litterUses -= 1 }
+                    else { poops = min(3, poops + 1); clean = PetState.clamp(clean - 0.05) }
+                } else if padUses > 0 { padUses -= 1; if padUses == 0, use("pad") { padUses = 3 } }
                 else { poops = min(3, poops + 1); clean = PetState.clamp(clean - 0.05) }
             }
             if food < 0.08 || (water < 0.08 && d.water > 0) { health = max(0.25, health - 0.02 * h) }
@@ -394,6 +445,7 @@ struct Family: Codable, Equatable {
             var v = pets[i].with(home)
             v.catchUp(now)
             home.padUses = v.padUses
+            home.litterUses = v.litterUses
             home.poops = v.poops
             home.inv["pad"] = v.inv["pad"]
             pets[i] = v
@@ -626,8 +678,8 @@ enum Catalog {
         Item(id: "bag", name: "배변 봉투", cat: .care, price: 60, qty: 20, unit: "장", icon: "bag.fill", note: "치울 때 한 장"),
         Item(id: "shampoo", name: "거품 샴푸", cat: .care, price: 200, qty: 5, unit: "회", icon: "bubbles.and.sparkles.fill", note: "물 없이 씻기기", ageMin: 56),
         Item(id: "brush", name: "빗", cat: .care, price: 150, qty: 0, unit: "", icon: "comb.fill", note: "손에 쥐고 빗겨 주기"),
-        Item(id: "wipes", name: "반려견 물티슈", cat: .care, price: 80, qty: 20, unit: "장", icon: "hand.raised.fill", note: "발·얼굴 닦기 · 청결 조금", ageMin: 21),
-        Item(id: "toothpaste", name: "강아지 치약", cat: .care, price: 120, qty: 10, unit: "회", icon: "mouth", note: "양치 · 건강 조금", ageMin: 90),
+        Item(id: "wipes", name: "반려동물 물티슈", cat: .care, price: 80, qty: 20, unit: "장", icon: "hand.raised.fill", note: "발·얼굴 닦기 · 청결 조금", ageMin: 21),
+        Item(id: "toothpaste", name: "반려동물 치약", cat: .care, price: 120, qty: 10, unit: "회", icon: "mouth", note: "양치 · 건강 조금", ageMin: 90),
         Item(id: "bottle", name: "젖병", cat: .living, price: 100, qty: 0, unit: "", icon: "waterbottle.fill", note: "분유 먹일 때", ageMax: 60),
         Item(id: "bowl_food", name: "밥그릇", cat: .living, price: 80, qty: 0, unit: "", icon: "circle.circle.fill", note: "사료를 담는 그릇"),
         Item(id: "bowl_water", name: "물그릇", cat: .living, price: 0, qty: 0, unit: "", icon: "drop.circle.fill", note: "입양 키트 · 물은 무료"),
@@ -635,7 +687,7 @@ enum Catalog {
         Item(id: "bed", name: "방석", cat: .living, price: 350, qty: 0, unit: "", icon: "bed.double.fill", note: "푹신한 잠자리"),
         Item(id: "cushion", name: "쿠션 매트", cat: .living, price: 280, qty: 0, unit: "", icon: "square.fill.on.square.fill", note: "도톰한 누빔 매트 · 잠자리"),
         Item(id: "leash", name: "하네스와 줄", cat: .living, price: 400, qty: 0, unit: "", icon: "figure.walk", note: "산책", ageMin: 70),
-        Item(id: "steps", name: "강아지 계단", cat: .living, price: 450, qty: 0, unit: "", icon: "stairs", note: "소파 오르내리기 · 관절 보호", ageMin: 300),
+        Item(id: "steps", name: "반려동물 계단", cat: .living, price: 450, qty: 0, unit: "", icon: "stairs", note: "소파 오르내리기 · 관절 보호", ageMin: 300),
         Item(id: "ball", name: "공", cat: .toy, price: 120, qty: 0, unit: "", icon: "tennisball.fill", note: "던지면 물어 옴", ageMin: 28),
         Item(id: "ball_mini", name: "작은 고무공", cat: .toy, price: 90, qty: 0, unit: "", icon: "circle.fill", note: "잘 튀는 빨간 공 · 굴리기", ageMin: 28),
         Item(id: "frisbee", name: "말랑 원반", cat: .toy, price: 180, qty: 0, unit: "", icon: "circle.dashed", note: "던지면 날아감 · 물어 옴", ageMin: 120),
@@ -651,32 +703,57 @@ enum Catalog {
         Item(id: "joint", name: "관절 영양제", cat: .health, price: 300, qty: 1, unit: "달", icon: "pills.fill", note: "7살부터 · 한 달", ageMin: 2400),
         Item(id: "heartworm", name: "심장사상충 예방약", cat: .health, price: 220, qty: 1, unit: "달", icon: "heart.text.square.fill", note: "한 달에 한 번", ageMin: 56),
         Item(id: "probiotic", name: "유산균", cat: .health, price: 180, qty: 10, unit: "회", icon: "leaf.circle.fill", note: "장 건강 · 건강 조금", ageMin: 42),
+        // ---- 고양이 (0.12.0) ----
+        Item(id: "formula_cat", name: "고양이 분유", cat: .food, price: 80, qty: 8, unit: "회", icon: "drop.fill", note: "생후 4주까지 · 하루치", ageMax: 35),
+        Item(id: "food_kitten", name: "키튼 사료", cat: .food, price: 150, qty: 8, unit: "끼", icon: "takeoutbag.and.cup.and.straw.fill", note: "3주~1살 · 이틀치", ageMin: 21, ageMax: 400),
+        Item(id: "food_cat", name: "어덜트 고양이 사료", cat: .food, price: 150, qty: 4, unit: "끼", icon: "takeoutbag.and.cup.and.straw.fill", note: "1~7살 · 이틀치", ageMin: 300, ageMax: 2700),
+        Item(id: "food_cat_l", name: "어덜트 고양이 사료 대용량", cat: .food, price: 700, qty: 20, unit: "끼", icon: "shippingbox.fill", note: "1~7살 · 열흘치", ageMin: 300, ageMax: 2700),
+        Item(id: "food_cat_senior", name: "시니어 고양이 사료", cat: .food, price: 160, qty: 4, unit: "끼", icon: "takeoutbag.and.cup.and.straw.fill", note: "7살부터 · 이틀치", ageMin: 2400),
+        Item(id: "cat_treat", name: "고양이 간식", cat: .food, price: 120, qty: 10, unit: "개", icon: "fish.fill", note: "참치 트릿 · 손으로 주기 · 훈련", ageMin: 56),
+        Item(id: "litterbox", name: "모래 화장실", cat: .living, price: 300, qty: 0, unit: "", icon: "tray.fill", note: "고양이 화장실 · 모래를 부어 씀", ageMin: 21),
+        Item(id: "litter", name: "고양이 모래", cat: .care, price: 120, qty: 3, unit: "포", icon: "aqi.medium", note: "화장실에 부으면 8번 · 더러워지면 새로", ageMin: 21),
+        Item(id: "scratcher", name: "골판지 스크래처", cat: .living, price: 220, qty: 0, unit: "", icon: "rectangle.split.3x1.fill", note: "발톱 긁기 · 기분 전환", ageMin: 42),
+        Item(id: "wand", name: "낚싯대 장난감", cat: .toy, price: 180, qty: 0, unit: "", icon: "wand.and.rays", note: "손에 들고 깃털을 흔들기", ageMin: 35),
     ]
     static func item(_ id: String) -> Item? { let i = Own.item(id); return items.first { $0.id == i } }
     /// 팸마다 따로 쓰는 물건 (0.11.0): 그릇·잠자리·줄·젖병 — 이름표가 붙음
     static let personalIds: Set<String> = ["bowl_food", "bowl_water", "bed", "blanket", "cushion", "leash", "bottle"]
     static func personal(_ id: String) -> Bool { personalIds.contains(Own.item(id)) }
-    /// 종류 전용 (그 밖은 모두 공용): 사료·분유·간식·개껌·강아지 줄
+    /// 종류 전용 (그 밖은 모두 공용): 강아지 = 사료·분유·간식·개껌·줄, 고양이 = 사료·분유·간식·모래 화장실·모래·스크래처·낚싯대
     static let kindsOf: [String: [Kind]] = {
         var m: [String: [Kind]] = [:]
         for id in ["formula", "food_puppy", "food_adult", "food_adult_l", "food_senior", "food_salmon", "treat", "jerky", "cheese", "dental",
                    "chewbone", "antler", "leash"] { m[id] = [.dog] }
+        for id in ["formula_cat", "food_kitten", "food_cat", "food_cat_l", "food_cat_senior", "cat_treat", "litterbox", "litter", "scratcher", "wand"] { m[id] = [.cat] }
         return m
     }()
+    /// 그 종류의 분유
+    static func formula(_ k: Kind) -> String { k == .cat ? "formula_cat" : "formula" }
+    static func isFormula(_ id: String) -> Bool { let i = Own.item(id); return i == "formula" || i == "formula_cat" }
     static let breedsOf: [String: [String]] = [:]
     /// 젖떼기: 이 나이(생후 5주)부터는 젖병을 먹지 않음 (분유는 4주까지, 3~5주는 젖병과 사료를 함께)
     static let weanAge: Double = 35
     /// 공간에 꺼내 놓는 것
     static let placeable: Set<String> = ["bowl_food", "bowl_water", "blanket", "bed", "pad", "ball", "rope", "squeak", "chewbone", "blanky", "steps",
-                                         "cushion", "ball_mini", "frisbee", "squeak_ball", "rope_ring", "antler"]
+                                         "cushion", "ball_mini", "frisbee", "squeak_ball", "rope_ring", "antler", "litterbox", "scratcher"]
     static let toys: [String] = ["ball", "rope", "squeak", "chewbone", "blanky", "ball_mini", "frisbee", "squeak_ball", "rope_ring", "antler"]
     /// 같은 방식으로 쓰는 물건의 바탕 종류 (0.10.7 새 물건): 생김새는 저마다, 강아지와 노는 방식은 바탕 물건과 같음
     static let baseOf: [String: String] = ["jerky": "treat", "cheese": "treat", "ball_mini": "ball", "frisbee": "ball", "squeak_ball": "squeak",
-                                           "rope_ring": "rope", "antler": "chewbone", "cushion": "blanket"]
+                                           "rope_ring": "rope", "antler": "chewbone", "cushion": "blanket", "cat_treat": "treat"]
     static func base(_ id: String) -> String { let i = Own.item(id); return baseOf[i] ?? i }
     /// 손으로 주는 간식 (사료 봉지로 붓는 것이 아님)
+    /// 그 종류가 쓸 수 있는 물건인지 (종류 전용이 아니면 모두)
+    static func forKind(_ id: String, _ k: Kind) -> Bool { kindsOf[Own.item(id)]?.contains(k) ?? true }
     static func isTreat(_ id: String) -> Bool { let b = base(id); return b == "treat" || b == "dental" }
-    static func foodFor(_ age: Double) -> [String] {
+    /// 나이·종류에 맞는 먹을 것 (앞이 먼저)
+    static func foodFor(_ age: Double, _ k: Kind = .dog) -> [String] {
+        if k == .cat {
+            if age < 21 { return ["formula_cat"] }
+            if age < 35 { return ["formula_cat", "food_kitten"] }
+            if age < 330 { return ["food_kitten"] }
+            if age < 2555 { return ["food_cat", "food_cat_l", "food_kitten"] }
+            return ["food_cat_senior", "food_cat", "food_cat_l"]
+        }
         if age < 21 { return ["formula"] }
         if age < 35 { return ["formula", "food_puppy"] }
         if age < 330 { return ["food_puppy"] }
@@ -723,7 +800,8 @@ enum NeedInfo {
 
     static func text(_ p: PetState, _ key: String) -> String {
         let age = p.age()
-        let st = Stage.of(age)
+        let cat = p.breed.kind == .cat
+        let st = Stage.of(age, p.breed.kind)
         let grown = st.rawValue >= Stage.social.rawValue
         switch key {
         case "food":
@@ -751,6 +829,15 @@ enum NeedInfo {
             }
             if let t = first(p, { $0.asleep }) { return "기운이 \(p.energy > 0.6 ? "넘쳐요" : "조금 빠졌어요") · \(later(t)) 자요" }
             return "깨어 있어요"
+        case "potty" where cat:
+            // 고양이 (0.12.0): 모래 화장실에서 봄 — 모래를 부으면 8번, 더러우면 바닥에 실수
+            var a: [String] = []
+            if !p.placed.contains("litterbox") { a.append(p.has("litterbox") ? "모래 화장실을 꺼내 두면 거기서 볼일을 봐요" : "모래 화장실이 없어 바닥에 실수할 수 있어요 · 상점에서 살 수 있어요") }
+            else if p.litterUses > 0 { a.append("모래 화장실이 깨끗해요 (\(p.litterUses)번 더)") }
+            else { a.append(p.count("litter") > 0 ? "모래 화장실이 더러워요 · 보관함에서 모래를 꺼내 화장실 위에서 기울여 부어 주세요" : "모래 화장실이 더러워요 · 고양이 모래가 필요해요") }
+            if p.poops > 0 { a.append("치울 똥이 \(p.poops)개 있어요") }
+            if p.potty < 0.3 { a.append("곧 볼일을 봐요") }
+            return a.joined(separator: " · ")
         case "potty":
             var a: [String] = []
             if p.placed.contains("pad") { a.append(p.padUses > 0 ? "패드가 깔려 있어요 (\(p.padUses)번 더)" : "패드가 가득 찼어요 · 새 패드로 갈아 주세요") }
@@ -761,7 +848,7 @@ enum NeedInfo {
             return a.joined(separator: " · ")
         case "fun":
             if !grown { return "아직 놀기엔 어려요" }
-            if p.fun < 0.25 { return "심심해해요 · 장난감을 던지거나 놀아 주세요" }
+            if p.fun < 0.25 { return cat ? "심심해해요 · 낚싯대를 흔들거나 장난감을 굴려 주세요" : "심심해해요 · 장난감을 던지거나 놀아 주세요" }
             if let t = first(p, { $0.fun < 0.25 }) { return "신나요 · \(later(t)) 심심해해요" }
             return "신나요"
         case "love":

@@ -29,12 +29,24 @@ final class DogStage {
     private var nextAt: Float = 2
     private var t: Float = 0
 
-    func setup() {
-        guard !ready, let d = DogData.shared, let sk = DogSkin() else { return }
-        ready = true
+    /// 지금 몸의 종류 (팸을 바꾸면 종류에 맞는 몸으로 — 0.12.0 고양이)
+    private var kind: Kind?
+    private var cat: Bool { kind == .cat }
+
+    /// 종류에 맞는 몸을 놓음 (이미 그 종류면 그대로)
+    private func body(_ k: Kind) {
+        guard ready, k != kind, let d = DogData.of(k), let sk = DogSkin(d) else { return }
+        skin?.entity.removeFromParent()
+        kind = k
         anim = DogAnimator(d)
         skin = sk
         dog.addChild(sk.entity)
+        started = false
+    }
+
+    func setup() {
+        guard !ready else { return }
+        ready = true
         root.addChild(dog)
         // 깔개 (그림자가 떨어질 바닥)
         var mm = PhysicallyBasedMaterial()
@@ -56,6 +68,7 @@ final class DogStage {
 
     func show(_ p: PetState, _ d: Doing) {
         pet = p
+        body(p.breed.kind)
         if d != doing || !started {
             doing = d
             // 무대가 준비되기 전에 불리면 시작한 것으로 치지 않음
@@ -102,10 +115,10 @@ final class DogStage {
         }
         switch doing {
         case .sleeping:
-            let senior = Stage.of(pet.age()) == .senior
+            let senior = Stage.of(pet.age(), pet.breed.kind) == .senior
             a.setPosture(senior ? "side" : "curl")
             holdNext = senior ? "sleep_side" : "sleep_curl"
-        case .bored: a.setPosture("rest")
+        case .bored: a.setPosture(cat ? "loaf" : "rest")
         case .potty, .together, .happy: a.setPosture("stand")
         default: a.setPosture("sit")
         }
@@ -118,7 +131,17 @@ final class DogStage {
         nextAt = t + 5
         if baby {
             if doing != .sleeping { a.play("nb_squirm", then: "newborn") }
-            PhoneSound.shared.play("mewl", age: age, gain: 0.7)
+            PhoneSound.shared.play(cat ? "cat/mew" : "mewl", age: age, gain: 0.7)
+            return
+        }
+        if cat {
+            // 고양이: 자면 귀만, 배고프면 야옹, 심심하면 엉덩이 씰룩, 기분 좋으면 천천히 눈 깜빡이며 골골
+            switch doing {
+            case .sleeping: a.overlay("ear_perk")
+            case .hungry, .thirsty, .lonely: a.overlay("meow"); PhoneSound.shared.play("cat/meow", age: age, gain: 0.8)
+            case .bored: a.setPosture("stand"); a.play("bow_wiggle", then: "stand"); PhoneSound.shared.play("cat/chirp", age: age, gain: 0.7)
+            default: a.overlay("blink_slow"); pokeAt = t; PhoneSound.shared.play(Bool.random() ? "cat/purr" : "cat/trill", age: age, gain: 0.7)
+            }
             return
         }
         switch doing {
@@ -149,6 +172,25 @@ final class DogStage {
             return
         }
         let r = Int.random(in: 0..<6)
+        if cat {
+            switch doing {
+            case .sleeping: break
+            case .hungry, .thirsty: if r < 3 { a.overlay("meow") } else { a.overlay("lick_lips") }
+            case .potty: a.play("sniff_ground", then: "stand")
+            case .lonely: if r < 3 { a.overlay("look_up") } else { a.overlay("meow") }
+            case .bored: if r < 2 { a.overlay("yawn") } else if r < 4 { a.overlay("blink_slow") } else { a.overlay(Bool.random() ? "look_l" : "look_r") }
+            default:
+                switch r {
+                case 0: a.setPosture(["sit", "loaf", "down"].randomElement() ?? "sit")
+                case 1: if a.posture == "sit" { a.play("groom_face", then: "sit") } else { a.overlay("yawn") }
+                case 2: a.overlay("blink_slow")
+                case 3: a.overlay(Bool.random() ? "look_l" : "look_r")
+                case 4: a.overlay("ear_perk")
+                default: a.overlay(Bool.random() ? "tilt_l" : "tilt_r")
+                }
+            }
+            return
+        }
         switch doing {
         case .sleeping: break
         case .hungry:
@@ -196,15 +238,16 @@ final class DogStage {
         let sleeping = doing == .sleeping
         a.asleep = sleeping && holdNext == nil
         a.wagBoost = sleeping ? 0 : (0.3 + 1.1 * pet.mood + (doing == .together ? 0.7 : 0) + (t - pokeAt < 3 ? 0.9 : 0))
+        a.tailUp = cat && !sleeping && (doing == .happy || doing == .together || t - pokeAt < 3) ? 1 : 0
         a.breathRate = 0.38
         // 깨어 있으면 가끔 나(카메라)를 봄
         a.look = (sleeping || baby) ? nil : camPos / max(0.2, g)
         a.lookOn = sleeping ? 0 : 1
         let job = a.tick(dt)
         sk.update(job)
-        let old = Growth.old(Float(pet.age()))
-        sk.setTone(clean: pet.clean, thin: old)
-        sk.setEyeAge(old)
+        let old = Growth.old(Float(pet.age()), pet.breed.kind)
+        sk.setTone(clean: pet.clean, thin: old, age: pet.age())
+        sk.setEyeAge(old, age: pet.age())
         dog.scale = SIMD3<Float>(repeating: g)
         placeCamera()
     }
@@ -230,6 +273,12 @@ final class PhoneSound {
             var base = u.deletingPathExtension().lastPathComponent
             while let l = base.last, l.isNumber { base.removeLast() }
             groups[base, default: []].append(u)
+        }
+        // 고양이 소리 (0.12.0): Sounds/cat 폴더 — 'cat/이름' 으로 (강아지 소리와 이름이 겹치지 않게). 폴더의 소리는 모두 씀
+        for u in Bundle.main.urls(forResourcesWithExtension: "wav", subdirectory: "Sounds/cat") ?? [] {
+            var base = u.deletingPathExtension().lastPathComponent
+            while let l = base.last, l.isNumber { base.removeLast() }
+            groups["cat/" + base, default: []].append(u)
         }
     }
 
