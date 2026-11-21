@@ -191,15 +191,15 @@ final class DogSkin {
 
     /// 이 몸의 재질 (겹마다 구역 수만큼)
     private func mats(_ k: Int, clean: Float, thin: Float) -> [RealityKit.Material] {
-        (0..<max(1, D.zones.count)).map { z in DogSkin.shellMat(k, clean: clean, thin: thin, kind: D.kind, zone: z, dark: dark, fur: D.fur) }
+        (0..<max(1, D.zones.count)).map { z in DogSkin.shellMat(k, clean: clean, thin: thin, kind: D.kind, zone: z, dark: dark, fur: D.furTex) }
     }
     /// 아기 고양이 끝털 짙음 (0 ~ 1)
     private var dark: Float = 0
 
     init?(_ d: DogData) {
         D = d
-        if DogSkin.texC[d.fur] == nil { DogSkin.texC[d.fur] = DogSkin.texture(d.fur + "_c", raw: false) }
-        if DogSkin.texH[d.fur] == nil { DogSkin.texH[d.fur] = DogSkin.texture(d.fur + "_h", raw: true) }
+        if DogSkin.texC[d.furTex] == nil { DogSkin.texC[d.furTex] = DogSkin.texture(d.furTex + "_c", raw: false) }
+        if DogSkin.texH[d.furTex] == nil { DogSkin.texH[d.furTex] = DogSkin.texture(d.furTex + "_h", raw: true) }
         let attrs = [LowLevelMesh.Attribute(semantic: .position, format: .float3, offset: MemoryLayout<DogVert>.offset(of: \DogVert.p) ?? 0),
                      LowLevelMesh.Attribute(semantic: .normal, format: .float3, offset: MemoryLayout<DogVert>.offset(of: \DogVert.n) ?? 16),
                      LowLevelMesh.Attribute(semantic: .uv0, format: .float2, offset: MemoryLayout<DogVert>.offset(of: \DogVert.uv) ?? 32)]

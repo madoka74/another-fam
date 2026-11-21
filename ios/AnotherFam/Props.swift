@@ -251,8 +251,9 @@ final class Prop {
         case "cat_treat":
             // 생선 모양 간식
             let m = Geo.mat(SIMD3<Float>(0.80, 0.55, 0.32), rough: 0.85)
-            add(.generateSphere(radius: 1), m, at: .zero)
-            if let e = entity.children.last { e.scale = SIMD3<Float>(0.008, 0.006, 0.014) }
+            let fish = ModelEntity(mesh: .generateSphere(radius: 1), materials: [m])
+            fish.scale = SIMD3<Float>(0.008, 0.006, 0.014)
+            entity.addChild(fish)
             add(.generateBox(width: 0.012, height: 0.004, depth: 0.008, cornerRadius: 0.002), m, at: SIMD3<Float>(0, 0, -0.016))
             r = 0.04; mass = 0.01; bounce = 0.1
         case "blanket":

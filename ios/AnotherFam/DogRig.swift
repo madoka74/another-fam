@@ -136,7 +136,7 @@ final class DogData: @unchecked Sendable {
     /// 입 안·혀 자리와 크기 (머리·턱 뼈 기준이 아닌 쉬는 자세 자리)
     let mouthP: SIMD3<Float>, mouthS: SIMD3<Float>, tongueP: SIMD3<Float>, tongueS: SIMD3<Float>
     /// 털 무늬 그림 이름 앞부분 (fur → fur_c.png·fur_h.png)
-    let fur: String
+    let furTex: String
     let nv: Int, nt: Int
     let pos: [SIMD3<Float>], nrm: [SIMD3<Float>], comb: [SIMD3<Float>]
     let uv: [SIMD2<Float>]
@@ -156,14 +156,14 @@ final class DogData: @unchecked Sendable {
     /// 종류마다 한 벌 (읽기 전용이라 여러 팸이 같이 씀)
     static func of(_ k: Kind) -> DogData? { k == .cat ? cat : dog }
 
-    private init(kind: Kind, zones: [Int], mouthP: SIMD3<Float>, mouthS: SIMD3<Float>, tongueP: SIMD3<Float>, tongueS: SIMD3<Float>, fur: String, nv: Int, nt: Int, pos: [SIMD3<Float>], nrm: [SIMD3<Float>], comb: [SIMD3<Float>], uv: [SIMD2<Float>], fur: [Float], lng: [Float],
+    private init(kind: Kind, zones: [Int], mouthP: SIMD3<Float>, mouthS: SIMD3<Float>, tongueP: SIMD3<Float>, tongueS: SIMD3<Float>, furTex: String, nv: Int, nt: Int, pos: [SIMD3<Float>], nrm: [SIMD3<Float>], comb: [SIMD3<Float>], uv: [SIMD2<Float>], fur: [Float], lng: [Float],
                  bi: [Int32], bw: [Float], idx: [UInt32], parent: [Int], rest: [SIMD3<Float>], group: [Int], eye: SIMD3<Float>, eyeR: Float,
                  nose: SIMD3<Float>, noseS: SIMD3<Float>, pawFront: SIMD3<Float>, pawHind: SIMD3<Float>, hipY: Float, stride: Int, frames: [Int16], clips: [String: Clip]) {
         self.nv = nv; self.nt = nt; self.pos = pos; self.nrm = nrm; self.comb = comb; self.uv = uv; self.fur = fur; self.lng = lng
         self.bi = bi; self.bw = bw; self.idx = idx; self.parent = parent; self.rest = rest; self.group = group
         self.eye = eye; self.eyeR = eyeR; self.nose = nose; self.noseS = noseS; self.pawFront = pawFront; self.pawHind = pawHind; self.hipY = hipY
         self.stride = stride; self.frames = frames; self.clips = clips
-        self.kind = kind; self.zones = zones; self.mouthP = mouthP; self.mouthS = mouthS; self.tongueP = tongueP; self.tongueS = tongueS; self.fur = fur
+        self.kind = kind; self.zones = zones; self.mouthP = mouthP; self.mouthS = mouthS; self.tongueP = tongueP; self.tongueS = tongueS; self.furTex = furTex
         // 땅 맞춤용 겉면 점 (약 400개, 고르게)
         var g: [Int] = []
         let step = max(1, nv / 400)
@@ -246,7 +246,7 @@ final class DogData: @unchecked Sendable {
         return DogData(kind: k, zones: zones,
                        mouthP: v3d("mouth", SIMD3<Float>(0, 0.2165, 0.176)), mouthS: v3d("mouthS", SIMD3<Float>(0.0135, 0.0055, 0.017)),
                        tongueP: v3d("tongue", SIMD3<Float>(0, 0.2215, 0.176)), tongueS: v3d("tongueS", SIMD3<Float>(0.0078, 0.0028, 0.014)),
-                       fur: (m["fur"] as? String) ?? "fur",
+                       furTex: (m["fur"] as? String) ?? "fur",
                        nv: nv, nt: nt, pos: pos, nrm: nrm, comb: comb, uv: uv, fur: fur, lng: lng, bi: bi, bw: bw, idx: idx,
                        parent: parent, rest: rest, group: group, eye: v3(m["eye"]), eyeR: Float((m["eyeR"] as? NSNumber)?.doubleValue ?? 0.01),
                        nose: v3(m["nose"]), noseS: v3(m["noseS"]), pawFront: v3(m["pawFront"]), pawHind: v3(m["pawHind"]),
