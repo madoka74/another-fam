@@ -496,23 +496,23 @@ struct TrickChips: View {
 
     struct Info { let key: String; let title: String; let from: Double; let how: String }
     static let all: [Info] = [
-        Info(key: "sit", title: "앉아", from: 42, how: "간식을 서 있는 팸 머리보다 조금 위로 → 앉아서 1초 있으면 간식"),
-        Info(key: "down", title: "엎드려", from: 42, how: "간식을 바닥 가까이 → 엎드려서 1초 있으면 간식"),
+        Info(key: "sit", title: "앉아", from: 42, how: "서 있는 팸 코보다 조금 위(머리 바로 위)로 간식 → 앉아서 1초 있으면 간식"),
+        Info(key: "down", title: "엎드려", from: 42, how: "간식을 팸 코앞 바닥 가까이로 내림 → 엎드려서 1초 있으면 간식"),
         Info(key: "roll", title: "굴러", from: 42, how: "엎드린 팸 머리 옆에서 간식을 어깨 쪽으로 → 구르면 간식 (엎드려를 25% 익힌 뒤)"),
         Info(key: "paw", title: "손", from: 56, how: "간식은 한 손에 들고, 앉은 팸 가슴 앞에 다른 빈 손바닥을 낮게 → 앞발을 올리면 간식"),
-        Info(key: "speak", title: "짖어", from: 56, how: "간식을 내 얼굴 높이로 번쩍 들고 기다림 → 팸이 와서 올려다보다 짖으면 6초 안에 내려서 간식"),
-        Info(key: "back", title: "뒤로", from: 90, how: "선 팸 앞에서 간식을 든 채 팸 쪽으로 크게 한 걸음 다가가면 → 뒷걸음질로 물러남, 4초 안에 간식"),
-        Info(key: "spin", title: "돌아", from: 90, how: "서 있는 팸 머리 높이에서 간식으로 몸 둘레에 크게 원 → 한 바퀴 돌면 간식"),
+        Info(key: "speak", title: "짖어", from: 56, how: "간식을 팸 머리 위가 아닌 내 얼굴·어깨 앞으로 번쩍 들고 기다림 → 앉아 올려다보다 짖으면 6초 안에 내려서 간식"),
+        Info(key: "crawl", title: "기어", from: 90, how: "엎드린 팸 코앞 바닥에 간식을 대고 바닥을 따라 천천히 앞으로 끌면 → 엎드린 채 배를 끌며 따라옴, 4초 안에 간식 (엎드려를 25% 익힌 뒤)"),
+        Info(key: "spin", title: "돌아", from: 90, how: "선 팸 코 높이에서 간식으로 머리 둘레에 원을 그림(앉아서 손 닿는 만큼) → 따라 한 바퀴 돌면 간식"),
         Info(key: "beg", title: "애교", from: 120, how: "앉은 팸 머리 위로 간식을 조금 더 높게 → 앞발을 들고 1초 있으면 간식"),
         Info(key: "hind", title: "일어서", from: 150, how: "팸 바로 위, 머리보다 훨씬 높게 → 뒷발로 서면 간식 (노견은 안 함)"),
     ]
     /// 고양이가 배우는 재주 (0.12.0, 0.12.3 코 → 하이파이브): 앉아·손·하이파이브·야옹·돌아·일어서 — 엎드려·굴러·애교는 고양이에게 억지스러워 뺌
     static let cat: [Info] = [
-        Info(key: "sit", title: "앉아", from: 42, how: "고양이 간식을 서 있는 팸 머리보다 조금 위로 → 앉아서 1초 있으면 간식"),
+        Info(key: "sit", title: "앉아", from: 42, how: "서 있는 고양이 코보다 조금 위(머리 바로 위)로 간식 → 앉아서 1초 있으면 간식"),
         Info(key: "paw", title: "손", from: 56, how: "간식은 한 손에 들고, 앉은 팸 가슴 앞에 다른 빈 손바닥을 낮게 → 앞발을 올리면 간식"),
-        Info(key: "five", title: "하이파이브", from: 56, how: "앉은 고양이 머리 위 조금 앞에 간식을 가만히 1초 → 앞발을 높이 들어 톡 치면 간식"),
-        Info(key: "speak", title: "야옹", from: 56, how: "간식을 내 얼굴 높이로 번쩍 들고 기다림 → 와서 올려다보다 야옹 하면 6초 안에 내려서 간식"),
-        Info(key: "spin", title: "돌아", from: 90, how: "서 있는 팸 머리 높이에서 간식으로 몸 둘레에 크게 원 → 한 바퀴 돌면 간식"),
+        Info(key: "five", title: "하이파이브", from: 56, how: "앉은 고양이 코보다 한 뼘쯤 위·코앞에 간식을 가만히 1초 → 앞발을 높이 들어 톡 치면 간식"),
+        Info(key: "speak", title: "야옹", from: 56, how: "간식을 고양이 머리 위가 아닌 내 얼굴·어깨 앞으로 번쩍 들고 기다림 → 앉아 올려다보다 야옹 하면 6초 안에 내려서 간식"),
+        Info(key: "spin", title: "돌아", from: 90, how: "선 팸 코 높이에서 간식으로 머리 둘레에 원을 그림(앉아서 손 닿는 만큼) → 따라 한 바퀴 돌면 간식"),
         Info(key: "hind", title: "일어서", from: 150, how: "팸 바로 위, 머리보다 훨씬 높게 → 뒷발로 서면 간식 (노묘는 안 함)"),
     ]
     static func list(_ k: Kind) -> [Info] { k == .cat ? cat : all }

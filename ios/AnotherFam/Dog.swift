@@ -624,6 +624,7 @@ final class Dog {
         if act == .eat || act == .drink || act == .nurse { anim.stop() }
         anim.overlay(nil)
         if act == .sleep && a != .sleep { pet.asleep = false }
+        if a == .trick && act != .trick { approachDone = false }
         act = a
         actT = 0
         phase = 0
@@ -1122,17 +1123,17 @@ final class Dog {
             if phase >= 20 {
                 // 말로 시킨 재주: 사람을 보며 자세를 잡고, 이어 할 동작(굴러·손)이 있으면 함
                 // 앉아·엎드려 등 자세를 잡은 뒤엔 고개로만 사람을 봄 (0.12.0 까지: 사람이 옆에 있으면 몸을 돌리려고 시킨 자세에서 일어섰음)
-                if anim.posture == standName && backT <= 0 { _ = face(s.userPos, dt, rate: 4) }
+                if anim.posture == standName { _ = face(s.userPos, dt, rate: 4) }
                 if let k = pendingTrick, anim.settled {
                     pendingTrick = nil
                     if k == "roll" { anim.play("roll_over", then: "down"); rolledAt = now + 1.6 }
                     if k == "paw" { anim.play(Bool.random() ? "paw_l" : "paw_r", then: "sit"); pawAt = now }
                     if k == "spin" { anim.play(Bool.random() ? "spin_l" : "spin_r", then: "stand"); spunAt = now + 2.6 }
                     if k == "speak" { bark(); barkedAt = now }
-                    if k == "back" { backT = 1.1; backedAt = now + 1.1 }
+                    if k == "crawl" { crawlCmdT = 1.6; crawledAt = now + 1.6 }
                     if k == "five" { anim.play(Bool.random() ? "five_l" : "five_r", then: "sit"); fiveAt = now }
                 }
-                if backStep(dt) { return }
+                if commandCrawl(dt) { return }
                 if now > until { begin(.idle, for: 1) }
                 return
             }
@@ -2007,74 +2008,71 @@ final class Dog {
             if r == 1 { eatTreat(t2, learned: nil) } else if r == -1 { begin(.idle, for: 1) }
             return
         }
+        // ── 간식으로 이끌기 (0.12.4 다시 짬) ─────────────────────────────────────────
+        // 실제로 하는 모습: 사람은 바닥이나 소파에 앉아 있고, 팸은 곁에 바싹 붙어 있으며, 간식은 한 손에 들고 팸 코앞에서 움직임.
+        // 그래서 모든 자리를 '팸 코'를 기준으로 잼 (0.12.3 까지는 팸 몸 가운데·사람 눈높이를 기준으로 잡아, 사람이 앉아 간식을 들면
+        // 몸 가운데에서 40cm 쯤 떨어진 간식을 '멀다'고 보고 다가가려다 사람 몸에 막혀 그 아래 이끌기가 하나도 돌지 않았고,
+        // 짖어는 '서 있는 사람 눈높이 이상'이어야 해서 앉은 사람은 할 수 없었음)
         let tp = t.pos
         let d = SIMD2<Float>(tp.x - pos.x, tp.z - pos.z)
         let l = simd_length(d)
-        if backStep(dt) { lureT = 0; return }
-        // 뒤로 (0.12.3, 강아지 3개월~): 선 팸 앞에서 간식을 든 채 팸 쪽으로 한 걸음(30cm 넘게, 1초 안) 다가가면
-        // 간식을 보려고 뒷걸음질로 서너 걸음 물러남 → 물러난 뒤 4초 안에 간식. (간식을 미는 손짓은 입에 주는 손짓과 헷갈려 쓰지 않음)
-        let du = simd_distance(SIMD2<Float>(s.userPos.x, s.userPos.z), xz)
-        userTrail.append((s.now, du))
-        userTrail.removeAll { s.now - $0.0 > 1.0 }
-        if !cat && age >= 90 && anim.posture == "stand" && !anim.busy && s.now > backedAt + 1.5 && du < 1.2 && l > 0.12,
-           simd_dot(d, SIMD2<Float>(sin(yaw), cos(yaw))) > 0, let far = userTrail.map({ $0.1 }).max(), far - du > 0.3 {
-            userTrail.removeAll()
-            backT = 1.1; backedAt = s.now + 1.1
+        let nose = mouthWorld
+        let toN = SIMD2<Float>(tp.x - nose.x, tp.z - nose.z)
+        let dn = simd_length(toN)                         // 코에서 간식까지 (수평)
+        let hN = tp.y - nose.y                             // 코보다 얼마나 위
+        let low = tp.y - (s.room.floorY ?? pos.y)          // 바닥에서 간식까지
+        let fw = SIMD2<Float>(sin(yaw), cos(yaw)), side = SIMD2<Float>(cos(yaw), -sin(yaw))
+        if crawlStep(dt, toN: toN, low: low) { lureT = 0; return }
+        // 코에서 50cm 넘게 떨어져 있으면 다가옴. 사람 몸에 막혀 더 못 가면 거기서 그대로 이어 함 (다시 다가가려고 맴돌지 않음)
+        if dn > 0.8 { approachDone = false }
+        if dn > 0.5 && !approachDone && anim.posture == standName {
+            let stand: SIMD2<Float> = SIMD2<Float>(tp.x, tp.z) - d / max(1e-3, l) * (0.3 * g + 0.08)
+            let r = travel(dt, to: stand, reach: 0.06, fast: 1)
+            if r == 0 { lureT = 0; return }
+            approachDone = true
         }
-        // 짖어 (0.10.12): 간식을 내 얼굴 높이 이상으로 번쩍 들어 올리면(팸이 절대 닿지 않는 높이), 곁에 와 앉아 올려다보다
-        // 2초쯤 뒤 '달라고' 짖음 → 간식을 내려 4초 안에 입에 대 주면 배움 (생후 2개월부터).
-        // 팸 머리 근처에서 하는 앉아·애교·일어서와 겹치지 않음 (등 뒤로 숨기면 손이 안 보여 간식을 놓칠 수 있어 높이로 함)
-        let u = SIMD2<Float>(s.userPos.x, s.userPos.z)
-        let hidden = tp.y > s.userPos.y - 0.1 && tp.y - pos.y > 0.75 && simd_distance(SIMD2<Float>(tp.x, tp.z), u) < 0.5
-        if hidden && simd_distance(xz, u) < 1.6 {
-            stopMoving()
-            _ = face(s.userPos, dt, rate: 4)
-            if anim.posture == "stand" && !anim.busy && actT > 1 { anim.setPosture(baby ? "newborn" : "sit") }
+        stopMoving()
+        _ = face(tp, dt, rate: 4)
+        // 입에 닿으면 먹음
+        if simd_distance(tp, nose) < 0.045 + 0.02 * g {
+            eatTreat(t, learned: lureT > 0.8 ? lureKind : nil)
+            return
+        }
+        // 짖어 (생후 2개월~): 간식을 팸 머리 위가 아닌 곳(내 얼굴·어깨 앞)으로 번쩍 들어 닿지 않게 — 코보다 35cm 넘게 위, 코에서 옆으로 22cm 넘게.
+        // 앉아 올려다보다 1.5초 뒤 '달라고' 짖음 → 6초 안에 내려서 주면 배움. (머리 바로 위로 높이 들면 '일어서')
+        if hN > 0.35 && dn > 0.22 {
+            if anim.posture == standName && !anim.busy && actT > 0.6 { anim.setPosture(baby ? "newborn" : "sit") }
             demandT += dt
             if demandT > (barkedAt > 0 && s.now - barkedAt < 8 ? 2.5 : 1.5) && !anim.busy && age >= 56 { demandT = 0; bark(); barkedAt = s.now }
             lureT = 0
             return
         }
-        // 간식 앞까지 옴
-        if l > 0.42 * g + 0.12 && anim.posture == "stand" {
-            let stand: SIMD2<Float> = SIMD2<Float>(tp.x, tp.z) - d / max(1e-3, l) * (0.3 * g + 0.08)
-            if travel(dt, to: stand, reach: 0.06, fast: 1) == -1 { begin(.idle, for: 1) }
-            lureT = 0
-            return
-        }
-        stopMoving()
-        if l > 0.75 { anim.setPosture("stand"); return }
-        _ = face(tp, dt, rate: 4)
-        let headH: Float = 0.26 * g
-        let h = tp.y - pos.y
+        demandT = 0
         var want = ""
-        if h < 0.07 && l < 0.4 * g + 0.1 { want = cat ? "" : "down" }          // 고양이는 엎드려·굴러·애교를 배우지 않음
-        else if h > headH + 0.26 * g && l < 0.22 { want = age > 150 && stage != .senior ? "hind" : "sit" }
-        else if h > headH + 0.04 && l < 0.3 * g + 0.08 { want = !cat && anim.posture == "sit" && h > headH + 0.16 * g && age > 120 ? "beg" : "sit" }
-        // 입에 닿으면 먹음
-        if simd_distance(tp, mouthWorld) < 0.045 + 0.02 * g {
-            eatTreat(t, learned: lureT > 0.8 ? lureKind : nil)
-            return
+        if !cat && low < 0.08 && dn < 0.22 && simd_dot(toN, fw) > -0.05 { want = "down" }      // 바닥 가까이 코앞 (고양이는 엎드려·굴러·애교·기어를 배우지 않음)
+        else if hN > 0.25 && dn <= 0.22 { want = age > 150 && stage != .senior ? "hind" : "sit" }      // 머리 바로 위 높이
+        else if hN > 0.02 && hN <= 0.25 && dn < 0.18 {
+            want = !cat && anim.posture == "sit" && hN > 0.12 && age > 120 ? "beg" : "sit"          // 코보다 조금 위 (앉은 채 더 위면 애교)
         }
         // 엎드린 채 간식을 어깨 옆으로 돌리면 굴러 (엎드려를 조금 익힌 뒤)
-        if anim.posture == "down" && h < 0.14 && l < 0.4 {
-            let lx = simd_dot(d, SIMD2<Float>(cos(yaw), -sin(yaw)))
+        if anim.posture == "down" && low < 0.14 && l < 0.45 {
+            let lx = simd_dot(d, side)
             if abs(lx) > 0.08 * g + 0.05 {
                 if !anim.busy && s.now > rolledAt + 1 && (pet.tricks["down"] ?? 0) > 0.25 { anim.play("roll_over", then: "down"); rolledAt = s.now + 1.6 }
                 return
             }
         }
-        // 돌아: 선 채로 간식을 머리 높이에서 몸 둘레로 빙 돌리면(240° 넘게) 따라 한 바퀴 돎 (생후 3개월부터)
-        if anim.posture == "stand" && age >= 90 && l < 0.45 && h > 0.05 && h < headH + 0.2 * g {
-            let a = atan2(d.x, d.y)
+        // 돌아: 선 팸 코 높이에서 간식을 머리 둘레로 크게 돌리면(240° 넘게) 따라 한 바퀴 돎 (생후 3개월부터) — 앉은 사람 손이 닿는 작은 원이면 됨
+        if anim.posture == "stand" && age >= 90 && dn < 0.35 && hN > -0.08 && hN < 0.12 {
+            let c = (xz + SIMD2<Float>(nose.x, nose.z)) * 0.5
+            let a = atan2(tp.x - c.x, tp.z - c.y)
             if let la = lastLureAng { var da = a - la; if da > .pi { da -= 2 * .pi } else if da < -.pi { da += 2 * .pi }; spinAcc += da }
             lastLureAng = a
             if abs(spinAcc) > 4.2 && !anim.busy { anim.play(spinAcc > 0 ? "spin_l" : "spin_r", then: "stand"); spunAt = s.now + 2.6; spinAcc = 0; return }
         } else { lastLureAng = nil }
         spinAcc *= max(0, 1 - dt * 0.6)
-        if abs(spinAcc) > 2.0 || s.now < spunAt { lureT = 0; return }      // 크게 돌리는 중(115° 넘게)엔 앉지 않고 따라 돎      // 돌리는 중엔 앉지 않고 따라 돎
-        demandT = 0
-        // 손·코 (0.10.12): 간식은 한 손에 든 채, 다른 빈 손을 내밂 — 간식을 들고 있으면 팸이 간식만 보고 있어서
+        if abs(spinAcc) > 2.0 || s.now < spunAt { lureT = 0; return }      // 크게 돌리는 중(115° 넘게)엔 앉지 않고 따라 돎
+        // 손 (0.10.12): 간식은 한 손에 든 채, 다른 빈 손을 내밂 — 간식을 들고 있으면 팸이 간식만 보고 있어서
         // 0.10.11 까지의 '빈 손 내밀고 앞발 올리면 간식'은 간식을 꺼내 오는 동안 시간이 지나 배울 수 없었음
         //  손: 앉아 있는 팸 가슴 앞에 빈 손바닥을 낮게(턱 아래) 0.6초 → 앞발을 올림 (생후 8주부터)
         //  코: 서 있는 팸 코앞(10cm 안, 코 높이)에 빈 손바닥을 0.6초 → 코를 댐
@@ -2088,8 +2086,9 @@ final class Dog {
                 if offerHandT > 0.6 && s.now > pawAt + 2 { offerHandT = 0; anim.play(Bool.random() ? "paw_l" : "paw_r", then: "sit"); pawAt = s.now; return }
             } else { offerHandT = 0 }
         } else { offerHandT = 0 }
-        // 하이파이브 (0.12.3, 고양이 2개월~ — '코' 대신): 앉은 고양이 머리 위 조금 앞에 간식을 가만히 1초 → 앞발을 높이 들어 톡 침
-        if cat && age >= 56 && anim.posture == "sit" && !anim.busy && h > headH + 0.08 * g && h < headH + 0.3 * g && l < 0.25 * g + 0.1 {
+        // 하이파이브 (0.12.3, 고양이 2개월~ — '코' 대신): 앉은 고양이 코보다 6~22cm 위·코앞에 간식을 가만히 1초 → 앞발을 높이 들어 톡 침
+        // (먼저 '앉아'가 되는 높이와 겹치므로, 앉은 뒤 간식을 조금 더 올려 1초 기다림)
+        if cat && age >= 56 && anim.posture == "sit" && !anim.busy && hN > 0.06 && hN < 0.22 && dn < 0.15 && (t.heldBy.flatMap { $0 < s.room.hands.count ? simd_length(s.room.hands[$0].vel) : nil } ?? 0) < 0.1 {
             fiveT += dt
             if fiveT > 1.0 && s.now > fiveAt + 2 { fiveT = 0; anim.play(Bool.random() ? "five_l" : "five_r", then: "sit"); fiveAt = s.now; return }
         } else { fiveT = 0 }
@@ -2110,11 +2109,11 @@ final class Dog {
         var learned = lured
         // 동작 재주(굴러·돌아·손·코·짖어)는 한 직후 간식, 자세(앉아·엎드려·애교·일어서)는 1초 유지 뒤 간식
         // 동작 재주는 '가장 최근에 한 것' 하나만 (0.10.12: 코를 댄 뒤 앞발을 올렸는데 '코'로 배우던 것)
-        let acts: [(String, Double, Double)] = [("roll", rolledAt, 5), ("spin", spunAt, 4), ("paw", pawAt, 6), ("back", backedAt, 4), ("five", fiveAt, 4), ("speak", barkedAt, 6)]
+        let acts: [(String, Double, Double)] = [("roll", rolledAt, 5), ("spin", spunAt, 4), ("paw", pawAt, 6), ("crawl", crawledAt, 4), ("five", fiveAt, 4), ("speak", barkedAt, 6)]
         if let a = acts.filter({ s.now - $0.1 < $0.2 }).max(by: { $0.1 < $1.1 }) { learned = a.0 }
         else if learned == nil && s.now - commandAt < 8 && !commandTrick.isEmpty { learned = commandTrick }
         if let k = learned, !k.isEmpty { associate(k, &p) }
-        commandAt = -99; pawAt = -99; rolledAt = -99; spunAt = -99; backedAt = -99; fiveAt = -99; barkedAt = -99
+        commandAt = -99; pawAt = -99; rolledAt = -99; spunAt = -99; crawledAt = -99; fiveAt = -99; barkedAt = -99
         p.food = min(1, p.food + 0.04)
         p.fun = min(1, p.fun + 0.05)
         p.bond = min(1, p.bond + 0.006)
@@ -2133,22 +2132,45 @@ final class Dog {
     private var heardWords: [(String, Double)] = []
     private var pendingTrick: String?
     private var commandAt: Double = -99, pawAt: Double = -99, rolledAt: Double = -99
-    private var spunAt: Double = -99, backedAt: Double = -99, fiveAt: Double = -99, barkedAt: Double = -99
-    private var backT: Float = 0, fiveT: Float = 0
-    private var userTrail: [(Double, Float)] = []
+    private var spunAt: Double = -99, crawledAt: Double = -99, fiveAt: Double = -99, barkedAt: Double = -99
+    private var fiveT: Float = 0, crawlT: Float = 0, crawlCmdT: Float = 0, crawlDist: Float = 0
+    private var approachDone = false
 
-    /// 뒷걸음질 (뒤로): 뒷걸음 걸음 동작에 맞춰 몸을 뒤로 옮김 — 걸음 없이 미끄러지지 않게 걸음 빠르기(보폭/디딤 시간)와 같게.
-    /// 막히면(가구·다른 팸) 그 자리에서 멈춤. 반환: 뒷걸음 중이면 true
-    private func backStep(_ dt: Float) -> Bool {
-        guard backT > 0 else { return false }
-        backT -= dt
-        if backT <= 0 { if anim.moving { anim.setGait(nil) }; return false }
-        if anim.posture != "stand" { backT = 0; return false }
-        anim.setGait("backup")
-        let v: Float = 0.19 * g
-        let np = xz - SIMD2<Float>(sin(yaw), cos(yaw)) * v * dt
-        if s.room.nav.ready && !s.room.nav.walkable(np.x, np.y) || intoPack(np) { backT = 0; anim.setGait(nil); return false }
+    /// 기어 (0.12.4, 강아지 3개월~, 엎드려를 25% 익힌 뒤 — '뒤로' 대신): 엎드린 팸 코앞 바닥에 간식을 대고, 바닥을 따라 천천히 앞으로 끌면
+    /// 일어서지 않고 엎드린 채 배를 끌며 따라옴. 12cm 넘게 기면 '기어' 한 것 → 4초 안에 간식. 앉은 사람이 자기 앞 바닥에서 할 수 있음
+    /// 반환: 기는 중이면 true
+    private func crawlStep(_ dt: Float, toN: SIMD2<Float>, low: Float) -> Bool {
+        let fw = SIMD2<Float>(sin(yaw), cos(yaw)), side = SIMD2<Float>(cos(yaw), -sin(yaw))
+        let ahead = simd_dot(toN, fw), lat = abs(simd_dot(toN, side))
+        let ok = !cat && age >= 90 && anim.posture == "down" && (pet.tricks["down"] ?? 0) >= 0.25
+            && low < 0.08 && ahead > 0.05 && ahead < 0.35 && lat < 0.1
+        if !ok || (anim.busy && !anim.moving) {
+            if crawlT > 0 { crawlT = 0; if anim.moving { anim.setGait(nil) } }
+            return false
+        }
+        crawlT += dt
+        if crawlT < 0.3 { return false }                         // 0.3초 머물러야 (지나가는 손짓에 움찔하지 않게)
+        if crawlT < 0.35 { crawlDist = 0 }
+        return crawlMove(dt)
+    }
+
+    /// 말로 시킨 '기어': 엎드린 채 1.6초 앞으로 김
+    private func commandCrawl(_ dt: Float) -> Bool {
+        guard crawlCmdT > 0 else { return false }
+        crawlCmdT -= dt
+        if crawlCmdT <= 0 || anim.posture != "down" { crawlCmdT = 0; if anim.moving { anim.setGait(nil) }; return false }
+        return crawlMove(dt)
+    }
+
+    /// 배를 바닥에 붙이고 앞으로 김 — 걸음 동작(army)의 빠르기 그대로 몸을 옮김(미끄러지지 않게). 막히면 멈춤
+    private func crawlMove(_ dt: Float) -> Bool {
+        anim.setGait("army")
+        let v: Float = 0.10 * g
+        let np = xz + SIMD2<Float>(sin(yaw), cos(yaw)) * v * dt
+        if (s.room.nav.ready && !s.room.nav.walkable(np.x, np.y)) || intoPack(np) || intoUser(np) { anim.setGait(nil); crawlT = 0; crawlCmdT = 0; return false }
         pos.x = np.x; pos.z = np.y
+        crawlDist += v * dt
+        if crawlDist > 0.12 { crawledAt = s.now }
         return true
     }
     private var spinAcc: Float = 0, lastLureAng: Float?, demandT: Float = 0, offerHandT: Float = 0
@@ -2255,8 +2277,8 @@ final class Dog {
         case "spin":
             if anim.posture == "stand" && !anim.busy { anim.play(Bool.random() ? "spin_l" : "spin_r", then: "stand"); spunAt = s.now + 2.6 } else { anim.setPosture("stand") }
         case "speak": bark(); barkedAt = s.now
-        case "back":
-            if anim.posture == "stand" { backT = 1.1; backedAt = s.now + 1.1 } else { anim.setPosture("stand") }
+        case "crawl":
+            if anim.posture == "down" { crawlCmdT = 1.6; crawledAt = s.now + 1.6 } else { anim.setPosture("down") }
         case "five":
             if anim.posture == "sit" && !anim.busy { anim.play(Bool.random() ? "five_l" : "five_r", then: "sit"); fiveAt = s.now } else { anim.setPosture("sit") }
         default: break
@@ -2277,7 +2299,7 @@ final class Dog {
         case "paw": anim.setPosture("sit"); pendingTrick = "paw"
         case "spin": anim.setPosture("stand"); pendingTrick = "spin"
         case "speak": pendingTrick = "speak"
-        case "back": anim.setPosture("stand"); pendingTrick = "back"
+        case "crawl": anim.setPosture("down"); pendingTrick = "crawl"
         case "five": anim.setPosture("sit"); pendingTrick = "five"
         default: break
         }
@@ -2312,7 +2334,7 @@ final class Dog {
     }
 
     /// 인식기에 미리 알려 줄 흔한 재주 말 (어떤 말로 가르칠지는 사람 마음 — 이것은 알아듣기 쉽게 돕는 것일 뿐)
-    nonisolated static let cueWords = ["앉아", "엎드려", "손", "굴러", "일어서", "서", "애교", "돌아", "짖어", "뒤로", "하이파이브", "기다려", "이리와", "앉자", "옳지", "잘했어", "야옹"]
+    nonisolated static let cueWords = ["앉아", "엎드려", "손", "굴러", "일어서", "서", "애교", "돌아", "짖어", "기어", "하이파이브", "기다려", "이리와", "앉자", "옳지", "잘했어", "야옹"]
 
     nonisolated static func trickTitle(_ k: String, cat: Bool = false) -> String {
         if cat && k == "speak" { return "야옹" }
@@ -2323,7 +2345,7 @@ final class Dog {
         case "hind": return "일어서"
         case "spin": return "돌아"
         case "speak": return "짖어"
-        case "back": return "뒤로"
+        case "crawl": return "기어"
         case "five": return "하이파이브"
         case "roll": return "굴러"
         case "paw": return "손"

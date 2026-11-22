@@ -516,11 +516,11 @@ struct Family: Codable, Equatable {
         guard let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
         if o["pets"] != nil {
             guard var f = try? JSONDecoder().decode(Family.self, from: d) else { return nil }
-            // 0.12.3: '코' 재주를 '뒤로'(강아지)·'하이파이브'(고양이)로 바꿈 — 예전 '코' 익힘과 그 말 짝을 지움
+            // 0.12.3~0.12.4: '코' 재주를 '기어'(강아지)·'하이파이브'(고양이)로 바꿈 — 예전 '코'·'뒤로' 익힘과 그 말 짝을 지움
             for i in f.pets.indices {
-                f.pets[i].tricks["touch"] = nil
-                for (w, m) in f.pets[i].words where m["touch"] != nil {
-                    var m2 = m; m2["touch"] = nil
+                f.pets[i].tricks["touch"] = nil; f.pets[i].tricks["back"] = nil
+                for (w, m) in f.pets[i].words where m["touch"] != nil || m["back"] != nil {
+                    var m2 = m; m2["touch"] = nil; m2["back"] = nil
                     f.pets[i].words[w] = m2.isEmpty ? nil : m2
                 }
             }
