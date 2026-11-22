@@ -179,27 +179,32 @@ struct HomeTab: View {
 
     var body: some View {
         let fam = model.family
-        // 0.12.1: 최대 3마리가 스크롤 없이 한 화면(기본 창 900×660)에 다 보이게 — 제목·함께하기·포인트를 한 줄로, 팸 카드를 낮게
-        ScrollView {
-            VStack(spacing: 12) {
-                HStack(alignment: .center, spacing: 14) {
-                    Text("우리 집").font(.largeTitle.weight(.bold))
-                    Text("팸 \(fam.pets.count)").font(.title3).foregroundStyle(.secondary)
-                    Button { model.playOpen ? model.rest() : model.play() } label: {
-                        Label(model.playOpen ? "팸들 쉬기" : "팸들과 함께하기", systemImage: model.playOpen ? "house.fill" : "pawprint.fill")
-                            .font(.title3.weight(.semibold)).frame(minWidth: 220, minHeight: 44)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .padding(.leading, 8)
-                    if !fam.full {
-                        Button { model.tab = MenuTab.adopt.rawValue } label: { Label("보금자리", systemImage: "plus").frame(minHeight: 44) }
-                    }
-                    Spacer()
-                    Label("\(fam.home.points)", systemImage: "p.circle.fill").font(.title2.weight(.semibold))
+        // 0.12.2: 위 = 제목·포인트, 가운데 = 팸 카드(3마리까지 스크롤 없이), 아래 = 크게 '팸들과 함께하기' (가장 많이 쓰는 단추라 눈에 띄게).
+        // 0.12.1 은 함께하기를 제목 줄에 넣고 카드를 줄여 아래가 휑하게 비었음
+        VStack(spacing: 0) {
+            HStack(alignment: .center, spacing: 14) {
+                Text("우리 집").font(.largeTitle.weight(.bold))
+                Text("팸 \(fam.pets.count)").font(.title3).foregroundStyle(.secondary)
+                if !fam.full {
+                    Button { model.tab = MenuTab.adopt.rawValue } label: { Label("보금자리", systemImage: "plus").frame(minHeight: 44) }
+                        .padding(.leading, 8)
                 }
-                ForEach(fam.pets, id: \.id) { p in petCard(fam.view(p)) }
+                Spacer()
+                Label("\(fam.home.points)", systemImage: "p.circle.fill").font(.title2.weight(.semibold))
             }
-            .padding(.horizontal, 28).padding(.vertical, 22)
+            .padding(.horizontal, 28).padding(.top, 22).padding(.bottom, 12)
+            ScrollView {
+                VStack(spacing: 12) {
+                    ForEach(fam.pets, id: \.id) { p in petCard(fam.view(p)) }
+                }
+                .padding(.horizontal, 28)
+            }
+            Button { model.playOpen ? model.rest() : model.play() } label: {
+                Label(model.playOpen ? "팸들 쉬기" : "팸들과 함께하기", systemImage: model.playOpen ? "house.fill" : "pawprint.fill")
+                    .font(.title2.weight(.bold)).frame(width: 440, height: 58)
+            }
+            .buttonStyle(.borderedProminent)
+            .padding(.top, 14).padding(.bottom, 24)
         }
     }
 
@@ -226,7 +231,7 @@ struct HomeTab: View {
                     Button {
                         if info?.pid == p.id && info?.key == k { info = nil } else { info = (p.id, k, NeedInfo.text(p, k)) }
                     } label: {
-                        NeedRing(label: items[i].0, icon: items[i].1, value: items[i].2, size: 44, tappable: true)
+                        NeedRing(label: items[i].0, icon: items[i].1, value: items[i].2, size: 48, tappable: true)
                     }
                     .buttonStyle(RingPress())
                 }
@@ -282,11 +287,17 @@ struct ShopTab: View {
                             }
                             Spacer()
                             if it.personal {
-                                // 팸마다: 이미 있으면 '있음', 없으면 그 팸 이름으로 사기
-                                ForEach(who, id: \.id) { p in
-                                    let have = fam.home.has(Own.key(it.id, p.key))
-                                    Button { model.buy(it, for: p.key) } label: { Text(have ? "\(p.name) 있음" : "\(p.name) \(it.price)").frame(minWidth: 84) }
-                                        .disabled(!model.canBuy(it, for: p.key))
+                                // 팸마다: 이미 있으면 '있음', 없으면 그 팸 이름으로 사기.
+                                // 0.12.2: 팸마다 자리를 정해 두고(가족 순서), 그 물건을 못 쓰는 팸 자리는 비워 둠 — 줄마다 같은 팸이 같은 칸에
+                                ForEach(fam.pets, id: \.id) { p in
+                                    Group {
+                                        if it.fits(p) {
+                                            let have = fam.home.has(Own.key(it.id, p.key))
+                                            Button { model.buy(it, for: p.key) } label: { Text(have ? "\(p.name) 있음" : "\(p.name) \(it.price)").lineLimit(1).frame(width: 112) }
+                                                .disabled(!model.canBuy(it, for: p.key))
+                                        } else { Color.clear.frame(height: 1) }
+                                    }
+                                    .frame(width: 150)
                                 }
                             } else {
                                 if fam.home.count(it.id) > 0 {
@@ -442,8 +453,15 @@ extension StorageTab {
             if let it, StorageTab.instant.contains(it.id) {
                 HStack(spacing: 8) {
                     Text("쓰기").font(.callout).foregroundStyle(.secondary).frame(width: 44)
-                    ForEach(model.family.pets.filter { it.fits($0) }, id: \.id) { p in
-                        Button(p.name) { model.useNow(it.id, pet: p.id) }.disabled(model.family.home.count(it.id) == 0)
+                    // 팸마다 같은 칸 (못 쓰는 팸은 빈칸) — 0.12.2
+                    ForEach(model.family.pets, id: \.id) { p in
+                        Group {
+                            if it.fits(p) {
+                                Button { model.useNow(it.id, pet: p.id) } label: { Text(p.name).lineLimit(1).frame(width: 96) }
+                                    .disabled(model.family.home.count(it.id) == 0)
+                            } else { Color.clear.frame(height: 1) }
+                        }
+                        .frame(width: 130)
                     }
                     Spacer()
                 }
@@ -505,23 +523,28 @@ struct TrickChips: View {
         let age = pet.age()
         VStack(alignment: .leading, spacing: 10) {
             Text("재주").font(.callout).foregroundStyle(.secondary)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 96), spacing: 8)], alignment: .leading, spacing: 8) {
+            // 0.12.2: 모든 단추를 같은 크기·두 줄(위 재주 이름, 아래 익힌 정도)·가운데 정렬로. 아직 % 가 없으면 아래 줄은 비워 둠
+            // (0.12.1 까지: % 가 붙은 것만 길어지거나 두 줄로 넘어가 줄이 들쭉날쭉했음)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 92, maximum: 120), spacing: 10)], alignment: .center, spacing: 10) {
                 ForEach(TrickChips.list(pet.breed.kind), id: \.key) { t in
                     let open = age >= t.from && !(t.key == "hind" && Stage.of(age, pet.breed.kind) == .senior)
                     let skill = pet.tricks[t.key] ?? 0
+                    let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
                     Button { sel = sel == t.key ? nil : t.key } label: {
-                        Text(skill > 0 ? "\(t.title) \(Int(skill * 100))%" : t.title)
-                            .font(.callout.weight(.medium))
-                            .frame(minWidth: 72)
-                            .padding(.horizontal, 12).padding(.vertical, 7)
-                            .background(open ? Color.white.opacity(sel == t.key ? 0.32 : 0.16) : Color.white.opacity(0.05), in: Capsule())
-                            .overlay(Capsule().stroke(.white.opacity(sel == t.key ? 0.6 : 0), lineWidth: 1.5))
-                            .foregroundStyle(open ? Color.primary : Color.secondary.opacity(0.6))
-                            // 바라보면 고리와 똑같이: 단추 모양(캡슐) 그대로 밝아지고 조금 커짐 (0.10.14)
-                            // 0.10.13 은 .borderless 단추에 효과를 걸어 시스템이 단추 둘레를 둥근 네모로 부풀려 보였음 — 고리에서 고쳤던 것과 같은 실수
-                            .contentShape(.hoverEffect, Capsule())
-                            .hoverEffect(.highlight)
-                            .hoverEffect(isEnabled: true) { e, on, _ in e.scaleEffect(on ? 1.1 : 1) }
+                        VStack(spacing: 2) {
+                            Text(t.title).font(.callout.weight(.semibold))
+                            Text(skill > 0 ? "\(Int(skill * 100))%" : " ").font(.caption.monospacedDigit())
+                                .foregroundStyle(open ? Color.secondary : Color.secondary.opacity(0.6))
+                        }
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .background(open ? Color.white.opacity(sel == t.key ? 0.32 : 0.16) : Color.white.opacity(0.05), in: shape)
+                        .overlay(shape.stroke(.white.opacity(sel == t.key ? 0.6 : 0), lineWidth: 1.5))
+                        .foregroundStyle(open ? Color.primary : Color.secondary.opacity(0.6))
+                        // 바라보면 고리와 똑같이: 단추 모양 그대로 밝아지고 조금 커짐 (0.10.14) — 시스템 단추 모양은 쓰지 않음
+                        .contentShape(.hoverEffect, shape)
+                        .hoverEffect(.highlight)
+                        .hoverEffect(isEnabled: true) { e, on, _ in e.scaleEffect(on ? 1.08 : 1) }
                     }
                     .buttonStyle(RingPress())                      // 시스템 단추 모양 없이 (한 줄 안 단추마다 따로 눌림)
                 }
@@ -562,9 +585,15 @@ struct SettingsTab: View {
             // 말로 부르기·시키기: 간식으로 재주를 가르치며 말하면 그 말을 배움 (팸마다·사람마다 다른 말도 각각).
             // 이름을 부르고 말하면 그 팸만, 이름 없이 말하면 모두가 들음 (0.11.0)
             Section("목소리") {
-                Toggle("말 알아듣기", isOn: Binding(get: { voice }, set: { voice = $0; VoiceEar.enabled = $0 }))
-                LabeledContent("최근 들은 말", value: VoiceEar.recent.isEmpty ? "없음" : VoiceEar.recent.prefix(5).joined(separator: " · "))
-                Text("이름을 부른 뒤 말하면 그 팸만, 이름 없이 말하면 모두가 들어요").font(.footnote).foregroundStyle(.secondary)
+                Toggle("말 알아듣기", isOn: Binding(get: { voice }, set: { voice = $0; VoiceEar.enabled = $0; model.session?.setVoice($0) }))
+                // 마이크 상태와 들은 말을 1초마다 새로 (0.12.2: 듣고 있는지·안 들으면 왜인지 보이게)
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    VStack(spacing: 10) {
+                        LabeledContent("마이크", value: model.session == nil ? "함께하는 동안 켜져요" : VoiceEar.status)
+                        LabeledContent("최근 들은 말", value: VoiceEar.recent.isEmpty ? "없음" : VoiceEar.recent.prefix(5).joined(separator: " · "))
+                    }
+                }
+                Text("이름을 넣어 말하면 그 팸, 이름 없이 말하면 바라보는 팸(그 말을 알 때) 또는 그 말을 아는 팸 모두가 해요").font(.footnote).foregroundStyle(.secondary)
             }
             // 팸마다 재주·배운 말 (한 화면에 모두)
             ForEach(fam.pets, id: \.id) { p in

@@ -24,27 +24,43 @@ final class VoiceEar {
     }
 
     /// 허락을 받고 듣기 시작. 실패하면 이유를 돌려줌
+    /// 지금 마이크 상태 (설정 '목소리'에 보임) — 0.12.2: 듣고 있는지 아닌지, 아니면 왜 아닌지
+    static var status = "꺼짐"
+    private var starting = false
+
     func start() async -> String? {
-        guard VoiceEar.enabled else { return nil }
+        guard VoiceEar.enabled else { VoiceEar.status = "꺼짐 (말 알아듣기 끔)"; return nil }
+        guard !running, !starting else { return nil }
+        starting = true
+        defer { starting = false }
+        VoiceEar.status = "켜는 중…"
         let sp = await withCheckedContinuation { (c: CheckedContinuation<SFSpeechRecognizerAuthorizationStatus, Never>) in
             SFSpeechRecognizer.requestAuthorization { c.resume(returning: $0) }
         }
-        guard sp == .authorized else { return "음성 인식을 허락하면 말로 부를 수 있어요." }
+        guard sp == .authorized else { VoiceEar.status = "음성 인식 허락 안 됨 (기기 설정 › 개인정보 보호 › 음성 인식)"; return "음성 인식을 허락하면 말로 부를 수 있어요." }
         let mic = await AVAudioApplication.requestRecordPermission()
-        guard mic else { return "마이크를 허락하면 말로 부를 수 있어요." }
+        guard mic else { VoiceEar.status = "마이크 허락 안 됨 (기기 설정 › 개인정보 보호 › 마이크)"; return "마이크를 허락하면 말로 부를 수 있어요." }
         let r = SFSpeechRecognizer(locale: Locale(identifier: "ko-KR")) ?? SFSpeechRecognizer()
-        guard let r, r.isAvailable else { return "이 기기에서 음성 인식을 쓸 수 없어요." }
+        guard let r, r.isAvailable else { VoiceEar.status = "이 기기에서 음성 인식을 쓸 수 없음"; return "이 기기에서 음성 인식을 쓸 수 없어요." }
         worker.onText = VoiceEar.handler(self)
         let w = worker
-        let ok = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in w.start(r) { c.resume(returning: $0) } }
-        guard ok else { return "마이크를 시작하지 못했어요." }
+        let err = await withCheckedContinuation { (c: CheckedContinuation<String?, Never>) in w.start(r) { c.resume(returning: $0) } }
+        if let err { VoiceEar.status = "마이크를 켜지 못함 — " + err; return "마이크를 켜지 못했어요. 잠시 뒤 다시 켜 볼게요." }
         running = true
+        VoiceEar.status = "듣는 중"
         return nil
     }
 
     func stop() {
         running = false
         worker.stop()
+        VoiceEar.status = "꺼짐"
+    }
+
+    /// 일꾼이 마이크가 멈춘 것을 알아채고 다시 켰는지 (설정 표시용)
+    func refreshStatus() {
+        guard running else { return }
+        VoiceEar.status = worker.live ? "듣는 중" : "마이크 다시 켜는 중…"
     }
 
     /// 일꾼 쪽(다른 스레드)에서 부르는 함수 — 메인 격리 밖에서 만든 클로저로만 닿음
@@ -182,6 +198,9 @@ final class VoiceEar {
 }
 
 /// 마이크 + 음성 인식 일꾼: 자기 줄(q)에서만 돎. 결과 글자는 onText 로 (묶음 번호, 글자, 끝남)
+/// 0.12.2: 마이크(오디오 엔진)가 중간에 멈춰도 다시 켬 — 오디오 구성이 바뀌거나(소리를 내는 쪽이 오디오를 다시 잡을 때) 끊김(인터럽션)이
+/// 오면 AVAudioEngine 은 스스로 멈추고 다시 켜지지 않음. 0.12.1 까지는 그 뒤로 마이크가 꺼진 채(주황 불 없음) 아무 말도 못 들었음.
+/// 또 한 번 멈춘(stop) 일꾼은 다시 시작해도 '멈춤' 표시가 남아 듣기를 시작하지 않았음
 final class SpeechWorker: @unchecked Sendable {
     var onText: (@Sendable (Int, String, Bool) -> Void)?
     private let q = DispatchQueue(label: "af.speech", qos: .utility)
@@ -195,48 +214,96 @@ final class SpeechWorker: @unchecked Sendable {
     private var stopped = false
     private var tapOn = false
     private var hints: [String] = []
+    private var lastBegin = Date()
+    private var engineAt = Date.distantPast
+    private var observers: [NSObjectProtocol] = []
+    private var _live = false
+    /// 마이크가 지금 켜져 소리를 받고 있는지
+    var live: Bool { lock.lock(); defer { lock.unlock() }; return _live }
+    private func setLive(_ v: Bool) { lock.lock(); _live = v; lock.unlock() }
 
     /// 지금 말이 끝났으니 다음 말은 새 묶음으로 (q 에서)
     func restart() { q.async { self.begin() } }
     func setHints(_ h: [String]) { q.async { self.hints = h } }
 
-    func start(_ r: SFSpeechRecognizer, done: @escaping @Sendable (Bool) -> Void) {
+    func start(_ r: SFSpeechRecognizer, done: @escaping @Sendable (String?) -> Void) {
         q.async {
+            self.stopped = false
             self.recognizer = r
             let rq = OperationQueue()
             rq.maxConcurrentOperationCount = 1
             rq.qualityOfService = .utility
             r.queue = rq                                   // 인식 결과도 메인이 아닌 곳에서 받음
-            do {
-                let ses = AVAudioSession.sharedInstance()
-                try ses.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers])
-                try ses.setActive(true)
-                let input = self.engine.inputNode
-                let fmt = input.outputFormat(forBus: 0)
-                input.installTap(onBus: 0, bufferSize: 2048, format: fmt) { [weak self] buf, _ in self?.feed(buf) }
-                self.tapOn = true
-                self.engine.prepare()
-                try self.engine.start()
-            } catch {
-                done(false)
-                return
-            }
+            if let err = self.startEngine() { done(err); return }
+            self.watch()
             self.begin()
-            // 기기 안 인식은 1분 제한이 없음 — 혹시 멈춰 있어도 4분마다 새로
+            // 3초마다: 마이크가 멈췄으면 다시 켬. 듣기 묶음은 4분마다 새로 (기기 안 인식은 1분 제한이 없음)
+            self.timer?.cancel()
             let t = DispatchSource.makeTimerSource(queue: self.q)
-            t.schedule(deadline: .now() + 240, repeating: 240)
-            t.setEventHandler { [weak self] in self?.begin() }
+            t.schedule(deadline: .now() + 3, repeating: 3)
+            t.setEventHandler { [weak self] in
+                guard let self, !self.stopped else { return }
+                if !self.engine.isRunning { self.setLive(false); if self.startEngine() == nil { self.begin() } }
+                else if Date().timeIntervalSince(self.lastBegin) > 240 { self.begin() }
+            }
             t.resume()
             self.timer = t
-            done(true)
+            done(nil)
         }
+    }
+
+    /// 오디오 세션 + 엔진 + 마이크 탭 켜기 (q 에서). 실패하면 이유
+    private func startEngine() -> String? {
+        if engine.isRunning { engine.stop() }
+        if tapOn { engine.inputNode.removeTap(onBus: 0); tapOn = false }
+        do {
+            let ses = AVAudioSession.sharedInstance()
+            try ses.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers])
+            try ses.setActive(true)
+            let input = engine.inputNode
+            let fmt = input.outputFormat(forBus: 0)
+            guard fmt.sampleRate > 0, fmt.channelCount > 0 else { return "마이크 입력이 아직 없음" }
+            input.installTap(onBus: 0, bufferSize: 2048, format: fmt) { [weak self] buf, _ in self?.feed(buf) }
+            tapOn = true
+            engine.prepare()
+            try engine.start()
+            engineAt = Date()
+            setLive(true)
+            return nil
+        } catch {
+            setLive(false)
+            return error.localizedDescription
+        }
+    }
+
+    /// 마이크를 멈추게 하는 일(오디오 구성 바뀜·끊김·미디어 서비스 재시작)을 들으면 곧 다시 켬
+    private func watch() {
+        guard observers.isEmpty else { return }
+        let nc = NotificationCenter.default
+        let again: @Sendable (Notification) -> Void = { [weak self] _ in
+            self?.q.asyncAfter(deadline: .now() + 0.5) {
+                // 다시 켜면서 생기는 구성 바뀜 소식에 또 다시 켜는 되풀이를 막음 (2초 안엔 한 번만)
+                guard let self, !self.stopped, Date().timeIntervalSince(self.engineAt) > 2 || !self.engine.isRunning else { return }
+                self.setLive(false)
+                if self.startEngine() == nil { self.begin() }
+            }
+        }
+        observers.append(nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil, using: again))
+        observers.append(nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: nil, using: again))
+        observers.append(nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { [weak self] n in
+            let t = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap { AVAudioSession.InterruptionType(rawValue: $0) }
+            if t == .ended { again(n) } else { self?.setLive(false) }
+        })
     }
 
     func stop() {
         q.async {
             self.stopped = true
+            self.setLive(false)
             self.timer?.cancel()
             self.timer = nil
+            for o in self.observers { NotificationCenter.default.removeObserver(o) }
+            self.observers.removeAll()
             self.task?.cancel()
             self.task = nil
             self.lock.lock(); self.request?.endAudio(); self.request = nil; self.lock.unlock()
@@ -257,6 +324,7 @@ final class SpeechWorker: @unchecked Sendable {
         guard !stopped, let r = recognizer else { return }
         gen += 1
         let g = gen
+        lastBegin = Date()
         task?.cancel()
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true

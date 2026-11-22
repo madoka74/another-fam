@@ -7,7 +7,7 @@ import simd
 /// 규칙(어나더 스페이스 기준서 5와 같음): 이동은 늘 길찾기, 막히면 곧 다른 행동, 가구·벽과 겹치지 않게, 동작이 끊길 때 이어지는 값은 초기화
 @MainActor
 final class Dog {
-    enum Act: Equatable {
+    enum Act: Hashable {
         case idle, wander, sleep, eat, drink, potty, greet, come, ask, fetch, toy, tug, petted, held, hand, trick, nurse, perch, watch, zoom, heel, fall, social
         case hunt, scratch               // 고양이 (0.12.0): 낚싯대 깃털 사냥 · 스크래처 긁기
     }
@@ -273,7 +273,26 @@ final class Dog {
     }
 
     /// target 으로 감. 반환: 0 가는 중, 1 닿음, -1 못 감
+    /// 가지 못한 일 기억 (0.12.2): 같은 일이 30초 안에 두 번 막히면 20초 동안 스스로는 다시 고르지 않음.
+    /// 0.12.1 까지: 사람·다른 팸·그릇 둘레에 막혀 '다가가기 → 막힘 → 1~2초 쉼 → 또 다가가기'를 제자리에서 수십 번 되풀이했음
+    private var failN: [Act: (n: Int, at: Double)] = [:]
+    private var blockedUntil: [Act: Double] = [:]
+    private var thinking = false
+
     private func travel(_ dt: Float, to t0: SIMD2<Float>, reach: Float, fast: Int) -> Int {
+        let r = travelCore(dt, to: t0, reach: reach, fast: fast)
+        if r == -1 {
+            let now = s.now
+            var f = failN[act] ?? (n: 0, at: now)
+            if now - f.at > 30 { f = (n: 0, at: now) }
+            f.n += 1; f.at = now
+            failN[act] = f
+            if f.n >= 2 { blockedUntil[act] = now + 20; failN[act] = nil }
+        } else if r == 1 { failN[act] = nil }
+        return r
+    }
+
+    private func travelCore(_ dt: Float, to t0: SIMD2<Float>, reach: Float, fast: Int) -> Int {
         // 목표가 내 몸 안이면(손에 든 간식·줄·내민 손 등) 몸 바깥 가장 가까운 곳으로 (0.10.9)
         let t = outsidePack(outsideUser(t0))
         let d = simd_distance(xz, t)
@@ -594,6 +613,13 @@ final class Dog {
 
     // MARK: 행동 바꾸기
     private func begin(_ a: Act, for dur: Double = 0) {
+        // 스스로 고른 일이 요즘 계속 막혔으면 대신 그 자리에서 쉬며 다른 작은 행동 (사람이 시킨 일은 그대로)
+        if thinking, a != .idle, a != .potty, a != .sleep, let b = blockedUntil[a], s.now < b {
+            thinking = false
+            begin(.idle, for: Double.random(in: 3...7))
+            fidget()
+            return
+        }
         if act == .tug || act == .toy || act == .fetch { if a != .toy && a != .fetch && a != .tug { dropCarry() } }
         if act == .eat || act == .drink || act == .nurse { anim.stop() }
         anim.overlay(nil)
@@ -1072,7 +1098,9 @@ final class Dog {
                 return
             }
             if anim.busy { return }
+            thinking = true
             think()
+            thinking = false
         case .wander:
             let r = travel(dt, to: spot, reach: 0.1, fast: 0)
             if r != 0 { begin(.idle, for: Double.random(in: 1.5...5)); fidget() }

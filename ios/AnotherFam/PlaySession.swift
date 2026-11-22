@@ -129,7 +129,7 @@ final class PlaySession {
         if let note = await room.start() { toast(note) }
         ear.onWord = { [weak self] w in self?.heardWord(w) }
         hintWords()
-        Task { if let why = await ear.start() { toast(why) } }
+        startEar()
         now = CACurrentMediaTime()
         startAt = now
         homeWaitUntil = now + 15
@@ -157,6 +157,26 @@ final class PlaySession {
             dogs.append(d)
             return true
         }
+    }
+
+    /// 마이크 켜기 (0.12.2): 켜지 못하면 이유를 알리고 5초 뒤 다시 (허락 안 됨은 다시 묻지 않음)
+    @ObservationIgnored private var earRetry = 0
+    private func startEar() {
+        Task {
+            guard !ended, VoiceEar.enabled else { return }
+            if let why = await ear.start() {
+                if earRetry == 0 { toast(why) }
+                guard why.contains("다시 켜") , earRetry < 12, !ended else { return }
+                earRetry += 1
+                try? await Task.sleep(for: .seconds(5))
+                startEar()
+            } else { earRetry = 0 }
+        }
+    }
+
+    /// 설정의 '말 알아듣기'를 바꾸면 바로 켜고 끔 (0.12.1 까지는 다음에 함께하기를 열 때까지 그대로였음)
+    func setVoice(_ on: Bool) {
+        if on { earRetry = 0; startEar() } else { ear.stop() }
     }
 
     /// 말 알아듣기에 미리 알려 줄 말: 재주 말·모든 팸 이름·배운 말
@@ -1005,6 +1025,7 @@ final class PlaySession {
         }
         room.tick(now: now, dt: dt)
         ear.tick(now: now)
+        ear.refreshStatus()
         if let h = room.head() {
             userPos = simd_make_float3(h.columns.3)
             var f = -simd_make_float3(h.columns.2)
