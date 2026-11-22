@@ -191,41 +191,21 @@ final class PlaySession {
     /// ① 이름이 들어 있으면 그 팸 (이름과 말을 붙여 말해도 나눔). 이름을 부른 뒤 5초 안에 한 말도 그 팸에게
     /// ② 이름이 없으면 내가 바라보는 팸(시선 20° 안·5m 안)이 그 말을 알면 그 팸
     /// ③ 그 밖엔 그 말을 아는 팸 모두
-    /// 0.11.0~0.12.0: 이름+말을 붙여 적으면 말이 사라졌고, 자는 팸은 이름을 불러도 깨지 않았고, 들었는지 알 길이 없었음 → 짧은 알림
+    /// 0.11.0~0.12.0: 이름+말을 붙여 적으면 말이 사라졌고, 자는 팸은 이름을 불러도 깨지 않았음
     private func heardWord(_ w: String) {
         for p in fam.pets {
             let n = p.name.lowercased().replacingOccurrences(of: " ", with: "")
             guard n.count >= 2 && w.contains(n), let d = dog(p.id) else { continue }
             lastHeard = (p.id, now)
-            switch d.hear(w) {
-            case .stirred: toast("\(p.name) · 자다가 귀만 쫑긋 — 한 번 더 부르면 깨요")
-            case .woke: toast("\(p.name) · 깼어요")
-            case .busy(let why): toast("\(p.name) · \(why)")
-            default: break
-            }
+            d.hear(w)
             return
         }
         var to: [Dog] = []
         if let l = lastHeard, now - l.at < 5, let d = dog(l.pid) { to = [d]; lastHeard = (l.pid, now) }
         else if let d = gazedDog(), d.knows(w) { to = [d] }
         else { to = dogs.filter { $0.entity.isEnabled } }
-        var done: [String] = [], cant: [String] = [], unsure: [String] = []
-        for d in to {
-            let nm = fam.pet(d.pid)?.name ?? ""
-            switch d.hear(w) {
-            case .doing(let t): done.append("\(nm) → \(t)")
-            case .busy(let why): cant.append("\(nm) \(why)")
-            case .young: cant.append("\(nm) 아직 어려요")
-            case .unsure: unsure.append(nm)
-            default: break
-            }
-        }
-        if !done.isEmpty { toast("'\(w)' · " + done.joined(separator: ", ")) }
-        else if !cant.isEmpty { toast("'\(w)' · " + cant.joined(separator: ", ")) }
-        else if !unsure.isEmpty { toast("'\(w)' · \(unsure.joined(separator: ", ")) 갸웃 (배우는 중)") }
-        else if Dog.cueWords.contains(w) || dogs.contains(where: { $0.holdingTreatNear }) {
-            toast(to.count == 1 ? "'\(w)' · \(fam.pet(to[0].pid)?.name ?? "") 아직 이 말을 몰라요" : "'\(w)' · 아직 이 말을 배운 팸이 없어요")
-        }
+        // 0.12.3: 들은 말·한 재주 알림은 띄우지 않음 (마이크가 잘 듣는지는 설정 › 목소리의 '마이크'·'최근 들은 말'에서 봄)
+        for d in to { d.hear(w) }
     }
 
     /// 내가 바라보는 팸: 머리 방향에서 20° 안, 5m 안에서 가장 가운데

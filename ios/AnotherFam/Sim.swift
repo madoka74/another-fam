@@ -514,7 +514,18 @@ struct Family: Codable, Equatable {
     /// 저장된 글 → 가족. 예전(0.10.14 까지) 한 마리 글이면 그 팸 하나뿐인 가족으로
     static func decode(_ d: Foundation.Data) -> Family? {
         guard let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return nil }
-        if o["pets"] != nil { return try? JSONDecoder().decode(Family.self, from: d) }
+        if o["pets"] != nil {
+            guard var f = try? JSONDecoder().decode(Family.self, from: d) else { return nil }
+            // 0.12.3: '코' 재주를 '뒤로'(강아지)·'하이파이브'(고양이)로 바꿈 — 예전 '코' 익힘과 그 말 짝을 지움
+            for i in f.pets.indices {
+                f.pets[i].tricks["touch"] = nil
+                for (w, m) in f.pets[i].words where m["touch"] != nil {
+                    var m2 = m; m2["touch"] = nil
+                    f.pets[i].words[w] = m2.isEmpty ? nil : m2
+                }
+            }
+            return f
+        }
         guard o["name"] != nil, let p = try? JSONDecoder().decode(PetState.self, from: d) else { return nil }
         var f = Family()
         f.pets = [p]
