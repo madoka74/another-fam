@@ -167,14 +167,58 @@ final class PlaySession {
         ear.names = fam.pets.map { $0.name.lowercased().replacingOccurrences(of: " ", with: "") }
     }
 
-    /// 들은 말 → 팸에게: 이름을 부르면 그 팸(뒤따르는 말 3초도 그 팸에게), 이름 없이 한 말은 모두가 들음
+    /// 들은 말 → 팸에게 (0.12.1 원칙 — 설명서 '말로 부르기'와 같음):
+    /// ① 이름이 들어 있으면 그 팸 (이름과 말을 붙여 말해도 나눔). 이름을 부른 뒤 5초 안에 한 말도 그 팸에게
+    /// ② 이름이 없으면 내가 바라보는 팸(시선 20° 안·5m 안)이 그 말을 알면 그 팸
+    /// ③ 그 밖엔 그 말을 아는 팸 모두
+    /// 0.11.0~0.12.0: 이름+말을 붙여 적으면 말이 사라졌고, 자는 팸은 이름을 불러도 깨지 않았고, 들었는지 알 길이 없었음 → 짧은 알림
     private func heardWord(_ w: String) {
         for p in fam.pets {
             let n = p.name.lowercased().replacingOccurrences(of: " ", with: "")
-            if n.count >= 2 && w.contains(n) { lastHeard = (p.id, now); dog(p.id)?.hear(w); return }
+            guard n.count >= 2 && w.contains(n), let d = dog(p.id) else { continue }
+            lastHeard = (p.id, now)
+            switch d.hear(w) {
+            case .stirred: toast("\(p.name) · 자다가 귀만 쫑긋 — 한 번 더 부르면 깨요")
+            case .woke: toast("\(p.name) · 깼어요")
+            case .busy(let why): toast("\(p.name) · \(why)")
+            default: break
+            }
+            return
         }
-        if let l = lastHeard, now - l.at < 3, let d = dog(l.pid) { d.hear(w); return }
-        for d in dogs { d.hear(w) }
+        var to: [Dog] = []
+        if let l = lastHeard, now - l.at < 5, let d = dog(l.pid) { to = [d]; lastHeard = (l.pid, now) }
+        else if let d = gazedDog(), d.knows(w) { to = [d] }
+        else { to = dogs.filter { $0.entity.isEnabled } }
+        var done: [String] = [], cant: [String] = [], unsure: [String] = []
+        for d in to {
+            let nm = fam.pet(d.pid)?.name ?? ""
+            switch d.hear(w) {
+            case .doing(let t): done.append("\(nm) → \(t)")
+            case .busy(let why): cant.append("\(nm) \(why)")
+            case .young: cant.append("\(nm) 아직 어려요")
+            case .unsure: unsure.append(nm)
+            default: break
+            }
+        }
+        if !done.isEmpty { toast("'\(w)' · " + done.joined(separator: ", ")) }
+        else if !cant.isEmpty { toast("'\(w)' · " + cant.joined(separator: ", ")) }
+        else if !unsure.isEmpty { toast("'\(w)' · \(unsure.joined(separator: ", ")) 갸웃 (배우는 중)") }
+        else if Dog.cueWords.contains(w) || dogs.contains(where: { $0.holdingTreatNear }) {
+            toast(to.count == 1 ? "'\(w)' · \(fam.pet(to[0].pid)?.name ?? "") 아직 이 말을 몰라요" : "'\(w)' · 아직 이 말을 배운 팸이 없어요")
+        }
+    }
+
+    /// 내가 바라보는 팸: 머리 방향에서 20° 안, 5m 안에서 가장 가운데
+    private func gazedDog() -> Dog? {
+        var best: (Dog, Float)?
+        for d in dogs where d.entity.isEnabled {
+            let v = d.headWorld - userPos
+            let l = simd_length(v)
+            guard l > 0.05, l < 5 else { continue }
+            let a = acos(max(-1, min(1, simd_dot(v / l, userLook))))
+            if a < 0.35 && (best == nil || a < best!.1) { best = (d, a) }
+        }
+        return best?.0
     }
 
     /// 함께하는 중에 입양: 바로 공간에 나옴 (입양 키트 물그릇·담요와 함께)
@@ -874,7 +918,9 @@ final class PlaySession {
         if age < Catalog.weanAge && !(age >= 21 && pet.has("bowl_food") && Catalog.foodFor(age, kd).contains(where: { !Catalog.isFormula($0) && pet.count($0) > 0 })) {
             guard pet.has("bottle"), pet.count(Catalog.formula(kd)) > 0 || pet.bottle > 0.01 else { AppModel.shared.showMain(tab: 2, note: "\(pet.name) 젖병과 분유가 필요해요"); return }
             let k = Own.key("bottle", pk)
-            if !isOut(k), let why = takeOut(k) { toast(why); return }
+            // 꺼낸 젖병은 다시 누르면 넣음 — 사료 봉지·물병과 같게 (0.12.0 까지: 꺼내 둔 젖병에도 계속 '집어 대 주세요'만 떴음)
+            if isOut(k) { putBack(k); toast("\(pet.name) 젖병을 넣었어요"); return }
+            if let why = takeOut(k) { toast(why); return }
             toast("젖병을 집어 \(pet.name) 입에 대 주세요")
             return
         }

@@ -1088,7 +1088,8 @@ final class Dog {
         case .ask:
             if phase >= 20 {
                 // 말로 시킨 재주: 사람을 보며 자세를 잡고, 이어 할 동작(굴러·손)이 있으면 함
-                _ = face(s.userPos, dt, rate: 4)
+                // 앉아·엎드려 등 자세를 잡은 뒤엔 고개로만 사람을 봄 (0.12.0 까지: 사람이 옆에 있으면 몸을 돌리려고 시킨 자세에서 일어섰음)
+                if anim.posture == standName { _ = face(s.userPos, dt, rate: 4) }
                 if let k = pendingTrick, anim.settled {
                     pendingTrick = nil
                     if k == "roll" { anim.play("roll_over", then: "down"); rolledAt = now + 1.6 }
@@ -2013,7 +2014,7 @@ final class Dog {
         if want.isEmpty { lureT = 0; return }
         if want != lureKind { lureKind = want; lureT = 0 }
         let skill = pet.tricks[want] ?? 0
-        if anim.posture != want && !anim.busy {
+        if anim.posture != want && !anim.busy && s.now - commandAt > 4 {      // 말로 시킨 자세는 4초 동안 간식 자리로 바꾸지 않음
             // 처음엔 서툴러서 가끔 딴짓 (짖거나 뛰어오름)
             if Float.random(in: 0...1) < 0.012 * (1 - skill) { anim.play("hop", then: anim.posture); bark() }
             else if actT > 0.6 { anim.setPosture(want) }
@@ -2054,26 +2055,101 @@ final class Dog {
     private var spinAcc: Float = 0, lastLureAng: Float?, demandT: Float = 0, offerHandT: Float = 0
     private var commandTrick = ""
 
-    /// 사람이 한 낱말. 이름이면 돌아보고 오고, 배운 말이면 익힌 만큼 그 재주를 함 (모르면 고개만 갸웃)
-    func hear(_ w: String) {
+    /// 들은 말에 팸이 어떻게 했는지 (PlaySession 이 짧은 알림으로 보여 줌 — 0.12.1)
+    enum Heard: Equatable {
+        case stirred                 // 자다가 이름을 들음 — 귀만 쫑긋 (한 번 더 부르면 깸)
+        case woke                    // 이름을 듣고 깸
+        case named                   // 이름을 듣고 돌아봄 (마음 내키면 옴)
+        case busy(String)            // 지금 하는 일 때문에 못 함 (이유)
+        case young                   // 아직 말을 배울 나이가 아님
+        case doing(String)           // 재주를 함 (재주 이름)
+        case unsure                  // 배우는 중 — 알아들을 듯 말 듯 갸웃
+        case unknown                 // 모르는 말
+    }
+    private var nameCallAt: Double = -99
+
+    /// 사람이 한 낱말 (0.12.1 원칙):
+    /// · 이름 — 깨어 있으면 귀를 쫑긋하고 돌아봄(마음 내키면 옴). 자고 있으면 처음엔 귀만 쫑긋, 8초 안에 한 번 더 부르면 깸
+    /// · 익힌 말(80% 넘음) — 할 수 있는 상태면 꼭 함 / 배우는 중(20~80%) — 익힌 만큼의 확률로 함, 못 하면 갸웃
+    /// · 간식을 든 채 말해도 알아들음 (말한 재주를 하고, 그 간식으로 상을 받음)
+    @discardableResult
+    func hear(_ w: String) -> Heard {
         let now = s.now
         heardWords.append((w, now))
-        // 간식으로 가르치는 중이면 들은 말을 잠깐 보여 줌 (마이크가 알아들었는지 바로 알 수 있게)
-        if act == .trick || s.props.contains(where: { ($0.base == "treat" || $0.base == "dental") && $0.heldBy != nil }) { s.toast("들었어요 · '\(w)'") }
         heardWords.removeAll { now - $0.1 > 15 }
         let name = pet.name.lowercased().replacingOccurrences(of: " ", with: "")
         if name.count >= 2 && w.contains(name) {
-            if act == .sleep || act == .held || act == .eat || act == .nurse { if act != .sleep { anim.overlay("ear_perk") }; return }
+            if act == .sleep {
+                if baby { return .busy("자는 중") }
+                if now - nameCallAt < 8 {
+                    nameCallAt = -99
+                    begin(.idle, for: 1.5)
+                    anim.play("wake", then: "down")
+                    pet.asleep = false
+                    return .woke
+                }
+                nameCallAt = now
+                anim.overlay("ear_perk")
+                return .stirred
+            }
+            nameCallAt = -99
+            if act == .held || act == .eat || act == .nurse || act == .drink || act == .potty {
+                anim.overlay("ear_perk")
+                return .busy(busyWhy)
+            }
             anim.overlay("ear_perk")
             heard(false)
-            return
+            return .named
         }
-        guard !baby, stage.rawValue >= Stage.social.rawValue else { return }
-        guard act != .sleep, act != .eat, act != .drink, act != .nurse, act != .potty, act != .held, act != .fall, act != .tug, act != .trick, act != .perch else { return }
-        guard simd_distance(pos, s.userPos) < 5, let m = pet.words[w], let best = m.max(by: { $0.value < $1.value }), best.value >= 0.2 else { return }
-        let chance = min(1, best.value * 1.1) * (0.55 + 0.45 * pet.bond) * (stage == .senior ? 0.85 : 1)
-        if Float.random(in: 0...1) < chance { obey(best.key) }
-        else { anim.overlay(Bool.random() ? "tilt_l" : "tilt_r") }          // 알아들을 듯 말 듯
+        if baby || stage.rawValue < Stage.social.rawValue { return pet.words[w] == nil ? .unknown : .young }
+        guard let m = pet.words[w], let best = m.max(by: { $0.value < $1.value }), best.value >= 0.2 else { return .unknown }
+        if [.sleep, .eat, .drink, .nurse, .potty, .held, .fall, .perch].contains(act) { return .busy(busyWhy) }
+        guard simd_distance(pos, s.userPos) < 5 else { return .busy("멀리 있음") }
+        let chance: Float = best.value >= 0.8 ? 1 : best.value
+        guard Float.random(in: 0...1) < chance else {
+            anim.overlay(Bool.random() ? "tilt_l" : "tilt_r")          // 알아들을 듯 말 듯
+            return .unsure
+        }
+        if act == .trick || act == .tug { return obeyHolding(best.key) }
+        obey(best.key)
+        return .doing(Dog.trickTitle(best.key, cat: cat))
+    }
+
+    /// 이 말을 조금이라도 익혔는지 (바라보는 팸에게 보낼지 정할 때)
+    func knows(_ w: String) -> Bool { (pet.words[w]?.values.max() ?? 0) >= 0.2 }
+    /// 손에 든 간식을 보고 있는 중 (그땐 모르는 말도 '들었어요' 알림)
+    var holdingTreatNear: Bool { act == .trick }
+
+    private var busyWhy: String {
+        switch act {
+        case .sleep: return "자는 중"
+        case .eat, .drink, .nurse: return "먹는 중"
+        case .potty: return "볼일 보는 중"
+        case .held: return "안겨 있음"
+        case .perch: return "높은 곳에 있음"
+        case .fall: return "떨어지는 중"
+        default: return "다른 일 하는 중"
+        }
+    }
+
+    /// 간식(또는 장난감)을 든 채 시킨 재주 (0.12.1): 간식 쪽으로 이끄는 중이어도 말한 재주를 함.
+    /// 0.12.0 까지는 손에 간식을 들면 말을 아예 듣지 않았음
+    private func obeyHolding(_ k: String) -> Heard {
+        if act == .tug { begin(.idle, for: 0.5) }
+        commandAt = s.now
+        commandTrick = k
+        switch k {
+        case "sit", "down", "beg", "hind": anim.setPosture(k)
+        case "roll":
+            if anim.posture == "down" && !anim.busy { anim.play("roll_over", then: "down"); rolledAt = s.now + 1.6 } else { anim.setPosture("down") }
+        case "paw":
+            if anim.posture == "sit" && !anim.busy { anim.play(Bool.random() ? "paw_l" : "paw_r", then: "sit"); pawAt = s.now } else { anim.setPosture("sit") }
+        case "spin":
+            if anim.posture == "stand" && !anim.busy { anim.play(Bool.random() ? "spin_l" : "spin_r", then: "stand"); spunAt = s.now + 2.6 } else { anim.setPosture("stand") }
+        case "speak": bark(); barkedAt = s.now
+        default: break
+        }
+        return .doing(Dog.trickTitle(k, cat: cat))
     }
 
     private func obey(_ k: String) {

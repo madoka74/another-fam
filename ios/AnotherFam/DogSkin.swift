@@ -32,8 +32,9 @@ private final class SkinResult: @unchecked Sendable {
     let ks: [Int]
     let R: [simd_float3x3], T: [SIMD3<Float>], S: [SIMD3<Float>]
     let job: SkinJob
-    init(_ v: [DogVert], _ ks: [Int], _ R: [simd_float3x3], _ T: [SIMD3<Float>], _ S: [SIMD3<Float>], _ j: SkinJob) {
-        verts = v; self.ks = ks; self.R = R; self.T = T; self.S = S; job = j
+    let lo: SIMD3<Float>, hi: SIMD3<Float>
+    init(_ v: [DogVert], _ ks: [Int], _ R: [simd_float3x3], _ T: [SIMD3<Float>], _ S: [SIMD3<Float>], _ j: SkinJob, _ lo: SIMD3<Float>, _ hi: SIMD3<Float>) {
+        verts = v; self.ks = ks; self.R = R; self.T = T; self.S = S; job = j; self.lo = lo; self.hi = hi
     }
 }
 
@@ -213,15 +214,7 @@ final class DogSkin {
                 ids.withUnsafeBytes { src in raw.copyMemory(from: UnsafeRawBufferPointer(rebasing: src[0..<min(src.count, raw.count)])) }
             }
             // 털 끝 빛깔 구역마다 한 덩어리 (구역마다 재질이 다름 — 말티즈는 하나). indexOffset 은 바이트
-            let bb = BoundingBox(min: SIMD3<Float>(repeating: -0.7), max: SIMD3<Float>(repeating: 0.7))
-            var parts: [LowLevelMesh.Part] = []
-            var off = 0
-            for (z, n) in d.zones.enumerated() where n > 0 {
-                parts.append(LowLevelMesh.Part(indexOffset: off * 3 * MemoryLayout<UInt32>.stride, indexCount: n * 3, topology: .triangle, materialIndex: z, bounds: bb))
-                off += n
-            }
-            if parts.isEmpty { parts = [LowLevelMesh.Part(indexCount: ids.count, topology: .triangle, bounds: bb)] }
-            m.parts.replaceAll(parts)
+            m.parts.replaceAll(parts(BoundingBox(min: SIMD3<Float>(-0.25, -0.05, -0.4), max: SIMD3<Float>(0.25, 0.45, 0.35))))
             guard let res = try? MeshResource(from: m) else { return nil }
             let e = ModelEntity(mesh: res, materials: mats(k, clean: 1, thin: 0))
             if k == 10 { e.components.set(GroundingShadowComponent(castsShadow: true)) }
@@ -232,6 +225,21 @@ final class DogSkin {
         entity.addChild(jawPivot)
         buildFace()
     }
+
+    /// 털 끝 빛깔 구역마다 한 덩어리 (구역마다 재질이 다름 — 말티즈는 하나). indexOffset 은 바이트.
+    /// bounds = 지금 몸(털 끝까지)을 꼭 감싸는 상자 (0.12.1). 0.12.0 까지는 사방 0.7(성견 단위)의 큰 상자라, 팸을 안아 얼굴 가까이 들거나
+    /// 팸 곁에 얼굴을 가까이 대면 내 눈이 그 상자 안에 들어가 몸·털 그물이 통째로 그려지지 않고 따로 붙은 눈알·혀만 보였음
+    private func parts(_ bb: BoundingBox) -> [LowLevelMesh.Part] {
+        var out: [LowLevelMesh.Part] = []
+        var off = 0
+        for (z, n) in D.zones.enumerated() where n > 0 {
+            out.append(LowLevelMesh.Part(indexOffset: off * 3 * MemoryLayout<UInt32>.stride, indexCount: n * 3, topology: .triangle, materialIndex: z, bounds: bb))
+            off += n
+        }
+        if out.isEmpty { out = [LowLevelMesh.Part(indexCount: D.idx.count, topology: .triangle, bounds: bb)] }
+        return out
+    }
+    private var bbLo = SIMD3<Float>(repeating: 9), bbHi = SIMD3<Float>(repeating: -9)
 
     /// 털 빛깔 (깨끗함·노견 성김)이 눈에 띄게 달라졌을 때만 재질을 다시 만듦
     private var eyeOld: Float = -1
@@ -390,6 +398,12 @@ final class DogSkin {
             }
         }
         for k in 0..<DogSkin.N where shells[k].isEnabled != on[k] { shells[k].isEnabled = on[k] }
+        // 몸을 감싸는 상자: 1cm 넘게 달라졌을 때만 고쳐 씀 (2cm 여유)
+        if simd_reduce_max(simd_abs(r.lo - bbLo)) > 0.01 || simd_reduce_max(simd_abs(r.hi - bbHi)) > 0.01 {
+            bbLo = r.lo; bbHi = r.hi
+            let ps = parts(BoundingBox(min: r.lo - 0.02, max: r.hi + 0.02))
+            for m in meshes { m.parts.replaceAll(ps) }
+        }
         headPivot.transform = DogSkin.xform(r.R[J.head], r.S[J.head], r.T[J.head])
         jawPivot.transform = DogSkin.xform(r.R[J.jaw], r.S[J.jaw], r.T[J.jaw])
         // 눈 감기: 검은 눈을 위아래로 눌러 가는 선으로 (말티즈 눈가는 검은 테라 감으면 검은 선으로 보임)
@@ -433,6 +447,7 @@ final class DogSkin {
         var out = [DogVert](repeating: DogVert(p: .zero, n: .zero, uv: .zero), count: n * ks.count)
         let cb = job.growth.coatBody, cl = job.growth.coatLong, g = max(0.2, job.growth.g)
         let fn = job.floorN, fd = job.floorD
+        var lo = SIMD3<Float>(repeating: 9), hi = SIMD3<Float>(repeating: -9)
         for v in 0..<n {
             var p = SIMD3<Float>(0, 0, 0), nn = SIMD3<Float>(0, 0, 0), cc = SIMD3<Float>(0, 0, 0)
             let rp = D.pos[v], rn = D.nrm[v], rc = D.comb[v]
@@ -460,8 +475,9 @@ final class DogSkin {
                 let h: Float = simd_dot(q, fn) - fd - 0.0015 * t
                 if h < 0 { q -= fn * h }
                 out[i * n + v] = DogVert(p: q, n: nn, uv: uv)
+                lo = simd_min(lo, q); hi = simd_max(hi, q)
             }
         }
-        return SkinResult(out, ks, R, T, S, job)
+        return SkinResult(out, ks, R, T, S, job, lo, hi)
     }
 }

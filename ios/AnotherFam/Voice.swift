@@ -96,18 +96,61 @@ final class VoiceEar {
     /// ① 두 글자 이상 낱말은 그대로 (지금까지 배운 말 그대로 알아들음)
     /// ② 한 글자 조각('안'·'자')은 버리고, 여러 낱말이 짧으면(이름 빼고 6자 이하) 붙인 말('안 자' → '안자')도 넘김
     /// ③ 같은 말 되풀이('엎드려 엎드려')는 한 번으로
+    /// ④ (0.12.1) 이름: 인식기가 이름과 말을 붙여 적어도('깨몽앉아'·'깨몽아앉아') 이름과 말을 나눔 — 0.12.0 까지는 덩어리째
+    ///    이름으로만 넘겨 '앉아'가 사라졌음. 비슷하게 들린 이름('개몽'·'께몽')도 그 이름으로. 이름은 names 에 있는 모양 그대로 넘김
     static func utterance(_ t: String, names: [String]) -> [String] {
         var ws = words(t)
         var out: [String] = []
-        for name in names where !name.isEmpty {
-            if let i = ws.firstIndex(where: { $0.contains(name) }) { out.append(ws.remove(at: i)) }
+        let ns = names.filter { $0.count >= 2 }.sorted { $0.count > $1.count }
+        var rest: [String] = []
+        for w in ws {
+            var hit = false
+            for name in ns {
+                guard let r = nameSplit(w, name) else { continue }
+                if !out.contains(name) { out.append(name) }
+                if !r.isEmpty { rest.append(r) }
+                hit = true
+                break
+            }
+            if !hit { rest.append(w) }
         }
+        ws = rest
         for w in ws where w.count >= 2 || single.contains(w) {
             let u = unrepeat(w)
             if !out.contains(u) { out.append(u) }
         }
         let joined = unrepeat(ws.joined())
         if ws.count > 1, joined.count <= 6, !out.contains(joined) { out.append(joined) }
+        return out
+    }
+
+    /// 낱말이 이름으로 시작하면 이름 뒤에 붙은 말(부르는 '아'·'야'·'이'는 뺌)을, 아니면 nil.
+    /// 이름 앞에 붙은 조각('우리깨몽')도 이름으로 봄
+    static func nameSplit(_ w: String, _ name: String) -> String? {
+        let a = Array(sound(w)), n = Array(sound(name))
+        guard a.count >= n.count, n.count >= 2 else { return nil }
+        for st in 0...(a.count - n.count) where Array(a[st..<(st + n.count)]) == n {
+            var r = String(Array(w)[(st + n.count)...])
+            if r == "아" || r == "야" || r == "이" || r == "이야" || r == "이가" { r = "" }
+            else if (r.hasPrefix("아") || r.hasPrefix("야")) && r.count >= 3 { r.removeFirst() }
+            return r
+        }
+        return nil
+    }
+
+    /// 소리가 같거나 비슷한 한글을 하나로 (이름 맞추기용): 된소리 → 예사소리(ㄲ→ㄱ…), ㅐ/ㅔ, ㅒ/ㅖ, ㅙ/ㅚ/ㅞ 를 하나로
+    static func sound(_ s: String) -> String {
+        var out = ""
+        for u in s.unicodeScalars {
+            let v = Int(u.value)
+            guard v >= 0xAC00 && v <= 0xD7A3 else { out.unicodeScalars.append(u); continue }
+            let i = v - 0xAC00
+            var cho = i / 588, jung = (i % 588) / 28
+            let jong = i % 28
+            switch cho { case 1: cho = 0; case 4: cho = 3; case 8: cho = 7; case 10: cho = 9; case 13: cho = 12; default: break }
+            switch jung { case 1: jung = 5; case 3: jung = 7; case 10, 11: jung = 15; default: break }
+            if let c = Unicode.Scalar(0xAC00 + cho * 588 + jung * 28 + jong) { out.unicodeScalars.append(c) }
+        }
         return out
     }
 

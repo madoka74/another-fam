@@ -46,6 +46,10 @@ final class DogAnimator {
     /// 이번 화면에 지나간 동작 속 사건 (발 디딤·핥기 등)
     private(set) var events: [String] = []
     private(set) var pose = Pose()
+    /// 몸 동작만 섞은 자세 (겹치기·바라보기 얹기 전) — 다음 동작으로 섞는 시작점
+    private var bodyPose = Pose()
+    /// 같은 화면 안에서 걸음을 멈췄다가 바로 같은 걸음을 다시 시키면(멈춤 ↔ 제자리 돌기 번갈아) 처음부터 다시 틀지 않고 이어 감
+    private var gaitStash: (gait: String, clip: Clip, t: Float, from: Pose?, fade: Float, fadeDur: Float)?
 
     init(_ d: DogData) {
         D = d
@@ -67,7 +71,10 @@ final class DogAnimator {
     var speed: Float { gait != nil ? cur.speed * rate * growth.g * fade : 0 }
 
     private func start(_ c: Clip, fade f: Float) {
-        from = pose
+        // 0.12.1: 섞기 시작점은 '몸 동작만의 자세'(머리 겹치기·바라보기·숨·꼬리 흔들기를 얹기 전).
+        // 예전엔 얹은 뒤의 자세(pose)에서 시작해, 동작이 자주 다시 시작되면(간식 따라 제자리 돌기 걸음 ↔ 멈춤이 한 화면에 번갈아)
+        // 바라보기 각도가 화면마다 겹겹이 쌓이고 각도 한도마저 그만큼 늘어 머리가 몸은 가만둔 채 빙글빙글 돌았음 (영상의 원인)
+        from = bodyPose
         fade = f <= 0 ? 1 : 0
         fadeDur = max(0.01, f)
         cur = c
@@ -77,6 +84,7 @@ final class DogAnimator {
     /// 자세 바꾸기. 이음 동작 길을 찾아 차례로
     func setPosture(_ p: String) {
         guard D.clips[p] != nil else { return }
+        gaitStash = nil
         if gait != nil { gait = nil }
         if p == posture && (cur.name == p || inTransition) && !oneShot { return }
         let src = oneShot ? (after ?? posture) : posture
@@ -121,6 +129,15 @@ final class DogAnimator {
     /// 걷기·뛰기 (nil 이면 멈춤). 서 있는 자세(갓난 강아지는 엎드린 자세)에서만
     func setGait(_ g: String?) {
         if g == gait { return }
+        if let g, let st = gaitStash, st.gait == g, queue.isEmpty, !oneShot {
+            // 이번 화면에 멈춘 걸음을 다시 — 멈추기 전 그대로 이어 감 (다리가 첫 장에 얼어붙은 채 몸만 돌던 것)
+            gait = g; cur = st.clip; curT = st.t; from = st.from; fade = st.fade; fadeDur = st.fadeDur
+            gaitStash = nil
+            return
+        }
+        if g == nil, let old = gait, cur.tag == "loco" || cur.name == old {
+            gaitStash = (old, cur, curT, from, fade, fadeDur)
+        } else { gaitStash = nil }
         gait = g
         oneShot = false
         queue.removeAll()
@@ -136,6 +153,7 @@ final class DogAnimator {
     /// 한 번 하는 동작. then = 끝난 뒤 자세 (없으면 지금 자세로 돌아감)
     func play(_ name: String, then: String? = nil, fade f: Float = 0.2) {
         guard let c = D.clips[name] else { return }
+        gaitStash = nil
         gait = nil
         queue.removeAll()
         oneShot = true
@@ -151,6 +169,7 @@ final class DogAnimator {
     /// 되풀이 동작을 자세처럼 유지 (먹기·핥기 등). stop 으로 끝냄
     func hold(_ name: String) {
         guard let c = D.clips[name], cur.name != name else { return }
+        gaitStash = nil
         gait = nil
         queue.removeAll()
         oneShot = true
@@ -161,6 +180,7 @@ final class DogAnimator {
 
     func stop() {
         guard oneShot else { return }
+        gaitStash = nil
         oneShot = false
         if let a = after { posture = a }
         if let c = D.clips[posture] { start(c, fade: 0.3) }
@@ -190,6 +210,7 @@ final class DogAnimator {
 
     func tick(_ dt: Float) -> SkinJob {
         events.removeAll(keepingCapacity: true)
+        gaitStash = nil
         let d = dt * rate
         // 몸
         let t0 = curT
@@ -211,6 +232,7 @@ final class DogAnimator {
             fade = min(1, fade + dt / fadeDur)
             p = Pose.mix(f, p, Q.ss(fade))
         }
+        bodyPose = p
         let base = p
         // 머리 겹치기
         if let o = ov {

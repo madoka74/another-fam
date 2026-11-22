@@ -179,28 +179,27 @@ struct HomeTab: View {
 
     var body: some View {
         let fam = model.family
+        // 0.12.1: 최대 3마리가 스크롤 없이 한 화면(기본 창 900×660)에 다 보이게 — 제목·함께하기·포인트를 한 줄로, 팸 카드를 낮게
         ScrollView {
-            VStack(spacing: 18) {
-                HStack(alignment: .firstTextBaseline, spacing: 14) {
-                    Text("우리 집").font(.extraLargeTitle)
-                    Text("팸 \(fam.pets.count)").font(.title2).foregroundStyle(.secondary)
-                    Spacer()
-                    Label("\(fam.home.points)", systemImage: "p.circle.fill").font(.title2.weight(.semibold))
-                }
-                HStack(spacing: 16) {
+            VStack(spacing: 12) {
+                HStack(alignment: .center, spacing: 14) {
+                    Text("우리 집").font(.largeTitle.weight(.bold))
+                    Text("팸 \(fam.pets.count)").font(.title3).foregroundStyle(.secondary)
                     Button { model.playOpen ? model.rest() : model.play() } label: {
                         Label(model.playOpen ? "팸들 쉬기" : "팸들과 함께하기", systemImage: model.playOpen ? "house.fill" : "pawprint.fill")
-                            .font(.title3.weight(.semibold)).frame(minWidth: 240, minHeight: 44)
+                            .font(.title3.weight(.semibold)).frame(minWidth: 220, minHeight: 44)
                     }
                     .buttonStyle(.borderedProminent)
+                    .padding(.leading, 8)
                     if !fam.full {
                         Button { model.tab = MenuTab.adopt.rawValue } label: { Label("보금자리", systemImage: "plus").frame(minHeight: 44) }
                     }
                     Spacer()
+                    Label("\(fam.home.points)", systemImage: "p.circle.fill").font(.title2.weight(.semibold))
                 }
                 ForEach(fam.pets, id: \.id) { p in petCard(fam.view(p)) }
             }
-            .padding(32)
+            .padding(.horizontal, 28).padding(.vertical, 22)
         }
     }
 
@@ -210,24 +209,24 @@ struct HomeTab: View {
         let days = ((Date().timeIntervalSince1970 - p.born) / 86400).formatted(.number.precision(.fractionLength(0...1)))
         let items = Needs.list(p)
         let walkingMe = model.session?.walkPid == p.id
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Image(systemName: p.breed.icon).font(.title2)
-                Text(p.name).font(.title.weight(.bold))
-                Text(PetState.ageText(age)).font(.title3).foregroundStyle(.secondary)
+                Image(systemName: p.breed.icon).font(.title3)
+                Text(p.name).font(.title2.weight(.bold))
+                Text(PetState.ageText(age)).font(.headline).foregroundStyle(.secondary)
                 Text(p.breed.name + " · " + p.stageTitle).font(.callout).padding(.horizontal, 10).padding(.vertical, 3).background(.white.opacity(0.12), in: Capsule())
                 if p.asleep { Label("자는 중", systemImage: "zzz").font(.callout).foregroundStyle(.secondary) }
                 Spacer()
                 Text("함께한 지 \(days)일").font(.caption).foregroundStyle(.secondary)
             }
             ProgressView(value: min(1, age / p.maxAge))
-            HStack(spacing: 18) {
+            HStack(spacing: 14) {
                 ForEach(0..<items.count, id: \.self) { i in
                     let k = NeedInfo.key(items[i].0)
                     Button {
                         if info?.pid == p.id && info?.key == k { info = nil } else { info = (p.id, k, NeedInfo.text(p, k)) }
                     } label: {
-                        NeedRing(label: items[i].0, icon: items[i].1, value: items[i].2, size: 52, tappable: true)
+                        NeedRing(label: items[i].0, icon: items[i].1, value: items[i].2, size: 44, tappable: true)
                     }
                     .buttonStyle(RingPress())
                 }
@@ -246,8 +245,8 @@ struct HomeTab: View {
             }
             if let info, info.pid == p.id { Text(info.text).font(.callout).fixedSize(horizontal: false, vertical: true) }
         }
-        .padding(20)
-        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 24))
+        .padding(.horizontal, 18).padding(.vertical, 12)
+        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 22))
     }
 }
 
@@ -340,7 +339,7 @@ struct StorageTab: View {
         VStack(spacing: 16) {
             Picker("", selection: $cat) {
                 ForEach(ItemCat.allCases, id: \.self) { c in
-                    let n = shared.filter { $0.cat == c }.count + (c == .food && model.session != nil && grown ? 1 : 0)
+                    let n = shared.filter { $0.cat == c }.count + (c == .food && model.session != nil && grown ? 1 : 0) + personalItems(c).count
                     Text(n > 0 ? "\(c.rawValue) \(n)" : c.rawValue).tag(c)
                 }
             }
@@ -356,10 +355,10 @@ struct StorageTab: View {
                         let out = model.session?.isOut("jug") == true
                         row("waterbottle.fill", "물병", "", nil, out ? nil : take("jug", true), out ? put("jug") : nil)
                     }
-                    if own.isEmpty && !jug { Text("이 갈래엔 아직 공용 물건이 없어요").foregroundStyle(.secondary).padding(24) }
-                    // 팸마다 따로 쓰는 물건
+                    if own.isEmpty && !jug && personalItems(cat).isEmpty { Text("이 갈래엔 아직 물건이 없어요").foregroundStyle(.secondary).padding(24) }
+                    // 팸마다 따로 쓰는 물건 — 고른 갈래의 것만 (0.12.0 까지 모든 갈래에 똑같이 나왔음)
                     ForEach(fam.pets, id: \.id) { p in
-                        let mine = Catalog.items.filter { $0.personal && (h.has(Own.key($0.id, p.key)) || model.session?.isOut(Own.key($0.id, p.key)) == true) }
+                        let mine = mineOf(p, cat)
                         if !mine.isEmpty {
                             HStack {
                                 Label("\(p.name) 것", systemImage: p.breed.icon).font(.headline).foregroundStyle(.secondary)
@@ -382,6 +381,14 @@ struct StorageTab: View {
 
 extension StorageTab {
     struct Act { let title: String; let on: Bool; let run: () -> Void }
+
+    /// 이 팸이 따로 가진(또는 꺼내 둔) 물건 중 이 갈래의 것
+    func mineOf(_ p: PetState, _ c: ItemCat) -> [Item] {
+        let h = model.family.home
+        return Catalog.items.filter { $0.personal && $0.cat == c && (h.has(Own.key($0.id, p.key)) || model.session?.isOut(Own.key($0.id, p.key)) == true) }
+    }
+    /// 모든 팸의 이 갈래 개별 물건 (갈래 이름 옆 개수)
+    func personalItems(_ c: ItemCat) -> [Item] { model.family.pets.flatMap { mineOf($0, c) } }
 
     /// 단추 두 칸: 왼쪽 칸은 늘 '꺼내기'·'쓰기', 오른쪽 칸은 늘 '넣기' — 같은 글자는 같은 자리, 단추 크기는 모두 같게 (0.10.1).
     /// key = 보관함 열쇠 (공용 = 물건 이름, 개별 = 물건:팸)
