@@ -1,5 +1,6 @@
 import Foundation
 import RealityKit
+import QuartzCore
 
 /// 소리: Sounds/*.wav (tools/dog_sounds.py 가 만든 것). 개 몸(머리)에 붙여 그 자리에서 들리게 함.
 /// 목소리는 소리 크기 변화(초당 60칸)를 미리 뽑아 두고 그에 맞춰 입을 벌림. 나이에 맞춰 빠르기(높이)를 바꿔 냄
@@ -61,6 +62,11 @@ final class SoundBank {
         let c = e.playAudio(r)
         c.gain = gain + master
         c.speed = speed
+        // 마이크로 들어갈 만한 소리는 알려 둠 (말 알아듣기에서 섞인 말 거르기 — 0.12.7)
+        if gain + master > -15 {                                   // 짖음·낑낑 등 큰 목소리만 (작은 숨소리·킁킁은 마이크에 거의 안 들어감)
+            let now = CACurrentMediaTime()
+            VoiceEar.noted(from: now, to: now + Double(duration(name)) / max(0.3, speed))
+        }
         return name
     }
 

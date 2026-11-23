@@ -8,12 +8,26 @@ import Speech
 /// 화면을 그리는 줄(메인)에서 인식을 새로 시작해, 그때마다 몇 초씩 멈추는 원인이 됐음
 @MainActor
 final class VoiceEar {
-    var onWord: ((String) -> Void)?
+    /// 알아들은 낱말, 그 말을 하는 동안 앱이 소리(팸 목소리 등)를 냈는지
+    var onWord: ((String, Bool) -> Void)?
     private(set) var running = false
     private let worker = SpeechWorker()
     private var text = ""                 // 지금 말(한 번 말한 것)의 글자 (부분 결과)
     private var gen = -1                  // 일꾼의 묶음 번호 (바뀌면 새 말)
     private var changedAt: Double = 0
+    private var startedAt: Double = 0     // 이번 말의 첫 글자가 나온 때
+
+    /// 앱이 소리를 낸 때 (0.12.7): 스피커 소리(짖음·낑낑 등)가 마이크로 들어가 사람 말과 섞이면 인식기가 엉뚱한 말을 적어
+    /// 팸이 그 말을 배웠음 → 그때 들은 말은 '섞인 말'로 표시해, 이미 아는 말·재주 말·이름이 아니면 버림 (PlaySession.heardWord)
+    private static var noise: [(from: Double, to: Double)] = []
+    static func noted(from a: Double, to b: Double) {
+        noise.append((a, b))
+        noise.removeAll { b - $0.to > 30 }
+    }
+    private static func noisy(_ a: Double, _ b: Double) -> Bool { noise.contains { $0.to > a && $0.from < b } }
+
+    /// 사람이 지금 말하는 중 (글자가 나오고 있음) — 팸이 '달라는 짖음'을 이 동안 참음
+    var speaking: Bool { !text.isEmpty && CACurrentMediaTime() - changedAt < 1.0 }
 
     /// 최근 알아들은 낱말 (설정에서 마이크가 듣고 있는지 확인용)
     static var recent: [String] = []
@@ -74,7 +88,10 @@ final class VoiceEar {
             if !text.isEmpty { emit(text) }
             gen = g; text = ""
         }
-        if !s.isEmpty && s != text { text = s; changedAt = CACurrentMediaTime() }
+        if !s.isEmpty && s != text {
+            if text.isEmpty { startedAt = CACurrentMediaTime() }
+            text = s; changedAt = CACurrentMediaTime()
+        }
         if final, !text.isEmpty { emit(text); text = "" }
     }
 
@@ -98,9 +115,11 @@ final class VoiceEar {
     var names: [String] = []
 
     private func emit(_ t: String) {
+        // 말소리는 첫 글자가 나오기 0.6초쯤 전부터 — 그 사이·말하는 동안 앱 소리가 났으면 섞인 말
+        let mixed = VoiceEar.noisy(startedAt - 0.6, changedAt + 0.1)
         for w in VoiceEar.utterance(t, names: names) {
-            onWord?(w)
-            VoiceEar.recent.insert(w, at: 0)
+            onWord?(w, mixed)
+            VoiceEar.recent.insert(mixed ? w + "(소리 섞임)" : w, at: 0)
             if VoiceEar.recent.count > 8 { VoiceEar.recent.removeLast() }
         }
     }

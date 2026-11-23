@@ -127,7 +127,7 @@ final class PlaySession {
         beatAt = CACurrentMediaTime() + 1200
         now = CACurrentMediaTime()
         if let note = await room.start() { toast(note) }
-        ear.onWord = { [weak self] w in self?.heardWord(w) }
+        ear.onWord = { [weak self] w, mixed in self?.heardWord(w, mixed: mixed) }
         hintWords()
         startEar()
         now = CACurrentMediaTime()
@@ -192,7 +192,15 @@ final class PlaySession {
     /// ② 이름이 없으면 내가 바라보는 팸(시선 20° 안·5m 안)이 그 말을 알면 그 팸
     /// ③ 그 밖엔 그 말을 아는 팸 모두
     /// 0.11.0~0.12.0: 이름+말을 붙여 적으면 말이 사라졌고, 자는 팸은 이름을 불러도 깨지 않았음
-    private func heardWord(_ w: String) {
+    /// 사람이 지금 말하는 중 (팸이 짖음을 참음)
+    var userSpeaking: Bool { ear.speaking }
+
+    private func heardWord(_ w: String, mixed: Bool) {
+        // 앱 소리(짖음 등)와 섞여 들린 말은, 이름·재주 말·팸이 이미 아는 말이 아니면 버림 (0.12.7 — 짖는 소리 때문에 엉뚱한 말을 배웠음)
+        if mixed {
+            let named = fam.pets.contains { p in let n = p.name.lowercased().replacingOccurrences(of: " ", with: ""); return n.count >= 2 && w.contains(n) }
+            if !named && !Dog.cueWords.contains(w) && !dogs.contains(where: { $0.knows(w) }) { return }
+        }
         for p in fam.pets {
             let n = p.name.lowercased().replacingOccurrences(of: " ", with: "")
             guard n.count >= 2 && w.contains(n), let d = dog(p.id) else { continue }

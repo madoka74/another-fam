@@ -735,6 +735,31 @@ final class Prop {
     }
 
     /// 세계의 한 점에서 물건 겉까지 거리 (집을 때 — 둘레 원이 아니라 실제 모양 기준)
+    /// 입으로 물 자리 (0.12.7, 세계): 손에 든 장난감의 '손에서 먼 쪽 끝' — 긴 막대(로프·뼈다귀·인형)는 긴 쪽 축의 두 끝 중,
+    /// 고리(링 터그)는 테 둘레 여덟 곳 중 손에서 멀고 입에서 가까운 곳. 0.12.6 까지는 물건 한가운데(손이 쥔 곳 근처)를 기준으로
+    /// 몸을 세워, 입이 물건에서 15cm 가까이 떨어진 채 '문 모습'만 했음
+    func bitePoint(hand: SIMD3<Float>?, mouth m: SIMD3<Float>) -> SIMD3<Float> {
+        let h = half
+        let c: SIMD3<Float> = halfV != nil ? centerV : .zero
+        var cand: [SIMD3<Float>] = []
+        let ring = abs(h.x - h.z) < 0.2 * max(h.x, h.z) && h.y < 0.5 * max(h.x, h.z)
+        if ring {
+            for k in 0..<8 { let a = Float(k) / 8 * 2 * .pi; cand.append(c + SIMD3<Float>(cos(a) * h.x * 0.85, 0, sin(a) * h.z * 0.85)) }
+        } else {
+            var ax = SIMD3<Float>(1, 0, 0), len = h.x
+            if h.y > len { ax = SIMD3<Float>(0, 1, 0); len = h.y }
+            if h.z > len { ax = SIMD3<Float>(0, 0, 1); len = h.z }
+            cand = [c + ax * len * 0.8, c - ax * len * 0.8]
+        }
+        var best = pos, bs = -Float.infinity
+        for l in cand {
+            let w = entity.convert(position: l, to: nil)
+            let sc = (hand.map { simd_distance(w, $0) } ?? 0) - 0.6 * simd_distance(w, m)
+            if sc > bs { bs = sc; best = w }
+        }
+        return best
+    }
+
     func grabDist(_ w: SIMD3<Float>) -> Float {
         var l = entity.convert(position: w, from: nil)
         let h = half
