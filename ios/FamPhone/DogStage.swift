@@ -31,11 +31,14 @@ final class DogStage {
 
     /// 지금 몸의 종류 (팸을 바꾸면 종류에 맞는 몸으로 — 0.12.0 고양이)
     private var kind: Kind?
+    private var model = ""
     private var cat: Bool { kind == .cat }
 
     /// 종류에 맞는 몸을 놓음 (이미 그 종류면 그대로)
-    private func body(_ k: Kind) {
-        guard ready, k != kind, let d = DogData.of(k), let sk = DogSkin(d) else { return }
+    private func body(_ b: Breed) {
+        let k = b.kind
+        guard ready, b.model != model, let d = DogData.of(b), let sk = DogSkin(d) else { return }
+        model = b.model
         skin?.entity.removeFromParent()
         kind = k
         anim = DogAnimator(d)
@@ -68,7 +71,7 @@ final class DogStage {
 
     func show(_ p: PetState, _ d: Doing) {
         pet = p
-        body(p.breed.kind)
+        body(p.breed)
         if d != doing || !started {
             doing = d
             // 무대가 준비되기 전에 불리면 시작한 것으로 치지 않음

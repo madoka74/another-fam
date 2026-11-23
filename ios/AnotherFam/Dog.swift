@@ -81,6 +81,8 @@ final class Dog {
     /// 종류 (0.12.0): 같은 몸·행동 엔진에 고양이 모델·고양이다운 행동 (Dog+Cat 확장)
     let kind: Kind
     var cat: Bool { kind == .cat }
+    /// 품종 모양 (0.12.6: "cocker" 코카스패니얼은 몸이 커서 목소리가 조금 낮음)
+    let look: String
     // 고양이
     var purrUntil: Double = 0, nextPurr: Double = 0
     var escapeUntil: Double = 0                     // 안긴 채 버둥거려 빠져나온 뒤 잠깐은 다시 안기지 않음
@@ -89,9 +91,11 @@ final class Dog {
     var tellAt2: Double = 0
 
     init?(_ session: PlaySession, pid: String) {
-        let k = session.fam.pet(pid)?.breed.kind ?? .dog
-        guard let d = DogData.of(k), let sk = DogSkin(d) else { return nil }
+        let br = session.fam.pet(pid)?.breed ?? Breeds.all[0]
+        let k = br.kind
+        guard let d = DogData.of(br), let sk = DogSkin(d) else { return nil }
         kind = k
+        look = d.look
         s = session
         self.pid = pid
         anim = DogAnimator(d)
@@ -194,6 +198,7 @@ final class Dog {
         let young = base == "yip" || base == "mewl" || base == "cat/mew" || name.hasSuffix("_pup")
         var sp = !young && age < 90 ? min(1.12, pitch) * Double.random(in: 0.97...1.03) : Double.random(in: 0.96...1.04)
         if cat && stage == .senior { sp *= 0.93 }                   // 늙은 고양이는 조금 낮고 쉰 목소리
+        if look == "cocker" { sp *= 0.84 }                           // 코카스패니얼: 말티즈보다 큰 몸이라 낮은 목소리 (같은 소리를 낮춰 냄)
         if let n = bank.play(name, on: mouth, gain: gain, speed: sp) {
             anim.speak(bank.envelope(n), rate: Float(sp))
         }

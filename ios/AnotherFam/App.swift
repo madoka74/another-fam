@@ -121,13 +121,14 @@ final class AppModel {
         p.lastSim = p.born
         p.rate = breed.rate
         p.together = session != nil
+        var got: [String] = []
         mutate { f in
-            f.adopt(p)
+            got = f.adopt(p)
             if f.active.isEmpty { f.active = p.id }
         }
         session?.adopted(p.id)
         tab = 0
-        notice = "\(p.name)\(Josa.wa(p.name)) 가족이 되었어요"
+        notice = "\(p.name)\(Josa.wa(p.name)) 가족이 되었어요" + (got.isEmpty ? "" : " · 남겨 둔 \(breed.name) 물건(\(got.joined(separator: ", ")))을 \(p.name)\(Josa.ga(p.name)) 물려받았어요")
     }
 
     /// 메뉴에서 먼저 보여 줄 팸
@@ -139,10 +140,16 @@ final class AppModel {
     /// 잘못 배운 말 지우기 (설정 › 목소리)
     func forgetWord(_ w: String, pet id: String) { mutate(pet: id) { $0.words[w] = nil } }
 
-    /// 팸 하나와 헤어짐 (설정 › 가족). 다른 팸들과 공용 살림은 그대로. 마지막 팸이면 집 자리도 지움
+    /// 팸 하나와 헤어짐 (설정 › 가족, 0.12.6): 입양 때 함께 온 1,500P·물그릇·담요는 사라지고, 따로 산 그 팸 물건은
+    /// '종 이름' 몫으로 보관함에 남음(같은 종을 새로 입양하면 물려받음). 공용 살림은 그대로. 마지막 팸이면 집 자리도 지움
     func remove(_ id: String) {
-        guard session == nil, family.pet(id) != nil else { return }
-        mutate { $0.remove(id) }
+        guard session == nil, let p = family.pet(id) else { return }
+        let before = family.home.points
+        var kept: [String] = []
+        mutate { kept = $0.remove(id) }
+        let lost = before - family.home.points
+        notice = "\(p.name)\(Josa.wa(p.name)) 헤어졌어요 · 입양 때 받은 \(lost)P와 물그릇·담요는 사라졌어요"
+            + (kept.isEmpty ? "" : " · 따로 산 물건(\(kept.joined(separator: ", ")))은 '\(p.breed.name)' 몫으로 보관함에 남겨 두었어요")
         if family.pets.isEmpty { UserDefaults.standard.removeObject(forKey: "af.home"); tab = 4 }
     }
 

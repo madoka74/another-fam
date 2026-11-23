@@ -146,6 +146,8 @@ struct Breed: Identifiable {
     let note: String            // 한 줄 소개 (카드)
     let about: String           // 보금자리에서 고르면 보이는 설명
     let lifeYears: Double       // 평균 수명 — 이만큼이 현실 1년 (0.11.0)
+    /// 몸 모델 파일 이름 (Model/<이름>.bin·<이름>_anim.bin, 0.12.6) — 같은 종류(강아지)라도 품종마다 모양이 다름
+    var model: String { id == "cocker" ? "cocker" : kind.model }
     /// 나이 빠르기: 현실 하루에 먹는 나이(일)
     var rate: Double { lifeYears }
     var maxAge: Double { lifeYears * 365 }
@@ -155,6 +157,9 @@ enum Breeds {
     static let all: [Breed] = [
         Breed(id: "maltese", name: "말티즈", kind: .dog, icon: "dog.fill", note: "희고 작은 친구 · 다 자라면 3kg",
               about: "하얀 털이 보송한 작은 강아지예요. 사람을 좋아하고 애교가 많아 곁에 붙어 있기를 좋아해요. 갓 태어난 아기로 와서 13살까지 자라요",
+              lifeYears: 13),
+        Breed(id: "cocker", name: "코카스패니얼", kind: .dog, icon: "dog.fill", note: "황금빛 긴 귀 · 다 자라면 12kg",
+              about: "물결진 긴 귀와 황금빛 털을 가진 중형견이에요. 늘 꼬리를 흔드는 명랑한 성격에 사람을 좋아하고, 냄새 맡기와 물어 오기 놀이를 즐겨요. 말티즈보다 크고 천천히 자라요(15달쯤 다 자람). 갓 태어난 아기로 와서 13살까지 자라요",
               lifeYears: 13),
         Breed(id: "persian_chinchilla", name: "페르시안 친칠라", kind: .cat, icon: "cat.fill", note: "은빛 끝털의 긴 털 고양이 · 다 자라면 4kg",
               about: "하얀 긴 털 끝이 은빛으로 물든 고양이예요. 얌전하고 느긋해서 조용히 곁에 머물기를 좋아하고, 마음이 내키면 다가와 몸을 비벼요. 갓 태어난 아기로 와서 14살까지 자라요",
@@ -211,6 +216,9 @@ enum Josa {
         return (c.value - 0xAC00) % 28 != 0
     }
     static func wa(_ name: String) -> String { batchim(name) ? "이와" : "와" }
+    static func ga(_ name: String) -> String { batchim(name) ? "이가" : "가" }
+    /// 을/를 (종 이름 등 부르는 말이 아닌 것)
+    static func eul(_ w: String) -> String { batchim(w) ? "을" : "를" }
 }
 
 struct PetState: Codable, Equatable {
@@ -452,27 +460,60 @@ struct Family: Codable, Equatable {
         }
     }
 
-    /// 입양: 가족 지갑에 1,500P + 이 팸의 입양 키트(물그릇·담요, 이름 붙음)
-    mutating func adopt(_ p: PetState) {
+    /// 입양 때 함께 오는 물건 (팸 이름이 붙음) — 헤어지면 이것과 입양 포인트는 사라짐 (0.12.6)
+    static let adoptKit = ["bowl_water", "blanket"]
+    /// 주인과 헤어진 물건의 열쇠 몫: '@종' (예: '@maltese') — 같은 종을 새로 입양하면 그 팸 것이 됨
+    static func orphan(_ breedId: String) -> String { "@" + breedId }
+    static func isOrphan(_ pk: String?) -> Bool { pk?.hasPrefix("@") ?? false }
+
+    /// 입양: 가족 지갑에 1,500P + 이 팸의 입양 키트(물그릇·담요, 이름 붙음).
+    /// 예전에 같은 종 팸과 헤어지며 남겨 둔 물건(따로 산 것)이 있으면 이 팸 것으로 넘겨받음 (0.12.6). 반환: 넘겨받은 물건 이름들
+    @discardableResult
+    mutating func adopt(_ p: PetState) -> [String] {
         pets.append(p)
         home.points += Sim.startPoints
-        for it in ["bowl_water", "blanket"] {
+        for it in Family.adoptKit {
             let k = Own.key(it, p.key)
             home.inv[k] = 1
             if !home.placed.contains(k) { home.placed.append(k) }
         }
+        var got: [String] = []
+        let o = Family.orphan(p.species)
+        for (k, n) in home.inv where Own.pet(k) == o {
+            let it = Own.item(k)
+            let mine = Own.key(it, p.key)
+            guard home.count(mine) == 0 else { continue }        // 입양 키트와 같은 물건이면 남겨 둠 (다음 팸 몫)
+            home.inv[mine] = n
+            home.inv[k] = nil
+            got.append(Catalog.item(it)?.name ?? it)
+        }
+        return got.sorted()
     }
 
-    /// 헤어짐: 그 팸과 그 팸 물건(이름 붙은 것)·자리를 지움. 공용 살림은 그대로
-    mutating func remove(_ id: String) {
-        guard let p = pet(id) else { return }
+    /// 헤어짐 (0.12.6): 입양 때 함께 온 것(입양 포인트 1,500P·이름 붙은 물그릇·담요)은 사라지고,
+    /// 따로 산 그 팸 물건은 '종 이름' 몫(@종)으로 보관함에 남아 같은 종을 새로 입양하면 그 팸이 넘겨받음.
+    /// 공간에 꺼내 둔 것은 보관함으로 넣음. 공용 살림은 그대로. 반환: 남겨 둔 물건 이름들
+    @discardableResult
+    mutating func remove(_ id: String) -> [String] {
+        guard let p = pet(id) else { return [] }
         pets.removeAll { $0.id == id }
         let mine = { (k: String) in Own.pet(k) == p.key }
-        home.inv = home.inv.filter { !mine($0.key) }
+        home.points = max(0, home.points - Sim.startPoints)
+        var kept: [String] = []
+        let o = Family.orphan(p.species)
+        for (k, n) in home.inv where mine(k) {
+            home.inv[k] = nil
+            let it = Own.item(k)
+            if Family.adoptKit.contains(it) { continue }
+            let ok = Own.key(it, o)
+            home.inv[ok] = max(home.count(ok), n)                  // 같은 종 몫에 이미 있으면 하나만 (따로 쓰는 물건은 하나씩)
+            kept.append(Catalog.item(it)?.name ?? it)
+        }
         home.placed.removeAll(where: mine)
         home.layout = home.layout.filter { !mine($0.key) }
         rel = rel.filter { !$0.key.contains(p.id) }
         if active == id { active = pets.first?.id ?? "" }
+        return kept.sorted()
     }
 
     /// 0.10.15 까지(팸마다 살림을 따로 가짐) → 가족 살림 하나로: 포인트는 모두 더하고, 따로 쓰는 물건은 팸 이름을 붙이고,

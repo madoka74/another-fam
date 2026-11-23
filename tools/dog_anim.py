@@ -6,6 +6,8 @@
 --cat: 페르시안 친칠라 → cat_anim.bin (같은 뼈 이름·같은 동작 이름 + 고양이다운 자세·고양이만의 동작, 0.12.0)"""
 import os, sys, json, struct, copy
 if '--cat' in sys.argv: os.environ["AF_SPECIES"] = "cat"
+# --cocker (0.12.6): 코카스패니얼 — 말티즈 뼈대·동작 그대로, 꼬리만 곧은 꼬리에 맞게 (말티즈 꼬리 각은 등 위로 말린 꼬리 기준)
+COCKER = '--cocker' in sys.argv
 import numpy as np
 from dogrig import *
 
@@ -56,6 +58,10 @@ def solve(s, pre=0.):
         # raw=1 은 고양이를 위해 적은 값 그대로 — 둘 사이를 잇는 동작에서 꼬리가 툭 바뀌지 않게 이어서 섞음
         k = 1 - min(1., max(0., s["raw"]))
         eo *= 1 - .65 * k; eb *= 1 - .5 * k; L *= 1 - .55 * k; C *= 1 - .5 * k
+    if COCKER:
+        # 말티즈 꼬리는 쉴 때 등 위로 말려 있어 '+' 가 꼬리를 내리는 쪽. 코카의 곧은 꼬리는 쉴 때 수평이라 같은 '+' 가 꼬리를 쳐들게 됨
+        # → 반대쪽으로, 작게 (엎드리면 바닥에 살짝 내려놓고, 겁먹으면 다리 사이로 내림)
+        L = float(np.clip(-.4 * L, -.7, .4)); C = 0.
     q[IDX["earL"]] = qmul(rz(eo), rx(eb)); q[IDX["earR"]] = qmul(rz(-eo), rx(eb))
     for n, a in (("tail1", L), ("tail2", C * .5), ("tail3", C * .3), ("tail4", C * .2)): q[IDX[n]] = rx(a)
     # 꼬리를 옆으로 (0.10.15): 누워 잘 때 꼬리를 바닥에 몸 옆으로 내려놓게 — 전엔 위아래로만 굽어 자는 동안에도 꼬리가 공중에 서 있었음
@@ -689,7 +695,7 @@ def write():
             blob += np.round(a).astype('<i2').tobytes()
     js = json.dumps(dict(v=1, fps=FPS, nj=NJ, stride=3 + NJ * 4 + 4, clips=meta)).encode()
     js += b' ' * ((4 - len(js) % 4) % 4)
-    fn = 'cat_anim.bin' if CAT else 'dog_anim.bin'
+    fn = 'cat_anim.bin' if CAT else ('cocker_anim.bin' if COCKER else 'dog_anim.bin')
     with open(os.path.join(OUT, fn), 'wb') as f:
         f.write(b'AFA1' + struct.pack('<I', len(js)) + js + bytes(blob))
     nf = sum(c["n"] for c in CLIPS)

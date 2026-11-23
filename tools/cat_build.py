@@ -25,9 +25,9 @@ def sdf_body(p):
     d = smin(d, sd_ell(p, (0, .152, .056), (.054, .052, .046)), .02)               # 넓고 깊은 가슴
     d = smin(d, sd_ell(p, (0, .150, -.092), (.057, .052, .050)), .02)              # 둥근 엉덩이
     d = smin(d, sd_cone(p, (0, .168, .068), (0, .198, .112), .047, .043), .02)     # 짧고 굵은 목
-    d = smin(d, sd_ell(p, (0, .210, .126), (.048, .045, .043)), .014)              # 크고 둥근 머리
+    d = smin(d, sd_ell(p, (0, .210, .126), (.051, .047, .045)), .014)              # 크고 둥근 머리 (0.12.6: 사진처럼 머리를 조금 더 크고 넓게)
     for s in (1, -1):
-        d = smin(d, sd_ell(p, (s * .022, .196, .140), (.030, .026, .027)), .012)  # 볼살
+        d = smin(d, sd_ell(p, (s * .024, .196, .140), (.032, .027, .028)), .012)  # 볼살 (넓은 볼)
         d = smin(d, sd_ell(p, (s * .0095, .1965, .1585), (.0125, .0105, .0105)), .006)   # 수염 볼 (짧은 주둥이)
     d = smin(d, sd_ell(p, (0, .2045, .1600), (.010, .010, .010)), .006)            # 코 등 (납작)
     for s in (1, -1):
@@ -96,12 +96,12 @@ def fur_fields(v, n, part):
     몸에서 붕 떠 서 있음(결이 약함) — 말티즈처럼 빗어 내린 듯 처지지 않게"""
     N = len(v)
     x, y, z = v[:, 0], v[:, 1], v[:, 2]
-    L = np.full(N, .058); lg = np.full(N, .55)
+    L = np.full(N, .062); lg = np.full(N, .55)
     comb = np.tile(np.array([0, -.28, -.22]), (N, 1)) + n * np.array([.12, 0, 0])
     if part == "body":
         # 갈기 (목·가슴 앞): 가장 길고 앞으로 부풂
         ruff = (z > .045) & (z < .135) & (y < .205) & (y > .095)
-        L = np.where(ruff, .078, L); lg = np.where(ruff, .8, lg)
+        L = np.where(ruff, .088, L); lg = np.where(ruff, .85, lg)          # 0.12.6: 갈기를 더 풍성하게
         comb[ruff] = (0, -.25, .18)
         belly = (y < .125) & (np.abs(x) < .045) & (z < .05) & (z > -.118)
         L = np.where(belly, .066, L)
@@ -119,14 +119,14 @@ def fur_fields(v, n, part):
         hl = .026 + .010 * ss(y, .215, .250)
         cheek = head & (np.abs(x) > .028) & (y < .215)
         L = np.where(head, hl, L)
-        L = np.where(cheek, .042, L)
+        L = np.where(cheek, .048, L)
         lg = np.where(head, .3, lg)
         comb[head] = np.stack([np.sign(x[head]) * .35, np.full(head.sum(), -.25), np.full(head.sum(), -.20)], 1)
         face = (z > .148) & (y < .222)
         L = np.where(face, np.minimum(L, .016), L)
         for s in (1, -1):
             de = np.linalg.norm(v - np.array([s * EYE[0], EYE[1], EYE[2]]), axis=1)
-            L *= .06 + .94 * ss(de, .012, .030)
+            L *= .06 + .94 * ss(de, .013, .031)
         dn = np.linalg.norm((v - np.array(NOSE)) * np.array([1, 1.3, 1]), axis=1)
         L *= .05 + .95 * ss(dn, .008, .026)
         chin = (z > .128) & (y < .196) & (np.abs(x) < .022)
@@ -136,15 +136,20 @@ def fur_fields(v, n, part):
         # 꼬리: 풍성한 깃털 꼬리 (털이 사방으로)
         tail = z < -.130
         t = ss(-z, .130, .19)
-        L = np.where(tail, .060 + .030 * t, L); lg = np.where(tail, .55 + .35 * t, lg)
+        L = np.where(tail, .066 + .036 * t, L); lg = np.where(tail, .55 + .35 * t, lg)
         comb[tail] = (0, -.15, -.30)
     elif part == "jaw":
         L[:] = .008; lg[:] = .15; comb[:] = (0, -.6, .05)
         L *= .2 + .8 * ss(.1925 - y, .0, .008)
     else:
-        # 귀: 바깥은 짧은 털, 귀 안 털(귓속 장식털)은 조금
+        # 귀: 바깥은 짧은 털, 귀 안 털(귓속 장식털)은 길게 삐져나옴 (사진처럼 귀 안에 흰 털 뭉치)
+        fr = np.stack([np.sign(x) * .42, np.full(N, .1), np.ones(N)], 1)
+        fr /= np.linalg.norm(fr, axis=1, keepdims=True)
+        inner = (n * fr).sum(1) > 0.15
         L[:] = .010; lg[:] = .2
+        L = np.where(inner, .018, L)
         comb[:] = (0, .35, 0)
+        comb[inner] = (0, .45, .25)
     return L, lg, comb
 
 
@@ -195,7 +200,7 @@ def fur_texture(size=512, seed=11):
     h = .12 + .88 * h
     lum = .86 + .14 * h + rng.normal(0, .012, h.shape)
     col = np.zeros((size, size, 3), np.uint8)
-    col[..., 0] = np.clip(lum * 253, 0, 255); col[..., 1] = np.clip(lum * 253, 0, 255); col[..., 2] = np.clip(lum * 255, 0, 255)
+    col[..., 0] = np.clip(lum * 255, 0, 255); col[..., 1] = np.clip(lum * 252, 0, 255); col[..., 2] = np.clip(lum * 247, 0, 255)      # 0.12.6: 따뜻한 상아빛
     hh = np.clip(h * 255, 0, 255).astype(np.uint8)
     return Image.fromarray(col, 'RGB'), Image.fromarray(np.stack([hh, hh, hh], -1), 'RGB')
 

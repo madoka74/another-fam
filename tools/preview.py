@@ -1,7 +1,8 @@
 """자세를 그려 보기 (도구 전용): 뼈 돌림 → 껍데기 겹 → three.js(헤드리스 크롬)로 그림. 앱 DogSkin 과 같은 식"""
 import os, sys, json, numpy as np, subprocess, time, http.server, threading, functools
 from dogrig import *
-C = np.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), '_cat_cache.npz' if CAT else '_dog_cache.npz'))
+LOOK = os.environ.get("AF_LOOK", "")        # 'cocker' = 코카스패니얼 (개 뼈대에 다른 모양·빛깔, 0.12.6)
+C = np.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), '_cat_cache.npz' if CAT else ('_cocker_cache.npz' if LOOK == 'cocker' else '_dog_cache.npz')))
 PV = '/home/claude/prev'
 NSH = 18
 
@@ -9,6 +10,10 @@ def coat(age):
     if CAT:
         b = float(np.interp(age, [0, 14, 28, 56, 120, 180, 365, 730, 4380, 5110], [.15, .22, .32, .45, .60, .72, .88, 1.0, 1.0, .90]))
         l = float(np.interp(age, [0, 28, 56, 180, 365, 730], [.08, .14, .25, .50, .75, 1.0]))
+        return b, l
+    if LOOK == 'cocker':
+        b = float(np.interp(age, [0, 14, 28, 56, 120, 180, 365, 3650, 4745], [.12, .18, .28, .45, .65, .80, 1.0, 1.0, .92]))
+        l = float(np.interp(age, [0, 28, 56, 120, 180, 365, 548, 730], [.06, .10, .18, .30, .42, .70, .88, 1.0]))
         return b, l
     b = float(np.interp(age, [0, 14, 28, 56, 180, 365, 3650, 4745], [.10, .16, .27, .46, .80, 1.0, 1.0, .92]))
     l = float(np.interp(age, [0, 28, 56, 180, 365, 540], [.07, .14, .26, .60, .88, 1.0]))
@@ -42,11 +47,14 @@ def export(name, rot, root_pos=(0, 0, 0), age=None, extra=None):
     sh, n, (R, T, S), g = shells(rot, root_pos, age, floor=0.0)
     hd = IDX['head']
     sc = S[hd]
+    EY = (0.0215, .2375, .1772) if LOOK == 'cocker' else EYE
     def hp(q): return (T[hd] + R[hd] @ ((np.array(q) - REST[hd]) * sc)).tolist()
-    d = {"nsh": len(sh), "nv": sh.shape[1], "g": g, "eyeR": EYE_R * sc[0],
-         "eyes": [hp(EYE), hp((-EYE[0], EYE[1], EYE[2]))], "nose": hp(NOSE), "noseS": float(sc[0]), "joints": T.tolist()}
+    d = {"nsh": len(sh), "nv": sh.shape[1], "g": g, "eyeR": (.0118 if LOOK == "cocker" else EYE_R) * sc[0],
+         "eyes": [hp(EY), hp((-EY[0], EY[1], EY[2]))], "nose": hp(NOSE), "noseS": float(sc[0]), "joints": T.tolist()}
     if CAT:
         d["cat"] = 1; d["zones"] = np.bincount(C['TZ'], minlength=4).tolist()
+    if LOOK == 'cocker':
+        d["cocker"] = 1; d["zones"] = np.bincount(C['TZ'], minlength=3).tolist()
     if extra: d.update(extra)
     os.makedirs(PV + '/data', exist_ok=True)
     sh.astype('<f4').tofile(f'{PV}/data/{name}.pos'); n.astype('<f4').tofile(f'{PV}/data/{name}.nrm')
@@ -64,8 +72,8 @@ const ab=async u=>await (await fetch(u)).arrayBuffer();
 const uv=new Float32Array(await ab('data/uv.bin')), tri=new Uint32Array(await ab('data/tri.bin'));
 const scenes=[];
 // 앱 DogSkin.catShell 과 같은 식 (털 끝 물듦: 구역마다 시작 높이와 빛깔)
-const TS=[2,.62,.50,.38], TL=.30, TC=[[0,0,0],[.64,.64,.66],[.50,.50,.52],[.36,.36,.38]];
-function catColor(t,z){ const w=[.86+.14*t,.86+.14*t,.88+.12*t]; if(t<TS[z]) return new THREE.Color().setRGB(...w);
+const TS=[2,.52,.42,.32], TL=.30, TC=[[0,0,0],[.70,.65,.60],[.58,.53,.48],[.46,.41,.37]];
+function catColor(t,z){ const w=[.88+.10*t,.84+.12*t,.79+.14*t]; if(t<TS[z]) return new THREE.Color().setRGB(...w);
   const u=Math.min(1,(t-TS[z])/TL); const c=TC[z]; return new THREE.Color().setRGB(w[0]+(c[0]-w[0])*u,w[1]+(c[1]-w[1])*u,w[2]+(c[2]-w[2])*u); }
 for(const nm of names){ const [name,azo]=nm.split('@'); const s=new THREE.Scene(); s.background=new THREE.Color(0x8a8f96);
  s.add(new THREE.HemisphereLight(0xffffff,0x555a60,1.6)); const dl=new THREE.DirectionalLight(0xfff4e0,1.6); dl.position.set(1,2,1.5); s.add(dl);
@@ -77,16 +85,19 @@ for(const nm of names){ const [name,azo]=nm.split('@'); const s=new THREE.Scene(
   if(J.cat){ const mats=[]; let o=0; for(let z=0;z<4;z++){ g.addGroup(o*3,J.zones[z]*3,z); o+=J.zones[z];
      const c=catColor(t,z); mats.push(new THREE.MeshStandardMaterial({map:fur,color:c,roughness:0.9,alphaTest:k==0?0:Math.min(0.97,0.14+0.84*t),side:THREE.FrontSide})); }
    grp.add(new THREE.Mesh(g,mats)); continue; }
+  if(J.cocker){ const ZC=[[.94,.80,.58],[.90,.70,.44],[.82,.52,.25]]; const mats=[]; let o=0; for(let z=0;z<3;z++){ g.addGroup(o*3,J.zones[z]*3,z); o+=J.zones[z];
+     const f=0.82+0.18*t; mats.push(new THREE.MeshStandardMaterial({map:fur,color:new THREE.Color().setRGB(ZC[z][0]*f,ZC[z][1]*f,ZC[z][2]*f),roughness:0.9,alphaTest:k==0?0:Math.min(0.97,0.14+0.84*t),side:THREE.FrontSide})); }
+   grp.add(new THREE.Mesh(g,mats)); continue; }
   const c=new THREE.Color().setRGB(0.80+0.20*t,0.75+0.24*t,0.70+0.27*t);
   const m=new THREE.MeshStandardMaterial({map:fur,color:c,roughness:0.9,alphaTest:k==0?0:Math.min(0.97,0.14+0.84*t),side:THREE.FrontSide});
   grp.add(new THREE.Mesh(g,m)); }
- const em=new THREE.MeshStandardMaterial({color:J.cat?0x2f8f55:0x0b0705,roughness:0.08});
+ const em=new THREE.MeshStandardMaterial({color:J.cat?0x6a8a3c:(J.cocker?0x1c0f08:0x0b0705),roughness:0.08});
  for(const e of J.eyes){ const op=J.open===undefined?1:Math.max(.12,J.open); const eg=new THREE.Group(); eg.position.fromArray(e); eg.scale.set(1,op,1); grp.add(eg);
   if(J.cat){ const ir=new THREE.Mesh(new THREE.SphereGeometry(J.eyeR,24,16),em); ir.scale.set(1,1,.6); eg.add(ir);
    const pu=new THREE.Mesh(new THREE.SphereGeometry(1,16,12),new THREE.MeshStandardMaterial({color:0x050505,roughness:.1})); pu.position.z=J.eyeR*.52; pu.scale.set(J.eyeR*.30,J.eyeR*.62,J.eyeR*.16); eg.add(pu);
    const rim=new THREE.Mesh(new THREE.SphereGeometry(J.eyeR*1.13,24,16),new THREE.MeshStandardMaterial({color:0x151313,roughness:.5})); rim.position.z=-J.eyeR*.32; rim.scale.set(1,1,.6); eg.add(rim); }
   else { const m=new THREE.Mesh(new THREE.SphereGeometry(J.eyeR,24,16),em); eg.add(m); } }
- const nm2=new THREE.Mesh(new THREE.SphereGeometry(1,24,16),new THREE.MeshStandardMaterial({color:J.cat?0x9e5a55:0x080808,roughness:0.25})); nm2.position.fromArray(J.nose); if(J.cat) nm2.scale.set(.0058*J.noseS,.0041*J.noseS,.0030*J.noseS); else nm2.scale.set(.0125*J.noseS,.0095*J.noseS,.0085*J.noseS); grp.add(nm2);
+ const nm2=new THREE.Mesh(new THREE.SphereGeometry(1,24,16),new THREE.MeshStandardMaterial({color:J.cat?0xc98a88:0x080808,roughness:0.25})); nm2.position.fromArray(J.nose); if(J.cat) nm2.scale.set(.0058*J.noseS,.0041*J.noseS,.0030*J.noseS); else nm2.scale.set(.0125*J.noseS,.0095*J.noseS,.0085*J.noseS); grp.add(nm2);
  const fl=new THREE.Mesh(new THREE.PlaneGeometry(3,3),new THREE.MeshStandardMaterial({color:0x9a8f80,roughness:1})); fl.rotation.x=-Math.PI/2; s.add(fl);
  if(q.get('sk')){ for(const p of J.joints){const m=new THREE.Mesh(new THREE.SphereGeometry(.004),new THREE.MeshBasicMaterial({color:0xff0000,depthTest:false})); m.position.fromArray(p); m.renderOrder=9; grp.add(m);} }
  const cam=new THREE.PerspectiveCamera(30,1,0.01,10); const a=(az+parseFloat(azo||0))*Math.PI/180,e=el*Math.PI/180; const cy=parseFloat(q.get('cy')||'0.15')*J.g, dd=dist*(q.get('fit')?J.g:1);
@@ -103,7 +114,7 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
     # 털 무늬: 색 + 높이(알파) — 앱처럼 겹마다 문턱으로 가닥을 오려 냄
     from PIL import Image
     md = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'ios', 'AnotherFam', 'Model')
-    pre = 'cat_fur' if CAT else 'fur'
+    pre = 'cat_fur' if CAT else ('cocker_fur' if LOOK == 'cocker' else 'fur')
     ci = Image.open(os.path.join(md, pre + '_c.png')).convert('RGB'); hi = Image.open(os.path.join(md, pre + '_h.png')).convert('L')
     if os.path.lexists(PV + '/fur.png'): os.remove(PV + '/fur.png')
     Image.merge('RGBA', (*ci.split(), hi)).save(PV + '/fur.png')

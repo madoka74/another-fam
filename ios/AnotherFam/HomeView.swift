@@ -383,6 +383,17 @@ struct StorageTab: View {
                             }
                         }
                     }
+                    // 헤어진 팸이 남긴 물건 (0.12.6): 종 이름 몫 — 같은 종을 새로 입양하면 그 팸이 물려받음 (꺼내 쓸 팸이 없어 단추 없음)
+                    ForEach(orphanBreeds(cat), id: \.id) { b in
+                        HStack {
+                            Label("\(b.name) 것 · 헤어진 팸이 남긴 물건", systemImage: b.icon).font(.headline).foregroundStyle(.secondary)
+                            Spacer()
+                        }
+                        .padding(.top, 10)
+                        ForEach(orphanItems(b, cat)) { it in
+                            row(it.icon, "\(b.name) " + it.name, "\(b.name)\(Josa.eul(b.name)) 새로 입양하면 그 팸 것이 돼요", it, nil, nil)
+                        }
+                    }
                 }
             }
         }
@@ -398,8 +409,14 @@ extension StorageTab {
         let h = model.family.home
         return Catalog.items.filter { $0.personal && $0.cat == c && (h.has(Own.key($0.id, p.key)) || model.session?.isOut(Own.key($0.id, p.key)) == true) }
     }
-    /// 모든 팸의 이 갈래 개별 물건 (갈래 이름 옆 개수)
-    func personalItems(_ c: ItemCat) -> [Item] { model.family.pets.flatMap { mineOf($0, c) } }
+    /// 모든 팸의 이 갈래 개별 물건 (갈래 이름 옆 개수) — 헤어진 팸이 남긴 것 포함
+    func personalItems(_ c: ItemCat) -> [Item] { model.family.pets.flatMap { mineOf($0, c) } + orphanBreeds(c).flatMap { orphanItems($0, c) } }
+    /// 헤어진 팸이 남긴 물건이 있는 종 (이 갈래에)
+    func orphanBreeds(_ c: ItemCat) -> [Breed] { Breeds.all.filter { !orphanItems($0, c).isEmpty } }
+    func orphanItems(_ b: Breed, _ c: ItemCat) -> [Item] {
+        let h = model.family.home
+        return Catalog.items.filter { $0.personal && $0.cat == c && h.has(Own.key($0.id, Family.orphan(b.id))) }
+    }
 
     /// 단추 두 칸: 왼쪽 칸은 늘 '꺼내기'·'쓰기', 오른쪽 칸은 늘 '넣기' — 같은 글자는 같은 자리, 단추 크기는 모두 같게 (0.10.1).
     /// key = 보관함 열쇠 (공용 = 물건 이름, 개별 = 물건:팸)
@@ -629,7 +646,7 @@ struct SettingsTab: View {
             }
         }
         .onAppear { SoundBank.shared.master = volume }
-        .confirmationDialog(askRemove.map { "\($0.name)\(Josa.wa($0.name)) 헤어질까요? \($0.name) 이름이 붙은 물건도 함께 정리돼요. 다른 팸들은 그대로예요." } ?? "",
+        .confirmationDialog(askRemove.map { "\($0.name)\(Josa.wa($0.name)) 헤어질까요? 입양 때 함께 온 \(Sim.startPoints)P와 물그릇·담요는 사라지고, 따로 산 \($0.name) 물건은 '\($0.breed.name)' 몫으로 보관함에 남아 다음에 \($0.breed.name)\(Josa.eul($0.breed.name)) 입양하면 그 팸이 물려받아요. 다른 팸들은 그대로예요." } ?? "",
                             isPresented: Binding(get: { askRemove != nil }, set: { if !$0 { askRemove = nil } }), titleVisibility: .visible) {
             Button("헤어지기", role: .destructive) { if let p = askRemove { model.remove(p.id) }; askRemove = nil }
             Button("취소", role: .cancel) { askRemove = nil }

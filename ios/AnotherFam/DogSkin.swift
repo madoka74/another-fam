@@ -137,17 +137,22 @@ final class DogSkin {
 
     /// 친칠라 털 끝 물듦 (tools/preview.py catColor 와 같은 식): 구역(0 흰색 ~ 3 진함)마다 이 높이(겹 비율)부터 끝까지 은회색으로.
     /// 아기 고양이는 끝털이 조금 더 짙음(친칠라 새끼는 짙게 태어나 옅어짐)
-    private static let tipStart: [Float] = [2, 0.62, 0.50, 0.38]
-    private static let tipColor: [SIMD3<Float>] = [SIMD3<Float>(1, 1, 1), SIMD3<Float>(0.64, 0.64, 0.66), SIMD3<Float>(0.50, 0.50, 0.52), SIMD3<Float>(0.36, 0.36, 0.38)]
+    /// 0.12.6: 사진처럼 따뜻한 상아빛 털에 은회색이 아닌 옅은 회갈색(토프) 끝털, 끝털이 조금 더 아래부터 물듦
+    private static let tipStart: [Float] = [2, 0.52, 0.42, 0.32]
+    private static let tipColor: [SIMD3<Float>] = [SIMD3<Float>(1, 1, 1), SIMD3<Float>(0.70, 0.65, 0.60), SIMD3<Float>(0.58, 0.53, 0.48), SIMD3<Float>(0.46, 0.41, 0.37)]
 
     /// 겹 k·구역 z 의 재질. clean(0~1)이 낮으면 누렇게, thin(노견)이면 털이 성김
-    private static func shellMat(_ k: Int, clean: Float, thin: Float, kind: Kind = .dog, zone: Int = 0, dark: Float = 0, fur: String = "fur") -> RealityKit.Material {
+    /// 코카스패니얼 빛깔 구역 (0.12.6, tools/preview.py 와 같음): 0 옅은 크림(주둥이·턱·가슴 아래), 1 황금빛(몸), 2 짙은 황금빛(귀·등·머리 위).
+    /// 뿌리는 조금 짙고 끝으로 갈수록 밝음
+    private static let cockerZone: [SIMD3<Float>] = [SIMD3<Float>(0.94, 0.80, 0.58), SIMD3<Float>(0.90, 0.70, 0.44), SIMD3<Float>(0.82, 0.52, 0.25)]
+
+    private static func shellMat(_ k: Int, clean: Float, thin: Float, kind: Kind = .dog, zone: Int = 0, dark: Float = 0, fur: String = "fur", look: String = "") -> RealityKit.Material {
         let t = Float(k) / Float(N - 1)
         let dirt = SIMD3<Float>(0.80, 0.74, 0.62)
         var base = SIMD3<Float>(0.80 + 0.20 * t, 0.75 + 0.24 * t, 0.70 + 0.27 * t)
         if kind == .cat {
-            // 페르시안 흰 털 (살짝 차가운 흰색) + 털 끝 은회색
-            let w = SIMD3<Float>(0.86 + 0.14 * t, 0.86 + 0.14 * t, 0.88 + 0.12 * t)
+            // 페르시안 털: 뿌리는 옅은 크림, 끝으로 갈수록 상아빛 흰색 (0.12.6 — 예전엔 차가운 흰색이라 사진보다 희고 파랬음)
+            let w = SIMD3<Float>(0.88 + 0.10 * t, 0.84 + 0.12 * t, 0.79 + 0.14 * t)
             base = w
             let z = max(0, min(3, zone))
             let st = tipStart[z] - 0.08 * dark
@@ -157,13 +162,15 @@ final class DogSkin {
                 base = w + (tc - w) * u
             }
         }
+        if look == "cocker" { base = cockerZone[max(0, min(2, zone))] * (0.82 + 0.18 * t) }
         let mixv: SIMD3<Float> = dirt + (SIMD3<Float>(1, 1, 1) - dirt) * clean
         let c: SIMD3<Float> = base * mixv
         var m = PhysicallyBasedMaterial()
         m.roughness = .init(floatLiteral: 0.92)
         m.metallic = .init(floatLiteral: 0)
         if k == 0 {
-            m.baseColor = .init(tint: color((kind == .cat ? SIMD3<Float>(0.90, 0.89, 0.90) : SIMD3<Float>(0.90, 0.86, 0.82)) * mixv))
+            let skin0: SIMD3<Float> = look == "cocker" ? cockerZone[max(0, min(2, zone))] * 0.82 : (kind == .cat ? SIMD3<Float>(0.88, 0.84, 0.79) : SIMD3<Float>(0.90, 0.86, 0.82))
+            m.baseColor = .init(tint: color(skin0 * mixv))
             return m
         }
         if let tc = texC[fur], let th = texH[fur] {
@@ -192,7 +199,7 @@ final class DogSkin {
 
     /// 이 몸의 재질 (겹마다 구역 수만큼)
     private func mats(_ k: Int, clean: Float, thin: Float) -> [RealityKit.Material] {
-        (0..<max(1, D.zones.count)).map { z in DogSkin.shellMat(k, clean: clean, thin: thin, kind: D.kind, zone: z, dark: dark, fur: D.furTex) }
+        (0..<max(1, D.zones.count)).map { z in DogSkin.shellMat(k, clean: clean, thin: thin, kind: D.kind, zone: z, dark: dark, fur: D.furTex, look: D.look) }
     }
     /// 아기 고양이 끝털 짙음 (0 ~ 1)
     private var dark: Float = 0
@@ -253,7 +260,7 @@ final class DogSkin {
         let o = (old * 10).rounded() / 10
         var em = PhysicallyBasedMaterial()
         if D.kind == .cat {
-            let green = SIMD3<Float>(0.16, 0.50, 0.30), blue = SIMD3<Float>(0.36, 0.50, 0.66), cloud = SIMD3<Float>(0.45, 0.52, 0.50)
+            let green = SIMD3<Float>(0.40, 0.53, 0.23), blue = SIMD3<Float>(0.36, 0.50, 0.66), cloud = SIMD3<Float>(0.50, 0.55, 0.45)      // 다 자라면 올리브빛 초록 (사진)
             let b = (baby * 10).rounded() / 10
             let c0 = green + (blue - green) * b
             em.baseColor = .init(tint: DogSkin.color(c0 + (cloud - c0) * (0.35 * o)))
@@ -263,7 +270,8 @@ final class DogSkin {
             for e in eyes { e.model?.materials = [em] }
             return
         }
-        let young = SIMD3<Float>(0.035, 0.022, 0.016), cloud = SIMD3<Float>(0.34, 0.38, 0.44)
+        // 말티즈는 거의 검은 눈, 코카스패니얼은 짙은 밤색 눈 (0.12.6)
+        let young = D.look == "cocker" ? SIMD3<Float>(0.10, 0.055, 0.03) : SIMD3<Float>(0.035, 0.022, 0.016), cloud = SIMD3<Float>(0.34, 0.38, 0.44)
         em.baseColor = .init(tint: DogSkin.color(young + (cloud - young) * (0.6 * o)))
         em.roughness = .init(floatLiteral: 0.06 + 0.25 * o)
         em.clearcoat = .init(scale: 1)
@@ -323,8 +331,8 @@ final class DogSkin {
             eyeRest.append(c)
         }
         var nm = PhysicallyBasedMaterial()
-        // 코: 말티즈는 검은 코, 친칠라는 벽돌빛 분홍 코
-        nm.baseColor = .init(tint: DogSkin.color(cat ? SIMD3<Float>(0.62, 0.35, 0.34) : SIMD3<Float>(0.02, 0.018, 0.018)))
+        // 코: 말티즈는 검은 코, 친칠라는 장밋빛 분홍 코
+        nm.baseColor = .init(tint: DogSkin.color(cat ? SIMD3<Float>(0.79, 0.54, 0.53) : SIMD3<Float>(0.02, 0.018, 0.018)))      // 친칠라 코: 장밋빛 분홍 (0.12.6)
         nm.roughness = .init(floatLiteral: 0.32)
         let nose = ModelEntity(mesh: .generateSphere(radius: 1), materials: [nm])
         nose.position = D.nose - hr

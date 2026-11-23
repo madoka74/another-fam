@@ -6,7 +6,7 @@ import simd
 @MainActor
 final class DogAnimator {
     let D: DogData
-    var age: Double = 400 { didSet { growth = Growth.at(Float(age), D.kind); stage = Stage.of(age, D.kind) } }
+    var age: Double = 400 { didSet { growth = Growth.at(Float(age), D.kind, look: D.look); stage = Stage.of(age, D.kind) } }
     private(set) var growth = Growth.at(400)
     private(set) var stage: Stage = .adult
 
