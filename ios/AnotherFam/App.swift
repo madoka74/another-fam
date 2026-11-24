@@ -7,6 +7,7 @@ struct AnotherFamApp: App {
     init() {
         PropTag.registerComponent()
         DogTag.registerComponent()
+        WalkTapTag.registerComponent()
     }
 
     @Environment(\.scenePhase) private var phase

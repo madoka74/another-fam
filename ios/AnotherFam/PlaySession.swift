@@ -969,7 +969,12 @@ final class PlaySession {
     var walkPlace: WalkPlace = .real
     var walkNote: String?
     var scan: WalkScan?
-    var realWindow = false { didSet { walkWorld?.manualWindow = realWindow } }
+    /// 가상 산책 중 더블탭 받는 상자 (어나더 스페이스와 같음): 머리를 둘러싼 상자의 여섯 면 — 어디를 보고 집어도 탭이 들어옴 (팸·물건이 더 가까우면 그쪽이 먼저)
+    @ObservationIgnored private var tapCatcher: Entity?
+    @ObservationIgnored private var walkTapAt: Double = -9
+    func walkTap() {
+        if now - walkTapAt <= 0.45 { walkTapAt = -9; walkWorld?.doubleTapped() } else { walkTapAt = now }
+    }
     @ObservationIgnored var walkWorld: WalkWorld?
     @ObservationIgnored var walkAnchorM: [UUID: simd_float4x4] = [:]
     @ObservationIgnored private var pendingPins: Set<UUID> = []
@@ -989,7 +994,6 @@ final class PlaySession {
             w.start()
         }
         walkPlace = place
-        realWindow = false
         setWalking(pid, true)
         return nil
     }
@@ -1005,19 +1009,37 @@ final class PlaySession {
         walkWorld = nil
         room.nav.mask = nil
         walkPlace = .real
-        realWindow = false
         walkNote = nil
         if let p = walkPid { setWalking(p, false) }
         applyWalkHide()
     }
 
     private func walkWorldTick(_ dt: Float) {
+        let catching = walkWorld.map { $0.phase == .on || $0.phase == .entering } ?? false
+        if catching && tapCatcher == nil {
+            let e = Entity()
+            let half: Float = 4, th: Float = 0.05
+            var shapes: [ShapeResource] = []
+            for ax in 0..<3 { for sg: Float in [-1, 1] {
+                var size = SIMD3<Float>(repeating: half * 2); size[ax] = th
+                var off = SIMD3<Float>(repeating: 0); off[ax] = sg * half
+                shapes.append(ShapeResource.generateBox(size: size).offsetBy(translation: off))
+            } }
+            e.components.set(CollisionComponent(shapes: shapes))
+            e.components.set(InputTargetComponent())
+            e.components.set(WalkTapTag())
+            root.addChild(e)
+            tapCatcher = e
+        }
+        tapCatcher?.isEnabled = catching
+        if catching { tapCatcher?.position = userPos }
         guard let w = walkWorld else { return }
         // 줄을 풀었으면(다른 곳에서 산책을 끝냄) 가상도 나감
         if walkPid == nil && w.phase != .leaving && w.phase != .done { w.leave() }
         w.tick(dt)
         room.nav.mask = w.navMask
-        if walkNote != w.note { walkNote = w.note }
+        let wn = w.note ?? w.wxNote
+        if walkNote != wn { walkNote = wn }
         if w.phase == .done { finishWalk() }
         applyWalkHide()
     }

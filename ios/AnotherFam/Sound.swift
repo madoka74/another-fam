@@ -13,6 +13,8 @@ final class SoundBank {
     private var loaded = false
     /// 설정의 소리 크기 (dB)
     var master: Double = 0
+    /// 지금 내고 있는 소리들
+    private var live: [AudioPlaybackController] = []
 
     func preload() {
         guard !loaded else { return }
@@ -59,7 +61,15 @@ final class SoundBank {
     func play(_ base: String, on e: Entity, gain: Double = 0, speed: Double = 1) -> String? {
         let list = groups[base] ?? (res[base] != nil ? [base] : [])
         guard let name = list.randomElement(), let r = res[name] else { return nil }
+        // 동시에 나는 소리 수 제한 (0.13.5): RealityKit 은 재생 중인 소리(AudioPlaybackController)가 한도를 넘으면 앱을 끝냄
+        // ('scene is too complex: AudioPlaybackController limit exceeded' — 고양이 분유 먹일 때 빠는 소리·골골·꾹꾹이가 겹쳐 쌓였던 충돌).
+        // 끝난 것은 버리고, 한 몸에서 3개 넘으면 가장 오래된 것을 멈추고, 앱 전체 20개를 넘으면 새 소리를 내지 않음
+        live.removeAll { !$0.isPlaying }
+        let mine = live.filter { $0.entity === e }
+        if mine.count >= 3, let old = mine.first { old.stop(); live.removeAll { $0 === old } }
+        guard live.count < 20 else { return nil }
         let c = e.playAudio(r)
+        live.append(c)
         c.gain = gain + master
         c.speed = speed
         // 마이크로 들어갈 만한 소리는 알려 둠 (말 알아듣기에서 섞인 말 거르기 — 0.12.7)

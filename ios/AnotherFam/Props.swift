@@ -11,6 +11,8 @@ struct PropTag: Component {
 }
 
 struct DogTag: Component {}
+/// 가상 산책 중 더블탭 받는 상자 (0.13.5)
+struct WalkTapTag: Component {}
 
 enum PropKind {
     case fixed          // 바닥에 놓아 두는 것 (그릇·잠자리·패드·계단)

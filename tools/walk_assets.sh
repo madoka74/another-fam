@@ -19,7 +19,7 @@ done
 for n in scan_grid barrier_village barrier_forest barrier_sea tree_broad tree_pine water_swell surf_foam far_city near_broad pano_hills far_islands; do
   for f in "$n" "${n}_a"; do for e in png jpg; do [ -f "$R/tex/$f.$e" ] && cp "$R/tex/$f.$e" "$OUT/tex/"; done; done
 done
-for t in dawn morning afternoon dusk night; do cp "$R/sky/sky_${t}_clear.jpg" "$OUT/sky/" 2>/dev/null || true; done
+for t in dawn morning afternoon dusk night; do for w in clear cloudy overcast storm; do cp "$R/sky/sky_${t}_${w}.jpg" "$OUT/sky/" 2>/dev/null || true; done; done
 for n in scan gull_call1 gull_call2 gull_call3 gull_call4; do cp "$R/sfx/$n.wav" "$OUT/sfx/" 2>/dev/null || true; done
 echo "산책 재료: tex $(ls "$OUT/tex" | wc -l)개, sky $(ls "$OUT/sky" | wc -l)개, sfx $(ls "$OUT/sfx" | wc -l)개"
 du -sh "$OUT"

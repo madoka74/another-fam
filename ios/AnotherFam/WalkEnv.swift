@@ -36,23 +36,27 @@ final class WalkEnv {
     struct Car { let e: Entity; var s: Float; let dir: Float; let lane: Float; let v: Float; let snd: Entity? }
     struct Gull { let e: Entity; let wl: Entity; let wr: Entity; var a: Float; let r: Float; let h: Float; let w: Float; let c: SIMD2<Float>; var flap: Float; var callAt: Double }
 
-    init(map: WalkMap, place: WalkPlace, seed: UInt64, hour: Double) {
+    let time: WalkTime, wx: WalkWX
+    /// 비·눈 (안쪽 1m 칸은 머리 둘레 90cm 에서 끔 — 눈앞을 지나는 송이가 큰 얼룩처럼 번쩍이지 않게)
+    var precipCells: [(e: Entity, c: SIMD3<Float>)] = []
+
+    init(map: WalkMap, place: WalkPlace, seed: UInt64, time: WalkTime, wx: WalkWX) {
         self.map = map
         self.place = place
+        self.time = time
+        self.wx = wx
         rng = WRng(seed: seed)
         let (lo, hi) = map.bounds
         C = (lo + hi) / 2
         let size = hi - lo
         if size.x >= size.y { A = V2(1, 0); B = V2(0, 1); LA = size.x / 2; LB = size.y / 2 }
         else { A = V2(0, 1); B = V2(-1, 0); LA = size.y / 2; LB = size.x / 2 }
-        // 시간: 새벽·아침·낮·해질녘·밤 (하늘 그림과 그림 밝기)
-        let h = hour
-        if h >= 5 && h < 7 { skyName = "sky_dawn_clear"; light = V3(0.78, 0.74, 0.80); night = false }
-        else if h >= 7 && h < 11 { skyName = "sky_morning_clear"; light = V3(0.97, 0.97, 0.95); night = false }
-        else if h >= 11 && h < 17 { skyName = "sky_afternoon_clear"; light = V3(1, 1, 1); night = false }
-        else if h >= 17 && h < 19.5 { skyName = "sky_dusk_clear"; light = V3(0.86, 0.72, 0.62); night = false }
-        else { skyName = "sky_night_clear"; light = V3(0.30, 0.33, 0.45); night = true }
+        // 시간·날씨 (어나더 스페이스 Worlds.swift 값): 빛 색 × 날씨 밝기, 하늘 그림은 sky_<시간>_<맑음·구름·흐림·폭우>
+        skyName = "sky_\(time.rawValue)_\(wx.sky)"
+        light = time.tint * wx.dim
+        night = time == .night
         build()
+        precipitation()
     }
 
     // MARK: 좌표 도우미
@@ -66,6 +70,11 @@ final class WalkEnv {
     var dA: SIMD3<Float> { let d = map.ex * A.x + map.ez * A.y; return V3(d.x, 0, d.y) }
     var dB: SIMD3<Float> { let d = map.ex * B.x + map.ez * B.y; return V3(d.x, 0, d.y) }
     func tint(_ k: Float) -> SIMD3<Float> { light * k }
+    /// 걸어 다니는 실제 방에 겹치는 것(바닥·경계·가구 자리 사물)은 밤·폭우에도 알아볼 수 있게 가장 밝은 색 0.34 밑으로 안 내림 (Worlds.safe)
+    func safe(_ k: Float) -> SIMD3<Float> {
+        let c = light * k, m = max(c.x, max(c.y, c.z))
+        return m < 0.34 && m > 1e-4 ? c * (0.34 / m) : c
+    }
     func add(_ m: WMesh, _ mat: RealityKit.Material, _ name: String = "walk") {
         if let e = m.entity(mat, name) { root.addChild(e) }
     }
@@ -87,7 +96,7 @@ final class WalkEnv {
     /// 하늘 반구 (4096×1024 그림: 맨 위 줄 = 꼭대기, 맨 아래 줄 = 지평선) + 지평선 아래 치마
     private func sky() {
         var m = WMesh()
-        let R: Float = 290, seg = 64, rings = 16
+        let R: Float = 290, seg = 160, rings = 40               // 촘촘하게 (64분할은 꼭대기가 늘어나 보였음 — 어나더 스페이스 2-1)
         let c = P(0, 0, 0)
         for k in 0..<seg {
             let a0 = 2 * Float.pi * Float(k) / Float(seg), a1 = 2 * Float.pi * Float(k + 1) / Float(seg)
@@ -140,7 +149,7 @@ final class WalkEnv {
         case .beach: name = "planks"
         case .real: name = "sidewalk"
         }
-        add(m, WTex.unlit(name, tint(place == .beach ? 0.95 : 1)), "inside")
+        add(m, WTex.unlit(name, safe(place == .beach ? 0.95 : 1)), "inside")
     }
 
     /// 벽 줄마다 경계 (벽 앞면에 정확히, 걸을 수 있는 쪽을 봄) — 빠지는 칸 없이. 문 자리는 비움(벽 줄에 없음)
@@ -164,7 +173,7 @@ final class WalkEnv {
             let u0 = along / (2 * hgt), u1 = (along + len) / (2 * hgt)
             m.quad(a, b, b + V3(0, hgt, 0), a + V3(0, hgt, 0), normal: n, uv: (V2(u0, 0), V2(u1, 0), V2(u1, 1), V2(u0, 1)))
         }
-        add(m, WTex.cutout(name, tint(1)), "fence")
+        add(m, WTex.cutout(name, safe(1)), "fence")
     }
 
     /// 가구 자리 → 그 장소의 사물 (가구 기둥 그대로의 크기 — 덩어리마다 한 재질). 윗면·옆면 그늘을 나눠 입체감
@@ -208,8 +217,8 @@ final class WalkEnv {
                 }
             }
             let (tName, sName, tk, sk) = propLook(maxH)
-            add(top, WTex.unlit(tName, tint(tk)), "prop")
-            add(side, WTex.unlit(sName, tint(sk)), "prop")
+            add(top, WTex.unlit(tName, safe(tk)), "prop")
+            add(side, WTex.unlit(sName, safe(sk)), "prop")
         }
     }
 
@@ -605,6 +614,87 @@ final class WalkEnv {
         return (e, wing(-1), wing(1))
     }
 
+    // MARK: 비·눈 (어나더 스페이스 RoomWorld.precip 와 같은 규칙)
+    /// 양은 '공기 1m³ 당 떠 있는 수'로: 내뿜는 수 = n × 넓이 × 밀도 × 빠르기, 수명 = (높이 - 5cm) ÷ 빠르기.
+    /// 세계 하나 예산: 눈 5000·비 4000 개가 되게 밀도(최대 0.8), 밀도가 낮으면 송이를 √ 비율로 키움(최대 2배).
+    /// 움직임 설정(가속·끌림·흔들림·회전·퍼짐·빛 받음)은 모두 0 — 끌림이 남으면 가운데 높이가 비고, 흔들림은 멀미를 일으킴.
+    /// 입자 묶음 수: 걸을 수 있는 곳 둘레 1m 칸(머리 둘레는 끔) + 바깥 네 상자
+    private func precipitation() {
+        guard let pr = wx.precip else { return }
+        let snow = pr.size > 0
+        let top: Float = 6
+        let (lo, hi) = map.bounds
+        let inLo = lo - 1, inHi = hi + 1
+        let outPad: Float = 6
+        let vol = (inHi.x - inLo.x + 2 * outPad) * (inHi.y - inLo.y + 2 * outPad) * top
+        let density = min(0.8, (snow ? 5000 : 4000) / max(1, pr.n * vol))
+        let grow = min(2, max(1, (1 / max(density, 0.01)).squareRoot() * 0.6))
+        func emitter(_ center2: SIMD2<Float>, _ size2: SIMD2<Float>) -> Entity {
+            // 어나더 스페이스처럼 기본 눈·비 설정에서 시작해 흔들림·끌림·회전·빛 받음을 모두 0 으로 (곧게 떨어짐)
+            var p = snow ? ParticleEmitterComponent.Presets.snow : ParticleEmitterComponent.Presets.rain
+            p.emitterShape = .box
+            p.emitterShapeSize = SIMD3<Float>(size2.x, 0.05, size2.y)
+            p.birthLocation = .volume
+            p.birthDirection = .world
+            p.emissionDirection = SIMD3<Float>(0, -1, 0)
+            p.speed = pr.v
+            p.speedVariation = 0
+            p.mainEmitter.birthRate = pr.n * size2.x * size2.y * density * pr.v
+            p.mainEmitter.lifeSpan = Double((top - 0.05) / pr.v)
+            p.mainEmitter.lifeSpanVariation = 0
+            p.mainEmitter.acceleration = .zero
+            p.mainEmitter.dampingFactor = 0
+            p.mainEmitter.vortexStrength = 0
+            p.mainEmitter.attractionStrength = 0
+            p.mainEmitter.noiseStrength = 0
+            p.mainEmitter.spreadingAngle = 0
+            p.mainEmitter.angularSpeed = 0
+            p.mainEmitter.angularSpeedVariation = 0
+            p.mainEmitter.isLightingEnabled = false
+            p.spawnedEmitter = nil
+            if snow { p.mainEmitter.size = pr.size * grow; p.mainEmitter.sizeMultiplierAtEndOfLifespan = 1 }
+            let c: SIMD3<Float> = snow ? V3(0.95, 0.96, 1) * max(0.55, light.x) : V3(0.75, 0.8, 0.88) * max(0.45, light.x)
+            p.mainEmitter.color = .constant(.single(WTex.color(c, snow ? 0.9 : 0.55)))
+            p.mainEmitter.blendMode = .alpha
+            let e = Entity()
+            // 평면 → 저장 좌표: 상자는 평면 축에 맞춰 돌림
+            let q = map.flat(center2)
+            e.position = V3(q.x, map.floorY + top, q.y)
+            e.orientation = simd_quatf(angle: -map.angle, axis: V3(0, 1, 0))
+            e.components.set(p)
+            root.addChild(e)
+            return e
+        }
+        // 안쪽 1m 칸
+        var u = inLo.x
+        while u < inHi.x {
+            var v = inLo.y
+            while v < inHi.y {
+                let w = min(1, inHi.x - u), d = min(1, inHi.y - v)
+                let c2 = V2(u + w / 2, v + d / 2)
+                let e = emitter(c2, V2(w, d))
+                let q = map.flat(c2)
+                precipCells.append((e, V3(q.x, map.floorY, q.y)))
+                v += 1
+            }
+            u += 1
+        }
+        // 바깥 네 상자 (둘레 6m)
+        let W = inHi.x - inLo.x, D = inHi.y - inLo.y
+        _ = emitter(V2((inLo.x + inHi.x) / 2, inLo.y - outPad / 2), V2(W + 2 * outPad, outPad))
+        _ = emitter(V2((inLo.x + inHi.x) / 2, inHi.y + outPad / 2), V2(W + 2 * outPad, outPad))
+        _ = emitter(V2(inLo.x - outPad / 2, (inLo.y + inHi.y) / 2), V2(outPad, D))
+        _ = emitter(V2(inHi.x + outPad / 2, (inLo.y + inHi.y) / 2), V2(outPad, D))
+    }
+
+    /// 머리(저장 좌표) 둘레 90cm 칸의 비·눈은 끔
+    func precipHead(_ h: SIMD3<Float>) {
+        for (e, c) in precipCells {
+            let on = simd_distance(V2(c.x, c.z), V2(h.x, h.z)) > 0.9 + 0.71
+            if e.isEnabled != on { e.isEnabled = on }
+        }
+    }
+
     // MARK: 움직임 (매 화면)
     func tick(_ dt: Float, now: Double, sound: (String, SIMD3<Float>, Double) -> Void) {
         switch place {
@@ -618,8 +708,8 @@ final class WalkEnv {
         case .beach:
             seaT += dt
             // 바다 무늬 흐름 (한 무늬 길이 12m 마다 되돌림 — 무늬가 같아 이음이 보이지 않음)
-            if let s = sea { s.position = dA * (seaT * 0.35).truncatingRemainder(dividingBy: 12) }
-            if let s = swell { s.position = -dA * (seaT * 0.9).truncatingRemainder(dividingBy: 40) }
+            if let s = sea { s.position = dA * (seaT * (wx == .storm ? 0.8 : wx == .wind ? 0.5 : 0.22)).truncatingRemainder(dividingBy: 12) }
+            if let s = swell { s.position = -dA * (seaT * (wx == .storm ? 2.6 : wx == .wind ? 1.8 : 1.1)).truncatingRemainder(dividingBy: 40) }
             for (e, ph) in surf {
                 // 밀려왔다(뭍 쪽) 빠져나감: 한 번 8초, 셋이 엇갈림
                 let x = (seaT / 8 + ph).truncatingRemainder(dividingBy: 1)

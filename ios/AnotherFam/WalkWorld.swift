@@ -38,29 +38,34 @@ final class WalkWorld {
     private var solveAt: Double = 0, pinWaitFrom: Double = 0, refineAt: Double = 0
     private(set) var envOpacity: Float = 0
     private var fx: ScanFX?
-    private var doors: [(closed: Bool, ev: Float, at: Double)] = []
     private let circle = Entity()
     private var circleK: Float = 0
-    var manualWindow = false
     private var amb: [Entity] = []
     private var ambPool: [AmbientEntry] = []
     private var ambAt: Double = 0
     private let seed = UInt64.random(in: 1...UInt64.max)
+    /// 지금 계신 곳의 날씨 (산책을 시작할 때 받아 둠)
+    private(set) var wx: WalkWX = .clear
+    private(set) var wxNote: String?
+    /// 날씨를 받았는지 (받기 전엔 환경을 만들지 않음 — 맑음으로 만들었다가 바뀌지 않게. 위치 8초 + 받기 안에 끝남)
+    private var wxReady = false
 
     init(place: WalkPlace, spaceId: String, session: PlaySession) {
         self.place = place
         self.spaceId = spaceId
         s = session
         root.isEnabled = false
-        // 현실 원: 가림 원판(뒤의 가상을 지워 현실이 보임) + 가는 빛 테
-        let occ = MeshResource.generatePlane(width: 0.6, height: 0.6, cornerRadius: 0.3)
-        let disc = ModelEntity(mesh: occ, materials: [OcclusionMaterial()])
-        circle.addChild(disc)
-        if let rm = Geo.lathe(Prop.ringProfile(R: 0.302, r: 0.0035), seg: 64) {
-            let ring = ModelEntity(mesh: rm, materials: [UnlitMaterial(color: UIColor(white: 1, alpha: 1))])
-            ring.orientation = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(1, 0, 0))
-            circle.addChild(ring)
+        // 현실 원 (어나더 스페이스 placePeek 과 같음): 가림 재질 원판(반지름 1 — 뒤의 가상을 지워 현실이 보임) + 바깥 금빛 테(1.0~1.1배, 64조각).
+        // 크기는 엔티티 scale = 거리 × 0.25 로 (보이는 크기가 늘 같게)
+        var disc = WMesh(), rim = WMesh()
+        for k in 0..<64 {
+            let a0 = 2 * Float.pi * Float(k) / 64, a1 = 2 * Float.pi * Float(k + 1) / 64
+            let d0 = SIMD3<Float>(cos(a0), sin(a0), 0), d1 = SIMD3<Float>(cos(a1), sin(a1), 0)
+            disc.tri(.zero, d0, d1, normal: SIMD3<Float>(0, 0, 1), uv: (V2(0.5, 0.5), V2(0, 0), V2(1, 0)))
+            rim.quad(d0, d1, d1 * 1.1, d0 * 1.1, normal: SIMD3<Float>(0, 0, 1))
         }
+        if let d = disc.entity(OcclusionMaterial(), "peek") { circle.addChild(d) }
+        if let r = rim.entity(UnlitMaterial(color: UIColor(red: 0.95, green: 0.78, blue: 0.40, alpha: 1)), "peekRim") { circle.addChild(r) }
         circle.isEnabled = false
         session.root.addChild(circle)
     }
@@ -76,6 +81,7 @@ final class WalkWorld {
     func start() {
         let id = spaceId
         note = "산책 공간을 읽는 중…"
+        Task { let r = await WalkWeather.shared.now(); wx = r.0; wxNote = r.1; wxReady = true; pinWaitFrom = CACurrentMediaTime() }
         Task {
             let r = await Task.detached(priority: .utility) { () -> (WalkMap, [UInt8], ASAlign.Map?)? in
                 guard let r = WalkStore.load(id) else { return nil }
@@ -125,7 +131,8 @@ final class WalkWorld {
         let now = CACurrentMediaTime()
         switch phase {
         case .loading, .done: break
-        case .aligning: align(now)
+        case .aligning:
+            if wxReady { align(now) } else { note = "지금 계신 곳의 날씨를 확인하는 중…" }
         case .entering:
             t += dt
             fx?.tick(t)
@@ -156,6 +163,7 @@ final class WalkWorld {
             setFit(f)
         }
         if phase == .on || phase == .entering || phase == .leaving {
+            if let e = env { e.precipHead(headSaved) }
             env?.tick(dt, now: now) { [weak self] name, p, g in
                 guard let self else { return }
                 WalkWorld.sfx(name, in: self.root, at: p, gain: g)
@@ -254,8 +262,8 @@ final class WalkWorld {
     private func accept(_ f: ASFit) {
         guard let m = map else { return }
         setFit(f)
-        env = WalkEnv(map: m, place: place, seed: seed, hour: s?.hour ?? 14)
-        doors = m.doors.map { d in (closed: d.glass, ev: Float(0), at: Double(0)) }
+        env = WalkEnv(map: m, place: place, seed: seed, time: WalkTime.at(s?.hour ?? 14), wx: wx)
+        doorSt = []
         phase = .entering
         t = 0
         note = nil
@@ -303,82 +311,156 @@ final class WalkWorld {
         fx = f
     }
 
-    // MARK: 문
-    /// 문 자리(어나더 스페이스에서 가져온 공간)마다 그물이 문 면을 얼마나 막는지 봄: 55% 넘게 1초 → 닫힘, 25% 밑 1.5초 → 열림.
-    /// 통창·유리문은 센서에 안 잡혀 늘 닫힘. 닫힌 문 1.3m 안에서 그쪽을 보면 현실 원
+    // MARK: 문 (어나더 스페이스 문서 3-4·3-5 — 산책은 사람이 실제로 걸어 다니므로 "모르면 닫힘")
+    /// 문마다 상태 하나(실제 문 닫힘). 기본은 닫힘 — 열림 증거(문 자리에 섬, 문틀 그물이 비어 있음 1.5초)가 와야 열림.
+    /// 닫힘은 새 증거(문틀 그물 55%↑)가 1초 이어져야. 늦게 아는 문제가 '부딪힘'이 아니라 '현실이 조금 더 오래 보임'이 되게
+    private struct DoorSt { var closed = true; var openEv: Float = 0; var closeEv: Float = 0; var openUntil: Double = 0; var near = false; var ratio: Float = 1; var checks = 0 }
+    private var doorSt: [DoorSt] = []
     private var doorAt: Double = 0
     private var doorWant: SIMD3<Float>?
+    private var doorWantAt: Double = 0
+    private var dismissedDoor: Int?           // 더블탭으로 닫은 자동 현실 원 (그 문에서 벗어날 때까지 다시 안 켬)
+    private var autoDoor: Int?
+    private var freePeek = false              // 더블탭으로 연 현실 원
+
+    /// 몸 자리 (눈이 아니라 목 뒤: 눈에서 9cm 뒤·7cm 아래) — 고개만 숙이거나 돌려도 '문 자리 안'으로 잘못 알지 않게
+    private func bodyPoint(_ h: simd_float4x4) -> SIMD3<Float> {
+        var f = -simd_make_float3(h.columns.2); f.y = 0
+        f = simd_length(f) > 1e-3 ? simd_normalize(f) : SIMD3<Float>(0, 0, -1)
+        return simd_make_float3(h.columns.3) - f * 0.09 - SIMD3<Float>(0, 0.07, 0)
+    }
+
     private func doorsTick(_ dt: Float, now: Double) {
         guard let s, let m = map, let f = fit, let h = head else { doorWant = nil; return }
-        let hp = simd_make_float3(h.columns.3)
-        var look = -simd_make_float3(h.columns.2); look.y = 0
-        if simd_length(look) > 1e-3 { look = simd_normalize(look) }
+        if doorSt.count != m.doors.count { doorSt = m.doors.map { _ in DoorSt() } }
+        let eye = simd_make_float3(h.columns.3)
+        let body = bodyPoint(h)
+        let look = simd_normalize(-simd_make_float3(h.columns.2))
+        let fy = s.room.floorY ?? (eye.y - 1.6)
         let check = now > doorAt
         if check { doorAt = now + 0.25 }
-        var want: SIMD3<Float>?
-        let fy = s.room.floorY ?? (hp.y - 1.6)
-        for (i, d) in m.doors.enumerated() where i < doors.count {
-            let a = f.toCurrent(SIMD3<Float>(m.flat(d.a).x, 0, m.flat(d.a).y)), b = f.toCurrent(SIMD3<Float>(m.flat(d.b).x, 0, m.flat(d.b).y))
-            let c = (a + b) / 2
-            let dist = simd_distance(SIMD2<Float>(c.x, c.z), SIMD2<Float>(hp.x, hp.z))
-            if check && !d.glass && dist < 2.5 {
-                let ab = SIMD2<Float>(b.x - a.x, b.z - a.z), len = simd_length(ab)
-                if len > 0.2 {
-                    let dir = ab / len, nrm = SIMD2<Float>(-dir.y, dir.x)
-                    let cols = max(1, Int(len / 0.1)), rows = 16
-                    var hit = Set<Int>()
-                    for p in s.room.meshPoints(near: SIMD3<Float>(c.x, fy + 1, c.z), r: len / 2 + 1.0) {
-                        let rel = SIMD2<Float>(p.x - a.x, p.z - a.z)
-                        let al = simd_dot(rel, dir), off = abs(simd_dot(rel, nrm)), hh = p.y - fy
-                        guard al > 0.05, al < len - 0.05, off < 0.08, hh > 0.3, hh < 1.9 else { continue }
+        var best: (Int, Float)?
+        var meshTris: [(SIMD3<Float>, SIMD3<Float>, SIMD3<Float>, UInt8)]?
+        for (i, d) in m.doors.enumerated() {
+            let pa = m.flat(d.a), pb = m.flat(d.b)
+            let a = f.toCurrent(SIMD3<Float>(pa.x, 0, pa.y)), b = f.toCurrent(SIMD3<Float>(pb.x, 0, pb.y))
+            let ab = SIMD2<Float>(b.x - a.x, b.z - a.z), len = simd_length(ab)
+            guard len > 0.2 else { continue }
+            let dir = ab / len, nrm = SIMD2<Float>(-dir.y, dir.x)
+            let rel = SIMD2<Float>(body.x - a.x, body.z - a.z)
+            let along = simd_dot(rel, dir), off = simd_dot(rel, nrm)
+            let dist = simd_length(SIMD2<Float>(max(0, max(-along, along - len)), off))
+            var st = doorSt[i]
+            st.near = st.near ? dist < 1.2 : dist < 1.0                 // 곁: 1m 안, 1.2m 밖으로 나가야 멀어짐
+            // 열림 증거 ① 문 자리에 섬 (문틀 안 깊숙이: 면 ±8cm·폭 안쪽) → 바로 열림, 2초 동안 닫힘 판정 막음
+            if along > 0.08 && along < len - 0.08 && abs(off) < 0.08 { st.closed = false; st.openUntil = max(st.openUntil, now + 2); st.openEv = 0; st.closeEv = 0 }
+            // 문틀 그물 검사 (곁의 문, 0.25초마다): 문 자리를 가로지르는 쪽을 향한 면(법선 성분 > 0.75)만, 바닥·천장 분류 뺌,
+            // 문틀 안쪽(양옆 8cm 뺀 폭 × 높이 0.3~1.9m)을 10cm 칸으로, 면 전체를 4cm 격자로 찍어 덮인 칸을 셈
+            if check && !d.glass && dist < 4 {
+                if meshTris == nil { var t: [(SIMD3<Float>, SIMD3<Float>, SIMD3<Float>, UInt8)] = []; for c in s.room.meshCopies(near: SIMD3<Float>(eye.x, fy, eye.z), r: 6) { t += c.tris }; meshTris = t }
+                let cols = max(1, Int((len - 0.16) / 0.1)), rows = 16
+                var hit = Set<Int>()
+                let n3 = SIMD3<Float>(nrm.x, 0, nrm.y)
+                for (p0, p1, p2, cl) in meshTris ?? [] where cl != MeshCls.floor && cl != MeshCls.ceiling {
+                    let c = (p0 + p1 + p2) / 3
+                    let rc = SIMD2<Float>(c.x - a.x, c.z - a.z)
+                    guard abs(simd_dot(rc, nrm)) < 0.2, simd_dot(rc, dir) > -0.3, simd_dot(rc, dir) < len + 0.3 else { continue }
+                    let cr = simd_cross(p1 - p0, p2 - p0), l = simd_length(cr)
+                    guard l > 1e-8, abs(simd_dot(cr / l, n3)) > 0.75 else { continue }
+                    let e = max(simd_distance(p0, p1), simd_distance(p1, p2), simd_distance(p2, p0))
+                    let k = min(8, max(1, Int(e / 0.04)))
+                    for ii in 0...k { for jj in 0...(k - ii) {
+                        let q = p0 + (p1 - p0) * (Float(ii) / Float(k)) + (p2 - p0) * (Float(jj) / Float(k))
+                        let rq = SIMD2<Float>(q.x - a.x, q.z - a.z)
+                        let al = simd_dot(rq, dir) - 0.08, hh = q.y - fy
+                        guard abs(simd_dot(rq, nrm)) < 0.12, al >= 0, al < len - 0.16, hh > 0.3, hh < 1.9 else { continue }
                         hit.insert(min(rows - 1, Int((hh - 0.3) / 0.1)) * cols + min(cols - 1, Int(al / 0.1)))
-                    }
-                    let ratio = Float(hit.count) / Float(cols * rows)
-                    var st = doors[i]
-                    if !st.closed && ratio > 0.55 { st.ev += 0.25; if st.ev >= 1 { st.closed = true; st.ev = 0 } }
-                    else if st.closed && ratio < 0.25 { st.ev += 0.25; if st.ev >= 1.5 { st.closed = false; st.ev = 0 } }
-                    else { st.ev = 0 }
-                    doors[i] = st
+                    } }
+                }
+                st.ratio = Float(hit.count) / Float(cols * rows)
+                st.checks += 1
+                if st.closed {
+                    // 열림 증거 ② 문틀 그물이 30% 밑으로 1.5초 넘게, 검사 2번 넘게
+                    if st.ratio < 0.30 { st.openEv += 0.25; if st.openEv >= 1.5 && st.checks >= 2 { st.closed = false; st.openUntil = now + 5; st.openEv = 0 } } else { st.openEv = 0 }
+                } else if now > st.openUntil {
+                    // 닫힘 증거: 문틀 그물 55%↑ 가 1초 이어짐
+                    if st.ratio > 0.55 { st.closeEv += 0.25; if st.closeEv >= 1 { st.closed = true; st.closeEv = 0; st.checks = 0 } } else { st.closeEv = 0 }
                 }
             }
-            let closed = d.glass || doors[i].closed
-            if closed && dist < 1.3 {
-                let to = SIMD3<Float>(c.x - hp.x, 0, c.z - hp.z)
-                if simd_length(to) < 1e-3 || simd_dot(simd_normalize(to), look) > 0.45 {
-                    want = SIMD3<Float>(c.x, hp.y - 0.15, c.z)
-                }
+            if d.glass && !(along > 0.08 && along < len - 0.08 && abs(off) < 0.08) { st.closed = true }       // 유리문·통창: 늘 닫힘
+            doorSt[i] = st
+            // 바라봄: 시선(3D)이 문 자리 상자(양옆 35cm·앞뒤 15cm 여유)에 닿는 곳의 높이가 바닥 5cm~2.3m
+            guard st.closed && st.near else { continue }
+            if let hitY = gazeHitsDoor(eye: eye, look: look, a: a, dir: dir, nrm: nrm, len: len, fy: fy), hitY > 0.05, hitY < 2.3 {
+                if best == nil || dist < best!.1 { best = (i, dist) }
             }
         }
-        doorWant = want
+        if let i = best?.0 {
+            let pa = m.flat(m.doors[i].a), pb = m.flat(m.doors[i].b)
+            let c = f.toCurrent(SIMD3<Float>((pa.x + pb.x) / 2, 0, (pa.y + pb.y) / 2))
+            doorWant = SIMD3<Float>(c.x, eye.y, c.z)
+            doorWantAt = now
+            autoDoor = i
+        } else if now - doorWantAt > 0.7 {                                 // 한 번 보면 0.7초 동안은 시선이 잠깐 벗어나도 유지
+            doorWant = nil
+        }
+        if let d = dismissedDoor, d < doorSt.count, !doorSt[d].near || !doorSt[d].closed { dismissedDoor = nil }
     }
+
+    /// 시선이 문 자리 상자에 닿으면 그 높이(바닥에서), 아니면 nil. 바닥에 먼저 닿으면 nil (아래를 보면 켜지지 않게)
+    private func gazeHitsDoor(eye: SIMD3<Float>, look: SIMD3<Float>, a: SIMD3<Float>, dir: SIMD2<Float>, nrm: SIMD2<Float>, len: Float, fy: Float) -> Float? {
+        // 문 면까지 (앞뒤 15cm 여유 안에서 가장 가까운 면)
+        let o = SIMD2<Float>(eye.x - a.x, eye.z - a.z)
+        let vn = look.x * nrm.x + look.z * nrm.y
+        let on = simd_dot(o, nrm)
+        guard abs(vn) > 1e-3 else { return nil }
+        var tHit: Float = -1
+        for plane: Float in [0, -0.15, 0.15] { let t = (plane - on) / vn; if t > 0 && (tHit < 0 || t < tHit) { tHit = t } }
+        guard tHit > 0, tHit < 4 else { return nil }
+        // 바닥에 먼저 닿으면 아님
+        if look.y < -1e-3 { let tf = (fy - eye.y) / look.y; if tf > 0 && tf < tHit { return nil } }
+        let p = eye + look * tHit
+        let al = (p.x - a.x) * dir.x + (p.z - a.z) * dir.y
+        guard al > -0.35, al < len + 0.35 else { return nil }
+        return p.y - fy
+    }
+
+    /// 더블탭: 현실 원 켜고 끔. 닫힌 문 앞 자동 현실 원을 닫으면 그 문에서 벗어날 때까지 다시 안 켬
+    func doubleTapped() {
+        guard phase == .on || phase == .entering else { return }
+        if autoPeekOn { dismissedDoor = autoDoor; freePeek = false; return }
+        freePeek.toggle()
+    }
+    private var autoPeekOn: Bool { doorWant != nil && autoDoor != nil && dismissedDoor != autoDoor }
 
     private func circleTick(_ dt: Float) {
         guard let h = head else { return }
         let hp = simd_make_float3(h.columns.3)
         let look = simd_normalize(-simd_make_float3(h.columns.2))
-        let on = (phase == .on || phase == .entering) && (manualWindow || doorWant != nil)
-        circleK += ((on ? 1 : 0) - circleK) * min(1, dt * 6)
+        let on = (phase == .on || phase == .entering) && (freePeek || autoPeekOn)
+        // 켜질 때 6/초, 꺼질 때 16/초 (빨리 사라짐), 부드러운 곡선
+        circleK += ((on ? 1 : 0) - circleK) * min(1, dt * (on ? 6 : 16))
         circle.isEnabled = circleK > 0.02
         guard circle.isEnabled else { return }
-        var dir = look
-        if !manualWindow, let w = doorWant { let d = w - hp; if simd_length(d) > 1e-3 { dir = simd_normalize(d) } }
-        let p = hp + dir * 0.55
-        circle.position = p
-        circle.orientation = simd_quatf(from: SIMD3<Float>(0, 0, 1), to: -dir)
-        circle.scale = SIMD3<Float>(repeating: max(0.01, circleK))
+        // 자리: 시선 정면 60cm (닫힌 문이 더 가까우면 그 앞 8cm, 최소 18cm). 시선에 거의 붙어 따라감(30/초)
+        var dist: Float = 0.6
+        if autoPeekOn, let w = doorWant {
+            let dd = simd_distance(SIMD2<Float>(w.x, w.z), SIMD2<Float>(hp.x, hp.z))
+            dist = max(0.18, min(0.6, dd - 0.08))
+        }
+        let want = hp + look * dist
+        let k = min(1, dt * 30)
+        circle.position = circle.position + (want - circle.position) * k
+        circle.orientation = simd_slerp(circle.orientation, simd_quatf(from: SIMD3<Float>(0, 0, 1), to: -look), k)
+        let sm = circleK * circleK * (3 - 2 * circleK)
+        circle.scale = SIMD3<Float>(repeating: max(0.001, dist * 0.25 * sm))
     }
 
     // MARK: 소리
     private func startAmbience() {
         guard let s else { return }
-        let time: String
-        switch s.hour {
-        case 5..<7: time = "dawn"
-        case 7..<11: time = "morning"
-        case 11..<17: time = "afternoon"
-        case 17..<19.5: time = "dusk"
-        default: time = "night"
-        }
+        let time = WalkTime.at(s.hour).rawValue
+        let w = wx.rawValue
         let places = place.ambient
         let holder = Entity()
         holder.components.set(ChannelAudioComponent())
@@ -389,7 +471,14 @@ final class WalkWorld {
             guard await lib.load() else { return }
             var bed: AmbientEntry?
             for p in places { if let b = await lib.bed(p, time) { bed = b; break } }
-            for p in places { let pool = await lib.eventPool(p, "clear", time); if !pool.isEmpty { ambPool = pool; break } }
+            for p in places { let pool = await lib.eventPool(p, w, time); if !pool.isEmpty { ambPool = pool; break } }
+            // 날씨 소리 겹 (비·바람·눈 등)
+            if w != "clear", let place0 = places.first, let wl = await lib.weatherLayer(w, place: place0), let wu = await lib.loopFile(wl),
+               let wr = try? AudioFileResource.load(contentsOf: wu, withName: nil, configuration: .init(loadingStrategy: .stream, shouldLoop: true)) {
+                let c2 = holder.playAudio(wr)
+                c2.gain = -60
+                c2.fade(to: -7, duration: 2.5)
+            }
             guard let bed, let u = await lib.loopFile(bed), phase == .entering || phase == .on else { return }
             let cfg = AudioFileResource.Configuration(loadingStrategy: .stream, shouldLoop: true)
             guard let r = try? AudioFileResource.load(contentsOf: u, withName: nil, configuration: cfg) else { return }

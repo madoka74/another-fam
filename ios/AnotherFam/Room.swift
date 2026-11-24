@@ -286,6 +286,13 @@ final class Room {
     var onMesh: (@MainActor (MeshAnchor) -> Void)?
     /// 지금까지 받은 그물 조각 모두 (세계 좌표 삼각형으로 복사 — 벽 맞추기·스캔 시작에 씀)
     func meshCopies() -> [MeshCopy] { meshCache.values.map { MeshCopy($0) } }
+    /// p 둘레 r 안에 원점이 있는 그물 조각만 (문 검사 — 매번 모두 복사하지 않게)
+    func meshCopies(near p: SIMD3<Float>, r: Float) -> [MeshCopy] {
+        meshCache.values.filter { a in
+            let o = a.originFromAnchorTransform.columns.3
+            return simd_distance(SIMD2<Float>(o.x, o.z), SIMD2<Float>(p.x, p.z)) < r
+        }.map { MeshCopy($0) }
+    }
     var meshAnchors: [MeshAnchor] { Array(meshCache.values) }
     /// p 둘레 r 안의 그물 꼭짓점 (세계 좌표) — 닫힌 문 알아보기에 씀
     func meshPoints(near p: SIMD3<Float>, r: Float) -> [SIMD3<Float>] {

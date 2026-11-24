@@ -22,6 +22,8 @@ struct PlayView: View {
         .gesture(SpatialTapGesture().targetedToEntity(where: .has(DogTag.self)).onEnded { v in s.tapDog(v.entity, at: v.convert(v.location3D, from: .local, to: .scene)) })
         // 그릇·패드·치울 것: 바라보고 집으면 쓸 도구를 꺼내 주거나 하는 법을 알려 줌
         .simultaneousGesture(SpatialTapGesture().targetedToEntity(where: .has(PropTag.self)).onEnded { v in s.tapProp(v.entity, at: v.convert(v.location3D, from: .local, to: .scene)) })
+        // 가상 산책: 어디든 더블탭하면 눈앞에 작은 현실 원 (어나더 스페이스와 같음)
+        .simultaneousGesture(SpatialTapGesture().targetedToEntity(where: .has(WalkTapTag.self)).onEnded { _ in s.walkTap() })
         // 안고 있는 동안은 진짜 손이 강아지 위에 겹쳐 그려지지 않게 (손에 가려 강아지가 흐릿했음)
         .upperLimbVisibility(s.holding ? .hidden : .automatic)
         .task {

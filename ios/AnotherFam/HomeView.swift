@@ -244,11 +244,6 @@ struct HomeTab: View {
                             } label: {
                                 Label("산책 끝", systemImage: "figure.walk").frame(minWidth: 110, minHeight: 40)
                             }
-                            // 가상 산책 중: 언제든 눈앞에 작은 현실 원 (닫힌 실제 문 앞에서는 저절로 열림)
-                            if let s = model.session, s.walkPlace != .real {
-                                Toggle(isOn: Binding(get: { s.realWindow }, set: { s.realWindow = $0 })) { Label("현실 창", systemImage: "circle.dashed") }
-                                    .toggleStyle(.button).font(.caption)
-                            }
                         } else {
                             // 어디를 산책할지 (0.13.0): 현실 / 집 앞 / 공원 / 바닷가
                             Menu {

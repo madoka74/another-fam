@@ -1140,7 +1140,7 @@ final class Dog {
             case "whimper": if !cat { say("whimper", gain: -16) }
             case "yawn": say("yawn", gain: -18)
             case "sneeze": say("sneeze", gain: -14)
-            case "lap", "suck": fx(e, gain: -20)
+            case "lap", "suck": if s.now > fxGap[e, default: 0] { fxGap[e] = s.now + 0.3; fx(e, gain: -20) }      // 빠는·핥아 먹는 소리가 겹쳐 쌓이지 않게
             case "shake", "scratch": fx(e, gain: -24)
             case "lick": if s.now > fxGap["lick", default: 0] { fxGap["lick"] = s.now + 0.5; fx("lick", gain: -22) }
             case "chew", "chomp": if s.now > fxGap["chew", default: 0] { fxGap["chew"] = s.now + 0.35; fx(e, gain: -22) }
