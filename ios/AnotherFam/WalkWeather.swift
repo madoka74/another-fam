@@ -180,7 +180,7 @@ final class WalkWeather: NSObject, CLLocationManagerDelegate {
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         Task { @MainActor in
             let st = manager.authorizationStatus
-            if st == .authorizedWhenInUse || st == .authorizedAlways { manager.requestLocation() }
+            if st == .authorizedWhenInUse { manager.requestLocation() }
             else if st == .denied || st == .restricted { self.finish(nil) }
         }
     }
