@@ -92,6 +92,8 @@ final class PlaySession {
     @ObservationIgnored private var ropeLastD: Float = 0
     @ObservationIgnored private var ringPh: Float = .pi                // 고리 자리: 이름표(목 앞 아래)에서 잰 목걸이 둘레 각
     @ObservationIgnored private var ropeHand: SIMD3<Float>?
+    @ObservationIgnored private var handleQ = simd_quatf(angle: 0, axis: SIMD3<Float>(0, 1, 0))
+    @ObservationIgnored private var handleE: Entity?
     @ObservationIgnored private var ropeSegs: [ModelEntity] = []
     @ObservationIgnored private var ringE: ModelEntity?
     @ObservationIgnored private var hookE: ModelEntity?
@@ -1816,14 +1818,31 @@ final class PlaySession {
     /// 산책 줄 (0.12.10): 목걸이 고리 ↔ 내 손(없으면 허리께).
     /// · 고리: 목걸이 둘레에서 줄이 끌리는 쪽으로 미끄러져 감 (실제 목걸이가 당기는 쪽으로 돌아가듯). 이름표 둘레(목 앞 아래 ±55°)는 비켜 목 뒤로 돌아감
     /// · 줄: 점 24개를 이은 줄 — 무게로 처지고, 머리·몸·목·바닥에 걸려 몸을 뚫지 않음
-    /// · 길이: 멀어지면 손에서 풀려 팽팽, 가까워지면 그만큼 남아 늘어짐 → 1초쯤 지나면 손으로 조금씩 거둬 다시 거의 팽팽 (줄은 1.6m)
+    /// · 길이: 멀어지면 손잡이에서 풀려 팽팽, 가까워지면 그만큼 남아 늘어짐 → 0.6초쯤 지나면 손잡이 태엽이 감아 들여 다시 거의 팽팽 (자동 줄 3m)
     private func leashStep(_ d: Dog, _ dt: Float) {
         let n = 24
-        var hb = userPos - SIMD3<Float>(0, 0.55, 0)
-        if let h = room.hands.first(where: { $0.seen && $0.right }) ?? room.hands.first(where: { $0.seen }) { hb = h.palm }
-        // 손이 보였다 안 보였다 할 때 줄 끝이 순간이동하지 않게
-        if let o = ropeHand, simd_distance(o, hb) < 1.2 { hb = o + (hb - o) * min(1, dt * 14) }
-        ropeHand = hb
+        // 손잡이 (0.13.0): 자동 줄 손잡이를 쥔 손 — 주먹 안을 가로지르는 손잡이 막대, 그 앞(손가락 쪽)에 줄이 감긴 통, 통 앞 끝에서 줄이 나옴.
+        // 손 틀: W = 손목 → 손바닥(앞), N = 손바닥 면 방향, L = 손마디 줄. 손이 안 보이면 허리께에서 팸 쪽을 향해 듦
+        var hp = userPos - SIMD3<Float>(0, 0.55, 0) + simd_normalize(SIMD3<Float>(userFwd.x, 0, userFwd.z) + SIMD3<Float>(0, 0, 1e-4)) * 0.15
+        var W = d.neckWorld - hp; W = simd_length(W) > 1e-3 ? simd_normalize(W) : SIMD3<Float>(0, 0, -1)
+        var N = simd_cross(SIMD3<Float>(0, 1, 0), W); N = simd_length(N) > 1e-3 ? simd_normalize(N) : SIMD3<Float>(1, 0, 0)
+        if let h = room.hands.first(where: { $0.seen && $0.right }) ?? room.hands.first(where: { $0.seen }) {
+            hp = h.palm
+            let w = h.palm - h.wrist
+            if simd_length(w) > 0.02 { W = simd_normalize(w) }
+            let nn = h.palmN - W * simd_dot(h.palmN, W)
+            if simd_length(nn) > 0.05 { N = simd_normalize(nn) }
+        }
+        var L = simd_cross(W, N); L = simd_length(L) > 1e-3 ? simd_normalize(L) : SIMD3<Float>(0, 1, 0)
+        N = simd_normalize(simd_cross(L, W))
+        let hq = simd_quatf(simd_float3x3(L, N, W))
+        // 손이 보였다 안 보였다 할 때 손잡이·줄 끝이 순간이동하지 않게
+        if let o = ropeHand, simd_distance(o, hp) < 1.2 {
+            hp = o + (hp - o) * min(1, dt * 14)
+            handleQ = simd_slerp(handleQ, hq, min(1, dt * 12))
+        } else { handleQ = hq }
+        ropeHand = hp
+        let hb = hp + handleQ.act(SIMD3<Float>(0, 0.025, 0.118))                 // 줄이 나오는 곳: 통 앞 끝
         if leash == nil {
             let g = Entity()
             root.addChild(g)
@@ -1835,8 +1854,34 @@ final class PlaySession {
             let k = ModelEntity(mesh: cyl, materials: [metal])
             g.addChild(r); g.addChild(k)
             ringE = r; hookE = k
+            // 손잡이: 줄 통(빨간 플라스틱 원반) + 주먹 속 손잡이 막대(검은 고무) + 둘을 잇는 위아래 다리 + 엄지 멈춤 단추
+            let hd = Entity()
+            let plastic = Geo.mat(SIMD3<Float>(0.72, 0.20, 0.18), rough: 0.35, metal: 0)
+            let rubber = Geo.mat(SIMD3<Float>(0.13, 0.13, 0.14), rough: 0.8, metal: 0)
+            let reel = ModelEntity(mesh: .generateCylinder(height: 0.032, radius: 0.042), materials: [plastic])
+            reel.position = SIMD3<Float>(0, 0.025, 0.075)
+            let rim = ModelEntity(mesh: .generateCylinder(height: 0.034, radius: 0.012), materials: [rubber])     // 줄 나오는 주둥이
+            rim.orientation = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(1, 0, 0))
+            rim.scale = SIMD3<Float>(0.8, 0.6, 0.8)
+            rim.position = SIMD3<Float>(0, 0.025, 0.110)
+            let grip = ModelEntity(mesh: .generateCylinder(height: 0.105, radius: 0.013), materials: [rubber])
+            grip.orientation = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(0, 0, 1))
+            grip.position = SIMD3<Float>(0, 0.025, 0.004)
+            hd.addChild(reel); hd.addChild(rim); hd.addChild(grip)
+            for sx: Float in [-1, 1] {
+                let leg = ModelEntity(mesh: .generateBox(size: SIMD3<Float>(0.012, 0.024, 0.05), cornerRadius: 0.005), materials: [plastic])
+                leg.position = SIMD3<Float>(0.046 * sx, 0.025, 0.026)
+                hd.addChild(leg)
+            }
+            let btn = ModelEntity(mesh: .generateBox(size: SIMD3<Float>(0.014, 0.012, 0.022), cornerRadius: 0.004), materials: [rubber])
+            btn.position = SIMD3<Float>(0.040, 0.025, 0.052)
+            hd.addChild(btn)
+            g.addChild(hd)
+            handleE = hd
             leash = g
         }
+        handleE?.setPosition(hp, relativeTo: nil)
+        handleE?.setOrientation(handleQ, relativeTo: nil)
         guard let le = leash else { return }
         le.isEnabled = true
         // 고리 자리: 이름표 쪽(θ=90°)에서 잰 각 ringPh ∈ [55°, 305°] — 이 범위 안에서만 움직여 이름표를 지나치지 않음 (돌 때는 목 뒤로)
@@ -1866,13 +1911,13 @@ final class PlaySession {
         // 길이: 멀어지면 팽팽 / 가까워지면 늘어짐 (다가오는 동안은 그대로) → 잠시 뒤 거둬들임
         let closing = (ropeLastD - dist) / max(dt, 1e-4)
         ropeLastD = dist
-        let leashMax: Float = 1.6
+        let leashMax: Float = 3.0                                   // 자동 줄 3m
         if dist >= ropeLen { ropeLen = dist; ropeSlackT = 0 }
         else {
             ropeLen = min(ropeLen, max(leashMax, dist))
             ropeSlackT = closing > 0.15 ? 0 : ropeSlackT + dt
             let tight = dist * 1.015
-            if ropeSlackT > 1.0 && ropeLen > tight { ropeLen += (tight - ropeLen) * min(1, dt / 1.0) }
+            if ropeSlackT > 0.6 && ropeLen > tight { ropeLen += (tight - ropeLen) * min(1, dt / 0.7) }      // 손잡이 태엽이 감아 들임
         }
         let seg = ropeLen / Float(n - 1)
         let h = min(dt, 1.0 / 45)
@@ -1922,7 +1967,7 @@ final class PlaySession {
             if it % 4 == 3 { collide(it == 23) }
         }
         // 그리기: 마디마다 원기둥 (꼰 줄: 말티즈 지름 7.6mm · 코카 8.8mm · 아기 6mm쯤) + 고리(D링) + 걸쇠
-        let rr: Float = 0.0028 + 0.0010 * min(1.6, d.size)
+        let rr: Float = 0.0018 + 0.0005 * min(1.6, d.size)          // 자동 줄 끈 (지름 4.6~5.6mm)
         for i in 0..<(n - 1) {
             let p0 = rope[i], p1 = rope[i + 1], dv = p1 - p0, l = max(5e-4, simd_length(dv))
             let e = ropeSegs[i]

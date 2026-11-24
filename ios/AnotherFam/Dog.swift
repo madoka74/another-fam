@@ -151,6 +151,7 @@ final class Dog {
         return entity.convert(position: l, to: nil)
     }
     var headWorld: SIMD3<Float> { entity.convert(position: skin.T[J.head], to: nil) }
+    var neckWorld: SIMD3<Float> { entity.convert(position: skin.T[J.neck], to: nil) }
 
     // MARK: 산책 목걸이·줄 (0.12.10)
     /// 쉬는 자세의 목 방향 (목 관절 → 머리 관절)
@@ -642,6 +643,17 @@ final class Dog {
     private func intoUser(_ q: SIMD2<Float>) -> Bool {
         let b = userDepth(q)
         return b > 0.004 && b > userDepth(xz) + 1e-4
+    }
+    /// 내 몸통(엉덩이 — userCaps 첫째)에만 더 깊이 들어가는지 (다리 어림 자리는 셈하지 않음)
+    private func intoUserHip(_ q: SIMD2<Float>) -> Bool {
+        guard let c = s.userCaps.first else { return false }
+        func dep(_ x: SIMD2<Float>) -> Float {
+            var d: Float = -1
+            for (p, r) in bodyPts(x) { d = max(d, c.r + r - PlaySession.segNear(p, c.a, c.b).0) }
+            return d
+        }
+        let b = dep(q)
+        return b > 0.004 && b > dep(xz) + 1e-4
     }
     /// 목표가 내 몸 안이면 몸 바깥 가장 가까운 곳 (팸이 있는 쪽으로)
     private func outsideUser(_ t: SIMD2<Float>) -> SIMD2<Float> {
@@ -2441,8 +2453,14 @@ final class Dog {
         let fw = SIMD2<Float>(sin(yaw), cos(yaw)), side = SIMD2<Float>(cos(yaw), -sin(yaw))
         let ahead = simd_dot(toN, fw), lat = abs(simd_dot(toN, side))
         let going = anim.current == "army"
-        let ok = !cat && age >= 90 && anim.posture == "down" && (pet.tricks["down"] ?? 0) >= 0.25
-            && low < 0.13 && ahead > (going ? 0.015 : 0.03) && ahead < 0.45 && lat < 0.06 + 1.0 * ahead
+        let place = !cat && anim.posture == "down" && low < 0.13 && ahead > (going ? 0.015 : 0.03) && ahead < 0.45 && lat < 0.06 + 1.0 * ahead
+        let ready = age >= 90 && (pet.tricks["down"] ?? 0) >= 0.25
+        // 자리는 맞는데 아직 기어를 배울 때가 아니면 알려 줌 (0.13.0 — 조건이 안 보여 '아무 반응이 없다'로만 보였음)
+        if place && !ready && s.now - crawlHintAt > 30 {
+            crawlHintAt = s.now
+            s.toast(age < 90 ? "기어는 생후 3개월부터 배워요" : "'엎드려' 재주를 25% 넘게 익히면 기어를 배워요 (지금 \(Int((pet.tricks["down"] ?? 0) * 100))%)")
+        }
+        let ok = place && ready
         if !ok || (anim.busy && !anim.moving) {
             if crawlT > 0 { crawlT = 0; if anim.moving { anim.setGait(nil) } }
             return false
@@ -2453,9 +2471,9 @@ final class Dog {
         // 기면서 간식 쪽으로 몸을 틂 (걸음 중이라 발을 디디며 돎)
         let dy = Q.adiff(atan2(toN.x, toN.y), yaw)
         yaw += max(-0.9 * dt, min(0.9 * dt, dy))
-        return crawlMove(dt, limit: ahead)
+        return crawlMove(dt, limit: ahead, lured: true)
     }
-    private var lastCrawlAt: Double = -99
+    private var lastCrawlAt: Double = -99, crawlHintAt: Double = -99
     private var awakeUntil: Double = -99
     private var treatStillT: Float = 0
     private var lastTreatP = SIMD3<Float>(0, 0, 0)
@@ -2469,11 +2487,15 @@ final class Dog {
     }
 
     /// 배를 바닥에 붙이고 앞으로 김 — 걸음 동작(army)의 실제 빠르기만큼만 몸을 옮김(미끄러지지 않게). 막히면 멈춤
-    private func crawlMove(_ dt: Float, limit: Float) -> Bool {
+    /// lured: 손에 든 간식을 따라 김 — 바닥에 앉은 내 다리 자리(뻗은 다리·책상다리를 다 덮는 넉넉한 어림, 반지름 16cm)는 막지 않고
+    /// 엉덩이(몸통)만 막음. 간식을 든 손이 거기 바닥께에 있다는 것 자체가 그 자리가 비어 있다는 뜻 (0.13.0: 앞에 앉은 내 쪽으로
+    /// 간식을 끌어오면 팸 코가 다리 어림 자리에 닿는 순간 '내 몸 안으로 들어간다'로 막혀, 0.3초마다 다시 시작했다 바로 멈춤 → 기지 않았음)
+    private func crawlMove(_ dt: Float, limit: Float, lured: Bool = false) -> Bool {
         anim.setGait("army")
         let v = min(abs(anim.speed) * dt, max(0, limit - 0.01))
         let np = xz + SIMD2<Float>(sin(yaw), cos(yaw)) * v
-        if (s.room.nav.ready && !s.room.nav.open && !s.room.nav.walkable(np.x, np.y) && s.room.nav.walkable(pos.x, pos.z)) || intoPack(np) || intoUser(np) { anim.setGait(nil); crawlT = 0; crawlCmdT = 0; return false }
+        let blockedByMe = lured ? intoUserHip(np) : intoUser(np)
+        if (s.room.nav.ready && !s.room.nav.open && !s.room.nav.walkable(np.x, np.y) && s.room.nav.walkable(pos.x, pos.z)) || intoPack(np) || blockedByMe { anim.setGait(nil); crawlT = 0; crawlCmdT = 0; return false }
         pos.x = np.x; pos.z = np.y
         crawlDist += v
         lastCrawlAt = s.now
