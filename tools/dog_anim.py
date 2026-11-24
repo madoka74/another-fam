@@ -441,7 +441,11 @@ clip("dig", [(0, S(BOW, pitch=.3, wag=.5, nk=(.2, 0, 0), hd=(.3, 0, 0))), (1.2, 
      events=[(i * .12, "scratch") for i in range(10)], tag="act")
 hold("sniff_ground", S(pitch=.12, nk=(.85, 0, 0), hd=(.55, 0, 0), tail=(-.2, 0), wag=.3), 2.4, mod=chain(osc("hd", .16, 1.25, idx=1), osc("nk", .05, 3.3, idx=0), osc("dz", .004, .8)), events=[(.3, "sniff"), (1.1, "sniff"), (1.9, "sniff")], tag="act")
 EAT = S(pitch=.1, nk=(.8, 0, 0), hd=(.42, 0, 0), tail=(-.1, 0), wag=.5)
-hold("eat", EAT, 1.6, mod=chain(osc("hd", .09, 2.5, idx=0), osc("jaw", .16, 5, .25), lambda s, t: dict(s, jaw=abs(s["jaw"]))), events=[(.0, "chomp"), (.4, "chomp"), (.8, "chomp"), (1.2, "chomp")], tag="act")
+# 0.12.8: 먹는 모습이 소리 말고는 거의 안 보였음(고개 끄덕임 ±5°·하나뿐이라 그릇 테두리·볼 털에 가려짐) →
+# 한 입마다 고개를 크게 숙였다 들고(±9°, 목도 함께), 씹을 땐 고개를 옆으로 기울이며(어금니 쪽으로 씹음) 귀·꼬리도 따라 움직임
+hold("eat", EAT, 1.6, mod=chain(osc("hd", .16, 1.875, idx=0), osc("nk", .06, 1.875, .1, idx=0), osc("hd", .11, .625, idx=2), osc("jaw", .20, 3.75, .25),
+                                lambda s, t: dict(s, jaw=abs(s["jaw"])), osc("dz", .004, 1.875, .3), osc("ear", .08, .625, idx=0)),
+     events=[(.0, "chomp"), (.533, "chomp"), (1.067, "chomp")], tag="act")
 # 몇 입 먹고 고개를 들어 씹기 / 물 마시다 고개 들고 입맛 다시기 (0.10.0)
 seq("eat_lift", [(0, EAT), (.35, S(nk=(.15, 0, 0), hd=(.12, 0, 0), wag=.5, jaw=.1)), (1.0, S(nk=(.12, 0, 0), hd=(.15, 0, 0), wag=.5, jaw=.1)), (.4, EAT)],
     mod=lambda s, t: dict(s, jaw=s["jaw"] + (abs(.13 * np.sin(2 * np.pi * 3.2 * t)) if .35 < t < 1.35 else 0)), events=[(.45, "chew"), (.75, "chew"), (1.05, "chew")], tag="act")
@@ -450,7 +454,9 @@ seq("drink_lift", [(0, S(EAT, nk=(.86, 0, 0), wag=.2)), (.3, S(nk=(.2, 0, 0), hd
 # 장난감 물기·내려놓기: 고개를 바닥까지 숙여 입을 벌렸다 다물고 듦 / 숙여서 입을 벌려 놓음
 seq("pick_up", [(0, STAND), (.3, S(pitch=.2, dy=-.006, dz=.012, nk=(1.12, 0, 0), hd=(.55, 0, 0), jaw=.38, wag=.6)), (.08, S(pitch=.2, dy=-.006, dz=.012, nk=(1.12, 0, 0), hd=(.55, 0, 0), jaw=.2, wag=.6)), (.37, S(jaw=.22, wag=.7))], tag="act")
 seq("drop_toy", [(0, S(jaw=.22)), (.32, S(pitch=.12, nk=(.95, 0, 0), hd=(.5, 0, 0), jaw=.22)), (.1, S(pitch=.12, nk=(.95, 0, 0), hd=(.5, 0, 0), jaw=.45)), (.38, STAND)], tag="act")
-hold("drink", S(EAT, nk=(.86, 0, 0), wag=.2), 1.2, mod=lambda s, t: dict(s, jaw=.14, tongue=.5 + .5 * np.sin(2 * np.pi * t / .3), hd=(s["hd"][0] + .03 * np.sin(2 * np.pi * t / .3), 0, 0)), events=[(.075 + i * .3, "lap") for i in range(4)], tag="act")
+# 0.12.8: 혀로 떠 마실 때마다 고개가 까딱(±6°)하고 혀가 더 나왔다 들어감 — 예전엔 ±1.7° 라 가만히 있는 것처럼 보였음
+hold("drink", S(EAT, nk=(.86, 0, 0), wag=.2), 1.2, mod=lambda s, t: dict(s, jaw=.16 + .04 * max(0, np.sin(2 * np.pi * t / .3)), tongue=.55 + .45 * np.sin(2 * np.pi * t / .3),
+     hd=(s["hd"][0] + .10 * np.sin(2 * np.pi * t / .3), 0, 0), nk=(s["nk"][0] + .03 * np.sin(2 * np.pi * t / .3 - .6), 0, 0)), events=[(.075 + i * .3, "lap") for i in range(4)], tag="act")
 hold("pee_squat", S(dy=-.045, pitch=-.28, dz=.01, nk=(-.1, 0, 0), tail=(.35, 0), wag=0, HL=(.03, 0, .02, -.3), HR=(.03, 0, .02, -.3)), 2.0, tag="act")
 hold("pee_leg", S(roll=-.12, yaw=.0, tail=(.2, 0), wag=0, HL=('a', -.5, 1.0, -.9, .3)), 2.0, tag="act")
 hold("poop", S(dy=-.04, pitch=-.42, dz=.03, sp=(.45, 0, 0), ch=(.2, 0, 0), nk=(-.2, 0, 0), tail=(.5, .2), wag=0, HL=(.03, 0, .06, -.4), HR=(.03, 0, .06, -.4), ear=(.2, .2)), 2.0, mod=osc("dy", .003, 1.), tag="act")
@@ -598,7 +604,9 @@ head("nuzzle", [(0, {}), (.3, dict(nk=(.1, 0, .2), hd=(.15, 0, .3), lid=.8)), (.
 head("carry", [(0, dict(jaw=.24, nk=(-.05, 0, 0))), (1.0, dict(jaw=.24, nk=(-.05, 0, 0)))], loop=True)
 head("squeak_bite", [(0, dict(jaw=.3)), (.12, dict(jaw=.12)), (.14, dict(jaw=.3)), (.12, dict(jaw=.12)), (.14, dict(jaw=.26))], events=[(.12, "squeak"), (.38, "squeak")])
 head("nibble", [(0, dict(jaw=.1)), (.6, dict(jaw=.1))], loop=True, mod=chain(osc("jaw", .1, 6), lambda s, t: dict(s, jaw=abs(s["jaw"])), osc("hd", .06, 3, idx=2)))
-head("suckle", [(0, dict(jaw=.08, nk=(-.2, 0, 0), hd=(-.2, 0, 0))), (.6, dict(jaw=.08, nk=(-.2, 0, 0), hd=(-.2, 0, 0)))], loop=True, mod=osc("jaw", .04, 3.33), events=[(0, "suck"), (.3, "suck")])
+# 0.12.8: 젖병을 빨 때 고개를 들고 빠는 박자마다 젖병 쪽으로 밀며(아기들이 젖을 빨 때 하듯) 턱이 크게 움직임
+head("suckle", [(0, dict(jaw=.08, nk=(-.2, 0, 0), hd=(-.2, 0, 0))), (.6, dict(jaw=.08, nk=(-.2, 0, 0), hd=(-.2, 0, 0)))], loop=True,
+     mod=chain(osc("jaw", .07, 3.33), osc("nk", .06, 1.667, idx=0), osc("hd", .05, 1.667, .25, idx=0)), events=[(0, "suck"), (.3, "suck")])
 head("confused", [(0, {}), (.5, dict(nk=(0, .3, 0), hd=(.1, .2, .2))), (.8, dict(nk=(0, -.3, 0), hd=(.1, -.2, -.15))), (.7, dict(nk=(.1, 0, 0), hd=(.1, 0, .25))), (.5, {})])
 
 

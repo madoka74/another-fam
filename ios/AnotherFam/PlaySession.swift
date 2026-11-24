@@ -41,6 +41,17 @@ final class PlaySession {
     @ObservationIgnored private var toastE: Entity?
     @ObservationIgnored private var toastGoal: (at: SIMD3<Float>, look: SIMD3<Float>)?
     @ObservationIgnored var userLook = SIMD3<Float>(0, 0, -1)          // 머리가 보는 쪽 (위아래 포함)
+    /// 내 몸이 차지한 바닥 (0.12.8): 캡슐(선분 + 반지름) 몇 개 — updateBody
+    @ObservationIgnored private(set) var userCaps: [(a: SIMD2<Float>, b: SIMD2<Float>, r: Float)] = []
+    /// 0 서 있음 · 1 의자·소파에 앉음 · 2 바닥에 앉음 (그 자세가 4초 넘게 이어져야 바뀜)
+    @ObservationIgnored private(set) var userMode = 0
+    @ObservationIgnored private(set) var userModeAt: Double = 0       // 지금 자세가 된 때
+    @ObservationIgnored private var bodyYaw: Float = 0
+    @ObservationIgnored private var hipXZ = SIMD2<Float>(0, 0)
+    @ObservationIgnored private var shiftT: Float = 0
+    @ObservationIgnored private var modeCand = 0
+    @ObservationIgnored private var modeCandT: Float = 0
+    @ObservationIgnored private var bodyInit = false
     @ObservationIgnored private var cardUntil: Double = 0
     @ObservationIgnored private var toastUntil: Double = 0
     @ObservationIgnored private var publishAt: Double = 0
@@ -214,6 +225,77 @@ final class PlaySession {
         else { to = dogs.filter { $0.entity.isEnabled } }
         // 0.12.3: 들은 말·한 재주 알림은 띄우지 않음 (마이크가 잘 듣는지는 설정 › 목소리의 '마이크'·'최근 들은 말'에서 봄)
         for d in to { d.hear(w) }
+    }
+
+    // MARK: 내 몸 (0.12.8)
+    /// 비전프로는 다리를 알아보지 못하므로 머리로 어림함. 0.12.7 까지는 '머리가 보는 쪽'으로 다리를 놓아, 앉아서 곁의 팸을 보면
+    /// 다리가 팸 쪽으로 돌아가 팸이 다가오지도 기지도 못했고(기어가 막힘), 정작 앞으로 뻗은 진짜 다리 위로는 팸·물건이 그냥 지나갔음.
+    /// → 몸 방향은 앉는 순간의 방향으로 두고 고개만 돌릴 땐 그대로, 엉덩이 자리도 숙이거나 손을 뻗어 머리가 움직여도 그대로.
+    ///   자리를 옮겨 앉으면(머리가 45cm 넘게 2초) 다시 잡음. 앉은 자세는 몰라서 뻗은 다리·책상다리를 함께 덮는 모양
+    private func updateBody(_ dt: Float) {
+        guard let fy = room.floorY else { userCaps = []; return }
+        let eye = userPos.y - fy
+        let head = SIMD2<Float>(userPos.x, userPos.z)
+        let hy = atan2(userFwd.x, userFwd.z)
+        let raw = eye > 1.3 ? 0 : (eye < 1.0 ? 2 : 1)
+        if raw == modeCand { modeCandT += dt } else { modeCand = raw; modeCandT = 0 }
+        // 앉는 것은 4초 넘게 그 높이일 때(잠깐 쪼그려 앉아 쓰다듬는 건 선 채로 봄), 일어서는 건 0.5초
+        let need: Float = raw == 0 ? 0.5 : 4
+        if !bodyInit || (modeCand != userMode && modeCandT > need) {
+            userMode = bodyInit ? modeCand : raw
+            userModeAt = now
+            bodyYaw = hy
+            hipXZ = head - SIMD2<Float>(sin(hy), cos(hy)) * 0.05
+            shiftT = 0
+            bodyInit = true
+        }
+        if userMode == 0 {
+            bodyYaw += max(-4 * dt, min(4 * dt, Q.adiff(hy, bodyYaw)))
+            hipXZ = head - SIMD2<Float>(sin(bodyYaw), cos(bodyYaw)) * 0.04
+        } else {
+            if simd_distance(head, hipXZ) > 0.45 { shiftT += dt } else { shiftT = max(0, shiftT - 2 * dt) }
+            if shiftT > 2 { bodyYaw = hy; hipXZ = head - SIMD2<Float>(sin(hy), cos(hy)) * 0.05; shiftT = 0 }
+        }
+        let f = SIMD2<Float>(sin(bodyYaw), cos(bodyYaw)), sd = SIMD2<Float>(f.y, -f.x), h = hipXZ
+        switch userMode {
+        case 0: userCaps = [(h, h + f * 0.08, 0.17)]                                               // 선 몸·발
+        case 1: userCaps = [(h - f * 0.05, h + f * 0.05, 0.22), (h + f * 0.25, h + f * 0.52, 0.17)]  // 의자: 엉덩이·종아리와 발
+        default: userCaps = [(h - f * 0.06, h + f * 0.06, 0.22),                                   // 바닥: 엉덩이
+                             (h + f * 0.12, h + f * 0.78, 0.16),                                   //   앞으로 뻗은 두 다리 (발끝 약 94cm)
+                             (h + f * 0.30 - sd * 0.16, h + f * 0.30 + sd * 0.16, 0.13)]           //   책상다리·세운 무릎 (옆으로 약 29cm)
+        }
+    }
+
+    /// 선분 a–b 에서 p 까지 거리와 가장 가까운 점
+    nonisolated static func segNear(_ p: SIMD2<Float>, _ a: SIMD2<Float>, _ b: SIMD2<Float>) -> (Float, SIMD2<Float>) {
+        let ab = b - a, l2 = simd_dot(ab, ab)
+        let t = l2 < 1e-8 ? 0 : max(0, min(1, simd_dot(p - a, ab) / l2))
+        let q = a + ab * t
+        return (simd_distance(p, q), q)
+    }
+    /// 반지름 r 인 점이 내 몸 안으로 들어간 깊이 (+ 면 겹침)
+    func userDepth(_ p: SIMD2<Float>, _ r: Float) -> Float {
+        var d: Float = -1
+        for c in userCaps { d = max(d, c.r + r - PlaySession.segNear(p, c.a, c.b).0) }
+        return d
+    }
+    /// 점을 내 몸 밖(여유 r)으로 — 가장 가까운 바깥, side 쪽으로
+    func outsideUser(_ p: SIMD2<Float>, _ r: Float, side: SIMD2<Float>) -> SIMD2<Float> {
+        var q = p
+        for _ in 0..<3 {
+            var moved = false
+            for c in userCaps {
+                let (dd, near) = PlaySession.segNear(q, c.a, c.b)
+                guard dd < c.r + r else { continue }
+                var n = q - near
+                if simd_length(n) < 1e-3 { n = side - near }
+                if simd_length(n) < 1e-3 { n = SIMD2<Float>(1, 0) }
+                q = near + simd_normalize(n) * (c.r + r + 0.01)
+                moved = true
+            }
+            if !moved { break }
+        }
+        return q
     }
 
     /// 내가 바라보는 팸: 머리 방향에서 20° 안, 5m 안에서 가장 가운데
@@ -1021,6 +1103,7 @@ final class PlaySession {
             f.y = 0
             if simd_length(f) > 0.05 { userFwd = simd_normalize(f) }
             if !headOK { headOK = true; lastUser = userPos }
+            updateBody(dt)
         }
         if !spawned { stepStart() }
         showCard()
@@ -1038,28 +1121,28 @@ final class PlaySession {
             else if p.id == "poop" { ex.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.07)) }
             else if p.id == "steps" { ex.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.28)) }
         }
-        // 내 몸: 스캔 그물에 사람은 안 잡히므로 머리 자리로 몸이 차지한 바닥을 어림 (0.9: 강아지가 내 몸을 뚫고 와 앉았음).
-        // 서 있으면 발 둘레, 앉아 있으면(눈높이 1.25m 아래) 다리가 앞으로 뻗은 자리까지
-        if let fy = room.floorY {
-            let u = SIMD2<Float>(userPos.x, userPos.z), f2 = SIMD2<Float>(userFwd.x, userFwd.z)
-            let sitting = userPos.y - fy < 1.25
-            // 앉으면 무릎·발(앞 0.45m 까지)만 — 0.10.6 까지 앞 0.8m 까지 막아 불러도 손이 닿지 않는 곳에 멈췄음
-            ex.append((u, 0.24))
-            if sitting { ex.append((u + f2 * 0.22, 0.16)); ex.append((u + f2 * 0.42, 0.14)) }
-            else { ex.append((u + f2 * 0.12, 0.2)) }
-            // 굴러오는 장난감이 내 몸을 뚫지 않게: 몸통(눈 8cm 뒤, 반지름 20cm) 안으로 '들어오는 중'인 것만 튕겨 냄.
-            // 0.10.1 은 몸·다리를 물리 상자로 둬서 ① 아래로 쏘는 면 찾기에 상자가 잡혀 내려놓은 팸·물건이 그 위(10~20cm)에 떴고
-            // ② 몸을 숙이면 상자가 머리를 따라 앞으로 와 바닥 장난감을 밀어냈음 → 상자 없이 속도만 바꿈, 서 있을 때만
-            if userPos.y - fy > 1.3 {
-                let c = SIMD2<Float>(userPos.x - userFwd.x * 0.08, userPos.z - userFwd.z * 0.08)
-                for p in props where p.kind == .toy && p.heldBy == nil {
-                    let q = p.pos, d = SIMD2<Float>(q.x, q.z) - c, r = simd_length(d)
-                    guard r > 1e-3, r < 0.2, q.y < userPos.y - 0.2 else { continue }
-                    let n = d / r, v = p.velocity, vn = v.x * n.x + v.z * n.y
-                    if vn < -0.15 {
+        // 내 몸 (0.12.8 다시 씀): 스캔 그물에 사람은 안 잡히므로 몸 캡슐(updateBody)을 길찾기에서 비켜 갈 원으로 (뿌리 자리 + 5cm)
+        for c in userCaps {
+            let len = simd_distance(c.a, c.b)
+            let n = max(1, Int(ceil(len / 0.1)))
+            for k in 0...n { ex.append((c.a + (c.b - c.a) * (Float(k) / Float(n)), c.r + 0.05)) }
+        }
+        // 굴러오는 장난감이 내 몸(앉으면 다리 포함)을 뚫지 않게: 몸 캡슐 안으로 '들어오는 중'인 것만 튕겨 냄 (물리 상자는 두지 않음 —
+        // 0.10.1: 아래로 쏘는 면 찾기에 상자가 잡혀 내려놓은 물건이 그 위에 떴음). 0.12.7 까지는 서 있을 때 몸통만 튕겼음
+        if let fy = room.floorY, !userCaps.isEmpty {
+            for p in props where p.kind == .toy && p.heldBy == nil && !p.inMouth {
+                let q = p.pos
+                guard q.y < fy + (userMode == 0 ? userPos.y - fy - 0.2 : 0.35) else { continue }
+                let q2 = SIMD2<Float>(q.x, q.z)
+                for c in userCaps {
+                    let (dd, near) = PlaySession.segNear(q2, c.a, c.b)
+                    guard dd < c.r + 0.03, dd > 1e-3 else { continue }
+                    let n = (q2 - near) / dd, v = p.velocity, vn = v.x * n.x + v.z * n.y
+                    if vn < -0.05 {
                         let out = SIMD2<Float>(v.x, v.z) - n * (1.35 * vn)
                         p.setVelocity(SIMD3<Float>(out.x, v.y, out.y))
                     }
+                    break
                 }
             }
         }
@@ -1093,7 +1176,8 @@ final class PlaySession {
                 let q = p.pos
                 if q.y < fy - 0.4 || simd_distance(q, userPos) > 9 {
                     p.setVelocity(.zero)
-                    p.entity.setPosition(SIMD3<Float>(userPos.x + userFwd.x * 0.6, fy + 0.2, userPos.z + userFwd.z * 0.6), relativeTo: nil)
+                    let q = outsideUser(SIMD2<Float>(userPos.x + userFwd.x * 0.6, userPos.z + userFwd.z * 0.6), 0.06, side: SIMD2<Float>(userPos.x + userFwd.x, userPos.z + userFwd.z))
+                    p.entity.setPosition(SIMD3<Float>(q.x, fy + 0.2, q.y), relativeTo: nil)          // 내 다리 위가 아닌 곳 (0.12.8)
                 }
             }
         }
@@ -1345,9 +1429,8 @@ final class PlaySession {
         p.showStream(nil, nil, water: false)
         if p.id == "padsheet" || p.id == "bag" {
             if p.used {
-                // 닦은 패드·채운 봉투는 묶어서 버림
-                SoundBank.shared.play("rustle", on: p.entity, gain: -14)
-                removeProp(p)
+                // 닦은 패드·채운 봉투는 놓으면 그 아래에 작은 휴지통이 나타나 그 안으로 버려짐 (0.12.8: 예전엔 그냥 사라졌음)
+                discard(p)
                 publish()
                 return
             }
@@ -1375,6 +1458,7 @@ final class PlaySession {
             default: break
             }
         }
+        animateChores(dt)
         // 낚싯대: 끝에 달린 깃털이 줄에 매달려 흔들림 (손에 들었든 바닥에 놓였든)
         for p in props where p.item == "wand" { p.swingWand(dt, floor: fy) }
     }
@@ -1406,11 +1490,14 @@ final class PlaySession {
         guard tilt > 1.13, let box = props.first(where: { $0.base == "litterbox" && $0.heldBy == nil }) else {
             p.showStream(nil, nil, water: false); tools.litterT = 0; return
         }
-        let l = box.entity.convert(position: mouth, from: nil)
+        // 떨어지는 자리(포물선)가 화장실 안이어야 (0.12.8)
+        let v0 = up * 0.28
+        let land = Prop.arc(mouth, v0, toY: box.pos.y + 0.045).at
+        let l = box.entity.convert(position: land, from: nil)
         let h = mouth.y - box.pos.y
         guard abs(l.x) < 0.2 && abs(l.z) < 0.15 && h > 0.05 && h < 0.7 else { p.showStream(nil, nil, water: false); tools.litterT = 0; return }
         guard home.count("litter") > 0 else { p.showStream(nil, nil, water: false); tell("고양이 모래가 다 떨어졌어요"); return }
-        p.showStream(mouth, SIMD3<Float>(mouth.x, box.pos.y + 0.045, mouth.z), water: false)
+        p.showStream(mouth, land, water: false, litter: true, v0: v0, dt: dt)
         if now > tools.soundAt { tools.soundAt = now + 0.55; SoundBank.shared.play("kibble", on: box.entity, gain: -14) }
         tools.litterT += dt
         if tools.litterT > 1.6 {
@@ -1433,13 +1520,17 @@ final class PlaySession {
         let tilt = acos(min(1, max(-1, up.y)))
         let mouth = p.entity.convert(position: p.spout, to: nil)
         var bowl: Prop?
-        // 입구가 아래로 기울고(물병 60°·봉지 65° 넘게) 그 바로 아래에 그릇이 있을 때만 쏟아짐
-        // 팸이 여럿이면 그릇도 여럿 — 입구 바로 아래에 있는 그 그릇에 (0.11.0)
-        if tilt > (water ? 1.05 : 1.13) {
+        // 입구가 아래로 기울고(물병 60°·봉지 65° 넘게) 떨어지는 자리에 그릇이 있을 때만 쏟아짐 (0.12.8: 입구에서 기운 쪽으로 나가
+        // 포물선으로 떨어짐 — 많이 기울일수록 세게). 팸이 여럿이면 그릇도 여럿 — 떨어지는 자리의 그 그릇에 (0.11.0)
+        let lo: Float = water ? 1.05 : 1.13
+        let v0 = up * (water ? 0.30 + 0.30 * min(1, max(0, (tilt - lo) / 1.2)) : 0.26)
+        var land = mouth
+        if tilt > lo {
             for b in props where b.base == (water ? "bowl_water" : "bowl_food") && b.heldBy == nil {
-                let dxz = simd_distance(SIMD2<Float>(mouth.x, mouth.z), SIMD2<Float>(b.pos.x, b.pos.z))
+                let lp = Prop.arc(mouth, v0, toY: b.pos.y + b.contentY).at
+                let dxz = simd_distance(SIMD2<Float>(lp.x, lp.z), SIMD2<Float>(b.pos.x, b.pos.z))
                 let h = mouth.y - b.pos.y
-                if dxz < 0.08 && h > 0.03 && h < 0.7 { bowl = b; break }
+                if dxz < 0.065 && h > 0.03 && h < 0.7 { bowl = b; land = lp; break }
             }
         }
         guard let b = bowl, b.fill < 0.999 else {
@@ -1467,7 +1558,7 @@ final class PlaySession {
             tools.credit -= add
             if let i = oi { fam.pets[i].foodBowl = b.fill }
         }
-        p.showStream(mouth, SIMD3<Float>(b.pos.x, b.pos.y + b.contentY, b.pos.z), water: water)
+        p.showStream(mouth, land, water: water, v0: v0, dt: dt)
         if now > tools.soundAt {
             tools.soundAt = now + (water ? 1.1 : 0.55)
             SoundBank.shared.play(water ? "pour" : "kibble", on: b.entity, gain: water ? -12 : -10)
@@ -1476,15 +1567,24 @@ final class PlaySession {
         if let o = ownerPet(b) { dog(o.id)?.foodComing(b) }          // 그 그릇 주인 팸만 와서 기다림
     }
 
-    /// 손에 든 새 패드를 오줌 위에 대고 문지르면 닦임
+    /// 손에 든 새 패드를 오줌 위에 대고 문지르면 닦임 (0.12.8: 닦는 동안 패드가 손안에서 구겨지고 아래부터 노랗게 젖으며,
+    /// 오줌 웅덩이는 문지르는 쪽으로 번지듯 줄어듦)
     private func wipe(_ p: Prop, _ dt: Float, _ fy: Float) {
         guard !p.used, let i = p.heldBy else { return }
+        if tools.wipeOf != p.uid { tools.wipeOf = p.uid; tools.wipeT = 0 }
         let c = SIMD2<Float>(p.pos.x, p.pos.z)
         guard let pee = props.first(where: { $0.id == "pee" && simd_distance(SIMD2<Float>($0.pos.x, $0.pos.z), c) < 0.13 }), p.pos.y - fy < 0.08 else {
-            tools.wipeT = max(0, tools.wipeT - dt)
+            if tools.wipeT > 0 { p.wiping(tools.wipeT / 1.3, ph: 0) }
             return
         }
-        if simd_length(room.hands[i].vel) > 0.05 { tools.wipeT += dt }
+        let hv = room.hands[i].vel
+        if simd_length(hv) > 0.05 {
+            tools.wipeT += dt
+            // 웅덩이가 문지르는 쪽으로 조금씩 끌려가며 줄어듦
+            let m = SIMD3<Float>(hv.x, 0, hv.z) * (dt * 0.08)
+            pee.entity.setPosition(pee.pos + m, relativeTo: nil)
+        }
+        p.wiping(tools.wipeT / 1.3, ph: Float(now) * 9)
         pee.fill = max(0, 1 - tools.wipeT / 1.3)
         if now > tools.soundAt { tools.soundAt = now + 0.45; SoundBank.shared.play("brush", on: p.entity, gain: -16) }
         if tools.wipeT > 1.3 {
@@ -1497,16 +1597,119 @@ final class PlaySession {
         }
     }
 
-    /// 손에 든 배변 봉투를 똥에 대면 주워 담음 (봉투를 놓으면 묶어서 버림)
+    /// 손에 든 배변 봉투를 똥에 대면 주워 담음 — 똥이 바닥에서 봉투 속으로 들어가고(0.45초) 봉투가 불룩해지며 입구가 묶임 (0.12.8:
+    /// 예전엔 똥이 그 자리에서 사라졌음). 봉투를 놓으면 휴지통으로 버림
     private func scoop(_ p: Prop) {
-        guard let poop = props.first(where: { $0.id == "poop" && $0.grabDist(p.pos) < 0.055 }) else { return }
-        removeProp(poop)
+        guard !p.used, !scoops.contains(where: { $0.bag === p }) else { return }
+        // 봉투 아래쪽(손이 쥔 위가 아니라 똥에 닿는 쪽)이 똥에 닿으면
+        let low = p.entity.convert(position: SIMD3<Float>(0, -0.07, 0), to: nil)
+        guard let poop = props.first(where: { q in q.id == "poop" && min(q.grabDist(low), q.grabDist(p.pos)) < 0.055 && !scoops.contains(where: { $0.poop === q }) }) else { return }
         home.poops = max(0, home.poops - 1)
         for i in fam.pets.indices { fam.pets[i].clean = min(1, fam.pets[i].clean + 0.02) }
-        p.used = true
+        scoops.append((poop, p, 0, poop.pos))
         SoundBank.shared.play("rustle", on: p.entity, gain: -12)
-        saveLayout()
-        publish()
+    }
+
+    // MARK: 줍고 버리는 모습 (0.12.8)
+    @ObservationIgnored private var scoops: [(poop: Prop, bag: Prop, t: Float, from: SIMD3<Float>)] = []
+    @ObservationIgnored private var bins: [(bin: Entity, lid: Entity, item: Entity, from: SIMD3<Float>, rot: simd_quatf, t: Float, thud: Bool)] = []
+
+    private func animateChores(_ dt: Float) {
+        for k in scoops.indices.reversed() {
+            var sc = scoops[k]
+            sc.t += dt
+            let bottom = sc.bag.entity.convert(position: SIMD3<Float>(0, -0.068, 0), to: nil)
+            let u = Q.ss(min(1, sc.t / 0.45))
+            var q = sc.from + (bottom - sc.from) * u
+            q.y += 0.035 * sin(.pi * u)
+            sc.poop.entity.setPosition(q, relativeTo: nil)
+            sc.poop.entity.setScale(SIMD3<Float>(repeating: 1 - 0.35 * u), relativeTo: nil)
+            if sc.t >= 0.45 || !props.contains(where: { $0 === sc.bag }) {
+                removeProp(sc.poop)
+                sc.bag.used = true
+                scoops.remove(at: k)
+                saveLayout()
+                publish()
+            } else { scoops[k] = sc }
+        }
+        for k in bins.indices.reversed() {
+            var b = bins[k]
+            b.t += dt
+            let t = b.t
+            // 휴지통이 나타나며 뚜껑이 열림
+            let pop = Q.ss(min(1, t / 0.22)) * (1 - Q.ss(max(0, (t - 1.25) / 0.25)))
+            b.bin.scale = SIMD3<Float>(repeating: max(0.001, pop))
+            let open = Q.ss(min(1, max(0, (t - 0.08) / 0.25))) * (1 - Q.ss(max(0, (t - 0.72) / 0.2)))
+            b.lid.orientation = simd_quatf(angle: -1.45 * open, axis: SIMD3<Float>(1, 0, 0))
+            // 물건: 휴지통 위로 → 안으로 떨어짐
+            let top = b.bin.position(relativeTo: nil) + SIMD3<Float>(0, 0.30, 0)
+            let inside = b.bin.position(relativeTo: nil) + SIMD3<Float>(0, 0.07, 0)
+            if t < 0.40 {
+                let u = Q.ss(max(0, (t - 0.04) / 0.36))
+                b.item.setPosition(b.from + (top - b.from) * u, relativeTo: nil)
+                b.item.setOrientation(simd_slerp(b.rot, simd_quatf(angle: 0, axis: SIMD3<Float>(0, 1, 0)), u), relativeTo: nil)
+            } else if t < 0.62 {
+                let u = (t - 0.40) / 0.22
+                b.item.setPosition(top + (inside - top) * (u * u), relativeTo: nil)
+                b.item.setScale(SIMD3<Float>(repeating: 1 - 0.3 * u), relativeTo: nil)
+            } else if b.item.isEnabled { b.item.isEnabled = false; SoundBank.shared.play("rustle", on: b.bin, gain: -18) }
+            if t > 0.92 && !b.thud { b.thud = true; SoundBank.shared.play("thump", on: b.bin, gain: -20) }      // 뚜껑 닫힘
+            if t > 1.5 {
+                b.bin.removeFromParent()
+                b.item.removeFromParent()
+                bins.remove(at: k)
+            } else { bins[k] = b }
+        }
+    }
+
+    /// 쓴 봉투·패드를 버림: 놓은 자리 아래 바닥(내 몸 밖)에 작은 페달 휴지통이 생겨 뚜껑이 열리고, 물건이 그 안으로 들어간 뒤 닫히고 사라짐
+    private func discard(_ p: Prop) {
+        let from = p.pos, rot = p.entity.orientation(relativeTo: nil)
+        let fy = room.floorY ?? from.y - 0.5
+        removeProp(p)
+        let e = p.entity
+        e.components.remove(PhysicsBodyComponent.self)
+        e.components.remove(PhysicsMotionComponent.self)
+        e.components.remove(CollisionComponent.self)
+        e.components.remove(InputTargetComponent.self)
+        root.addChild(e)
+        e.setPosition(from, relativeTo: nil)
+        var at = SIMD2<Float>(from.x, from.z)
+        let toMe = SIMD2<Float>(userPos.x, userPos.z) - at
+        if simd_length(toMe) < 0.25 { at -= simd_normalize(toMe + SIMD2<Float>(1e-4, 0)) * (0.25 - simd_length(toMe)) }
+        at = outsideUser(at, 0.10, side: at - SIMD2<Float>(userFwd.x, userFwd.z) * 0.01)
+        let (bin, lid) = PlaySession.makeBin()
+        bin.position = SIMD3<Float>(at.x, fy, at.y)
+        bin.orientation = simd_quatf(angle: atan2(userPos.x - at.x, userPos.z - at.y), axis: SIMD3<Float>(0, 1, 0))     // 페달이 나를 보게
+        bin.scale = SIMD3<Float>(repeating: 0.001)
+        root.addChild(bin)
+        bins.append((bin, lid, e, from, rot, 0, false))
+        SoundBank.shared.play("rustle", on: e, gain: -14)
+    }
+
+    /// 작은 페달 휴지통 (높이 20cm): 몸통 + 뒤쪽 경첩에 달린 뚜껑 + 앞 페달
+    private static func makeBin() -> (Entity, Entity) {
+        let root = Entity()
+        var bm = PhysicallyBasedMaterial()
+        bm.baseColor = .init(tint: UIColor(red: 0.90, green: 0.90, blue: 0.88, alpha: 1))
+        bm.roughness = .init(floatLiteral: 0.35)
+        bm.clearcoat = .init(scale: 0.4)
+        bm.faceCulling = .none
+        let body = ModelEntity(mesh: Geo.lathe([(0, 0), (0.070, 0), (0.078, 0.006), (0.084, 0.188), (0.087, 0.196)], seg: 32) ?? .generateBox(size: 0.1), materials: [bm])
+        root.addChild(body)
+        let inner = ModelEntity(mesh: Geo.lathe([(0.083, 0.192), (0.077, 0.012), (0, 0.012)], seg: 32) ?? .generateBox(size: 0.01),
+                                materials: [Geo.mat(SIMD3<Float>(0.22, 0.22, 0.24), rough: 0.6)])       // 안쪽 검은 봉투
+        root.addChild(inner)
+        let hinge = Entity()
+        hinge.position = SIMD3<Float>(0, 0.197, -0.087)
+        root.addChild(hinge)
+        let lid = ModelEntity(mesh: Geo.lathe([(0, 0.012), (0.060, 0.010), (0.088, 0.003), (0.090, -0.002), (0, -0.002)], seg: 32) ?? .generateBox(size: 0.1), materials: [bm])
+        lid.position = SIMD3<Float>(0, 0, 0.087)
+        hinge.addChild(lid)
+        let pedal = ModelEntity(mesh: .generateBox(width: 0.05, height: 0.012, depth: 0.03, cornerRadius: 0.004), materials: [Geo.mat(SIMD3<Float>(0.35, 0.35, 0.37), rough: 0.5)])
+        pedal.position = SIMD3<Float>(0, 0.012, 0.092)
+        root.addChild(pedal)
+        return (root, hinge)
     }
 
     /// 손에 든 새 패드를 바닥 가까이에서 놓음 → 그 자리에 깔림 (깔려 있던 패드는 걷어 냄)

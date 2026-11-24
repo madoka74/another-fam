@@ -16,7 +16,7 @@ from dog_build import sd_cone, sd_ell, smin, mesh_of, box_uv, weights, ss, seg_d
 
 assert CAT
 OUT = DB.OUT
-NZ = 4
+NZ = 5          # 0 흰색 ~ 3 진한 끝털, 4 크림빛 (눈 안쪽·콧등·귀 끝 — 사진처럼 살구빛 크림, 0.12.8)
 
 
 def sdf_body(p):
@@ -28,8 +28,11 @@ def sdf_body(p):
     d = smin(d, sd_ell(p, (0, .210, .126), (.051, .047, .045)), .014)              # 크고 둥근 머리 (0.12.6: 사진처럼 머리를 조금 더 크고 넓게)
     for s in (1, -1):
         d = smin(d, sd_ell(p, (s * .024, .196, .140), (.032, .027, .028)), .012)  # 볼살 (넓은 볼)
-        d = smin(d, sd_ell(p, (s * .0095, .1965, .1585), (.0125, .0105, .0105)), .006)   # 수염 볼 (짧은 주둥이)
-    d = smin(d, sd_ell(p, (0, .2045, .1600), (.010, .010, .010)), .006)            # 코 등 (납작)
+        # 0.12.8: 얼굴 입체 — 0.12.7 까지는 눈·코·수염 볼이 모두 같은 깊이(z≈.17)라 얼굴이 평면에 눈을 붙인 것처럼 보였음.
+        # 눈두덩(눈 위 이마)이 앞으로 나와 눈이 살짝 들어가 보이고, 수염 볼은 더 크고 둥글게 앞으로 부풂
+        d = smin(d, sd_ell(p, (s * .0235, .2375, .1505), (.0200, .0100, .0145)), .008)   # 눈두덩 (눈 위를 둥글게 감쌈 — 눈을 덮어 찡그려 보이지 않게)
+        d = smin(d, sd_ell(p, (s * .0108, .1952, .1612), (.0138, .0115, .0128)), .005)   # 수염 볼 (통통하게 앞으로)
+    d = smin(d, sd_ell(p, (0, .2030, .1612), (.0088, .0098, .0092)), .005)        # 코 등 (눈 사이에서 코로 짧게 — 수염 볼보다 살짝 들어감)
     for s in (1, -1):
         # 앞다리: 어깨 → 팔꿈치 → 손목 → 둥근 큰 발
         d = smin(d, sd_cone(p, (s * .037, .136, .066), (s * .040, .079, .060), .031, .021), .018)
@@ -180,6 +183,19 @@ def tipping(v, n, part):
     return np.clip(t, 0, 1)
 
 
+def accent(v, n, part):
+    """크림빛 (0~1, 0.12.8): 눈 안쪽 아래(눈물 자리)·콧등·귀 끝 — 사진의 친칠라처럼 흰 얼굴에 옅은 살구빛 크림이 얼굴 굴곡을 드러냄"""
+    x, y, z = v[:, 0], v[:, 1], v[:, 2]
+    if part == "ear":
+        return ss(y, .259, .268)
+    if part == "jaw":
+        return np.zeros(len(v))
+    a = 1 - ss(np.linalg.norm((v - np.array([0, .2105, .1660])) * np.array([1.0, .8, 1.4]), axis=1), .006, .013)      # 콧등 (눈 사이)
+    for s in (1, -1):
+        a = np.maximum(a, 1 - ss(np.linalg.norm((v - np.array([s * .0135, .2045, .1665])) * np.array([1.2, 1, 1.5]), axis=1), .004, .0095))   # 눈 안쪽 아래
+    return a * (n[:, 2] > .2)
+
+
 def fur_texture(size=512, seed=11):
     """페르시안 털: 말티즈보다 가늘고 촘촘한 가닥 (뭉치 1,500개)"""
     rng = np.random.default_rng(seed)
@@ -232,7 +248,9 @@ def main():
         tip = tipping(v, n, kind)
         # 삼각형 구역: 꼭짓점 물듦 평균 + 무작위 (경계가 줄무늬로 보이지 않고 섞이게)
         tt = tip[t].mean(1) + rng.normal(0, .14, len(t))
-        z = np.clip(np.floor(tt * NZ + .35), 0, NZ - 1).astype(int)
+        z = np.clip(np.floor(tt * 4 + .35), 0, 3).astype(int)
+        ac = accent(v, n, kind)[t].mean(1) + rng.normal(0, .12, len(t))
+        z = np.where(ac > .5, 4, z)
         if kind == "jaw": z[:] = 0
         V.append(v[src]); Nn.append(n[src]); UV.append(uv + pi * .37); T.append(t2 + off); TZ.append(z)
         BI.append(bi[src]); BW.append(bw[src]); FL.append(L[src]); LG.append(lg[src]); CB.append(cb[src]); PT.append(np.full(len(src), pi))
@@ -249,7 +267,7 @@ def main():
             "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE), "eyeR": EYE_R, "nose": list(NOSE),
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
-            "noseS": [.0058, .0041, .0030], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones,
+            "noseS": [.0085, .0056, .0042], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones,
             "mouth": [0, .1918, .1500], "mouthS": [.0080, .0030, .0080], "tongue": [0, .1940, .1495], "tongueS": [.0048, .0018, .0070],
             "fur": "cat_fur"}
     js = json.dumps(meta).encode()

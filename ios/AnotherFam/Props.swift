@@ -25,6 +25,7 @@ struct ToolWork {
     var soundAt: Double = 0
     var fullTold = false
     var wipeT: Float = 0
+    var wipeOf = ""                // 닦고 있는 패드 (새 패드를 꺼내면 처음부터)
     var litterT: Float = 0         // 모래를 부은 시간 (0.12.0)
 }
 
@@ -78,6 +79,16 @@ final class Prop {
     }
     private var label: ModelEntity?
     private var streamE: ModelEntity?
+    private var bagEmpty: Entity?, bagFull: Entity?                 // 배변 봉투: 빈 것 / 똥을 담아 묶은 것 (0.12.8)
+    /// 손에 든 패드·봉투의 생김새 묶음 — 닦을 때 구겨지게 (0.12.8)
+    private(set) var look: Entity?
+    private var wipeStain: ModelEntity?
+    private var streamSegs: [ModelEntity] = []                      // 물줄기 마디 (포물선, 0.12.8)
+    private var splash: [ModelEntity] = []                          // 물이 떨어지는 자리: 물결 고리 + 튀는 물방울
+    /// 고리 단면 (회전체로 고리를 만듦): 가운데 반지름 R, 굵기 r
+    static func ringProfile(R: Float, r: Float) -> [(Float, Float)] {
+        (0...12).map { k in let a = Float(k) / 12 * 2 * .pi; return (R + r * cos(a), r * sin(a)) }
+    }
     private var drops: [ModelEntity] = []
     private var dropPh: Float = 0
     var restAt: Double = 0
@@ -389,22 +400,56 @@ final class Prop {
             spout = SIMD3<Float>(0, 0.112, 0)
             r = 0.1; mass = 0.5; bounce = 0.05
         case "bag":
-            // 배변 봉투 한 장 (초록 비닐, 손잡이 두 개)
-            // 0.10.10: 위가 닫힌 통 모양이라 플러그처럼 보였음 → 위가 열린 얇은 반투명 비닐 봉투(구김 주름) + 양쪽 손잡이 고리
+            // 배변 봉투 한 장 (0.12.8 다시 만듦): 실제 배변 봉투처럼 납작한 반투명 초록 비닐 주머니 — 아래는 둥글고 위는 살짝 벌어진 입구,
+            // 입구 양쪽에 묶는 손잡이(얇은 비닐 고리). 0.10.10 은 둥근 컵 모양 + 구슬로 이은 고리라 여전히 이상해 보였음.
+            // 똥을 담으면(used) 아래가 불룩해지고 똥이 비쳐 보이며 입구를 묶은 매듭 (bagFull)
             var pm = PhysicallyBasedMaterial()
-            pm.baseColor = .init(tint: UIColor(red: 0.30, green: 0.64, blue: 0.36, alpha: 1))
-            pm.roughness = .init(floatLiteral: 0.3)
-            pm.clearcoat = .init(scale: 0.6)
-            pm.blending = .transparent(opacity: .init(floatLiteral: 0.72))
+            pm.baseColor = .init(tint: UIColor(red: 0.36, green: 0.68, blue: 0.40, alpha: 1))
+            pm.roughness = .init(floatLiteral: 0.28)
+            pm.clearcoat = .init(scale: 0.7)
+            pm.blending = .transparent(opacity: .init(floatLiteral: 0.62))
             pm.faceCulling = .none                                   // 열린 봉투 안쪽도 보이게
-            add(Geo.lathe([(0, -0.05), (0.022, -0.049), (0.034, -0.04), (0.039, -0.026), (0.036, -0.016), (0.040, -0.004),
-                           (0.037, 0.008), (0.041, 0.02), (0.038, 0.031), (0.043, 0.043), (0.041, 0.047)], seg: 28), pm)
+            let empty = Entity()
+            // 손에 들린 부드러운 비닐: 아래는 둥글고 몸통은 구김(지름이 들쭉날쭉), 위는 손이 쥔 쪽으로 좁아졌다 살짝 벌어진 입구
+            let pouch = ModelEntity(mesh: Geo.lathe([(0, -0.096), (0.016, -0.095), (0.030, -0.088), (0.039, -0.075), (0.043, -0.058), (0.041, -0.046), (0.044, -0.034),
+                                                     (0.042, -0.020), (0.038, -0.006), (0.034, 0.006), (0.031, 0.016), (0.033, 0.024), (0.036, 0.030)], seg: 32) ?? .generateBox(size: 0.01), materials: [pm])
+            pouch.scale = SIMD3<Float>(1, 1, 0.30)                   // 납작한 비닐 (앞뒤 두께 2.6cm 쯤)
+            empty.addChild(pouch)
             for sx: Float in [-1, 1] {
-                for k in 0..<11 {
-                    let a = (-40 + Float(k) * 26) * .pi / 180          // 고리: 봉투 입구 양쪽에서 위로 둥글게
-                    add(.generateSphere(radius: 0.0035), pm, at: SIMD3<Float>(sx * (0.026 + 0.016 * cos(a)), 0.062 + 0.018 * sin(a), 0))
-                }
+                // 손잡이: 입구 양쪽 위로 솟은 길쭉한 비닐 고리 (단면 원을 돌린 고리 → 세워서 납작·길쭉하게, 바깥으로 살짝 벌어짐)
+                let ring = ModelEntity(mesh: Geo.lathe(Prop.ringProfile(R: 0.011, r: 0.0022), seg: 24) ?? .generateBox(size: 0.01), materials: [pm])
+                ring.orientation = simd_quatf(angle: -sx * 0.25, axis: SIMD3<Float>(0, 0, 1)) * simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(1, 0, 0))
+                ring.scale = SIMD3<Float>(0.85, 0.35, 1.5)
+                ring.position = SIMD3<Float>(sx * 0.021, 0.046, 0)
+                empty.addChild(ring)
             }
+            entity.addChild(empty)
+            let full = Entity()
+            let fp = ModelEntity(mesh: Geo.lathe([(0, -0.080), (0.020, -0.079), (0.036, -0.071), (0.046, -0.055), (0.048, -0.036), (0.040, -0.012),
+                                                  (0.026, 0.010), (0.012, 0.026), (0.006, 0.034)], seg: 32) ?? .generateBox(size: 0.01), materials: [pm])
+            fp.scale = SIMD3<Float>(1, 1, 0.62)                      // 아래가 똥으로 불룩
+            full.addChild(fp)
+            let pmat = Geo.mat(SIMD3<Float>(0.22, 0.14, 0.08), rough: 0.5)
+            for (c, sc) in [(SIMD3<Float>(-0.012, -0.058, 0), SIMD3<Float>(0.017, 0.011, 0.012)), (SIMD3<Float>(0.010, -0.054, 0.002), SIMD3<Float>(0.015, 0.012, 0.011)),
+                            (SIMD3<Float>(0.001, -0.044, -0.002), SIMD3<Float>(0.013, 0.010, 0.010))] {
+                let e = ModelEntity(mesh: .generateSphere(radius: 1), materials: [pmat])
+                e.position = c; e.scale = sc
+                full.addChild(e)                                     // 비닐 너머로 비쳐 보이는 똥
+            }
+            let knot = ModelEntity(mesh: .generateSphere(radius: 0.0085), materials: [pm])
+            knot.position = SIMD3<Float>(0, 0.038, 0); knot.scale = SIMD3<Float>(1.2, 0.9, 1)
+            full.addChild(knot)
+            for sx: Float in [-1, 1] {
+                // 묶고 남은 손잡이 두 귀
+                let ear = ModelEntity(mesh: Geo.lathe(Prop.ringProfile(R: 0.010, r: 0.0024), seg: 20) ?? .generateBox(size: 0.01), materials: [pm])
+                ear.orientation = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(1, 0, 0)) * simd_quatf(angle: sx * 0.5, axis: SIMD3<Float>(0, 1, 0))
+                ear.scale = SIMD3<Float>(1, 0.45, 1.3)
+                ear.position = SIMD3<Float>(sx * 0.010, 0.050, 0)
+                full.addChild(ear)
+            }
+            full.isEnabled = false
+            entity.addChild(full)
+            bagEmpty = empty; bagFull = full
             r = 0.06; mass = 0.01; bounce = 0
         case "poop":
             // 굽은 통나무 모양 세 마디 (윤기 있는 짙은 갈색)
@@ -429,6 +474,12 @@ final class Prop {
             entity.addChild(c)
             content = c
             r = 0.08; shape = ShapeResource.generateBox(size: SIMD3<Float>(0.16, 0.03, 0.16)).offsetBy(translation: SIMD3<Float>(0, 0.015, 0))
+        }
+        if item == "bag" || item == "padsheet" {
+            let l = Entity()
+            for c in Array(entity.children) { l.addChild(c) }
+            entity.addChild(l)
+            look = l
         }
         radius = r
         // 손에 쥐는 것·장난감은 부딪힘 모양을 실제 그린 모양의 상자에 맞춤 (0.5.x: 어림한 상자가 모양보다 커서 블랭키씨 등이 바닥·담요 위에 떠 있었음)
@@ -495,56 +546,134 @@ final class Prop {
     private func showUsed() {
         guard used else { return }
         if item == "padsheet" {
-            let c = ModelEntity(mesh: Geo.puddle(0.07, seed: 7) ?? .generateBox(size: 0.001), materials: [Geo.mat(SIMD3<Float>(0.86, 0.76, 0.40), rough: 0.8)])
-            c.position = SIMD3<Float>(0, 0.0072, 0)
-            entity.addChild(c)
+            wiping(1, ph: 0)                                         // 다 닦은 패드: 오줌을 머금고 구겨진 채
         } else if item == "bag" {
-            entity.children.first?.scale = SIMD3<Float>(1.1, 0.95, 1.25)
+            bagEmpty?.isEnabled = false
+            bagFull?.isEnabled = true
         }
     }
 
-    /// 붓는 줄기: 물은 가는 물줄기, 사료는 떨어지는 알갱이 (from 이 nil 이면 숨김)
-    func showStream(_ from: SIMD3<Float>?, _ to: SIMD3<Float>?, water: Bool) {
+    /// 패드로 닦는 중 (0.12.8): k = 닦은 정도 0~1. 손바닥에 뭉쳐 쥔 듯 구겨지고(손이 움직이면 조금씩 일렁임) 아랫면부터 노랗게 젖어 듦.
+    /// 0.12.7 까지는 판판한 패드가 그대로 오줌 위를 지나가기만 해서 닦는 느낌이 없었음
+    func wiping(_ k: Float, ph: Float) {
+        guard let l = look else { return }
+        let c = min(1, k * 1.6)
+        l.scale = SIMD3<Float>(1 - 0.50 * c + 0.03 * sin(ph), 1 + 5 * c, 1 - 0.55 * c + 0.03 * cos(ph * 1.3))
+        l.orientation = simd_quatf(angle: 0.25 * c * sin(ph * 0.5), axis: SIMD3<Float>(0, 1, 0)) * simd_quatf(angle: 0.18 * c, axis: SIMD3<Float>(1, 0, 0))
+        if wipeStain == nil {
+            var sm = PhysicallyBasedMaterial()
+            sm.baseColor = .init(tint: UIColor(red: 0.88, green: 0.76, blue: 0.36, alpha: 1))
+            sm.roughness = .init(floatLiteral: 0.75)
+            sm.blending = .transparent(opacity: .init(floatLiteral: 0.75))
+            let e = ModelEntity(mesh: Geo.puddle(0.08, seed: 7) ?? .generateBox(size: 0.001), materials: [sm])
+            e.position = SIMD3<Float>(0, 0.0068, 0)
+            l.addChild(e)
+            let u = ModelEntity(mesh: Geo.puddle(0.08, seed: 9) ?? .generateBox(size: 0.001), materials: [sm])
+            u.position = SIMD3<Float>(0, -0.0072, 0)
+            u.orientation = simd_quatf(angle: .pi, axis: SIMD3<Float>(1, 0, 0))
+            e.addChild(u)
+            wipeStain = e
+        }
+        wipeStain?.scale = SIMD3<Float>(repeating: max(0.01, min(1, k)))
+    }
+
+    /// 붓는 입구에서 나온 것이 v0 로 나가 떨어져 높이 y 에 닿는 때와 자리 (포물선, 0.12.8)
+    nonisolated static func arc(_ a: SIMD3<Float>, _ v0: SIMD3<Float>, toY y: Float) -> (t: Float, at: SIMD3<Float>) {
+        let h = a.y - y
+        guard h > 0.001 else { return (0, a) }
+        // a.y + v0.y·t − 4.9t² = y  →  t = (v0.y + √(v0.y² + 19.6h)) / 9.8
+        let t = (v0.y + (v0.y * v0.y + 19.6 * h).squareRoot()) / 9.8
+        return (t, SIMD3<Float>(a.x + v0.x * t, y, a.z + v0.z * t))
+    }
+
+    /// 붓는 줄기 (0.12.8 다시 만듦): 입구에서 기운 쪽으로 나가 포물선으로 떨어짐(v0).
+    /// 물 = 떨어질수록 빨라져 가늘어지는 물줄기(마디 12개, 출렁임) + 떨어지는 자리의 물결 고리·튀는 물방울,
+    /// 사료 = 하나씩 굴러 떨어지며 퍼지는 알갱이, 모래 = 더 잘고 많은 알갱이.
+    /// 0.12.7 까지는 입구에서 그릇까지 곧은 원통 하나(그냥 줄처럼 보였음)·같은 자리로 떨어지는 알갱이 9개였음.
+    /// to = 떨어지는 자리(높이만 씀 — 가로 자리는 포물선으로 정함). from 이 nil 이면 숨김
+    func showStream(_ from: SIMD3<Float>?, _ to: SIMD3<Float>?, water: Bool, litter: Bool = false, v0: SIMD3<Float> = .zero, dt: Float = 1.0 / 90) {
         guard let a = from, let b = to else {
             streamE?.isEnabled = false
             for d in drops where d.isEnabled { d.isEnabled = false }
+            for d in streamSegs where d.isEnabled { d.isEnabled = false }
+            for d in splash where d.isEnabled { d.isEnabled = false }
             return
         }
-        let v = b - a
-        let l = max(0.01, simd_length(v))
+        let (T, land) = Prop.arc(a, v0, toY: b.y)
+        func at(_ t: Float) -> SIMD3<Float> { a + v0 * t + SIMD3<Float>(0, -4.9 * t * t, 0) }
+        dropPh += dt
         if water {
-            if streamE == nil {
+            if streamSegs.isEmpty {
                 var m = PhysicallyBasedMaterial()
-                m.baseColor = .init(tint: UIColor(red: 0.70, green: 0.84, blue: 0.95, alpha: 1))
+                m.baseColor = .init(tint: UIColor(red: 0.80, green: 0.89, blue: 0.97, alpha: 1))
                 m.roughness = .init(floatLiteral: 0.02)
-                m.blending = .transparent(opacity: .init(floatLiteral: 0.5))
-                let e = ModelEntity(mesh: Geo.lathe([(0.0035, 0), (0.0035, 1), (0, 1)], seg: 10) ?? .generateBox(size: 0.001), materials: [m])
-                entity.addChild(e)
-                streamE = e
+                m.clearcoat = .init(scale: 1)
+                m.clearcoatRoughness = .init(scale: 0.01)
+                m.blending = .transparent(opacity: .init(floatLiteral: 0.55))
+                m.faceCulling = .none
+                let cyl = MeshResource.generateCylinder(height: 1, radius: 1)
+                for _ in 0..<12 { let e = ModelEntity(mesh: cyl, materials: [m]); entity.addChild(e); streamSegs.append(e) }
+                let ring = ModelEntity(mesh: Geo.lathe(Prop.ringProfile(R: 1, r: 0.12), seg: 28) ?? cyl, materials: [m])
+                entity.addChild(ring); splash.append(ring)
+                for _ in 0..<6 { let e = ModelEntity(mesh: .generateSphere(radius: 1), materials: [m]); entity.addChild(e); splash.append(e) }
             }
-            guard let e = streamE else { return }
-            e.isEnabled = true
-            dropPh += 0.37
-            e.setPosition(a, relativeTo: nil)
-            e.setOrientation(simd_quatf(from: SIMD3<Float>(0, 1, 0), to: v / l), relativeTo: nil)
-            e.setScale(SIMD3<Float>(1 + 0.15 * sin(dropPh), l, 1 + 0.15 * cos(dropPh * 1.3)), relativeTo: nil)
+            streamE?.isEnabled = false
+            let n = streamSegs.count
+            let v0l = max(0.15, simd_length(v0))
+            for (i, e) in streamSegs.enumerated() {
+                let t0 = T * Float(i) / Float(n), t1 = T * Float(i + 1) / Float(n)
+                let p0 = at(t0), p1 = at(t1)
+                let d = p1 - p0, l = max(0.0005, simd_length(d))
+                let tm = (t0 + t1) / 2
+                let vm = simd_length(v0 + SIMD3<Float>(0, -9.8 * tm, 0))
+                // 떨어질수록 빨라져 가늘어짐 (흐르는 양이 같으니 단면 ∝ 1/빠르기) + 출렁임
+                let r: Float = 0.0055 * (v0l / max(v0l, vm)).squareRoot() * (1 + 0.14 * sin(dropPh * 31 + Float(i) * 1.7))
+                e.isEnabled = true
+                e.setPosition((p0 + p1) / 2, relativeTo: nil)
+                e.setOrientation(simd_quatf(from: SIMD3<Float>(0, 1, 0), to: d / l), relativeTo: nil)
+                e.setScale(SIMD3<Float>(r, l * 1.08, r), relativeTo: nil)
+            }
+            // 물결 고리: 떨어지는 자리에서 퍼짐
+            let ph = (dropPh * 2.2).truncatingRemainder(dividingBy: 1)
+            splash[0].isEnabled = true
+            splash[0].setPosition(land + SIMD3<Float>(0, 0.0015, 0), relativeTo: nil)
+            splash[0].setOrientation(simd_quatf(angle: 0, axis: SIMD3<Float>(0, 1, 0)), relativeTo: nil)
+            let rr: Float = 0.008 + 0.028 * ph
+            splash[0].setScale(SIMD3<Float>(rr, 0.25 * rr, rr), relativeTo: nil)
+            // 튀는 물방울: 떨어지는 자리 둘레로 작게 튀어 올랐다 떨어짐
+            for k in 1..<splash.count {
+                let q = (dropPh * 3.1 + Float(k) * 0.37).truncatingRemainder(dividingBy: 1)
+                let ang = Float(k) * 2.1 + floor(dropPh * 3.1 + Float(k) * 0.37) * 1.3
+                let off = SIMD3<Float>(cos(ang), 0, sin(ang)) * (0.006 + 0.020 * q) + SIMD3<Float>(0, 0.022 * sin(.pi * q), 0)
+                splash[k].isEnabled = true
+                splash[k].setPosition(land + off, relativeTo: nil)
+                splash[k].setScale(SIMD3<Float>(repeating: 0.0022 * (1 - 0.5 * q)), relativeTo: nil)
+            }
         } else {
-            if drops.isEmpty {
-                let m = Geo.mat(SIMD3<Float>(0.47, 0.29, 0.15), rough: 0.85)
-                for _ in 0..<9 {
+            let count = litter ? 30 : 24
+            if drops.count != count {
+                for d in drops { d.removeFromParent() }
+                drops = []
+                let m = litter ? Geo.mat(SIMD3<Float>(0.84, 0.81, 0.75), rough: 0.95) : Geo.mat(SIMD3<Float>(0.47, 0.29, 0.15), rough: 0.85)
+                for _ in 0..<count {
                     let e = ModelEntity(mesh: .generateSphere(radius: 1), materials: [m])
-                    e.scale = SIMD3<Float>(0.0045, 0.0032, 0.0045)
                     entity.addChild(e)
                     drops.append(e)
                 }
             }
-            dropPh += 0.06
+            let cyc = T + 0.06                                       // 한 알이 입구에서 바닥까지
             for (i, d) in drops.enumerated() {
-                d.isEnabled = true
-                let t = (dropPh + Float(i) / Float(drops.count)).truncatingRemainder(dividingBy: 1)
-                let j = SIMD3<Float>(sin(Float(i) * 2.3) * 0.006, 0, cos(Float(i) * 1.7) * 0.006) * t
-                d.setPosition(a + v * (t * t) + j, relativeTo: nil)       // 떨어질수록 빨라짐
-                d.setScale(SIMD3<Float>(0.0045, 0.0032, 0.0045), relativeTo: nil)
+                let fi = Float(i)
+                let q = (dropPh / max(0.08, cyc) + fi / Float(count) + 0.13 * sin(fi * 7.3)).truncatingRemainder(dividingBy: 1)
+                let t = q * cyc
+                d.isEnabled = t <= T + 0.0001
+                // 떨어질수록 조금씩 퍼짐 (알갱이마다 다른 쪽으로)
+                let spread = (litter ? 0.022 : 0.014) * (t / max(0.05, T))
+                let j = SIMD3<Float>(sin(fi * 2.3), 0, cos(fi * 1.7)) * spread
+                d.setPosition(at(min(t, T)) + j, relativeTo: nil)
+                let sz: Float = litter ? 0.0016 + 0.0010 * abs(sin(fi * 3.1)) : 0.0042 + 0.0008 * abs(sin(fi * 1.9))
+                d.setScale(litter ? SIMD3<Float>(repeating: sz) : SIMD3<Float>(sz, sz * 0.72, sz * 1.05), relativeTo: nil)
+                d.setOrientation(simd_quatf(angle: dropPh * (4 + fi), axis: simd_normalize(SIMD3<Float>(sin(fi), 1, cos(fi)))), relativeTo: nil)
             }
         }
     }

@@ -388,10 +388,11 @@ final class Dog {
                 let r = 0.17 * o.size + 0.12 * g
                 if simd_distance(xz, o.xz) > r + 0.03 { nav.extra.append((c: o.xz, r: r)) }
             }
-            // 강아지는 고양이 모래 화장실 안으로 지나가지 않음 (0.12.0)
-            if !cat, let lb = s.propBase("litterbox") {
+            // 모래 화장실(벽 높이 7.5~11cm)은 비켜 감 — 고양이도 볼일 볼 땐 들어가는 자리(앞 낮은 벽 앞)까지 걸어가 뛰어 들어감 (0.12.8:
+            // 0.12.7 까지 고양이는 화장실 한가운데로 그냥 걸어 들어가 벽을 뚫고 지나갔음)
+            if let lb = s.propBase("litterbox") {
                 let c = SIMD2<Float>(lb.pos.x, lb.pos.z)
-                if simd_distance(xz, c) > 0.3, simd_distance(t, c) > 0.3 { nav.extra.append((c: c, r: 0.26)) }
+                if simd_distance(xz, c) > 0.3, simd_distance(t, c) > 0.27 { nav.extra.append((c: c, r: 0.26)) }
             }
             var found = nav.ready ? nav.path(from: xz, to: t) : nil
             var tail = Int.max
@@ -564,54 +565,53 @@ final class Dog {
         }
     }
 
-    /// 내 몸이 차지한 바닥 (0.10.9): 서 있으면 발 둘레 17cm, 앉아 있으면 엉덩이 둘레 + 무릎·발.
-    /// 반지름에 강아지 몸 반 길이(가슴·엉덩이가 들어오지 않게)를 더함
-    private func userZone() -> [(SIMD2<Float>, Float)] {
-        guard let fy = s.room.floorY, !s.userPos.x.isNaN else { return [] }
-        let u = SIMD2<Float>(s.userPos.x, s.userPos.z), f = SIMD2<Float>(s.userFwd.x, s.userFwd.z)
-        let m = 0.15 * g
-        if s.userPos.y - fy < 1.25 { return [(u, 0.2 + m), (u + f * 0.25, 0.13 + m), (u + f * 0.42, 0.11 + m)] }
-        return [(u, 0.17 + m)]
+    /// 몸 점 (0.12.8): 뿌리(pos) 기준 앞뒤로 머리·가슴·허리·엉덩이 — 내 몸과 겹침은 이 점들로 셈 (도구로 잰 뼈 자리: 입 +0.19, 꼬리뿌리 −0.15)
+    /// 0.12.7 까지는 뿌리 한 점에 '몸 반 길이(0.15g)'를 더한 원으로만 봐서, 옆에 붙은 팸도 막히고(다리 쪽 원이 커서) 머리는 못 셌음
+    private func bodyPts(_ q: SIMD2<Float>) -> [(SIMD2<Float>, Float)] {
+        let f = SIMD2<Float>(sin(yaw), cos(yaw)), r = 0.055 * g + 0.008
+        return [(q + f * 0.16 * g, 0.04 * g + 0.006), (q + f * 0.06 * g, r), (q - f * 0.04 * g, r), (q - f * 0.12 * g, r * 0.9)]
     }
-    /// 이 자리로 옮기면 내 몸에 더 깊이 들어가는지 (지금보다 깊어질 때만 참 — 이미 겹친 강아지가 밖으로 나가는 걸음은 막지 않음)
+    /// 몸이 내 몸 안으로 들어간 깊이 (+ 면 겹침)
+    private func userDepth(_ q: SIMD2<Float>) -> Float {
+        guard !s.userCaps.isEmpty else { return -1 }
+        var d: Float = -1
+        for (p, r) in bodyPts(q) { d = max(d, s.userDepth(p, r)) }
+        return d
+    }
+    /// 이 자리로 옮기면 내 몸에 더 깊이 들어가는지 (지금보다 깊어질 때만 참 — 이미 겹친 팸이 밖으로 나가는 걸음은 막지 않음)
     private func intoUser(_ q: SIMD2<Float>) -> Bool {
-        for (c, r) in userZone() {
-            let dn = simd_distance(q, c)
-            if dn < r && dn < simd_distance(xz, c) - 1e-4 { return true }
-        }
-        return false
+        let b = userDepth(q)
+        return b > 0.004 && b > userDepth(xz) + 1e-4
     }
-    /// 목표가 내 몸 안이면 몸 바깥 가장 가까운 곳 (강아지가 있는 쪽으로)
+    /// 목표가 내 몸 안이면 몸 바깥 가장 가까운 곳 (팸이 있는 쪽으로)
     private func outsideUser(_ t: SIMD2<Float>) -> SIMD2<Float> {
-        var q = t
-        for _ in 0..<2 {
-            for (c, r) in userZone() {
-                let d = q - c, dl = simd_length(d)
-                if dl < r {
-                    let side = dl > 1e-3 ? d / dl : (simd_length(xz - c) > 1e-3 ? simd_normalize(xz - c) : SIMD2<Float>(1, 0))
-                    q = c + side * (r + 0.01)
-                }
-            }
-        }
-        return q
+        s.outsideUser(t, 0.10 * g + 0.02, side: xz)
     }
 
     /// 내가 선 채로 팸이 있는 자리에 1초 넘게 머물면 팸이 '걸어서' 비켜남 (0.10.8).
     /// 0.10.7 은 내 몸 둘레에 들어온 팸을 걸음 없이 밀어내서, 다가가거나 손을 뻗기만 해도(머리가 앞으로 나가면)
     /// 발도 안 움직이고 스케이트 타듯 미끄러져 멀어졌음 → 밀어내기를 없애고, 손을 뻗는 중·앉아 있을 때·만지는 중엔 그대로 둠
     private func yieldToUser() {
-        guard act == .idle || act == .watch || act == .wander, !touching, !baby, onPerch == nil, let fy = s.room.floorY else { return }
-        let u = SIMD2<Float>(s.userPos.x, s.userPos.z)
-        guard s.userPos.y - fy > 1.3, simd_distance(u, userRef) < 0.1 else { userRef = u; userStillAt = s.now; return }
-        guard s.now - userStillAt > 1.0 else { return }
-        if s.room.hands.contains(where: { $0.seen && simd_distance($0.palm, bodyWorld) < 0.5 }) { return }
-        let d = xz - u, dl = simd_length(d)
-        guard dl < 0.2 + 0.1 * g else { return }
-        let n = dl > 1e-3 ? d / dl : SIMD2<Float>(-sin(yaw), -cos(yaw))
-        spot = u + n * (0.5 + 0.15 * g)
+        guard act == .idle || act == .watch || act == .wander, !touching, !baby, onPerch == nil, s.room.floorY != nil else { overT = 0; return }
+        if s.userMode == 0 {
+            // 서 있는 나: 1초 넘게 제자리인데 팸 몸이 내 발 둘레와 겹치면 비켜남
+            let u = SIMD2<Float>(s.userPos.x, s.userPos.z)
+            guard simd_distance(u, userRef) < 0.1 else { userRef = u; userStillAt = s.now; return }
+            guard s.now - userStillAt > 1.0 else { return }
+        } else {
+            // 앉은 나 (0.12.8): 앉은 지 3초 넘었고, 팸 몸이 다리·엉덩이와 1.5초 넘게 겹쳐 있으면 걸어서 비켜남
+            // (0.12.7 까지는 앉아 있으면 비키지 않아, 뻗은 다리 위에 그대로 서 있거나 누워 있었음)
+            guard s.now - s.userModeAt > 3 else { return }
+        }
+        if s.room.hands.contains(where: { $0.seen && simd_distance($0.palm, bodyWorld) < 0.5 }) { overT = 0; return }
+        if userDepth(xz) > 0.03 { overT += lastDt } else { overT = 0; return }
+        guard overT > (s.userMode == 0 ? 0.01 : 1.5) else { return }
+        overT = 0
+        spot = s.outsideUser(xz, 0.16 * g + 0.08, side: xz)
         userStillAt = s.now
         begin(.wander)
     }
+    private var overT: Float = 0
     private var userRef = SIMD2<Float>(0, 0), userStillAt: Double = 0
 
     /// 같은 되풀이 동작이 비현실적으로 길게 이어지지 않게 (0.10.4):
@@ -948,8 +948,18 @@ final class Dog {
         clearBody()
         yieldToUser()
         watchLoops()
+        if var h = hopMove {
+            // 짧게 뛰어넘기: 동작(hop)이 땅을 박차는 동안 몸을 포물선으로 옮김
+            h.t += dt
+            let u = min(1, max(0, (h.t - h.start) / h.dur))
+            let su = Q.ss(u)
+            pos.x = h.from.x + (h.to.x - h.from.x) * su
+            pos.z = h.from.z + (h.to.z - h.from.z) * su
+            pos.y = h.from.y + (h.to.y - h.from.y) * su + h.arc * sin(.pi * u)
+            hopMove = h.t > h.start + h.dur ? nil : h
+        }
         var tilt: Float = 0
-        if act != .held && act != .fall && act != .perch {
+        if act != .held && act != .fall && act != .perch && hopMove == nil {
             let L: Float = 0.12 * g
             let fp = pos + fwd * L, bp = pos - fwd * L
             let yf = supportY(fp.x, fp.z), yb = supportY(bp.x, bp.z), yc = supportY(pos.x, pos.z)
@@ -1309,7 +1319,7 @@ final class Dog {
         if cat { thinkCat(); return }
         var p = pet
         let now = s.now
-        let sleepy = PetState.sleepy(hour: s.hour, stage: stage, energy: p.energy)
+        let sleepy = PetState.sleepy(hour: s.hour, stage: stage, energy: p.energy) && (s.now > awakeUntil || p.energy < 0.1)      // 이름 불러 깨운 뒤 한동안은 깨어 있음 (0.12.8)
         if let pc = onPerch {
             // 소파 위에서 다른 일을 하다 돌아옴: 조금 더 쉬다가 내려감
             perchGoal = pc
@@ -1910,6 +1920,12 @@ final class Dog {
     /// 0.12.6 까지: 몸 가운데가 장난감 한가운데에서 21cm 안이면 문 것으로 쳐서 입이 15cm 떨어진 채 '문 모습'을 했고,
     /// 당기면 발 동작 없이 초당 1.2m 까지 몸만 미끄러져 끌려왔음
     private var tugBite: SIMD3<Float>?
+    /// 짧게 뛰어넘기 (0.12.8) — 모래 화장실 테두리 넘기
+    private var hopMove: (from: SIMD3<Float>, to: SIMD3<Float>, t: Float, start: Float, dur: Float, arc: Float)?
+    private func hopTo(_ to: SIMD3<Float>, arc: Float) {
+        anim.play("hop", then: standName)
+        hopMove = (pos, to, 0, 0.14, 0.28, arc)        // 동작이 땅을 박차는 0.14초부터 0.42초 사이 (tools 로 잰 발 높이)
+    }
     private var lunge: (dir: SIMD2<Float>, left: Float, rate: Float)?
     private var tugGait: String?
     private var tugFwd: Float { 0.157 * g }          // 당기는 자세(tug)에서 몸 자리 → 입 (앞쪽, 도구 tools/dog_anim.py 로 잰 값)
@@ -2173,6 +2189,9 @@ final class Dog {
         let side = SIMD2<Float>(cos(yaw), -sin(yaw))
         let nose = mouthWorld
         let toN = SIMD2<Float>(tp.x - nose.x, tp.z - nose.z)
+        // 간식이 멈춰 있는 시간 (초당 4cm 아래)
+        if simd_distance(tp, lastTreatP) < 0.04 * dt { treatStillT += dt } else { treatStillT = 0 }
+        lastTreatP = tp
         if commandCrawl(dt) || crawlStep(dt, toN: toN, low: h) { lureT = 0; return }      // 간식을 든 채 '기어'라고 해도 김 (0.12.6 까지 이 경우 기지 않았음)
         // 간식 앞까지 옴 — 단, 사람 몸에 막혀 더 못 오면 그 자리에서 그대로 이어 함 (0.12.4: 앉은 사람이 제 앞에 든 간식에
         // 다가가려다 막혀 아래 이끌기가 하나도 돌지 않던 것)
@@ -2188,9 +2207,11 @@ final class Dog {
         // 앉거나 애교 중에 일어나 돌아 버림 (0.12.7)
         if l > 0.12 * g + 0.05 { _ = face(tp, dt, rate: 4) }
         // 입에 닿으면 먹음 — 자세 재주는 1초 넘게 그 자세였던 것(입으로 가져오는 동안 다른 자리를 지나도 3초 안이면 그대로)
+        // 기어 온 뒤 간식을 멈춰 주면(0.4초) 엎드린 채 턱을 내려 바닥의 간식을 받아먹음.
+        // 0.12.7 은 '엎드려를 1초 지킨 뒤'에도 받아먹게 해서, 엎드리자마자 코앞의 간식을 먹어 버려 기어를 시작할 틈이 없었음(실수 — 되돌림)
         let toMouthH = simd_length(SIMD2<Float>(tp.x - nose.x, tp.z - nose.z))
-        let lyingTake = ((lureT > 0.8 && lureKind == "down") || s.now - crawledAt < 4) && (anim.posture == "down" || anim.current == "army") && toMouthH < 0.05 + 0.02 * g && tp.y > nose.y - 0.10 * g - 0.03 && tp.y < nose.y + 0.04
-        if simd_distance(tp, nose) < 0.045 + 0.02 * g || lyingTake {                // 엎드린 채면 바닥의 간식도 턱을 내려 받아먹음
+        let lyingTake = s.now - crawledAt < 4 && treatStillT > 0.4 && (anim.posture == "down" || anim.current == "army") && toMouthH < 0.05 + 0.02 * g && tp.y > nose.y - 0.10 * g - 0.03 && tp.y < nose.y + 0.04
+        if simd_distance(tp, nose) < 0.045 + 0.02 * g || lyingTake {
             let held: String? = lureT > 0.8 ? lureKind : (s.now - poseHeldAt < 3 && anim.posture == poseHeld ? poseHeld : nil)
             eatTreat(t, learned: held)
             return
@@ -2321,7 +2342,7 @@ final class Dog {
         let ahead = simd_dot(toN, fw), lat = abs(simd_dot(toN, side))
         let going = anim.current == "army"
         let ok = !cat && age >= 90 && anim.posture == "down" && (pet.tricks["down"] ?? 0) >= 0.25
-            && low < 0.10 && ahead > (going ? 0.015 : 0.03) && ahead < 0.45 && lat < 0.06 + 1.0 * ahead
+            && low < 0.13 && ahead > (going ? 0.015 : 0.03) && ahead < 0.45 && lat < 0.06 + 1.0 * ahead
         if !ok || (anim.busy && !anim.moving) {
             if crawlT > 0 { crawlT = 0; if anim.moving { anim.setGait(nil) } }
             return false
@@ -2335,6 +2356,9 @@ final class Dog {
         return crawlMove(dt, limit: ahead)
     }
     private var lastCrawlAt: Double = -99
+    private var awakeUntil: Double = -99
+    private var treatStillT: Float = 0
+    private var lastTreatP = SIMD3<Float>(0, 0, 0)
 
     /// 말로 시킨 '기어': 엎드린 채 1.6초 앞으로 김
     private func commandCrawl(_ dt: Float) -> Bool {
@@ -2384,20 +2408,21 @@ final class Dog {
         heardWords.removeAll { now - $0.1 > 15 }
         let name = pet.name.lowercased().replacingOccurrences(of: " ", with: "")
         if name.count >= 2 && w.contains(name) {
+            // 자는 중 (0.12.8): 한 번 부르면 고개를 들고 엎드린 채 나를 봄(4~6초, 다시 안 부르면 도로 잠). 그때 또 부르면 일어나 오거나
+            // 앉아서 봄(유대만큼). 깨운 뒤 1~2분은 다시 자러 가지 않음. 거리와는 상관없음(집 안이면 들림).
+            // 0.12.7 까지: 8초 안에 두 번 불러야 깼고, 깨도 엎드린 채 1.5초 뒤 바로 다시 자러 가서 '일어나지도 않는' 것처럼 보였음
             if act == .sleep {
                 if baby { return .busy("자는 중") }
-                if now - nameCallAt < 8 {
-                    nameCallAt = -99
-                    begin(.idle, for: 1.5)
-                    anim.play("wake", then: "down")
-                    pet.asleep = false
-                    return .woke
-                }
+                pet.asleep = false
+                anim.play("wake", then: "down")
+                begin(.ask, for: Double.random(in: 4...6))
+                phase = 0
                 nameCallAt = now
-                anim.overlay("ear_perk")
-                return .stirred
+                awakeUntil = now + 2
+                return .woke
             }
-            nameCallAt = -99
+            let recall = now - nameCallAt < 12            // 방금 이름으로 깨웠거나 불렀음 → 두 번째 부름엔 더 잘 옴
+            nameCallAt = now
             if act == .held || act == .eat || act == .nurse || act == .drink || act == .potty {
                 anim.overlay("ear_perk")
                 return .busy(busyWhy)
@@ -2408,7 +2433,8 @@ final class Dog {
             nameHeardAt = now
             if [.idle, .wander, .watch, .zoom, .ask, .social, .perch].contains(act) || ((act == .toy || act == .fetch) && carry == nil) {
                 if act == .perch { return .named }
-                let comeP: Float = cat ? 0.15 + 0.45 * pet.bond : 0.45 + 0.5 * pet.bond
+                var comeP: Float = cat ? 0.15 + 0.45 * pet.bond : 0.45 + 0.5 * pet.bond
+                if recall { comeP = min(1, comeP + (cat ? 0.25 : 0.35)); awakeUntil = max(awakeUntil, now + Double.random(in: 60...120)) }
                 if Float.random(in: 0...1) < comeP && simd_distance(pos, s.userPos) > 1.0 { begin(.come); phase = 0 }
                 else { begin(.ask, for: Double.random(in: 2.5...3.5)); phase = 0 }
             }
@@ -2554,7 +2580,10 @@ final class Dog {
         if phase == 0 {
             phase = 1
             if baby { anim.setPosture("newborn"); anim.hold("nb_nurse") } else { anim.overlay("suckle", hold: true) }
+            // 아기 고양이는 젖병을 빨며 앞발로 꾹꾹 누름 (0.12.8: 분유 먹는 모습이 소리 말고는 거의 안 보였음)
+            if cat && !baby && anim.posture == standName && !anim.busy { anim.hold("knead") }
         }
+        if cat { purrUntil = s.now + 0.5 }
         if p.bottle <= 0.001 {
             guard p.use(Catalog.formula(kind)) else { anim.stop(); begin(.idle, for: 2); tell("분유가 없어요"); return }
             p.bottle = 1
@@ -3129,7 +3158,7 @@ extension Dog {
     func thinkCat() {
         var p = pet
         let now = s.now
-        let sleepy = PetState.sleepy(hour: s.hour, stage: stage, energy: p.energy)
+        let sleepy = PetState.sleepy(hour: s.hour, stage: stage, energy: p.energy) && (s.now > awakeUntil || p.energy < 0.1)      // 이름 불러 깨운 뒤 한동안은 깨어 있음 (0.12.8)
         if let pc = onPerch {
             perchGoal = pc
             begin(.perch)
@@ -3239,9 +3268,13 @@ extension Dog {
         let now = s.now
         let box = s.propBase("litterbox")
         let clean = box != nil && s.home.litterUses > 0
+        // 화장실 앞 낮은 벽(앞쪽 +z, 7.5cm) 바깥 = 들어가고 나오는 자리, 모래 가운데 = 볼일 자리 (0.12.8)
+        func entry(_ b: Prop) -> SIMD3<Float> { let w = b.entity.convert(position: SIMD3<Float>(0, 0, 0.174 + 0.10 * g + 0.06), to: nil); return SIMD3<Float>(w.x, s.room.floorY ?? pos.y, w.z) }
+        func inside(_ b: Prop) -> SIMD3<Float> { let w = b.entity.convert(position: SIMD3<Float>(0, 0.04, 0), to: nil); return w }
+        if hopMove != nil { return }
         switch phase {
         case 0:
-            if let b = box, clean, age >= 21 { spot = SIMD2<Float>(b.pos.x, b.pos.z); target = b }
+            if let b = box, clean, age >= 21 { target = b; let e = entry(b); spot = SIMD2<Float>(e.x, e.z) }
             else {
                 target = nil
                 if let b = box, !clean, now > tellAt2 { tellAt2 = now + 60; s.toast("\(pet.name) 모래 화장실이 더러워요 · 모래를 갈아 주세요"); _ = b }
@@ -3250,8 +3283,23 @@ extension Dog {
             }
             phase = 1
         case 1:
-            let r = travel(dt, to: spot, reach: target != nil ? 0.05 : 0.09, fast: pet.potty < 0.1 ? 1 : 0)
+            let r = travel(dt, to: spot, reach: target != nil ? 0.04 : 0.09, fast: pet.potty < 0.1 ? 1 : 0)
             if r == 0 { return }
+            if let b = target, r == 1 {
+                // 화장실을 보고 섬 → 앞 낮은 벽을 깡충 넘어 모래 위로
+                if !face(b.pos, dt, rate: 4) { return }
+                if anim.busy { return }
+                hopTo(inside(b), arc: 0.10 - 0.03 * g)
+                phase = 10; until = now + 0.7
+                return
+            }
+            target = nil
+            anim.play("dig", then: "stand")
+            fx("scratch", gain: -22)
+            phase = 2; until = now + 1.4
+        case 10:
+            if now < until || anim.busy { return }
+            // 모래 위: 냄새 맡고 앞발로 판 뒤 앉음
             anim.play("dig", then: "stand")
             fx("scratch", gain: -22)
             phase = 2; until = now + 1.4
@@ -3276,8 +3324,21 @@ extension Dog {
             phase = 4
             anim.play("kick_back", then: "stand")            // 고양이: 앞발로 모래를 긁어 덮음
             until = now + 1.7
+        case 4:
+            if now < until { return }
+            if let b = target, simd_distance(SIMD2<Float>(b.pos.x, b.pos.z), xz) < 0.25 {
+                // 나가는 자리 쪽으로 몸을 돌린 뒤(모래 위에서 디디며 돎) 앞 벽을 넘어 나옴
+                let e = entry(b)
+                if !face(e, dt, rate: 3.5) { return }
+                if anim.busy { return }
+                hopTo(e, arc: 0.10 - 0.03 * g)
+                phase = 5; until = now + 0.7
+                return
+            }
+            phase = 5; until = now
         default:
-            if now > until {
+            if now > until && !anim.busy {
+                target = nil
                 // 볼일 뒤 우다다 (고양이에게 흔한 일)
                 if !baby && pet.energy > 0.4 && Float.random(in: 0...1) < 0.25, let q = s.room.nav.randomSpot(near: xz, rMin: 0.8, rMax: 2.2) { spot = q; begin(.zoom); until = now + 5 }
                 else { begin(.idle, for: 1) }

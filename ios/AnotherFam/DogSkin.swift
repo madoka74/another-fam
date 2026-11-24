@@ -138,8 +138,10 @@ final class DogSkin {
     /// 친칠라 털 끝 물듦 (tools/preview.py catColor 와 같은 식): 구역(0 흰색 ~ 3 진함)마다 이 높이(겹 비율)부터 끝까지 은회색으로.
     /// 아기 고양이는 끝털이 조금 더 짙음(친칠라 새끼는 짙게 태어나 옅어짐)
     /// 0.12.6: 사진처럼 따뜻한 상아빛 털에 은회색이 아닌 옅은 회갈색(토프) 끝털, 끝털이 조금 더 아래부터 물듦
-    private static let tipStart: [Float] = [2, 0.52, 0.42, 0.32]
-    private static let tipColor: [SIMD3<Float>] = [SIMD3<Float>(1, 1, 1), SIMD3<Float>(0.70, 0.65, 0.60), SIMD3<Float>(0.58, 0.53, 0.48), SIMD3<Float>(0.46, 0.41, 0.37)]
+    /// 친칠라 끝털 (0.12.8, tools/preview.py 와 같음): 털 끝 30% 쯤만 은회색으로 — 0.12.7 까지는 끝털이 길고 갈색빛이 짙어(아기는 더)
+    /// 어두운 방에서 몸이 회갈색으로 보였음(사진 1). 구역 4 = 크림빛(눈 안쪽·콧등·귀 끝)
+    private static let tipStart: [Float] = [2, 0.70, 0.60, 0.50, 2]
+    private static let tipColor: [SIMD3<Float>] = [SIMD3<Float>(1, 1, 1), SIMD3<Float>(0.80, 0.78, 0.76), SIMD3<Float>(0.70, 0.68, 0.66), SIMD3<Float>(0.58, 0.56, 0.55), SIMD3<Float>(1, 1, 1)]
 
     /// 겹 k·구역 z 의 재질. clean(0~1)이 낮으면 누렇게, thin(노견)이면 털이 성김
     /// 코카스패니얼 빛깔 구역 (0.12.6, tools/preview.py 와 같음): 0 옅은 크림(주둥이·턱·가슴 아래), 1 황금빛(몸), 2 짙은 황금빛(귀·등·머리 위).
@@ -151,15 +153,19 @@ final class DogSkin {
         let dirt = SIMD3<Float>(0.80, 0.74, 0.62)
         var base = SIMD3<Float>(0.80 + 0.20 * t, 0.75 + 0.24 * t, 0.70 + 0.27 * t)
         if kind == .cat {
-            // 페르시안 털: 뿌리는 옅은 크림, 끝으로 갈수록 상아빛 흰색 (0.12.6 — 예전엔 차가운 흰색이라 사진보다 희고 파랬음)
-            let w = SIMD3<Float>(0.88 + 0.10 * t, 0.84 + 0.12 * t, 0.79 + 0.14 * t)
+            // 페르시안 털: 뿌리는 그늘진 크림, 끝으로 갈수록 밝은 흰색 (0.12.8: 뿌리를 조금 어둡게 해 털 속 깊이가 보이게)
+            let w = SIMD3<Float>(0.80 + 0.18 * t, 0.76 + 0.21 * t, 0.71 + 0.24 * t)
             base = w
-            let z = max(0, min(3, zone))
-            let st = tipStart[z] - 0.08 * dark
-            if t > st {
-                let u = min(1, (t - st) / 0.30)
-                let tc = tipColor[z] * (1 - 0.25 * dark)
-                base = w + (tc - w) * u
+            let z = max(0, min(4, zone))
+            if z == 4 {
+                base = SIMD3<Float>(0.84 + 0.12 * t, 0.70 + 0.16 * t, 0.58 + 0.18 * t)           // 크림빛
+            } else {
+                let st = tipStart[z] - 0.04 * dark
+                if t > st {
+                    let u = min(1, (t - st) / 0.30)
+                    let tc = tipColor[z] * (1 - 0.12 * dark)
+                    base = w + (tc - w) * u
+                }
             }
         }
         if look == "cocker" { base = cockerZone[max(0, min(2, zone))] * (0.82 + 0.18 * t) }
@@ -169,7 +175,7 @@ final class DogSkin {
         m.roughness = .init(floatLiteral: 0.92)
         m.metallic = .init(floatLiteral: 0)
         if k == 0 {
-            let skin0: SIMD3<Float> = look == "cocker" ? cockerZone[max(0, min(2, zone))] * 0.82 : (kind == .cat ? SIMD3<Float>(0.88, 0.84, 0.79) : SIMD3<Float>(0.90, 0.86, 0.82))
+            let skin0: SIMD3<Float> = look == "cocker" ? cockerZone[max(0, min(2, zone))] * 0.82 : (kind == .cat ? (zone == 4 ? SIMD3<Float>(0.84, 0.70, 0.58) : SIMD3<Float>(0.80, 0.76, 0.71)) : SIMD3<Float>(0.90, 0.86, 0.82))
             m.baseColor = .init(tint: color(skin0 * mixv))
             return m
         }
@@ -338,6 +344,30 @@ final class DogSkin {
         nose.position = D.nose - hr
         nose.scale = D.noseS
         headPivot.addChild(nose)
+        if cat {
+            // 친칠라 코 (0.12.8, tools/preview.py 와 같음): 위가 넓고 아래가 좁은 둥근 세모 + 콧구멍 둘 + 코 밑 인중 선.
+            // 0.12.7 까지는 작은 타원 하나라 '코가 너무 작고 이상'했음
+            nm.baseColor = .init(tint: DogSkin.color(SIMD3<Float>(0.85, 0.55, 0.58)))
+            nose.model?.materials = [nm]
+            let ns = D.noseS
+            nose.scale = SIMD3<Float>(ns.x, ns.y * 0.71, ns.z)
+            nose.position = D.nose - hr + SIMD3<Float>(0, ns.y * 0.34, 0)
+            let lo = ModelEntity(mesh: .generateSphere(radius: 1), materials: [nm])
+            lo.position = D.nose - hr + SIMD3<Float>(0, -ns.y * 0.375, -ns.z * 0.1)
+            lo.scale = SIMD3<Float>(ns.x * 0.55, ns.y * 0.71, ns.z * 0.86)
+            headPivot.addChild(lo)
+            let dk = DogSkin.plain(SIMD3<Float>(0.54, 0.29, 0.32), rough: 0.5)
+            for sx: Float in [1, -1] {
+                let h = ModelEntity(mesh: .generateSphere(radius: 1), materials: [dk])
+                h.position = D.nose - hr + SIMD3<Float>(sx * ns.x * 0.40, -ns.y * 0.11, ns.z * 0.71)
+                h.scale = SIMD3<Float>(ns.x * 0.20, ns.y * 0.20, ns.z * 0.29)
+                headPivot.addChild(h)
+            }
+            let ph = ModelEntity(mesh: .generateSphere(radius: 1), materials: [dk])
+            ph.position = D.nose - hr + SIMD3<Float>(0, -ns.y * 1.21, -ns.z * 0.24)
+            ph.scale = SIMD3<Float>(ns.x * 0.08, ns.y * 0.57, ns.z * 0.24)
+            headPivot.addChild(ph)
+        }
         var mm = PhysicallyBasedMaterial()
         mm.baseColor = .init(tint: DogSkin.color(SIMD3<Float>(0.16, 0.05, 0.06)))
         mm.roughness = .init(floatLiteral: 0.6)
