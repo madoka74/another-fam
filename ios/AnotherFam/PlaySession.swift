@@ -96,7 +96,8 @@ final class PlaySession {
     @ObservationIgnored private var handleE: Entity?
     @ObservationIgnored private var handleBtn: Entity?
     @ObservationIgnored private var leashHand: Int?
-    @ObservationIgnored private var leashSwap: Float = 0, leashLost: Float = 0
+    @ObservationIgnored private var leashSwap: Float = 0
+    @ObservationIgnored private var leashLost: Float = 0
     @ObservationIgnored private var ropeSegs: [ModelEntity] = []
     @ObservationIgnored private var ringE: ModelEntity?
     @ObservationIgnored private var hookE: ModelEntity?
