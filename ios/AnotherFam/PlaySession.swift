@@ -94,6 +94,9 @@ final class PlaySession {
     @ObservationIgnored private var ropeHand: SIMD3<Float>?
     @ObservationIgnored private var handleQ = simd_quatf(angle: 0, axis: SIMD3<Float>(0, 1, 0))
     @ObservationIgnored private var handleE: Entity?
+    @ObservationIgnored private var handleBtn: Entity?
+    @ObservationIgnored private var leashHand: Int?
+    @ObservationIgnored private var leashSwap: Float = 0, leashLost: Float = 0
     @ObservationIgnored private var ropeSegs: [ModelEntity] = []
     @ObservationIgnored private var ringE: ModelEntity?
     @ObservationIgnored private var hookE: ModelEntity?
@@ -1982,7 +1985,7 @@ final class PlaySession {
     private func walk(_ dt: Float) {
         let moved = simd_distance(SIMD2<Float>(userPos.x, userPos.z), SIMD2<Float>(lastUser.x, lastUser.z))
         lastUser = userPos
-        guard let wp = walkPid, let d = dog(wp), d.entity.isEnabled, let i = idx(wp) else { leash?.isEnabled = false; rope = []; ropeHand = nil; return }
+        guard let wp = walkPid, let d = dog(wp), d.entity.isEnabled, let i = idx(wp) else { leash?.isEnabled = false; rope = []; ropeHand = nil; leashHand = nil; return }
         if moved < 0.2 {
             fam.pets[i].walkM += moved
             fam.pets[i].fun = min(1, fam.pets[i].fun + moved * 0.01)
@@ -2003,18 +2006,39 @@ final class PlaySession {
         var hp = userPos - SIMD3<Float>(0, 0.55, 0) + simd_normalize(SIMD3<Float>(userFwd.x, 0, userFwd.z) + SIMD3<Float>(0, 0, 1e-4)) * 0.15
         var W = d.neckWorld - hp; W = simd_length(W) > 1e-3 ? simd_normalize(W) : SIMD3<Float>(0, 0, -1)
         var N = simd_cross(SIMD3<Float>(0, 1, 0), W); N = simd_length(N) > 1e-3 ? simd_normalize(N) : SIMD3<Float>(1, 0, 0)
-        if let h = room.hands.first(where: { $0.seen && $0.right }) ?? room.hands.first(where: { $0.seen }) {
+        // 줄을 쥔 손 (0.13.2): 오른손·왼손 어느 쪽이든, 중간에 바꿔 쥐어도 따라감.
+        // 지금 쥔 손을 그대로 두고, 다른 손이 주먹을 쥔 채 0.4초 넘게 있고 지금 손은 펴져 있거나 안 보이면 그 손으로 옮김.
+        // 간식을 든 손은 줄 손으로 고르지 않음
+        let hs = room.hands
+        let treatHand = Set(props.compactMap { $0.heldBy })
+        func usable(_ i: Int) -> Bool { i < hs.count && hs[i].seen && !treatHand.contains(i) }
+        if let c = leashHand, !usable(c) { leashLost += dt; if leashLost > 1.5 { leashHand = nil } } else { leashLost = 0 }
+        if let c = leashHand, usable(c) {
+            if let o = hs.indices.first(where: { $0 != c && usable($0) && hs[$0].fist }), !hs[c].fist {
+                leashSwap += dt
+                if leashSwap > 0.4 { leashHand = o; leashSwap = 0 }
+            } else { leashSwap = 0 }
+        } else if let o = hs.indices.first(where: { usable($0) && hs[$0].fist }) ?? hs.indices.first(where: { usable($0) && hs[$0].right }) ?? hs.indices.first(where: { usable($0) }) {
+            leashHand = o; leashSwap = 0
+        }
+        var thumbSide: Float = 1
+        var holdLast = false
+        if let li = leashHand, !usable(li), let o = ropeHand { hp = o; holdLast = true }      // 쥔 손이 잠깐 안 보이면 그 자리에 둠
+        if let li = leashHand, usable(li) {
+            let h = hs[li]
             hp = h.palm
             let w = h.palm - h.wrist
             if simd_length(w) > 0.02 { W = simd_normalize(w) }
             let nn = h.palmN - W * simd_dot(h.palmN, W)
             if simd_length(nn) > 0.05 { N = simd_normalize(nn) }
         }
-        // 오른손 좌표 틀(x × y = z)이어야 회전이 됨: L = N × W, N = W × L (0.13.1 — 0.12.12 는 L = W × N 으로 왼손 틀이 되어
-        // 행렬이 회전이 아니라 거울이었고, 그것을 회전으로 바꾸며 손잡이가 끝없이 제멋대로 돌았음)
+        // 세 축의 감김 순서 (어느 손이든 같은 계산): x × y = z 여야 회전 행렬이 됨 → L = N × W, N = W × L.
+        // 0.12.12 는 L = W × N 이라 축 하나가 뒤집힌 '거울 행렬'이었고, 그것을 회전으로 바꾸며 손잡이가 제멋대로 돌았음 (0.13.1)
         var L = simd_cross(N, W); L = simd_length(L) > 1e-3 ? simd_normalize(L) : SIMD3<Float>(0, 1, 0)
         N = simd_normalize(simd_cross(W, L))
-        let hq = simd_quatf(simd_float3x3(L, N, W))
+        // 엄지 쪽 (왼손·오른손에 따라 반대) — 멈춤 단추를 엄지 아래에
+        if let li = leashHand, usable(li) { thumbSide = simd_dot(hs[li].thumb - hs[li].palm, L) >= 0 ? 1 : -1 }
+        let hq = holdLast ? handleQ : simd_quatf(simd_float3x3(L, N, W))
         // 손이 보였다 안 보였다 할 때 손잡이·줄 끝이 순간이동하지 않게
         if let o = ropeHand, simd_distance(o, hp) < 1.2 {
             hp = o + (hp - o) * min(1, dt * 14)
@@ -2055,10 +2079,12 @@ final class PlaySession {
             let btn = ModelEntity(mesh: .generateBox(size: SIMD3<Float>(0.014, 0.012, 0.022), cornerRadius: 0.004), materials: [rubber])
             btn.position = SIMD3<Float>(0.040, 0.025, 0.052)
             hd.addChild(btn)
+            handleBtn = btn
             g.addChild(hd)
             handleE = hd
             leash = g
         }
+        handleBtn?.position.x = 0.040 * thumbSide
         handleE?.setPosition(hp, relativeTo: nil)
         handleE?.setOrientation(handleQ, relativeTo: nil)
         guard let le = leash else { return }
