@@ -113,11 +113,13 @@ final class VoiceEar {
 
     /// 팸 이름들 (소문자·띄어쓰기 없앰) — 한 번 말한 것을 낱말로 나눌 때 이름은 따로 떼어 냄 (0.11.0 여러 팸)
     var names: [String] = []
+    /// 바로잡을 때 쓸 아는 말 (재주 말 먼저, 그다음 잘 배운 말) — 0.13.1
+    var vocab: [String] = []
 
     private func emit(_ t: String) {
         // 말소리는 첫 글자가 나오기 0.6초쯤 전부터 — 그 사이·말하는 동안 앱 소리가 났으면 섞인 말
         let mixed = VoiceEar.noisy(startedAt - 0.6, changedAt + 0.1)
-        for w in VoiceEar.utterance(t, names: names) {
+        for w in VoiceEar.utterance(t, names: names, vocab: vocab) {
             onWord?(w, mixed)
             VoiceEar.recent.insert(mixed ? w + "(소리 섞임)" : w, at: 0)
             if VoiceEar.recent.count > 8 { VoiceEar.recent.removeLast() }
@@ -133,7 +135,7 @@ final class VoiceEar {
     /// ③ 같은 말 되풀이('엎드려 엎드려')는 한 번으로
     /// ④ (0.12.1) 이름: 인식기가 이름과 말을 붙여 적어도('깨몽앉아'·'깨몽아앉아') 이름과 말을 나눔 — 0.12.0 까지는 덩어리째
     ///    이름으로만 넘겨 '앉아'가 사라졌음. 비슷하게 들린 이름('개몽'·'께몽')도 그 이름으로. 이름은 names 에 있는 모양 그대로 넘김
-    static func utterance(_ t: String, names: [String]) -> [String] {
+    static func utterance(_ t: String, names: [String], vocab: [String] = []) -> [String] {
         var ws = words(t)
         var out: [String] = []
         let ns = names.filter { $0.count >= 2 }.sorted { $0.count > $1.count }
@@ -149,14 +151,57 @@ final class VoiceEar {
             }
             if !hit { rest.append(w) }
         }
-        ws = rest
-        for w in ws where w.count >= 2 || single.contains(w) {
-            let u = unrepeat(w)
-            if !out.contains(u) { out.append(u) }
+        // 0.13.1: 짧게 한 말(이름·칭찬 빼고 8자 이하)은 '한 말'로 하나만 넘김 — 띄어 적혀도('낮은 포복') 나누지 않음.
+        // 0.13.0 까지는 낱말마다('낮은'·'포복')와 붙인 말('낮은포복')을 모두 넘겨 셋 다 배웠고, 그중 먼저 들린 '낮은'으로 주로 알아들었음
+        let core = rest.filter { !Dog.praise.contains($0) }
+        let joined = unrepeat(core.joined())
+        if !core.isEmpty && joined.count <= 8 && (joined.count >= 2 || single.contains(joined)) {
+            let w = snap(joined, vocab)
+            if !out.contains(w) { out.append(w) }
+        } else {
+            for w in rest where w.count >= 2 || single.contains(w) {
+                let u = snap(unrepeat(w), vocab)
+                if !out.contains(u) { out.append(u) }
+            }
         }
-        let joined = unrepeat(ws.joined())
-        if ws.count > 1, joined.count <= 6, !out.contains(joined) { out.append(joined) }
         return out
+    }
+
+    /// 아는 말(재주 말 먼저, 그다음 배운 말) 중 소리가 거의 같은 말로 바꿈 (0.13.1): 인식기가 흔한 낱말로 적은 것('기어' → '기억',
+    /// '엎드려' → '업드려')을 바로잡음. 두 글자 이상, 글자 수가 같고 자모가 한 개(네 글자 이상은 두 개)만 다를 때만
+    static func snap(_ w: String, _ vocab: [String]) -> String {
+        guard w.count >= 2, !vocab.contains(w) else { return w }
+        let a = jamo(w)
+        var best: (String, Int)?
+        for v in vocab where v.count == w.count && v.count >= 2 {
+            let d = edit(a, jamo(v))
+            let lim = w.count >= 4 ? 2 : 1
+            if d <= lim && (best == nil || d < best!.1) { best = (v, d) }
+        }
+        return best?.0 ?? w
+    }
+
+    /// 한글을 자모(초성·중성·종성)로 — 받침 없음도 한 칸
+    static func jamo(_ s: String) -> [Int] {
+        var out: [Int] = []
+        for u in s.unicodeScalars {
+            let v = Int(u.value)
+            if v >= 0xAC00 && v <= 0xD7A3 { let i = v - 0xAC00; out += [i / 588, 100 + (i % 588) / 28, 200 + i % 28] }
+            else { out.append(1000 + v) }
+        }
+        return out
+    }
+
+    static func edit(_ a: [Int], _ b: [Int]) -> Int {
+        if a.isEmpty { return b.count }
+        if b.isEmpty { return a.count }
+        var prev = Array(0...b.count), cur = [Int](repeating: 0, count: b.count + 1)
+        for i in 1...a.count {
+            cur[0] = i
+            for j in 1...b.count { cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1)) }
+            swap(&prev, &cur)
+        }
+        return prev[b.count]
     }
 
     /// 낱말이 이름으로 시작하면 이름 뒤에 붙은 말(부르는 '아'·'야'·'이'는 뺌)을, 아니면 nil.

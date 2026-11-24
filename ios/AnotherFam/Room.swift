@@ -70,7 +70,10 @@ final class NavGrid {
         for c in floorCells where seen[Int(c)] == 0 { seen[Int(c)] = 1; seenCount += 1 }
     }
 
-    func free(_ c: Int) -> Bool {
+    /// 내 몸(앉은 다리 어림 포함) — 길찾기에서 비켜 감. 간식을 따라 기는 걸음은 이것을 보지 않음 (0.13.1)
+    var body: [(c: SIMD2<Float>, r: Float)] = []
+
+    func free(_ c: Int, body useBody: Bool = true) -> Bool {
         if open {
             let p = center(c)
             let dx: Float = p.x - ox, dz: Float = p.y - oz
@@ -81,6 +84,10 @@ final class NavGrid {
             let p = center(c)
             for e in extra where simd_distance(p, e.c) < e.r { return false }
         }
+        if useBody && !body.isEmpty {
+            let p = center(c)
+            for e in body where simd_distance(p, e.c) < e.r { return false }
+        }
         return true
     }
 
@@ -88,8 +95,8 @@ final class NavGrid {
     var mask: WalkNavMask?
 
     /// 몸이 지나갈 수 있는 칸 (둘레 한 칸까지 빔)
-    func walkable(_ c: Int) -> Bool {
-        guard free(c) else { return false }
+    func walkable(_ c: Int, body useBody: Bool = true) -> Bool {
+        guard free(c, body: useBody) else { return false }
         if let m = mask { let p = center(c); if !m.ok(p.x, p.y) { return false } }
         if open { return true }
         let i = c % NavGrid.n, j = c / NavGrid.n
@@ -103,9 +110,9 @@ final class NavGrid {
         return true
     }
 
-    func walkable(_ x: Float, _ z: Float) -> Bool {
+    func walkable(_ x: Float, _ z: Float, body useBody: Bool = true) -> Bool {
         guard let c = index(x, z) else { return false }
-        return walkable(c)
+        return walkable(c, body: useBody)
     }
 
     /// 가장 가까운 갈 수 있는 칸 (r 칸 안)
@@ -276,7 +283,7 @@ final class Room {
     private var meshCache: [UUID: MeshAnchor] = [:]
     private var vertCache: [UUID: [SIMD3<Float>]] = [:]
     /// 그물 조각이 새로 올 때마다 (산책 공간 스캔 중에 씀 — 0.13.0)
-    var onMesh: ((MeshAnchor) -> Void)?
+    var onMesh: (@MainActor (MeshAnchor) -> Void)?
     /// 지금까지 받은 그물 조각 모두 (세계 좌표 삼각형으로 복사 — 벽 맞추기·스캔 시작에 씀)
     func meshCopies() -> [MeshCopy] { meshCache.values.map { MeshCopy($0) } }
     var meshAnchors: [MeshAnchor] { Array(meshCache.values) }

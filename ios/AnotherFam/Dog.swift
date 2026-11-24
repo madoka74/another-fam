@@ -2347,7 +2347,7 @@ final class Dog {
         if !lureKind.isEmpty && anim.posture == lureKind && lureWant(h: h, l: l, headH: headH, m: 0.06, keep: lureKind) == lureKind { want = lureKind }
         if lureT > 0.8 && anim.posture == lureKind && simd_distance(tp, nose) < 0.07 + 0.05 * g { want = lureKind }      // 입으로 가져오는 중
         // 엎드려 있는데 간식이 바닥 쪽으로 멀리(55cm 넘게) 가면 일어나서 다가감
-        if anim.posture == "down" && want.isEmpty && h < 0.15 && l > 0.55 && !anim.busy && s.now - commandAt > 4 { anim.setPosture(standName); approachDone = false; lureT = 0; return }
+        if anim.posture == "down" && want.isEmpty && h < 0.15 && l > 0.55 && !inCrawlZone && !anim.busy && s.now - commandAt > 4 { anim.setPosture(standName); approachDone = false; lureT = 0; return }
         // 엎드린 채 간식을 어깨 옆으로 돌리면 굴러 (엎드려를 조금 익힌 뒤). 코보다 앞쪽(기어 자리)은 굴러가 아님
         if anim.posture == "down" && h < 0.14 && l < 0.4 {
             let lx = simd_dot(d, side)
@@ -2460,13 +2460,14 @@ final class Dog {
             crawlHintAt = s.now
             s.toast(age < 90 ? "기어는 생후 3개월부터 배워요" : "'엎드려' 재주를 25% 넘게 익히면 기어를 배워요 (지금 \(Int((pet.tricks["down"] ?? 0) * 100))%)")
         }
+        inCrawlZone = place && ready
         let ok = place && ready
         if !ok || (anim.busy && !anim.moving) {
             if crawlT > 0 { crawlT = 0; if anim.moving { anim.setGait(nil) } }
             return false
         }
         crawlT += dt
-        if crawlT < 0.3 { return false }                         // 0.3초 머물러야 (지나가는 손짓에 움찔하지 않게)
+        if crawlT < 0.15 { return false }                        // 잠깐 머물러야 (지나가는 손짓에 움찔하지 않게)
         if s.now - lastCrawlAt > 2 { crawlDist = 0 }
         // 기면서 간식 쪽으로 몸을 틂 (걸음 중이라 발을 디디며 돎)
         let dy = Q.adiff(atan2(toN.x, toN.y), yaw)
@@ -2474,6 +2475,7 @@ final class Dog {
         return crawlMove(dt, limit: ahead, lured: true)
     }
     private var lastCrawlAt: Double = -99, crawlHintAt: Double = -99
+    private var inCrawlZone = false
     private var awakeUntil: Double = -99
     private var treatStillT: Float = 0
     private var lastTreatP = SIMD3<Float>(0, 0, 0)
@@ -2495,7 +2497,10 @@ final class Dog {
         let v = min(abs(anim.speed) * dt, max(0, limit - 0.01))
         let np = xz + SIMD2<Float>(sin(yaw), cos(yaw)) * v
         let blockedByMe = lured ? intoUserHip(np) : intoUser(np)
-        if (s.room.nav.ready && !s.room.nav.open && !s.room.nav.walkable(np.x, np.y) && s.room.nav.walkable(pos.x, pos.z)) || intoPack(np) || blockedByMe { anim.setGait(nil); crawlT = 0; crawlCmdT = 0; return false }
+        // 길 칸도 간식을 따라 길 때는 내 몸 어림 자리를 빼고 봄 (0.13.1: 0.12.12 는 몸 겹침만 풀고, 길찾기 칸에 넣어 둔 내 다리 어림 원(반지름 21cm)이
+        // 그대로 남아 앉은 내 쪽으로는 여전히 첫 걸음에 막혔음 — 20번에 1번꼴로만 기던 원인)
+        let nav = s.room.nav
+        if (nav.ready && !nav.open && !nav.walkable(np.x, np.y, body: !lured) && nav.walkable(pos.x, pos.z, body: !lured)) || intoPack(np) || blockedByMe { anim.setGait(nil); crawlT = 0; crawlCmdT = 0; return false }
         pos.x = np.x; pos.z = np.y
         crawlDist += v
         lastCrawlAt = s.now

@@ -152,6 +152,7 @@ final class PlaySession {
         now = CACurrentMediaTime()
         if let note = await room.start() { toast(note) }
         ear.onWord = { [weak self] w, mixed in self?.heardWord(w, mixed: mixed) }
+        mergeMisheard()
         hintWords()
         startEar()
         now = CACurrentMediaTime()
@@ -209,6 +210,27 @@ final class PlaySession {
         for p in fam.pets { ws.append(p.name); ws += Array(p.words.keys) }
         ear.hint(ws)
         ear.names = fam.pets.map { $0.name.lowercased().replacingOccurrences(of: " ", with: "") }
+        var vocab = Dog.cueWords
+        for p in fam.pets { for (w, m) in p.words where (m.values.max() ?? 0) >= 0.5 && !vocab.contains(w) { vocab.append(w) } }
+        ear.vocab = vocab
+    }
+
+    /// 0.13.1: 인식기가 잘못 적은 채로 배운 말을 재주 말로 합침 ('기억' → '기어'): 재주 말과 자모 하나만 다른 같은 글자 수의 말
+    func mergeMisheard() {
+        for i in fam.pets.indices {
+            var p = fam.pets[i]
+            var changed = false
+            for (w, m) in p.words where !Dog.cueWords.contains(w) {
+                let c = VoiceEar.snap(w, Dog.cueWords)
+                guard c != w else { continue }
+                var into = p.words[c] ?? [:]
+                for (k, v) in m { into[k] = max(into[k] ?? 0, v) }
+                p.words[c] = into
+                p.words[w] = nil
+                changed = true
+            }
+            if changed { fam.pets[i] = p }
+        }
     }
 
     /// 들은 말 → 팸에게 (0.12.1 원칙 — 설명서 '말로 부르기'와 같음):
@@ -1285,11 +1307,13 @@ final class PlaySession {
             else if p.id == "steps" { ex.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.28)) }
         }
         // 내 몸 (0.12.8 다시 씀): 스캔 그물에 사람은 안 잡히므로 몸 캡슐(updateBody)을 길찾기에서 비켜 갈 원으로 (뿌리 자리 + 5cm)
+        var bodyCircles: [(c: SIMD2<Float>, r: Float)] = []
         for c in userCaps {
             let len = simd_distance(c.a, c.b)
             let n = max(1, Int(ceil(len / 0.1)))
-            for k in 0...n { ex.append((c.a + (c.b - c.a) * (Float(k) / Float(n)), c.r + 0.05)) }
+            for k in 0...n { bodyCircles.append((c.a + (c.b - c.a) * (Float(k) / Float(n)), c.r + 0.05)) }
         }
+        room.nav.body = bodyCircles
         // 굴러오는 장난감이 내 몸(앉으면 다리 포함)을 뚫지 않게: 몸 캡슐 안으로 '들어오는 중'인 것만 튕겨 냄 (물리 상자는 두지 않음 —
         // 0.10.1: 아래로 쏘는 면 찾기에 상자가 잡혀 내려놓은 물건이 그 위에 떴음). 0.12.7 까지는 서 있을 때 몸통만 튕겼음
         if let fy = room.floorY, !userCaps.isEmpty {
@@ -1986,8 +2010,10 @@ final class PlaySession {
             let nn = h.palmN - W * simd_dot(h.palmN, W)
             if simd_length(nn) > 0.05 { N = simd_normalize(nn) }
         }
-        var L = simd_cross(W, N); L = simd_length(L) > 1e-3 ? simd_normalize(L) : SIMD3<Float>(0, 1, 0)
-        N = simd_normalize(simd_cross(L, W))
+        // 오른손 좌표 틀(x × y = z)이어야 회전이 됨: L = N × W, N = W × L (0.13.1 — 0.12.12 는 L = W × N 으로 왼손 틀이 되어
+        // 행렬이 회전이 아니라 거울이었고, 그것을 회전으로 바꾸며 손잡이가 끝없이 제멋대로 돌았음)
+        var L = simd_cross(N, W); L = simd_length(L) > 1e-3 ? simd_normalize(L) : SIMD3<Float>(0, 1, 0)
+        N = simd_normalize(simd_cross(W, L))
         let hq = simd_quatf(simd_float3x3(L, N, W))
         // 손이 보였다 안 보였다 할 때 손잡이·줄 끝이 순간이동하지 않게
         if let o = ropeHand, simd_distance(o, hp) < 1.2 {
