@@ -6,12 +6,12 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['ios/**', 'version.json', '.github/workflows/ios.yml']
+    paths: ['ios/**', 'version.json', '.github/workflows/ios.yml', 'tools/as/**', 'tools/walk_assets.sh']
 concurrency: { group: ios, cancel-in-progress: true }
 jobs:
   vision:
     runs-on: macos-26
-    timeout-minutes: 45
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
@@ -27,6 +27,17 @@ jobs:
           n=$(ls ios/AnotherFam/Sounds/*.wav 2>/dev/null | wc -l)
           echo "소리 ${n}개"
           if [ "$n" -lt 50 ]; then echo "::error::ios/AnotherFam/Sounds 의 소리(.wav)가 빠졌어요 — 압축 파일의 Sounds 폴더를 그대로 올려 주세요"; exit 1; fi
+      - name: 산책 그림 재료 캐시 (Poly Haven CC0 — 한 번 받으면 다음 빌드부터 재사용)
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/another-space
+          key: walk-ph-${{ hashFiles('tools/as/fetch_env.py') }}
+          restore-keys: walk-ph-
+      - name: 산책 그림·소리 재료 만들기 (어나더 스페이스 그림 만들기 사용)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install -q numpy pillow
+          bash tools/walk_assets.sh "$RUNNER_TEMP/venv/bin/python"
       - name: XcodeGen으로 프로젝트 만들기
         run: |
           brew install xcodegen

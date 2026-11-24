@@ -1,0 +1,754 @@
+import Foundation
+import RealityKit
+import UIKit
+import simd
+
+// MARK: - 산책 환경 만들기 (0.13.0)
+// 모든 것은 '저장 좌표'(공간을 스캔·저장할 때의 좌표)로 만들고, 뿌리에 맞춤 변환(fit)을 줘서 지금 방에 겹침.
+// 안전 규칙 (어나더 스페이스 교훈): 현실 장애물(벽·가구)은 같은 자리·같은 크기의 가상 사물로. 세계 물건(집·나무·바다)은
+// 걸을 수 있는 곳 + 1.5m 밖에만. 문 자리에는 아무것도 세우지 않음(닫힌 문은 현실 원으로 보여 줌).
+
+/// 산책 환경 뿌리와 움직이는 것들
+@MainActor
+final class WalkEnv {
+    let root = Entity()
+    let place: WalkPlace
+    let map: WalkMap
+    /// 장면 틀: 걸을 수 있는 곳 가운데 C, 긴 쪽 A, 가로 B (평면 좌표), 반 길이 LA·반 폭 LB
+    let C: SIMD2<Float>, A: SIMD2<Float>, B: SIMD2<Float>
+    let LA: Float, LB: Float
+    var rng: WRng
+    let light: SIMD3<Float>            // 시간에 따른 밝기·빛깔 (unlit 그림에 곱함)
+    let night: Bool
+    let skyName: String
+    // 움직이는 것
+    var cars: [Car] = []
+    var carAt: Double = 0
+    var yachts: [(e: Entity, v: Float, s: Float, t: Float)] = []
+    var gulls: [Gull] = []
+    var surf: [(e: Entity, ph: Float)] = []
+    var sea: Entity?, swell: Entity?
+    var seaT: Float = 0
+    /// 장면 '가로 거리' (B 쪽): 차도·물가
+    var roadT: (Float, Float) = (0, 0)
+    var shoreT: Float = 0
+
+    struct Car { let e: Entity; var s: Float; let dir: Float; let lane: Float; let v: Float; let snd: Entity? }
+    struct Gull { let e: Entity; let wl: Entity; let wr: Entity; var a: Float; let r: Float; let h: Float; let w: Float; let c: SIMD2<Float>; var flap: Float; var callAt: Double }
+
+    init(map: WalkMap, place: WalkPlace, seed: UInt64, hour: Double) {
+        self.map = map
+        self.place = place
+        rng = WRng(seed: seed)
+        let (lo, hi) = map.bounds
+        C = (lo + hi) / 2
+        let size = hi - lo
+        if size.x >= size.y { A = V2(1, 0); B = V2(0, 1); LA = size.x / 2; LB = size.y / 2 }
+        else { A = V2(0, 1); B = V2(-1, 0); LA = size.y / 2; LB = size.x / 2 }
+        // 시간: 새벽·아침·낮·해질녘·밤 (하늘 그림과 그림 밝기)
+        let h = hour
+        if h >= 5 && h < 7 { skyName = "sky_dawn_clear"; light = V3(0.78, 0.74, 0.80); night = false }
+        else if h >= 7 && h < 11 { skyName = "sky_morning_clear"; light = V3(0.97, 0.97, 0.95); night = false }
+        else if h >= 11 && h < 17 { skyName = "sky_afternoon_clear"; light = V3(1, 1, 1); night = false }
+        else if h >= 17 && h < 19.5 { skyName = "sky_dusk_clear"; light = V3(0.86, 0.72, 0.62); night = false }
+        else { skyName = "sky_night_clear"; light = V3(0.30, 0.33, 0.45); night = true }
+        build()
+    }
+
+    // MARK: 좌표 도우미
+    /// 장면 좌표 (s: A 쪽, t: B 쪽, y: 바닥에서) → 저장 좌표
+    func P(_ s: Float, _ t: Float, _ y: Float) -> SIMD3<Float> {
+        let q = map.flat(C + A * s + B * t)
+        return V3(q.x, map.floorY + y, q.y)
+    }
+    /// 평면 좌표 → 저장 좌표
+    func Q(_ p: SIMD2<Float>, _ y: Float) -> SIMD3<Float> { let q = map.flat(p); return V3(q.x, map.floorY + y, q.y) }
+    var dA: SIMD3<Float> { let d = map.ex * A.x + map.ez * A.y; return V3(d.x, 0, d.y) }
+    var dB: SIMD3<Float> { let d = map.ex * B.x + map.ez * B.y; return V3(d.x, 0, d.y) }
+    func tint(_ k: Float) -> SIMD3<Float> { light * k }
+    func add(_ m: WMesh, _ mat: RealityKit.Material, _ name: String = "walk") {
+        if let e = m.entity(mat, name) { root.addChild(e) }
+    }
+
+    // MARK: 만들기
+    private func build() {
+        sky()
+        insideGround()
+        fences()
+        props()
+        switch place {
+        case .alley: alley()
+        case .park: park()
+        case .beach: beach()
+        case .real: break
+        }
+    }
+
+    /// 하늘 반구 (4096×1024 그림: 맨 위 줄 = 꼭대기, 맨 아래 줄 = 지평선) + 지평선 아래 치마
+    private func sky() {
+        var m = WMesh()
+        let R: Float = 290, seg = 64, rings = 16
+        let c = P(0, 0, 0)
+        for k in 0..<seg {
+            let a0 = 2 * Float.pi * Float(k) / Float(seg), a1 = 2 * Float.pi * Float(k + 1) / Float(seg)
+            let u0 = Float(k) / Float(seg), u1 = Float(k + 1) / Float(seg)
+            for r in 0..<rings {
+                let e0 = Float.pi / 2 * Float(r) / Float(rings), e1 = Float.pi / 2 * Float(r + 1) / Float(rings)
+                func pt(_ a: Float, _ e: Float) -> SIMD3<Float> { c + V3(cos(a) * cos(e), sin(e), sin(a) * cos(e)) * R }
+                m.quad(pt(a0, e0), pt(a1, e0), pt(a1, e1), pt(a0, e1), normal: -simd_normalize(pt(a0, e0) - c),
+                       uv: (V2(u0, e0 / (.pi / 2)), V2(u1, e0 / (.pi / 2)), V2(u1, e1 / (.pi / 2)), V2(u0, e1 / (.pi / 2))))
+            }
+            // 치마: 지평선 아래 60m 까지 (지평선 줄 색)
+            let p0 = c + V3(cos(a0), 0, sin(a0)) * R, p1 = c + V3(cos(a1), 0, sin(a1)) * R
+            m.quad(p0 - V3(0, 60, 0), p1 - V3(0, 60, 0), p1, p0, normal: -simd_normalize(V3(cos(a0), 0, sin(a0))),
+                   uv: (V2(u0, 0.002), V2(u1, 0.002), V2(u1, 0.002), V2(u0, 0.002)))
+        }
+        add(m, WTex.unlit(skyName, V3(1, 1, 1), folder: "sky", sampler: WTex.band), "sky")
+    }
+
+    /// 걸을 수 있는 칸 바닥 (5cm 칸을 큰 사각형으로 합쳐서)
+    private func insideGround() {
+        let W = map.W, H = map.H
+        guard map.walk.count == W * H else { return }
+        var open: [SIMD2<Int32>: (j0: Int, j1: Int)] = [:]      // (i0, i1) → 시작·끝 줄
+        var rects: [(Int, Int, Int, Int)] = []
+        for j in 0...H {
+            var runs: [SIMD2<Int32>] = []
+            if j < H {
+                var i = 0
+                while i < W {
+                    if map.walk[j * W + i] != 0 { let a = i; while i < W && map.walk[j * W + i] != 0 { i += 1 }; runs.append(SIMD2<Int32>(Int32(a), Int32(i))) }
+                    else { i += 1 }
+                }
+            }
+            let rs = Set(runs)
+            for (k, v) in open where !rs.contains(k) { rects.append((Int(k.x), Int(k.y), v.j0, j)); open[k] = nil }
+            for r in runs where open[r] == nil { open[r] = (j, j) }
+        }
+        var m = WMesh()
+        let tile: Float = place == .beach ? 2.4 : 2.0
+        for (i0, i1, j0, j1) in rects {
+            let u0 = map.u0 + Float(i0) * map.res, u1 = map.u0 + Float(i1) * map.res
+            let v0 = map.v0 + Float(j0) * map.res, v1 = map.v0 + Float(j1) * map.res
+            let a = Q(V2(u0, v0), 0.006), b = Q(V2(u1, v0), 0.006), c = Q(V2(u1, v1), 0.006), d = Q(V2(u0, v1), 0.006)
+            m.quad(a, b, c, d, normal: V3(0, 1, 0), uv: (V2(a.x / tile, a.z / tile), V2(b.x / tile, b.z / tile), V2(c.x / tile, c.z / tile), V2(d.x / tile, d.z / tile)))
+        }
+        let name: String
+        switch place {
+        case .alley: name = "sidewalk"
+        case .park: name = "dirt"
+        case .beach: name = "planks"
+        case .real: name = "sidewalk"
+        }
+        add(m, WTex.unlit(name, tint(place == .beach ? 0.95 : 1)), "inside")
+    }
+
+    /// 벽 줄마다 경계 (벽 앞면에 정확히, 걸을 수 있는 쪽을 봄) — 빠지는 칸 없이. 문 자리는 비움(벽 줄에 없음)
+    private func fences() {
+        let (name, hgt): (String, Float)
+        switch place {
+        case .alley: (name, hgt) = ("barrier_village", 1.35)
+        case .park: (name, hgt) = ("barrier_forest", 1.25)
+        case .beach: (name, hgt) = ("barrier_sea", 1.05)
+        case .real: return
+        }
+        var m = WMesh()
+        for w in map.walls {
+            let a = Q(w.a, 0), b = Q(w.b, 0)
+            let len = simd_distance(a, b)
+            guard len > 0.01 else { continue }
+            let n2 = map.ex * w.n.x + map.ez * w.n.y
+            let n = simd_normalize(V3(n2.x, 0, n2.y))
+            // 무늬는 벽 줄 위 자리로 이어지게 (조각마다 처음부터 시작하지 않게)
+            let along = simd_dot(V2(a.x, a.z), simd_normalize(V2(b.x - a.x, b.z - a.z)))
+            let u0 = along / (2 * hgt), u1 = (along + len) / (2 * hgt)
+            m.quad(a, b, b + V3(0, hgt, 0), a + V3(0, hgt, 0), normal: n, uv: (V2(u0, 0), V2(u1, 0), V2(u1, 1), V2(u0, 1)))
+        }
+        add(m, WTex.cutout(name, tint(1)), "fence")
+    }
+
+    /// 가구 자리 → 그 장소의 사물 (가구 기둥 그대로의 크기 — 덩어리마다 한 재질). 윗면·옆면 그늘을 나눠 입체감
+    private func props() {
+        let fm = map.furnMap
+        guard !fm.isEmpty else { return }
+        let fc = map.furnCell
+        var seen = Set<SIMD2<Int32>>()
+        for (k0, _) in fm where !seen.contains(k0) {
+            // 붙은 기둥 덩어리
+            var group: [SIMD2<Int32>] = [], stack = [k0]
+            seen.insert(k0)
+            while let k = stack.popLast() {
+                group.append(k)
+                for dx: Int32 in -1...1 { for dy: Int32 in -1...1 where dx != 0 || dy != 0 {
+                    let n = SIMD2<Int32>(k.x + dx, k.y + dy)
+                    if fm[n] != nil && !seen.contains(n) { seen.insert(n); stack.append(n) }
+                } }
+            }
+            let maxH = group.map { fm[$0] ?? 0 }.max() ?? 0
+            var top = WMesh(), side = WMesh()
+            for k in group {
+                let h = fm[k] ?? 0
+                let u0 = Float(k.x) * fc, v0 = Float(k.y) * fc
+                let c = [Q(V2(u0, v0), 0), Q(V2(u0 + fc, v0), 0), Q(V2(u0 + fc, v0 + fc), 0), Q(V2(u0, v0 + fc), 0)]
+                let up = V3(0, h, 0)
+                let tile: Float = 0.8
+                top.quad(c[0] + up, c[1] + up, c[2] + up, c[3] + up, normal: V3(0, 1, 0),
+                         uv: (V2(c[0].x / tile, c[0].z / tile), V2(c[1].x / tile, c[1].z / tile), V2(c[2].x / tile, c[2].z / tile), V2(c[3].x / tile, c[3].z / tile)))
+                // 옆면: 이웃 기둥이 더 낮은 만큼만
+                let nbr: [(SIMD2<Int32>, Int, Int)] = [(SIMD2<Int32>(k.x, k.y - 1), 0, 1), (SIMD2<Int32>(k.x + 1, k.y), 1, 2), (SIMD2<Int32>(k.x, k.y + 1), 2, 3), (SIMD2<Int32>(k.x - 1, k.y), 3, 0)]
+                for (nk, i0, i1) in nbr {
+                    let nh = fm[nk] ?? 0
+                    guard nh < h - 0.001 else { continue }
+                    let a = c[i0], b = c[i1]
+                    let along = simd_length(V2(a.x, a.z)) / tile
+                    let ctr = (c[0] + c[2]) / 2
+                    let out = simd_normalize((a + b) / 2 - ctr)
+                    side.quad(a + V3(0, nh, 0), b + V3(0, nh, 0), b + up, a + up, normal: out,
+                              uv: (V2(along, nh / tile), V2(along + fc / tile, nh / tile), V2(along + fc / tile, h / tile), V2(along, h / tile)))
+                }
+            }
+            let (tName, sName, tk, sk) = propLook(maxH)
+            add(top, WTex.unlit(tName, tint(tk)), "prop")
+            add(side, WTex.unlit(sName, tint(sk)), "prop")
+        }
+    }
+
+    /// 장소·높이에 맞는 사물 무늬 (윗면, 옆면, 밝기)
+    private func propLook(_ h: Float) -> (String, String, Float, Float) {
+        switch place {
+        case .park: return h < 1.3 ? ("moss", "grass", 0.82, 0.62) : ("moss", "moss", 0.8, 0.6)                 // 다듬은 생울타리·덤불
+        case .beach: return h < 0.75 ? ("rock", "rock", 1.0, 0.78) : ("house_wood", "house_wood", 0.95, 0.75)    // 바위 / 나무 판잣집·보관함
+        case .alley: return h < 0.8 ? ("moss", "brick", 0.85, 0.78) : ("concrete", "house_stone", 0.95, 0.78)    // 꽃밭 화단 / 돌담·전기함
+        case .real: return ("concrete", "concrete", 1, 0.8)
+        }
+    }
+
+    // MARK: 집 앞 골목
+    private func alley() {
+        let far: Float = 140
+        // 바닥: 우리 쪽 골목 포장 → 보도 → 좁은 차도(5.4m) → 보도 → 건너편 집
+        let t0 = LB + 1.6                       // 보도 시작 (걸을 수 있는 곳 + 1.5m 밖)
+        let road0 = t0 + 1.6, road1 = road0 + 5.4, walk1 = road1 + 1.6
+        roadT = (road0, road1)
+        groundStrip("city_ground", -far, far, -LB - 8, t0, y: 0.0, tile: 3, k: 0.95)
+        groundStrip("sidewalk", -far, far, t0, road0, y: 0.012, tile: 2, k: 1)
+        groundStrip("asphalt", -far, far, road0, road1, y: 0.004, tile: 4, k: 0.92)
+        groundStrip("sidewalk", -far, far, road1, walk1, y: 0.012, tile: 2, k: 1)
+        groundStrip("city_ground", -far, far, walk1, walk1 + 30, y: 0.0, tile: 3, k: 0.95)
+        groundStrip("city_ground", -far, far, -LB - 60, -LB - 8, y: 0.0, tile: 3, k: 0.95)
+        // 연석 (보도 가장자리 12cm 턱)
+        var curb = WMesh()
+        for t in [road0, road1] { curb.box(P(0, t, 0.06), V3(far, 0.06, 0.08), ax: dA, az: dB, tile: 0.5) }
+        add(curb, WTex.unlit("concrete", tint(0.95)))
+        // 차도 가장자리 흰 실선
+        var line = WMesh()
+        for t in [road0 + 0.25, road1 - 0.25] {
+            line.quad(P(-far, t - 0.06, 0.008), P(far, t - 0.06, 0.008), P(far, t + 0.06, 0.008), P(-far, t + 0.06, 0.008), normal: V3(0, 1, 0))
+        }
+        add(line, WTex.plain(tint(0.92)))
+        // 집 줄: 우리 쪽(뒤)과 건너편 — 담장 + 2~3층 집 + 지붕
+        houseRow(t: -LB - 8, facing: 1, from: -far, to: far)
+        houseRow(t: walk1 + 1.2, facing: -1, from: -far, to: far)
+        // 전봇대·전선 (보도 바깥 가장자리)
+        var pole = WMesh(), wire = WMesh()
+        var s = -far + rng.f(0...8)
+        var last: SIMD3<Float>?
+        while s < far {
+            let base = P(s, road0 - 0.35, 0)
+            pole.cylinder(base, r: 0.17, h: 9.5, seg: 10, tile: 1)
+            pole.box(base + V3(0, 8.6, 0), V3(0.7, 0.06, 0.06), ax: dB, az: dA, tile: 0.5)
+            let top = base + V3(0, 8.4, 0)
+            if let l = last {
+                // 처진 전선 세 가닥
+                for o: Float in [-0.55, 0, 0.55] {
+                    let a = l + dB * o, b = top + dB * o
+                    let mid = (a + b) / 2 - V3(0, 0.45, 0)
+                    wire.tube(a, mid, r: 0.012, seg: 4); wire.tube(mid, b, r: 0.012, seg: 4)
+                }
+            }
+            last = top
+            s += rng.f(22...30)
+        }
+        add(pole, WTex.unlit("concrete", tint(0.85)))
+        add(wire, WTex.plain(tint(0.12)))
+        // 가로등 (건너편 보도)
+        var lamp = WMesh(), head = WMesh()
+        s = -far + 10
+        while s < far {
+            let b = P(s, road1 + 0.4, 0)
+            lamp.cylinder(b, r: 0.06, h: 5.2, seg: 8)
+            lamp.tube(b + V3(0, 5.2, 0), b + V3(0, 5.25, 0) - dB * 0.9, r: 0.045)
+            head.box(b + V3(0, 5.18, 0) - dB * 0.95, V3(0.28, 0.06, 0.12), ax: dB, az: dA, tile: 1)
+            s += 24
+        }
+        add(lamp, WTex.plain(tint(0.32)))
+        add(head, WTex.plain(night ? V3(1, 0.92, 0.7) : tint(0.75)))
+        // 화분 (우리 쪽 담장 앞) — 몇 개
+        var pot = WMesh(), leaf = WMesh()
+        for _ in 0..<10 {
+            let ss = rng.f(-40...40)
+            if abs(ss) < LA + 2 { continue }
+            let b = P(ss, -LB - 7.5, 0)
+            pot.cylinder(b, r: 0.22, h: 0.4, seg: 10, tile: 0.6)
+            leaf.box(b + V3(0, 0.62, 0), V3(0.3, 0.25, 0.3), tile: 0.6)
+        }
+        add(pot, WTex.unlit("brick", tint(0.8)))
+        add(leaf, WTex.unlit("moss", tint(0.85)))
+        // 먼 도시 띠
+        ring("far_city", r: 230, h: 34, y: -2, arcs: [0...(2 * .pi)], k: 0.95)
+        carAt = CACurrentMediaTime() + Double(rng.f(2...8))
+    }
+
+    /// A 방향 띠 바닥 (s0…s1, t0…t1)
+    private func groundStrip(_ name: String, _ s0: Float, _ s1: Float, _ t0: Float, _ t1: Float, y: Float, tile: Float, k: Float) {
+        var m = WMesh()
+        let a = P(s0, t0, y), b = P(s1, t0, y), c = P(s1, t1, y), d = P(s0, t1, y)
+        m.quad(a, b, c, d, normal: V3(0, 1, 0), uv: (V2(a.x / tile, a.z / tile), V2(b.x / tile, b.z / tile), V2(c.x / tile, c.z / tile), V2(d.x / tile, d.z / tile)))
+        add(m, WTex.unlit(name, tint(k)), "ground")
+    }
+
+    /// 골목 집 한 줄: 길 쪽 담장(1.9m) + 대문 + 담장 뒤 3m 에 2~3층 집 + 박공지붕
+    private func houseRow(t: Float, facing f: Float, from s0: Float, to s1: Float) {
+        var wall = WMesh(), gate = WMesh(), roof = WMesh(), gable = WMesh()
+        var facades: [String: WMesh] = [:]
+        var s = s0
+        let names = ["house_stucco", "house_plaster", "brick", "house_stone"]
+        while s < s1 {
+            let w = rng.f(8...12)
+            let floors = Int(rng.f(2...3.99))
+            let hgt = Float(floors) * 2.9 + 0.4
+            let depth: Float = rng.f(8...10)
+            let back = t - f * 3.2                       // 집 앞면 (담장에서 3.2m 뒤)
+            let cs = s + w / 2
+            // 담장 (길 쪽, 대문 자리는 비움)
+            let gateS = cs + rng.f(-w / 4...w / 4)
+            for (a, b) in [(s + 0.15, gateS - 1.1), (gateS + 1.1, s + w - 0.15)] where b > a {
+                wall.box(P((a + b) / 2, t - f * 0.12, 0.95), V3((b - a) / 2, 0.95, 0.12), ax: dA, az: dB, tile: 1.2)
+            }
+            gate.box(P(gateS, t - f * 0.05, 1.0), V3(1.05, 1.0, 0.04), ax: dA, az: dB, tile: 1)
+            // 집 몸: 앞면 무늬(창) + 옆·뒤
+            let fName = names[Int(rng.f(0...3.99))]
+            let c = P(cs, back - f * depth / 2, hgt / 2)
+            var body = facades[fName] ?? WMesh()
+            body.box(c, V3(w / 2 - 0.3, hgt / 2, depth / 2), ax: dA, az: dB, tile: 2.2, top: false)
+            facades[fName] = body
+            // 창: 층마다 창 2~3개 (어두운 유리 + 밝은 틀)
+            var glass = WMesh()
+            let nw = Int(w / 3.2)
+            for fl in 0..<floors {
+                for k in 0..<nw {
+                    let ws = s + 0.3 + (w - 0.6) * (Float(k) + 0.5) / Float(nw)
+                    let y0 = 0.9 + Float(fl) * 2.9
+                    let o = back + f * 0.03
+                    glass.quad(P(ws - 0.6, o, y0), P(ws + 0.6, o, y0), P(ws + 0.6, o, y0 + 1.3), P(ws - 0.6, o, y0 + 1.3), normal: dB * f)
+                }
+            }
+            add(glass, WTex.plain(night ? V3(0.95, 0.80, 0.52) * (rng.chance(0.6) ? 1 : 0.25) : tint(0.28)))
+            // 박공지붕 (A 쪽으로 마루)
+            let ry = hgt, rh: Float = rng.f(1.6...2.4)
+            let front = back + f * 0.4, rear = back - f * (depth + 0.4)
+            let midT = (front + rear) / 2
+            let l = s + 0.1, r = s + w - 0.1
+            roof.quad(P(l, front, ry - 0.2), P(r, front, ry - 0.2), P(r, midT, ry + rh), P(l, midT, ry + rh), normal: simd_normalize(dB * f + V3(0, 1.3, 0)),
+                      uv: (V2(0, 0), V2(w / 1.5, 0), V2(w / 1.5, 3), V2(0, 3)))
+            roof.quad(P(r, rear, ry - 0.2), P(l, rear, ry - 0.2), P(l, midT, ry + rh), P(r, midT, ry + rh), normal: simd_normalize(-dB * f + V3(0, 1.3, 0)),
+                      uv: (V2(0, 0), V2(w / 1.5, 0), V2(w / 1.5, 3), V2(0, 3)))
+            for ss in [s + 0.3, s + w - 0.3] {
+                let o: Float = ss < cs ? -1 : 1
+                gable.tri(P(ss, back, ry), P(ss, back - f * depth, ry), P(ss, midT, ry + rh - 0.15), normal: dA * o, uv: (V2(0, 0), V2(depth / 2.2, 0), V2(depth / 4.4, rh / 2.2)))
+            }
+            s += w + rng.f(0.4...1.6)
+        }
+        add(wall, WTex.unlit("brick", tint(0.9)))
+        add(gate, WTex.plain(tint(0.22)))
+        add(roof, WTex.unlit("roof_tile", tint(0.85)))
+        add(gable, WTex.unlit("house_plaster", tint(0.92)))
+        for (n, m) in facades { add(m, WTex.unlit(n, tint(0.95))) }
+    }
+
+    // MARK: 공원
+    private func park() {
+        let far: Float = 150
+        groundStrip("grass", -far, far, -far, far, y: 0, tile: 3, k: 0.95)
+        // 오솔길: 걸을 수 있는 곳 양 끝에서 A 쪽으로 이어지고, 바깥에서 고리처럼 돎
+        let pw: Float = 1.3
+        groundStrip("dirt", LA + 0.5, 60, -pw, pw, y: 0.004, tile: 2, k: 1)
+        groundStrip("dirt", -60, -LA - 0.5, -pw, pw, y: 0.004, tile: 2, k: 1)
+        groundStrip("dirt", -60, 60, LB + 9 - pw, LB + 9 + pw, y: 0.005, tile: 2, k: 1)
+        groundStrip("dirt", -60, 60, -LB - 9 - pw, -LB - 9 + pw, y: 0.005, tile: 2, k: 1)
+        // 연못 (B 쪽 바깥, 둥근 물 + 돌 테두리)
+        let pc = P(rng.f(-12...12), LB + 20, 0)
+        var water = WMesh(), stones = WMesh()
+        let pr: Float = 5.5
+        for k in 0..<40 {
+            let a0 = 2 * Float.pi * Float(k) / 40, a1 = 2 * Float.pi * Float(k + 1) / 40
+            let e0 = dA * cos(a0) * pr + dB * sin(a0) * pr * 0.6, e1 = dA * cos(a1) * pr + dB * sin(a1) * pr * 0.6
+            water.tri(pc + V3(0, 0.02, 0), pc + e0 + V3(0, 0.02, 0), pc + e1 + V3(0, 0.02, 0), normal: V3(0, 1, 0),
+                      uv: (V2(pc.x / 6, pc.z / 6), V2((pc + e0).x / 6, (pc + e0).z / 6), V2((pc + e1).x / 6, (pc + e1).z / 6)))
+            if k % 2 == 0 { stones.box(pc + e0 * 1.04 + V3(0, 0.12, 0), V3(rng.f(0.25...0.4), rng.f(0.12...0.2), rng.f(0.2...0.3)), ax: simd_normalize(e1 - e0), az: simd_normalize(e0), tile: 0.8) }
+        }
+        add(water, WTex.unlit("water", tint(0.8)))
+        add(stones, WTex.unlit("rock", tint(0.9)))
+        // 나무 (걸을 수 있는 곳 + 4m 밖, 오솔길·연못 피함): 십자 판 두 장
+        var trees: [String: WMesh] = [:]
+        var placed = 0, tries = 0
+        while placed < 70 && tries < 900 {
+            tries += 1
+            let s = rng.f(-70...70), t = rng.f(-70...70)
+            if abs(s) < LA + 4 && abs(t) < LB + 4 { continue }
+            if abs(t) < pw + 1.8 && abs(s) < 62 { continue }
+            if abs(abs(t) - (LB + 9)) < pw + 1.8 && abs(s) < 62 { continue }
+            let b = P(s, t, 0)
+            if simd_distance(V2(b.x, b.z), V2(pc.x, pc.z)) < pr + 2.5 { continue }
+            let kind = rng.chance(0.7) ? "tree_broad" : "tree_pine"
+            let h = kind == "tree_broad" ? rng.f(6...10) : rng.f(8...13)
+            var m = trees[kind] ?? WMesh()
+            crossCard(&m, b, w: h * 0.5, h: h, rot: rng.f(0...3))
+            trees[kind] = m
+            placed += 1
+        }
+        for (k, m) in trees { add(m, WTex.cutout(k, tint(0.95), sampler: WTex.clamp), "tree") }
+        // 벤치·가로등 (오솔길 가)
+        var wood = WMesh(), iron = WMesh()
+        for side: Float in [-1, 1] {
+            var s = LA + 4
+            while s < 55 {
+                let ss = s * side
+                if rng.chance(0.6) { bench(&wood, &iron, P(ss, pw + 0.9, 0), face: -dB) }
+                if rng.chance(0.5) { bench(&wood, &iron, P(ss, -pw - 0.9, 0), face: dB) }
+                let lb = P(ss + 3 * side, pw + 0.5, 0)
+                iron.cylinder(lb, r: 0.05, h: 3.6, seg: 8)
+                iron.box(lb + V3(0, 3.75, 0), V3(0.16, 0.2, 0.16), tile: 1)
+                s += rng.f(10...16)
+            }
+        }
+        add(wood, WTex.unlit("planks", tint(0.9)))
+        add(iron, WTex.plain(tint(0.18)))
+        // 둘레 숲 띠 + 먼 언덕
+        ring("near_broad", r: 95, h: 26, y: -1, arcs: [0...(2 * .pi)], k: 0.95)
+        ring("pano_hills", r: 220, h: 40, y: -3, arcs: [0...(2 * .pi)], k: 1)
+    }
+
+    /// 벤치 한 개 (앉는 판·등받이 나무, 다리 쇠)
+    private func bench(_ wood: inout WMesh, _ iron: inout WMesh, _ b: SIMD3<Float>, face: SIMD3<Float>) {
+        let side = simd_normalize(simd_cross(V3(0, 1, 0), face))
+        for k in 0..<3 { wood.box(b + face * (Float(k) * 0.13 - 0.13) + V3(0, 0.44, 0), V3(0.8, 0.025, 0.05), ax: side, az: face, tile: 0.6) }
+        for k in 0..<2 { wood.box(b - face * 0.24 + V3(0, 0.62 + Float(k) * 0.16, 0), V3(0.8, 0.05, 0.02), ax: side, az: face, tile: 0.6) }
+        for x: Float in [-0.68, 0.68] {
+            iron.box(b + side * x + V3(0, 0.22, 0), V3(0.025, 0.22, 0.22), ax: side, az: face, tile: 1)
+            iron.box(b + side * x - face * 0.25 + V3(0, 0.6, 0), V3(0.025, 0.22, 0.025), ax: side, az: face, tile: 1)
+        }
+    }
+
+    /// 나무 그림 십자 판 (밑 가운데 b)
+    private func crossCard(_ m: inout WMesh, _ b: SIMD3<Float>, w: Float, h: Float, rot: Float) {
+        for k in 0..<2 {
+            let a = rot + Float(k) * .pi / 2
+            let d = V3(cos(a), 0, sin(a)) * (w / 2)
+            let n = V3(-sin(a), 0, cos(a))
+            m.quad(b - d, b + d, b + d + V3(0, h, 0), b - d + V3(0, h, 0), normal: n, uv: (V2(0, 0), V2(1, 0), V2(1, 1), V2(0, 1)))
+            m.quad(b + d, b - d, b - d + V3(0, h, 0), b + d + V3(0, h, 0), normal: -n, uv: (V2(1, 0), V2(0, 0), V2(0, 1), V2(1, 1)))
+        }
+    }
+
+    /// 둥근 띠 (먼 풍경): 반지름 r, 높이 h, 각 범위(평면 B 쪽 기준 아님 — 저장 좌표 방위)
+    private func ring(_ name: String, r: Float, h: Float, y: Float, arcs: [ClosedRange<Float>], k: Float) {
+        guard WTex.get(name) != nil else { return }
+        var m = WMesh()
+        let c = P(0, 0, y)
+        let seg = 96
+        let reps = max(1, (2 * Float.pi * r / (h * 2.2)).rounded())
+        for arc in arcs {
+            for i in 0..<seg {
+                let a0 = arc.lowerBound + (arc.upperBound - arc.lowerBound) * Float(i) / Float(seg)
+                let a1 = arc.lowerBound + (arc.upperBound - arc.lowerBound) * Float(i + 1) / Float(seg)
+                let p0 = c + V3(cos(a0), 0, sin(a0)) * r, p1 = c + V3(cos(a1), 0, sin(a1)) * r
+                let u0 = a0 / (2 * .pi) * reps, u1 = a1 / (2 * .pi) * reps
+                m.quad(p0, p1, p1 + V3(0, h, 0), p0 + V3(0, h, 0), normal: -simd_normalize(V3(cos(a0), 0, sin(a0))), uv: (V2(u0, 0), V2(u1, 0), V2(u1, 1), V2(u0, 1)))
+            }
+        }
+        add(m, WTex.cutout(name, tint(k)), "band")
+    }
+
+    // MARK: 바닷가
+    private func beach() {
+        let far: Float = 150
+        // 모래사장 (B 쪽으로 물가까지) — 걸을 수 있는 곳은 해변 산책로 데크
+        shoreT = LB + 16
+        groundStrip("sand", -far, far, -far, shoreT - 3, y: 0, tile: 3, k: 1)
+        groundStrip("sand_wet", -far, far, shoreT - 3.2, shoreT + 0.4, y: -0.01, tile: 3, k: 0.9)
+        // 바다: 물가부터 수평선(하늘 반구 안쪽)까지, 무늬가 천천히 흐름
+        // 무늬 좌표는 장면 틀(s, t)로 — 바다를 A 쪽으로 무늬 한 칸만큼 옮겼다 되돌려도 이음이 보이지 않게
+        func seaQuad(_ t0: Float, _ y: Float, _ tile: Float) -> WMesh {
+            var m = WMesh()
+            m.quad(P(-280, t0, y), P(280, t0, y), P(280, 280, y), P(-280, 280, y), normal: V3(0, 1, 0),
+                   uv: (V2(-280 / tile, t0 / tile), V2(280 / tile, t0 / tile), V2(280 / tile, 280 / tile), V2(-280 / tile, 280 / tile)))
+            return m
+        }
+        if let e = seaQuad(shoreT, -0.06, 12).entity(WTex.unlit("water", tint(0.9)), "sea") { root.addChild(e); sea = e }
+        if let e = seaQuad(shoreT + 2, -0.04, 40).entity(WTex.cutout("water_swell", tint(0.95), sampler: WTex.tiling), "swell") { root.addChild(e); swell = e }
+        // 밀려와 부서지는 물결 (물가를 오르내리는 흰 거품 띠 셋): t = 0 줄에 만들고 매 화면 B 쪽으로 옮김
+        for k in 0..<3 {
+            var fm = WMesh()
+            fm.quad(P(-far, -1.2, 0), P(far, -1.2, 0), P(far, 1.2, 0), P(-far, 1.2, 0), normal: V3(0, 1, 0), uv: (V2(0, 0), V2(2 * far / 8, 0), V2(2 * far / 8, 1), V2(0, 1)))
+            if let e = fm.entity(WTex.cutout("surf_foam", tint(1)), "surf") { root.addChild(e); surf.append((e, Float(k) / 3)) }
+        }
+        // 뭍 쪽: 사구 풀 + 해송 줄
+        var grass = WMesh(), pines = WMesh()
+        for _ in 0..<90 {
+            let s = rng.f(-90...90), t = -LB - rng.f(4...22)
+            if abs(s) < LA + 2 && t > -LB - 3 { continue }
+            let b = P(s, t, 0), a = rng.f(0...3), w: Float = rng.f(1.5...2.6)
+            let d = V3(cos(a), 0, sin(a)) * (w / 2)
+            grass.quad(b - d, b + d, b + d + V3(0, w * 0.45, 0), b - d + V3(0, w * 0.45, 0), normal: V3(-sin(a), 0, cos(a)))
+            grass.quad(b + d, b - d, b - d + V3(0, w * 0.45, 0), b + d + V3(0, w * 0.45, 0), normal: -V3(-sin(a), 0, cos(a)))
+        }
+        add(grass, WTex.cutout("barrier_sea", tint(0.95), sampler: WTex.clamp))
+        for _ in 0..<45 {
+            let s = rng.f(-110...110), t = -LB - rng.f(18...45)
+            crossCard(&pines, P(s, t, 0), w: rng.f(5...7), h: rng.f(9...14), rot: rng.f(0...3))
+        }
+        add(pines, WTex.cutout("tree_pine", tint(0.92), sampler: WTex.clamp), "tree")
+        // 파라솔 몇 개
+        var pole = WMesh()
+        let colors: [SIMD3<Float>] = [V3(0.9, 0.3, 0.25), V3(0.2, 0.45, 0.85), V3(0.95, 0.8, 0.25), V3(0.25, 0.7, 0.55)]
+        for _ in 0..<7 {
+            let s = rng.f(-60...60), t = rng.f((LB + 4)...(shoreT - 5))
+            if abs(s) < LA + 3 { continue }
+            let b = P(s, t, 0)
+            pole.cylinder(b, r: 0.025, h: 2.2, seg: 6)
+            var top = WMesh()
+            for k in 0..<10 {
+                let a0 = 2 * Float.pi * Float(k) / 10, a1 = 2 * Float.pi * Float(k + 1) / 10
+                top.tri(b + V3(0, 2.45, 0), b + V3(cos(a0) * 1.1, 2.0, sin(a0) * 1.1), b + V3(cos(a1) * 1.1, 2.0, sin(a1) * 1.1),
+                        normal: V3(0, 1, 0), uv: (V2(0.5, 1), V2(0, 0), V2(1, 0)))
+                top.tri(b + V3(0, 2.43, 0), b + V3(cos(a1) * 1.1, 1.98, sin(a1) * 1.1), b + V3(cos(a0) * 1.1, 1.98, sin(a0) * 1.1),
+                        normal: V3(0, -1, 0), uv: (V2(0.5, 1), V2(0, 0), V2(1, 0)))
+            }
+            add(top, WTex.plain(tint(1) * colors[Int(rng.f(0...3.99))]))
+        }
+        add(pole, WTex.plain(tint(0.85)))
+        // 수평선 섬 띠 (바다 쪽 반만)
+        let base = atan2(dB.z, dB.x)
+        ring("far_islands", r: 260, h: 14, y: -2, arcs: [(base - 1.2)...(base + 1.2)], k: 0.95)
+        // 요트 셋 (먼 바다, 천천히 A 쪽으로)
+        for _ in 0..<3 {
+            let y = yacht()
+            let t = rng.f(90...230), s = rng.f(-200...200)
+            let v = rng.f(0.6...1.6) * (rng.chance(0.5) ? 1 : -1)
+            y.position = P(s, t, -0.05)
+            y.orientation = simd_quatf(angle: atan2(-(dA.z * (v > 0 ? 1 : -1)), dA.x * (v > 0 ? 1 : -1)), axis: V3(0, 1, 0))
+            root.addChild(y)
+            yachts.append((y, v, s, t))
+        }
+        // 갈매기 넷 (검은머리갈매기: 흰 몸·검은 두건·잿빛 날개·검은 날개 끝)
+        for _ in 0..<4 {
+            let g = gull()
+            let c = V2(rng.f(-20...20), shoreT + rng.f(-4...14))
+            gulls.append(Gull(e: g.0, wl: g.1, wr: g.2, a: rng.f(0...6.28), r: rng.f(9...22), h: rng.f(7...16), w: rng.f(0.14...0.22) * (rng.chance(0.5) ? 1 : -1),
+                              c: c, flap: rng.f(0...6), callAt: CACurrentMediaTime() + Double(rng.f(4...14))))
+            root.addChild(g.0)
+        }
+    }
+
+    /// 요트 (흰 몸체 + 돛대 + 큰 돛·앞 돛) — 앞이 +x
+    private func yacht() -> Entity {
+        let e = Entity()
+        var hull = WMesh(), sail = WMesh(), mast = WMesh()
+        let L: Float = 9, Wd: Float = 1.6
+        // 몸체: 가운데 상자 + 뾰족한 앞
+        hull.box(V3(-0.6, 0.45, 0), V3(L * 0.36, 0.45, Wd / 2), tile: 3)
+        hull.tri(V3(L * 0.36 - 0.6, 0.9, -Wd / 2), V3(L / 2, 0.95, 0), V3(L * 0.36 - 0.6, 0.9, Wd / 2), normal: V3(0, 1, 0), uv: (V2(0, 0), V2(1, 0), V2(0, 1)))
+        hull.tri(V3(L * 0.36 - 0.6, 0.0, -Wd / 2), V3(L * 0.36 - 0.6, 0.9, -Wd / 2), V3(L / 2, 0.95, 0), normal: simd_normalize(V3(0.4, 0, -1)), uv: (V2(0, 0), V2(0, 1), V2(1, 1)))
+        hull.tri(V3(L * 0.36 - 0.6, 0.9, Wd / 2), V3(L * 0.36 - 0.6, 0.0, Wd / 2), V3(L / 2, 0.95, 0), normal: simd_normalize(V3(0.4, 0, 1)), uv: (V2(0, 1), V2(0, 0), V2(1, 1)))
+        mast.cylinder(V3(0.6, 0.9, 0), r: 0.06, h: 11, seg: 6, cap: false)
+        sail.tri(V3(0.5, 1.6, 0), V3(-3.4, 1.7, 0), V3(0.5, 11.6, 0), normal: V3(0, 0, 1), uv: (V2(0, 0), V2(1, 0), V2(0, 1)))
+        sail.tri(V3(0.5, 1.6, 0), V3(0.5, 11.6, 0), V3(-3.4, 1.7, 0), normal: V3(0, 0, -1), uv: (V2(0, 0), V2(0, 1), V2(1, 0)))
+        sail.tri(V3(0.7, 1.4, 0), V3(0.7, 10.4, 0), V3(L / 2 - 0.2, 1.1, 0), normal: V3(0, 0, 1), uv: (V2(0, 0), V2(0, 1), V2(1, 0)))
+        sail.tri(V3(0.7, 1.4, 0), V3(L / 2 - 0.2, 1.1, 0), V3(0.7, 10.4, 0), normal: V3(0, 0, -1), uv: (V2(0, 0), V2(1, 0), V2(0, 1)))
+        if let h = hull.entity(WTex.plain(tint(0.95))) { e.addChild(h) }
+        if let s = sail.entity(WTex.plain(tint(0.97))) { e.addChild(s) }
+        if let m = mast.entity(WTex.plain(tint(0.7))) { e.addChild(m) }
+        return e
+    }
+
+    /// 갈매기 (몸 길이 약 38cm): (몸, 왼날개, 오른날개) — 앞이 +x
+    private func gull() -> (Entity, Entity, Entity) {
+        let e = Entity()
+        let white = WTex.plain(tint(0.98)), grey = WTex.plain(tint(0.72)), black = WTex.plain(tint(0.08)), red = WTex.plain(tint(1) * V3(0.75, 0.15, 0.12))
+        let body = ModelEntity(mesh: .generateSphere(radius: 0.1), materials: [white])
+        body.scale = V3(1.9, 0.75, 0.8)
+        let head = ModelEntity(mesh: .generateSphere(radius: 0.055), materials: [black])
+        head.position = V3(0.2, 0.04, 0)
+        let beak = ModelEntity(mesh: .generateBox(size: V3(0.06, 0.016, 0.016)), materials: [red])
+        beak.position = V3(0.27, 0.03, 0)
+        let tail = ModelEntity(mesh: .generateBox(size: V3(0.1, 0.012, 0.08)), materials: [white])
+        tail.position = V3(-0.21, 0.0, 0)
+        e.addChild(body); e.addChild(head); e.addChild(beak); e.addChild(tail)
+        func wing(_ side: Float) -> Entity {
+            let pivot = Entity()
+            pivot.position = V3(0.02, 0.03, 0.05 * side)
+            let w = ModelEntity(mesh: .generateBox(size: V3(0.16, 0.01, 0.44)), materials: [grey])
+            w.position = V3(0, 0, 0.22 * side)
+            let tip = ModelEntity(mesh: .generateBox(size: V3(0.1, 0.011, 0.14)), materials: [black])
+            tip.position = V3(-0.02, 0, 0.5 * side)
+            pivot.addChild(w); pivot.addChild(tip)
+            e.addChild(pivot)
+            return pivot
+        }
+        return (e, wing(-1), wing(1))
+    }
+
+    // MARK: 움직임 (매 화면)
+    func tick(_ dt: Float, now: Double, sound: (String, SIMD3<Float>, Double) -> Void) {
+        switch place {
+        case .alley:
+            if now > carAt { spawnCar(); carAt = now + Double(rng.f(14...38)) }
+            for i in cars.indices.reversed() {
+                cars[i].s += cars[i].dir * cars[i].v * dt
+                cars[i].e.position = P(cars[i].s, cars[i].lane, 0)
+                if abs(cars[i].s) > 150 { cars[i].e.removeFromParent(); cars.remove(at: i) }
+            }
+        case .beach:
+            seaT += dt
+            // 바다 무늬 흐름 (한 무늬 길이 12m 마다 되돌림 — 무늬가 같아 이음이 보이지 않음)
+            if let s = sea { s.position = dA * (seaT * 0.35).truncatingRemainder(dividingBy: 12) }
+            if let s = swell { s.position = -dA * (seaT * 0.9).truncatingRemainder(dividingBy: 40) }
+            for (e, ph) in surf {
+                // 밀려왔다(뭍 쪽) 빠져나감: 한 번 8초, 셋이 엇갈림
+                let x = (seaT / 8 + ph).truncatingRemainder(dividingBy: 1)
+                let t = shoreT + 2.5 - x * 4.5
+                e.position = dB * t + V3(0, 0.015 + (1 - x) * 0.01, 0)
+                if x < 0.02 || x > 0.97 { e.isEnabled = false } else if !e.isEnabled { e.isEnabled = true }
+            }
+            for i in yachts.indices {
+                yachts[i].s += yachts[i].v * dt
+                if yachts[i].s > 240 { yachts[i].s = -240 } else if yachts[i].s < -240 { yachts[i].s = 240 }
+                let bob = sin(seaT * 0.8 + Float(i)) * 0.08
+                yachts[i].e.position = P(yachts[i].s, yachts[i].t, -0.05 + bob)
+            }
+            for i in gulls.indices {
+                var g = gulls[i]
+                g.a += g.w * dt
+                // 날갯짓: 6초 중 2초쯤 저음, 나머지는 미끄러짐
+                g.flap += dt
+                let cyc = g.flap.truncatingRemainder(dividingBy: 6)
+                let amp: Float = cyc < 2 ? 0.55 : 0.08
+                let wing = sin(g.flap * (cyc < 2 ? 9 : 2.5)) * amp
+                let pos2 = g.c + A * (cos(g.a) * g.r) + B * (sin(g.a) * g.r * 0.6)
+                let p = Q(pos2, g.h + sin(g.flap * 0.4) * 0.8)
+                let vel = A * (-sin(g.a) * g.r) * g.w + B * (cos(g.a) * g.r * 0.6) * g.w
+                let v3 = map.ex * vel.x + map.ez * vel.y
+                g.e.position = p
+                g.e.orientation = simd_quatf(angle: atan2(-v3.y, v3.x), axis: V3(0, 1, 0)) * simd_quatf(angle: -0.25 * (g.w > 0 ? 1 : -1), axis: V3(1, 0, 0))
+                g.wl.orientation = simd_quatf(angle: wing, axis: V3(1, 0, 0))
+                g.wr.orientation = simd_quatf(angle: -wing, axis: V3(1, 0, 0))
+                if now > g.callAt { g.callAt = now + Double(rng.f(6...20)); sound("gull_call\(Int(rng.f(1...4.99)))", p, Double(rng.f(-14 ... -9))) }
+                gulls[i] = g
+            }
+        default: break
+        }
+    }
+
+    private func spawnCar() {
+        let dir: Float = rng.chance(0.5) ? 1 : -1
+        let lane = dir > 0 ? roadT.0 + 1.5 : roadT.1 - 1.5
+        let e = car()
+        let s0: Float = -dir * 140
+        e.position = P(s0, lane, 0)
+        let f = dA * dir
+        e.orientation = simd_quatf(angle: atan2(-f.z, f.x), axis: V3(0, 1, 0))
+        root.addChild(e)
+        cars.append(Car(e: e, s: s0, dir: dir, lane: lane, v: rng.f(5.5...8.5), snd: nil))
+        // 엔진·바퀴 소리 (차에 붙어 함께 지나감)
+        if let r = WalkSound.engine() {
+            let s = Entity()
+            var sa = SpatialAudioComponent()
+            sa.gain = -8
+            sa.distanceAttenuation = .rolloff(factor: 0.6)
+            s.components.set(sa)
+            e.addChild(s)
+            s.playAudio(r)
+        }
+    }
+
+    /// 자동차 (앞 +x): 몸체·지붕·유리·바퀴
+    private func car() -> Entity {
+        let e = Entity()
+        let palette: [SIMD3<Float>] = [V3(0.9, 0.9, 0.9), V3(0.12, 0.12, 0.14), V3(0.55, 0.57, 0.6), V3(0.6, 0.1, 0.1), V3(0.15, 0.25, 0.5), V3(0.85, 0.85, 0.8)]
+        let col = palette[Int(rng.f(0...5.99))]
+        var paint = PhysicallyBasedMaterial()
+        paint.baseColor = .init(tint: WTex.color(col * light))
+        paint.roughness = .init(floatLiteral: 0.3)
+        paint.metallic = .init(floatLiteral: 0.4)
+        paint.clearcoat = .init(scale: 1)
+        let L = rng.f(3.9...4.6), Wd: Float = 1.75
+        let body = ModelEntity(mesh: .generateBox(size: V3(L, 0.62, Wd), cornerRadius: 0.14), materials: [paint])
+        body.position = V3(0, 0.6, 0)
+        let cab = ModelEntity(mesh: .generateBox(size: V3(L * 0.52, 0.5, Wd * 0.9), cornerRadius: 0.16), materials: [paint])
+        cab.position = V3(-0.15, 1.08, 0)
+        var glass = PhysicallyBasedMaterial()
+        glass.baseColor = .init(tint: WTex.color(V3(0.08, 0.1, 0.12)))
+        glass.roughness = .init(floatLiteral: 0.05)
+        glass.metallic = .init(floatLiteral: 0.6)
+        let win = ModelEntity(mesh: .generateBox(size: V3(L * 0.5, 0.36, Wd * 0.92), cornerRadius: 0.12), materials: [glass])
+        win.position = V3(-0.15, 1.1, 0)
+        e.addChild(body); e.addChild(cab); e.addChild(win)
+        let tire = WTex.plain(V3(0.05, 0.05, 0.05))
+        for x in [L * 0.32, -L * 0.32] { for z in [Wd / 2 - 0.08, -Wd / 2 + 0.08] {
+            let w = ModelEntity(mesh: .generateCylinder(height: 0.2, radius: 0.32), materials: [tire])
+            w.orientation = simd_quatf(angle: .pi / 2, axis: V3(1, 0, 0))
+            w.position = V3(x, 0.32, z)
+            e.addChild(w)
+        } }
+        // 불빛: 앞 흰빛·뒤 붉은빛
+        let head = WTex.plain(night ? V3(1, 0.97, 0.85) : V3(0.85, 0.85, 0.8)), tail = WTex.plain(V3(0.7, 0.05, 0.05))
+        for z in [Wd / 2 - 0.3, -Wd / 2 + 0.3] {
+            let h = ModelEntity(mesh: .generateBox(size: V3(0.04, 0.12, 0.28), cornerRadius: 0.02), materials: [head]); h.position = V3(L / 2, 0.68, z)
+            let t = ModelEntity(mesh: .generateBox(size: V3(0.04, 0.1, 0.3), cornerRadius: 0.02), materials: [tail]); t.position = V3(-L / 2, 0.72, z)
+            e.addChild(h); e.addChild(t)
+        }
+        return e
+    }
+}
+
+/// 직접 만드는 소리 (앱에 없는 것)
+@MainActor
+enum WalkSound {
+    private static var eng: AudioFileResource?
+    /// 지나가는 차: 낮은 엔진 웅웅 + 바퀴 쉬익 (8초, 되풀이)
+    static func engine() -> AudioFileResource? {
+        if let e = eng { return e }
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("walk_engine_v1.wav")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            let sr = 44100.0, dur = 8.0
+            let n = Int(sr * dur)
+            var pcm = [Int16](repeating: 0, count: n)
+            var b = 0.0, lp = 0.0, hp = 0.0, prev = 0.0
+            for i in 0..<n {
+                let t = Double(i) / sr
+                b = (b + Double.random(in: -1...1) * 0.02) * 0.997
+                lp += 0.02 * (b - lp)
+                let w = Double.random(in: -1...1)
+                hp = 0.92 * (hp + w - prev); prev = w
+                let rpm = 38 + 4 * sin(t * 0.9)
+                let hum = sin(2 * .pi * rpm * t) * 0.35 + sin(2 * .pi * rpm * 2 * t) * 0.18 + sin(2 * .pi * rpm * 3.02 * t) * 0.08
+                // 이음새가 매끄럽게: 앞뒤 0.2초를 겹쳐 페이드
+                let edge = min(1, min(t / 0.2, (dur - t) / 0.2))
+                let v = (hum * 0.5 + lp * 4 + hp * 0.05) * (0.6 + 0.4 * edge)
+                pcm[i] = Int16(max(-1, min(1, v * 0.6)) * 32000)
+            }
+            var d = Data()
+            func u32(_ x: UInt32) { var v = x.littleEndian; d.append(Data(bytes: &v, count: 4)) }
+            func u16(_ x: UInt16) { var v = x.littleEndian; d.append(Data(bytes: &v, count: 2)) }
+            d.append("RIFF".data(using: .ascii)!); u32(UInt32(36 + n * 2)); d.append("WAVE".data(using: .ascii)!)
+            d.append("fmt ".data(using: .ascii)!); u32(16); u16(1); u16(1); u32(44100); u32(88200); u16(2); u16(16)
+            d.append("data".data(using: .ascii)!); u32(UInt32(n * 2))
+            pcm.withUnsafeBytes { d.append(contentsOf: $0) }
+            try? d.write(to: url)
+        }
+        let cfg = AudioFileResource.Configuration(loadingStrategy: .preload, shouldLoop: true)
+        eng = try? AudioFileResource.load(contentsOf: url, withName: nil, configuration: cfg)
+        return eng
+    }
+}

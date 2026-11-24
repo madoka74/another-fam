@@ -446,6 +446,9 @@ final class PlaySession {
             if spawned, let k = propAnchor.first(where: { $0.value == a.id })?.key, let p = prop(k) { followAnchor(p, a.id) }
         } else if a.id == oldHomeId {
             if a.isTracked { restoreHome(a) }
+        } else if WalkStore.shared.pinIds.contains(a.id) || pendingPins.contains(a.id) {
+            // 직접 스캔한 산책 공간의 고정점 (0.13.0) — 지우지 않고 자리만 받아 둠
+            if a.isTracked { walkAnchorM[a.id] = a.originFromAnchorTransform }
         } else if adding == 0 && !makingHome {
             Task { await room.removeAnchor(a.id) }          // 지난번에 쓰고 버린 고정점 정리
         }
@@ -936,6 +939,153 @@ final class PlaySession {
         if walkPid == nil { leash?.isEnabled = false }
     }
 
+    // MARK: 가상 산책·산책 공간 (0.13.0)
+    var walkPlace: WalkPlace = .real
+    var walkNote: String?
+    var scan: WalkScan?
+    var realWindow = false { didSet { walkWorld?.manualWindow = realWindow } }
+    @ObservationIgnored var walkWorld: WalkWorld?
+    @ObservationIgnored var walkAnchorM: [UUID: simd_float4x4] = [:]
+    @ObservationIgnored private var pendingPins: Set<UUID> = []
+    @ObservationIgnored private(set) var hiddenForWalk = false
+
+    /// 산책 시작 (장소 고르기). 반환: 알릴 말 (시작 못 하면)
+    func startWalk(_ pid: String, place: WalkPlace) -> String? {
+        if place != .real {
+            guard scan == nil else { return "공간 스캔을 먼저 마쳐 주세요" }
+            guard let sid = WalkStore.shared.selected, WalkStore.shared.list.contains(where: { $0.id == sid }) else {
+                return "가상 산책에는 산책 공간이 필요해요 — 설정 > 산책 공간에서 집을 스캔하거나 어나더 스페이스에서 가져와 주세요"
+            }
+            walkWorld?.remove()
+            let w = WalkWorld(place: place, spaceId: sid, session: self)
+            root.addChild(w.root)
+            walkWorld = w
+            w.start()
+        }
+        walkPlace = place
+        realWindow = false
+        setWalking(pid, true)
+        return nil
+    }
+
+    /// 산책 끝: 가상 산책이면 나오는 연출 뒤에 끝남
+    func endWalk() {
+        if let w = walkWorld, w.phase != .done { w.leave(); return }
+        finishWalk()
+    }
+
+    private func finishWalk() {
+        walkWorld?.remove()
+        walkWorld = nil
+        room.nav.mask = nil
+        walkPlace = .real
+        realWindow = false
+        walkNote = nil
+        if let p = walkPid { setWalking(p, false) }
+        applyWalkHide()
+    }
+
+    private func walkWorldTick(_ dt: Float) {
+        guard let w = walkWorld else { return }
+        // 줄을 풀었으면(다른 곳에서 산책을 끝냄) 가상도 나감
+        if walkPid == nil && w.phase != .leaving && w.phase != .done { w.leave() }
+        w.tick(dt)
+        room.nav.mask = w.navMask
+        if walkNote != w.note { walkNote = w.note }
+        if w.phase == .done { finishWalk() }
+        applyWalkHide()
+    }
+
+    /// 가상 환경이 다 보이는 동안: 다른 팸·집 물건(방석·그릇·장난감·패드)은 숨김 (고정점은 그대로 — 끝나면 그대로 다시 보임)
+    private func applyWalkHide() {
+        let hide = walkWorld?.hidesReal ?? false
+        guard hide != hiddenForWalk else { return }
+        hiddenForWalk = hide
+        for d in dogs where d.pid != walkPid { d.entity.isEnabled = !hide }
+        for p in props { p.entity.isEnabled = !hide }
+    }
+
+    // MARK: 산책 공간 스캔
+    func startScan() {
+        guard scan == nil else { return }
+        if walkPid != nil { endWalk() }
+        let sc = WalkScan()
+        for a in room.meshAnchors { sc.keeper.ingest(MeshCopy(a)) }
+        room.onMesh = { [weak sc] a in sc?.keeper.ingest(MeshCopy(a)) }
+        root.addChild(sc.overlay)
+        scan = sc
+    }
+
+    func cancelScan() {
+        room.onMesh = nil
+        scan?.overlay.removeFromParent()
+        scan = nil
+    }
+
+    private func scanTick() {
+        guard let sc = scan, !sc.building else { return }
+        if now > sc.pathAt { sc.pathAt = now + 0.5; sc.path.append(SIMD2<Float>(userPos.x, userPos.z)) }
+        guard now > sc.overlayAt, !sc.computing else { return }
+        sc.overlayAt = now + 2
+        sc.computing = true
+        let tris = sc.keeper.all
+        let fy = room.floorY ?? (userPos.y - 1.5)
+        Task {
+            let r = await Task.detached(priority: .utility) { WalkScan.cells(tris, floorY: fy) }.value
+            sc.computing = false
+            sc.show(r.floor, walls: r.wall, floorY: fy)
+        }
+    }
+
+    /// 스캔 마침: 공간으로 만들어 저장 + 공간 고정점 둘 (다음에 바로 맞추게)
+    func finishScan(_ name: String) {
+        guard let sc = scan, !sc.building else { return }
+        guard let fy = room.floorY else { sc.result = "아직 바닥을 찾지 못했어요 — 바닥을 내려다보며 조금 더 걸어 주세요"; return }
+        sc.building = true
+        room.onMesh = nil
+        let tris = sc.keeper.all, path = sc.path + [SIMD2<Float>(userPos.x, userPos.z)]
+        Task {
+            let r = await Task.detached(priority: .userInitiated) { WalkStore.build(tris: tris, path: path, floorY: fy, name: name) }.value
+            guard let r else {
+                sc.building = false
+                sc.result = "걸을 수 있는 바닥이 너무 작아요 (2m² 밑) — 바닥을 더 보며 걸어 주세요"
+                room.onMesh = { [weak sc] a in sc?.keeper.ingest(MeshCopy(a)) }
+                return
+            }
+            var m = r.0
+            let (lo, hi) = m.bounds
+            let c0 = m.flat((lo + hi) / 2), c1 = m.flat((lo + hi) / 2 + SIMD2<Float>(1.5, 0))
+            adding += 1
+            var pins: [WalkMap.Pin] = []
+            for c in [c0, c1] {
+                var t = matrix_identity_float4x4
+                t.columns.3 = SIMD4<Float>(c.x, fy, c.y, 1)
+                if let id = await room.addAnchor(t) {
+                    pendingPins.insert(id)
+                    walkAnchorM[id] = t
+                    pins.append(WalkMap.Pin(id: id, m: [t.columns.0.x, t.columns.0.y, t.columns.0.z, t.columns.0.w,
+                                                         t.columns.1.x, t.columns.1.y, t.columns.1.z, t.columns.1.w,
+                                                         t.columns.2.x, t.columns.2.y, t.columns.2.z, t.columns.2.w,
+                                                         t.columns.3.x, t.columns.3.y, t.columns.3.z, t.columns.3.w]))
+                }
+            }
+            adding -= 1
+            m.pins = pins
+            let ok = await WalkStore.shared.add(m, kind: r.1)
+            sc.overlay.removeFromParent()
+            scan = nil
+            AppModel.shared.notice = ok ? String(format: "산책 공간 '%@' 저장 — 걸을 수 있는 곳 %.1fm²", name, m.area) : "산책 공간을 저장하지 못했어요"
+        }
+    }
+
+    /// 산책 공간 지우기 (직접 스캔한 공간이면 그 고정점도)
+    func deleteWalkSpace(_ id: String) {
+        if let e = WalkStore.shared.list.first(where: { $0.id == id }) {
+            for p in e.pins ?? [] { Task { await room.removeAnchor(p) } }
+        }
+        WalkStore.shared.delete(id)
+    }
+
     // MARK: 치울 것
     func addMess(_ id: String, at: SIMD3<Float>) {
         if id == "poop" { home.poops = min(6, home.poops + 1) }
@@ -1168,7 +1318,8 @@ final class PlaySession {
         // 0.10.3 까지는 강아지가 75cm 안이거나 만지기만 해도 방 전체의 가림을 꺼서, 소파에 앉아 곁에 강아지가 있으면
         // 소파·가구 뒤의 그릇·패드·강아지까지 모두 가구를 뚫고 보였음. 속의 눈·혀가 보이던 진짜 원인(눈앞 잘림)은 0.10.1 에서 고침
         if !dogs.isEmpty {
-            let off = dogs.contains { $0.holding }
+            // 가상 산책 중엔 끔: 현실 벽 가림 그물이 가상 하늘·풍경을 지워 현실 벽이 보이게 됨 (가구 자리는 가상 사물이 덮음)
+            let off = dogs.contains { $0.holding } || (walkWorld?.hidesReal ?? false)
             if room.occlusion == off { room.occlusion = !off }
         }
         live(dt)
@@ -1181,11 +1332,13 @@ final class PlaySession {
             for i in fam.pets.indices { fam.pets[i].lastSim = t }
             Store.save(family: fam, force: true)
         }
-        for d in dogs { d.tick(dt) }
+        for d in dogs where !(hiddenForWalk && d.pid != walkPid) { d.tick(dt) }
         pack(dt)
         let hold = dogs.contains { $0.holding }
         if hold != holding { holding = hold }
         walk(dt)
+        walkWorldTick(dt)
+        scanTick()
         foamShow()
         // 물리로 굴러간 것이 바닥 밑·너무 멀리 가면 내 앞으로
         if let fy = room.floorY {

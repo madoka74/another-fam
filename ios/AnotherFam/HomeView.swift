@@ -238,12 +238,33 @@ struct HomeTab: View {
                 Spacer(minLength: 0)
                 if p.has("leash") && age >= 70 {
                     VStack(spacing: 4) {
-                        Button {
-                            guard let s = model.session else { model.notice = "먼저 '팸들과 함께하기'를 눌러 주세요"; return }
-                            s.setWalking(p.id, !walkingMe)
-                        } label: {
-                            Label(walkingMe ? "산책 끝" : "산책", systemImage: "figure.walk").frame(minWidth: 110, minHeight: 40)
+                        if walkingMe {
+                            Button {
+                                model.session?.endWalk()
+                            } label: {
+                                Label("산책 끝", systemImage: "figure.walk").frame(minWidth: 110, minHeight: 40)
+                            }
+                            // 가상 산책 중: 언제든 눈앞에 작은 현실 원 (닫힌 실제 문 앞에서는 저절로 열림)
+                            if let s = model.session, s.walkPlace != .real {
+                                Toggle(isOn: Binding(get: { s.realWindow }, set: { s.realWindow = $0 })) { Label("현실 창", systemImage: "circle.dashed") }
+                                    .toggleStyle(.button).font(.caption)
+                            }
+                        } else {
+                            // 어디를 산책할지 (0.13.0): 현실 / 집 앞 / 공원 / 바닷가
+                            Menu {
+                                ForEach(WalkPlace.allCases) { pl in
+                                    Button {
+                                        guard let s = model.session else { model.notice = "먼저 '팸들과 함께하기'를 눌러 주세요"; return }
+                                        if let n = s.startWalk(p.id, place: pl) { model.notice = n }
+                                    } label: {
+                                        Label(pl.title + " — " + pl.note, systemImage: pl.icon)
+                                    }
+                                }
+                            } label: {
+                                Label("산책", systemImage: "figure.walk").frame(minWidth: 110, minHeight: 40)
+                            }
                         }
+                        if walkingMe, let n = model.session?.walkNote { Text(n).font(.caption).foregroundStyle(.orange).frame(maxWidth: 220) }
                         Text("오늘 \(Int(p.walkM))m").font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -632,6 +653,7 @@ struct SettingsTab: View {
                     }
                 }
             }
+            WalkSpaceSection()
             Section("가족") {
                 ForEach(fam.pets, id: \.id) { p in
                     // 팸마다 따로 헤어질 수 있음 (그 팸 이름이 붙은 물건도 함께 정리). 함께하는 동안은 안 됨
@@ -652,5 +674,97 @@ struct SettingsTab: View {
             Button("취소", role: .cancel) { askRemove = nil }
         }
         .padding(24)
+    }
+}
+
+/// 설정 > 산책 공간 (0.13.0): 공간 스캔하기 · 어나더 스페이스에서 가져오기 · 저장된 공간 (산책에 쓸 공간 고르기·이름 바꾸기·지우기)
+struct WalkSpaceSection: View {
+    @State private var store = WalkStore.shared
+    @State private var asList: [ASShare.Entry] = []
+    @State private var asNote: String?
+    @State private var showAS = false
+    @State private var renameId: String?
+    @State private var renameText = ""
+    @State private var askDelete: WalkStore.Entry?
+    @State private var scanName = "우리 집"
+    private var model: AppModel { AppModel.shared }
+
+    var body: some View {
+        Section {
+            if let s = model.session {
+                if let sc = s.scan {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("스캔 중 — 집 안의 걸을 수 있는 곳을 천천히 걸으며 바닥과 벽을 둘러봐 주세요. 본 바닥은 초록 칸으로 보여요.").font(.callout)
+                        LabeledContent("본 바닥", value: String(format: "%.1f m²", sc.area))
+                        LabeledContent("본 벽", value: String(format: "%.0f m", sc.walls))
+                        TextField("공간 이름", text: $scanName)
+                        if let r = sc.result { Text(r).font(.footnote).foregroundStyle(.orange) }
+                        HStack {
+                            Button(sc.building ? "만드는 중…" : "완료") { s.finishScan(scanName.isEmpty ? "우리 집" : scanName) }
+                                .buttonStyle(.borderedProminent).disabled(sc.building)
+                            Button("취소", role: .cancel) { s.cancelScan() }.disabled(sc.building)
+                        }
+                    }
+                } else {
+                    Button { s.startScan() } label: { Label("공간 스캔하기", systemImage: "viewfinder") }
+                }
+            } else {
+                Text("공간 스캔은 '팸들과 함께하기'를 켠 뒤에 할 수 있어요").font(.footnote).foregroundStyle(.secondary)
+            }
+            Button {
+                let r = WalkStore.sharedSpaces()
+                asList = r.list; asNote = r.note; showAS = true
+            } label: { Label("어나더 스페이스에서 가져오기", systemImage: "square.and.arrow.down") }
+            if showAS {
+                if let n = asNote { Text(n).font(.footnote).foregroundStyle(.secondary) }
+                ForEach(asList, id: \.id) { e in
+                    HStack {
+                        VStack(alignment: .leading) {
+                            Text(e.name)
+                            Text("방 \(e.rooms)개 · " + (e.furniture ? "가구 있음" : "가구 없음 (어나더 스페이스에서 한 번 탐험하면 생김)")).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("가져오기") { Task { model.notice = await store.importAS(e); showAS = false } }
+                            .buttonStyle(.bordered)
+                    }
+                }
+            }
+            if let b = store.busy { Text(b).font(.footnote) }
+            ForEach(store.list) { e in
+                HStack(spacing: 12) {
+                    Button { store.selected = e.id } label: {
+                        Image(systemName: store.selected == e.id ? "checkmark.circle.fill" : "circle").font(.title3)
+                    }.buttonStyle(.borderless)
+                    VStack(alignment: .leading, spacing: 2) {
+                        if renameId == e.id {
+                            TextField("이름", text: $renameText).onSubmit { store.rename(e.id, renameText); renameId = nil }
+                        } else {
+                            Text(e.name).font(.headline)
+                        }
+                        Text((e.source == "scan" ? "직접 스캔" : "어나더 스페이스") + String(format: " · %.1fm²", e.area) + (e.furniture ? " · 가구" : "") + " · " + Date(timeIntervalSince1970: e.at).formatted(date: .numeric, time: .omitted))
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button { if renameId == e.id { store.rename(e.id, renameText); renameId = nil } else { renameId = e.id; renameText = e.name } } label: {
+                        Image(systemName: renameId == e.id ? "checkmark" : "pencil")
+                    }.buttonStyle(.borderless)
+                    Button(role: .destructive) { askDelete = e } label: { Image(systemName: "trash") }
+                        .buttonStyle(.borderless).padding(.leading, 18)
+                        .disabled(model.session?.walkPid != nil && store.selected == e.id)
+                }
+            }
+            if store.list.isEmpty { Text("저장된 산책 공간이 없어요").foregroundStyle(.secondary) }
+        } header: {
+            Text("산책 공간")
+        } footer: {
+            Text("가상 산책(집 앞·공원·바닷가)은 체크한 공간의 바닥·벽·가구 자리에 맞춰 환경을 만들어요. 가구를 옮겼으면 다시 스캔해 주세요.")
+        }
+        .confirmationDialog(askDelete.map { "'\($0.name)' 공간을 지울까요?" } ?? "", isPresented: Binding(get: { askDelete != nil }, set: { if !$0 { askDelete = nil } }), titleVisibility: .visible) {
+            Button("지우기", role: .destructive) {
+                if let e = askDelete { if let s = model.session { s.deleteWalkSpace(e.id) } else { store.delete(e.id) } }
+                askDelete = nil
+            }
+            Button("취소", role: .cancel) { askDelete = nil }
+        }
     }
 }

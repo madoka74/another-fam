@@ -84,9 +84,13 @@ final class NavGrid {
         return true
     }
 
+    /// 가상 산책 중: 저장한 공간의 '걸을 수 있는 곳'(가구·경계 밖은 못 감) — 0.13.0
+    var mask: WalkNavMask?
+
     /// 몸이 지나갈 수 있는 칸 (둘레 한 칸까지 빔)
     func walkable(_ c: Int) -> Bool {
         guard free(c) else { return false }
+        if let m = mask { let p = center(c); if !m.ok(p.x, p.y) { return false } }
         if open { return true }
         let i = c % NavGrid.n, j = c / NavGrid.n
         for dj in -1...1 {
@@ -270,6 +274,36 @@ final class Room {
     private(set) var doors: [UUID: SIMD3<Float>] = [:]
     var hands = [HandState(), HandState()]
     private var meshCache: [UUID: MeshAnchor] = [:]
+    private var vertCache: [UUID: [SIMD3<Float>]] = [:]
+    /// 그물 조각이 새로 올 때마다 (산책 공간 스캔 중에 씀 — 0.13.0)
+    var onMesh: ((MeshAnchor) -> Void)?
+    /// 지금까지 받은 그물 조각 모두 (세계 좌표 삼각형으로 복사 — 벽 맞추기·스캔 시작에 씀)
+    func meshCopies() -> [MeshCopy] { meshCache.values.map { MeshCopy($0) } }
+    var meshAnchors: [MeshAnchor] { Array(meshCache.values) }
+    /// p 둘레 r 안의 그물 꼭짓점 (세계 좌표) — 닫힌 문 알아보기에 씀
+    func meshPoints(near p: SIMD3<Float>, r: Float) -> [SIMD3<Float>] {
+        var out: [SIMD3<Float>] = []
+        for (id, a) in meshCache {
+            let o = simd_make_float3(a.originFromAnchorTransform.columns.3)
+            guard simd_distance(SIMD2<Float>(o.x, o.z), SIMD2<Float>(p.x, p.z)) < r + 6 else { continue }
+            let vs: [SIMD3<Float>]
+            if let c = vertCache[id] { vs = c } else {
+                let g = a.geometry.vertices, m = a.originFromAnchorTransform
+                let b = g.buffer.contents()
+                var l: [SIMD3<Float>] = []
+                l.reserveCapacity(g.count)
+                for i in 0..<g.count {
+                    let q = g.offset + g.stride * i
+                    let v = SIMD3<Float>(b.loadUnaligned(fromByteOffset: q, as: Float.self), b.loadUnaligned(fromByteOffset: q + 4, as: Float.self), b.loadUnaligned(fromByteOffset: q + 8, as: Float.self))
+                    l.append(simd_make_float3(m * SIMD4<Float>(v, 1)))
+                }
+                vertCache[id] = l
+                vs = l
+            }
+            for v in vs where simd_distance(v, p) < r { out.append(v) }
+        }
+        return out
+    }
     private var occluders: [UUID: ModelEntity] = [:]
     private var colliders: [UUID: Entity] = [:]
     private var meshAt: [UUID: Double] = [:], shapeAt: [UUID: Double] = [:]
@@ -489,6 +523,8 @@ final class Room {
                 continue
             }
             meshCache[a.id] = a
+            vertCache[a.id] = nil
+            onMesh?(a)
             let now = CACurrentMediaTime()
             if now - (meshAt[a.id] ?? 0) > 1.2 {
                 meshAt[a.id] = now
