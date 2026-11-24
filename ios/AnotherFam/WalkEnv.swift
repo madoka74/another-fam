@@ -332,7 +332,7 @@ final class WalkEnv {
             var body = facades[fName] ?? WMesh()
             body.box(c, V3(w / 2 - 0.3, hgt / 2, depth / 2), ax: dA, az: dB, tile: 2.2, top: false)
             facades[fName] = body
-            // 창: 층마다 창 2~3개 (어두운 유리 + 밝은 틀)
+            // 창: 층마다 창 2~3개 — 집 앞면 그림(townhouse)에서 창 하나(틀·유리)만 오려 씀
             var glass = WMesh()
             let nw = Int(w / 3.2)
             for fl in 0..<floors {
@@ -340,10 +340,12 @@ final class WalkEnv {
                     let ws = s + 0.3 + (w - 0.6) * (Float(k) + 0.5) / Float(nw)
                     let y0 = 0.9 + Float(fl) * 2.9
                     let o = back + f * 0.03
-                    glass.quad(P(ws - 0.6, o, y0), P(ws + 0.6, o, y0), P(ws + 0.6, o, y0 + 1.3), P(ws - 0.6, o, y0 + 1.3), normal: dB * f)
+                    glass.quad(P(ws - 0.6, o, y0), P(ws + 0.6, o, y0), P(ws + 0.6, o, y0 + 1.3), P(ws - 0.6, o, y0 + 1.3), normal: dB * f,
+                               uv: (V2(0.148, 0.786), V2(0.352, 0.786), V2(0.352, 0.953), V2(0.148, 0.953)))
                 }
             }
-            add(glass, WTex.plain(night ? V3(0.95, 0.80, 0.52) * (rng.chance(0.6) ? 1 : 0.25) : tint(0.28)))
+            let lit: SIMD3<Float> = rng.chance(0.6) ? V3(1.6, 1.3, 0.85) : V3(0.5, 0.5, 0.55)
+            add(glass, WTex.unlit("townhouse", night ? lit * 0.6 : tint(1), sampler: WTex.clamp))
             // 박공지붕 (A 쪽으로 마루)
             let ry = hgt, rh: Float = rng.f(1.6...2.4)
             let front = back + f * 0.4, rear = back - f * (depth + 0.4)
@@ -392,9 +394,11 @@ final class WalkEnv {
         // 나무 (걸을 수 있는 곳 + 4m 밖, 오솔길·연못 피함): 십자 판 두 장
         var trees: [String: WMesh] = [:]
         var placed = 0, tries = 0
-        while placed < 70 && tries < 900 {
+        while placed < 120 && tries < 1500 {
             tries += 1
-            let s = rng.f(-70...70), t = rng.f(-70...70)
+            // 가까운 곳(8~30m)에 더 많이
+            let ra = rng.f(0...(2 * .pi)), rr = rng.chance(0.55) ? rng.f(8...30) : rng.f(30...75)
+            let s = cos(ra) * rr, t = sin(ra) * rr
             if abs(s) < LA + 4 && abs(t) < LB + 4 { continue }
             if abs(t) < pw + 1.8 && abs(s) < 62 { continue }
             if abs(abs(t) - (LB + 9)) < pw + 1.8 && abs(s) < 62 { continue }
@@ -474,7 +478,7 @@ final class WalkEnv {
     private func beach() {
         let far: Float = 150
         // 모래사장 (B 쪽으로 물가까지) — 걸을 수 있는 곳은 해변 산책로 데크
-        shoreT = LB + 16
+        shoreT = LB + 10
         groundStrip("sand", -far, far, -far, shoreT - 3, y: 0, tile: 3, k: 1)
         groundStrip("sand_wet", -far, far, shoreT - 3.2, shoreT + 0.4, y: -0.01, tile: 3, k: 0.9)
         // 바다: 물가부터 수평선(하늘 반구 안쪽)까지, 무늬가 천천히 흐름
@@ -500,8 +504,10 @@ final class WalkEnv {
             if abs(s) < LA + 2 && t > -LB - 3 { continue }
             let b = P(s, t, 0), a = rng.f(0...3), w: Float = rng.f(1.5...2.6)
             let d = V3(cos(a), 0, sin(a)) * (w / 2)
-            grass.quad(b - d, b + d, b + d + V3(0, w * 0.45, 0), b - d + V3(0, w * 0.45, 0), normal: V3(-sin(a), 0, cos(a)))
-            grass.quad(b + d, b - d, b - d + V3(0, w * 0.45, 0), b + d + V3(0, w * 0.45, 0), normal: -V3(-sin(a), 0, cos(a)))
+            // 울타리 그림의 아래쪽 풀만 (위쪽 난간은 빼고)
+            let gh = w * 0.3
+            grass.quad(b - d, b + d, b + d + V3(0, gh, 0), b - d + V3(0, gh, 0), normal: V3(-sin(a), 0, cos(a)), uv: (V2(0, 0), V2(1, 0), V2(1, 0.36), V2(0, 0.36)))
+            grass.quad(b + d, b - d, b - d + V3(0, gh, 0), b + d + V3(0, gh, 0), normal: -V3(-sin(a), 0, cos(a)), uv: (V2(1, 0), V2(0, 0), V2(0, 0.36), V2(1, 0.36)))
         }
         add(grass, WTex.cutout("barrier_sea", tint(0.95), sampler: WTex.clamp))
         for _ in 0..<45 {
@@ -513,7 +519,7 @@ final class WalkEnv {
         var pole = WMesh()
         let colors: [SIMD3<Float>] = [V3(0.9, 0.3, 0.25), V3(0.2, 0.45, 0.85), V3(0.95, 0.8, 0.25), V3(0.25, 0.7, 0.55)]
         for _ in 0..<7 {
-            let s = rng.f(-60...60), t = rng.f((LB + 4)...(shoreT - 5))
+            let s = rng.f(-60...60), t = rng.f((LB + 3)...(shoreT - 3))
             if abs(s) < LA + 3 { continue }
             let b = P(s, t, 0)
             pole.cylinder(b, r: 0.025, h: 2.2, seg: 6)

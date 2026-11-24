@@ -403,9 +403,29 @@ final class WalkStore {
         wk = seen
         let walkN = wk.reduce(0) { $0 + Int($1) }
         guard Float(walkN) * res * res > 2 else { return nil }
-        // 4) 벽 줄: 걸을 수 있는 칸과 '가구가 아닌' 못 걷는 칸 사이 경계 (곧은 줄로 합침). n = 걸을 수 있는 쪽
-        func isWalk(_ i: Int, _ j: Int) -> Bool { i >= 0 && j >= 0 && i < W && j < H && wk[j * W + i] != 0 }
-        func isFurn(_ i: Int, _ j: Int) -> Bool { i >= 0 && j >= 0 && i < W && j < H && ob[j * W + i] >= 0.04 && wl[j * W + i] == 0 }
+        // 4) 벽 줄: '집 안'(걸을 수 있는 칸 + 그 곁 1.2m 안의 가구 칸)과 바깥 사이 경계 (곧은 줄로 합침). n = 집 안 쪽.
+        //    가구 뒤 실제 벽에도 경계가 서도록 가구 칸을 집 안에 넣음 (가구 칸 자체는 가구 사물이 덮음)
+        var inn = wk
+        var dist = [Int](repeating: Int.max, count: W * H)
+        var queue: [Int] = []
+        for c in 0..<(W * H) where wk[c] != 0 { dist[c] = 0; queue.append(c) }
+        var qi = 0
+        while qi < queue.count {
+            let c = queue[qi]; qi += 1
+            guard dist[c] < 24 else { continue }
+            let i = c % W, j = c / W
+            for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let a = i + di, b = j + dj
+                guard a >= 0, b >= 0, a < W, b < H else { continue }
+                let n = b * W + a
+                guard dist[n] == Int.max, ob[n] >= 0.04, wl[n] == 0 else { continue }
+                dist[n] = dist[c] + 1
+                inn[n] = 1
+                queue.append(n)
+            }
+        }
+        func isWalk(_ i: Int, _ j: Int) -> Bool { i >= 0 && j >= 0 && i < W && j < H && inn[j * W + i] != 0 }
+        func isFurn(_ i: Int, _ j: Int) -> Bool { false }
         var walls: [WalkMap.Seg] = []
         // 가로 경계 (v = j·res 줄: 칸 (i, j-1) 과 (i, j) 사이)
         for j in 0...H {

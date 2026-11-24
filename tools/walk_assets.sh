@@ -13,7 +13,7 @@ cp "$ROOT"/tools/as/* "$W/tools/"
 R="$W/ios/AnotherSpace/Resources"
 OUT="$ROOT/ios/AnotherFam/WalkAssets"
 rm -rf "$OUT"; mkdir -p "$OUT/tex" "$OUT/sky" "$OUT/sfx"
-for n in sidewalk city_ground asphalt concrete brick house_stucco house_plaster house_stone house_wood roof_tile moss grass dirt planks rock water sand sand_wet; do
+for n in sidewalk city_ground asphalt concrete brick house_stucco house_plaster house_stone house_wood roof_tile townhouse moss grass dirt planks rock water sand sand_wet; do
   for e in jpg png; do [ -f "$R/tex/$n.$e" ] && cp "$R/tex/$n.$e" "$OUT/tex/"; done
 done
 for n in scan_grid barrier_village barrier_forest barrier_sea tree_broad tree_pine water_swell surf_foam far_city near_broad pano_hills far_islands; do
