@@ -75,6 +75,12 @@ final class Dog {
     private var socialNext: Double = 0
     private var packWaitUntil: Double = 0
     private let tag: ModelEntity                // 목 이름표
+    /// 산책 목걸이 (0.12.10): 산책하는 동안만 목에 — 이름표 바로 위(머리 쪽)를 목둘레를 따라 지나는 납작한 띠.
+    /// 띠 자리(목걸이 자리 기준): y 축 = 목 방향, θ=90°(+z) = 목 앞 아래(이름표 쪽), x = 왼쪽. 줄 고리는 PlaySession 이 이 둘레 위에서 끌리는 쪽으로 옮김
+    let collar: ModelEntity
+    static let collarW: Float = 0.012, collarT: Float = 0.003
+    /// 목걸이 반지름 (성견 크기, 털 없을 때): 목 단면을 재서 정함 — 옆 4.4~5cm · 목 앞 3.4~4cm · 목 뒤 5~6cm (가운데가 목 관절보다 위)
+    var collarR0: Float { cat ? 0.052 : 0.050 }
 
     /// 이 몸이 맡은 팸 (0.11.0 여러 팸)
     let pid: String
@@ -101,9 +107,12 @@ final class Dog {
         anim = DogAnimator(d)
         skin = sk
         tag = NameTag.collar(session.fam.pet(pid)?.name ?? "")
+        collar = ModelEntity(mesh: Dog.collarMesh(k == .cat ? 0.052 : 0.050) ?? .generateBox(size: 0.01), materials: [Geo.fabric("weave", SIMD3<Float>(0.75, 0.25, 0.22))])
+        collar.isEnabled = false
         entity.addChild(sk.entity)
         entity.addChild(mouth)
         entity.addChild(tag)
+        entity.addChild(collar)
         // 눌러서 메뉴 보기
         hit.position = SIMD3<Float>(0, 0.16, 0.02)
         hit.components.set(CollisionComponent(shapes: [.generateBox(size: SIMD3<Float>(0.2, 0.3, 0.42))]))
@@ -142,6 +151,49 @@ final class Dog {
         return entity.convert(position: l, to: nil)
     }
     var headWorld: SIMD3<Float> { entity.convert(position: skin.T[J.head], to: nil) }
+
+    // MARK: 산책 목걸이·줄 (0.12.10)
+    /// 쉬는 자세의 목 방향 (목 관절 → 머리 관절)
+    static func neckAxis(_ cat: Bool) -> SIMD3<Float> { cat ? simd_normalize(SIMD3<Float>(0, 0.028, 0.026)) : simd_normalize(SIMD3<Float>(0, 0.040, 0.032)) }
+    /// 납작한 띠 (단면: 너비 collarW × 두께 collarT 의 네모) 를 목 둘레로 돌림
+    static func collarMesh(_ r0: Float) -> MeshResource? {
+        let w = collarW / 2, t = collarT / 2
+        return Geo.lathe([(r0 + t, -w), (r0 + t, w), (r0 - t, w), (r0 - t, -w), (r0 + t, -w)], seg: 40)
+    }
+    /// 목걸이 띠 겉 위 θ 자리 (월드)
+    func collarPoint(_ th: Float) -> SIMD3<Float> {
+        collar.convert(position: SIMD3<Float>(cos(th), 0, sin(th)) * (collarR0 + Dog.collarT / 2), to: nil)
+    }
+    /// 목걸이 둘레를 따라가는 방향 (θ 가 커지는 쪽, 월드)
+    func collarTangent(_ th: Float) -> SIMD3<Float> {
+        let a = collar.convert(position: SIMD3<Float>(cos(th), 0, sin(th)) * collarR0, to: nil)
+        let b = collar.convert(position: SIMD3<Float>(cos(th + 0.05), 0, sin(th + 0.05)) * collarR0, to: nil)
+        let d = b - a, l = simd_length(d)
+        return l > 1e-6 ? d / l : SIMD3<Float>(1, 0, 0)
+    }
+    /// 월드 점이 목걸이 둘레의 어느 쪽(θ)에 있나
+    func collarAngle(toward w: SIMD3<Float>) -> Float {
+        let l = collar.convert(position: w, from: nil)
+        return atan2(l.z, l.x)
+    }
+    /// 줄이 몸을 뚫지 않게 걸리는 공들 (월드 xyz + 반지름): 머리·주둥이·목·가슴·등·엉덩이. 몸 단면을 재서 정한 크기 + 털 겉 쪽 절반
+    func ropeBlockers() -> [SIMD4<Float>] {
+        let gg = entity.scale.x
+        let fur: Float = (cat ? 0.03 : 0.015) * anim.growth.coatBody
+        func ball(_ j: Int, _ off: SIMD3<Float>, _ r: Float) -> SIMD4<Float> {
+            let q = entity.convert(position: skin.T[j] + skin.R[j] * (skin.S[j] * off), to: nil)
+            return SIMD4<Float>(q.x, q.y, q.z, (r * max(skin.S[j].x, skin.S[j].y) + fur) * gg)
+        }
+        var o = [ball(J.head, SIMD3<Float>(0, 0.005, 0.025), 0.050), ball(J.chest, .zero, 0.056), ball(J.spine, .zero, 0.060), ball(J.root, .zero, 0.060)]
+        if !cat { o.append(ball(J.jaw, SIMD3<Float>(0, 0, 0.02), 0.030)); o.append(ball(J.head, SIMD3<Float>(0, -0.004, 0.075), 0.018)) }     // 주둥이·코끝
+        // 목: 목걸이 안쪽 (고리는 띠 바깥이라 이 공 밖)
+        if collar.isEnabled {
+            let c = collar.convert(position: .zero, to: nil)
+            let r = simd_distance(c, collar.convert(position: SIMD3<Float>(collarR0, 0, 0), to: nil))
+            o.append(SIMD4<Float>(c.x, c.y, c.z, r - 0.004 * gg))
+        }
+        return o
+    }
     var bodyWorld: SIMD3<Float> { entity.convert(position: (skin.T[J.root] + skin.T[J.chest]) * 0.5, to: nil) }
 
     func place(at p: SIMD3<Float>, yaw y: Float) {
@@ -1053,6 +1105,16 @@ final class Dog {
         let coat = anim.growth.coatBody
         tag.position = skin.T[J.neck] + nr * (skin.S[J.neck] * SIMD3<Float>(0, -0.032, 0.04 + 0.02 * coat))
         tag.orientation = simd_quatf(nr) * simd_quatf(angle: 0.3, axis: SIMD3<Float>(1, 0, 0))
+        // 산책 목걸이: 목 관절에서 목 방향으로 8mm(이름표 윗가장자리 높이) — 이름표는 띠 바로 아래에 매달린 듯 겹치지 않음.
+        // 털 속에 조금 묻히게 (털 길이의 1/3쯤: 0.01·coat 만큼 둘레가 커짐) — 목을 감싸 보이고 털 위로 훌라후프처럼 뜨지 않음
+        collar.isEnabled = s.walkPid == pid
+        if collar.isEnabled {
+            let ax = Dog.neckAxis(cat), up = SIMD3<Float>(0, ax.z, -ax.y)
+            let sn = skin.S[J.neck], k = (collarR0 + 0.010 * coat) / collarR0
+            collar.position = skin.T[J.neck] + nr * (sn * (ax * 0.008 + up * (cat ? 0.010 : 0.005)))
+            collar.orientation = simd_quatf(nr) * simd_quatf(from: SIMD3<Float>(0, 1, 0), to: ax)
+            collar.scale = SIMD3<Float>(sn.x * k, sn.z, sn.x * k)
+        }
         let ra = skin.T[J.root], ch = skin.T[J.chest]
         body.position = (ra + ch) * 0.5 + SIMD3<Float>(0, -0.01, 0)
         let ax = ch - ra

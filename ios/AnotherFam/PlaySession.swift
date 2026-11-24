@@ -83,7 +83,14 @@ final class PlaySession {
     @ObservationIgnored private var palmGap: Float = 1
     @ObservationIgnored private var clapAt: Double = 0
     @ObservationIgnored private var lastUser = SIMD3<Float>(0, 0, 0)
-    @ObservationIgnored private var leash: ModelEntity?
+    @ObservationIgnored private var leash: Entity?                  // 산책 줄 묶음 (줄 마디·고리·걸쇠)
+    // 산책 줄 (0.12.10): 점 24개를 이은 실제 줄처럼 (무게로 처지고 몸·바닥에 걸림)
+    @ObservationIgnored private var rope: [SIMD3<Float>] = [], ropeOld: [SIMD3<Float>] = []
+    @ObservationIgnored private var ropeLen: Float = 0, ropeSlackT: Float = 0, ropeLastD: Float = 0
+    @ObservationIgnored private var ringPh: Float = .pi                // 고리 자리: 이름표(목 앞 아래)에서 잰 목걸이 둘레 각
+    @ObservationIgnored private var ropeHand: SIMD3<Float>?
+    @ObservationIgnored private var ropeSegs: [ModelEntity] = []
+    @ObservationIgnored private var ringE: ModelEntity?, hookE: ModelEntity?
     @ObservationIgnored private var foamBalls: [String: [ModelEntity]] = [:]
     @ObservationIgnored private var ended = false
     @ObservationIgnored private var hourAt: Double = -99
@@ -1792,29 +1799,145 @@ final class PlaySession {
     private func walk(_ dt: Float) {
         let moved = simd_distance(SIMD2<Float>(userPos.x, userPos.z), SIMD2<Float>(lastUser.x, lastUser.z))
         lastUser = userPos
-        guard let wp = walkPid, let d = dog(wp), d.entity.isEnabled, let i = idx(wp) else { leash?.isEnabled = false; return }
+        guard let wp = walkPid, let d = dog(wp), d.entity.isEnabled, let i = idx(wp) else { leash?.isEnabled = false; rope = []; ropeHand = nil; return }
         if moved < 0.2 {
             fam.pets[i].walkM += moved
             fam.pets[i].fun = min(1, fam.pets[i].fun + moved * 0.01)
             fam.pets[i].energy = max(0, fam.pets[i].energy - moved * 0.0008)
             fam.pets[i].bond = min(1, fam.pets[i].bond + moved * 0.0004)
         }
-        // 줄: 강아지 목 ↔ 내 손(없으면 허리께)
-        let a = d.headWorld - SIMD3<Float>(0, 0.03, 0)
-        var b = userPos - SIMD3<Float>(0, 0.55, 0)
-        if let h = room.hands.first(where: { $0.seen && $0.right }) ?? room.hands.first(where: { $0.seen }) { b = h.palm }
-        let v = b - a
-        let l = simd_length(v)
+        leashStep(d, dt)
+    }
+
+    /// 산책 줄 (0.12.10): 목걸이 고리 ↔ 내 손(없으면 허리께).
+    /// · 고리: 목걸이 둘레에서 줄이 끌리는 쪽으로 미끄러져 감 (실제 목걸이가 당기는 쪽으로 돌아가듯). 이름표 둘레(목 앞 아래 ±55°)는 비켜 목 뒤로 돌아감
+    /// · 줄: 점 24개를 이은 줄 — 무게로 처지고, 머리·몸·목·바닥에 걸려 몸을 뚫지 않음
+    /// · 길이: 멀어지면 손에서 풀려 팽팽, 가까워지면 그만큼 남아 늘어짐 → 1초쯤 지나면 손으로 조금씩 거둬 다시 거의 팽팽 (줄은 1.6m)
+    private func leashStep(_ d: Dog, _ dt: Float) {
+        let n = 24
+        var hb = userPos - SIMD3<Float>(0, 0.55, 0)
+        if let h = room.hands.first(where: { $0.seen && $0.right }) ?? room.hands.first(where: { $0.seen }) { hb = h.palm }
+        // 손이 보였다 안 보였다 할 때 줄 끝이 순간이동하지 않게
+        if let o = ropeHand, simd_distance(o, hb) < 1.2 { hb = o + (hb - o) * min(1, dt * 14) }
+        ropeHand = hb
         if leash == nil {
-            let e = ModelEntity(mesh: .generateBox(width: 0.006, height: 1, depth: 0.003), materials: [Geo.mat(SIMD3<Float>(0.75, 0.25, 0.22), rough: 0.9)])
-            root.addChild(e)
-            leash = e
+            let g = Entity()
+            root.addChild(g)
+            let cyl = MeshResource.generateCylinder(height: 1, radius: 1)
+            let rm = Geo.fabric("rope", SIMD3<Float>(0.75, 0.25, 0.22))
+            for _ in 0..<(n - 1) { let e = ModelEntity(mesh: cyl, materials: [rm]); g.addChild(e); ropeSegs.append(e) }
+            let metal = Geo.mat(SIMD3<Float>(0.80, 0.80, 0.82), rough: 0.22, metal: 1)
+            let r = ModelEntity(mesh: Geo.lathe(Prop.ringProfile(R: 1, r: 0.17), seg: 20) ?? cyl, materials: [metal])
+            let k = ModelEntity(mesh: cyl, materials: [metal])
+            g.addChild(r); g.addChild(k)
+            ringE = r; hookE = k
+            leash = g
         }
-        guard let e = leash, l > 0.05 else { return }
-        e.isEnabled = true
-        e.position = (a + b) * 0.5
-        e.orientation = simd_quatf(from: SIMD3<Float>(0, 1, 0), to: v / l)
-        e.scale = SIMD3<Float>(1, l, 1)
+        guard let le = leash else { return }
+        le.isEnabled = true
+        // 고리 자리: 이름표 쪽(θ=90°)에서 잰 각 ringPh ∈ [55°, 305°] — 이 범위 안에서만 움직여 이름표를 지나치지 않음 (돌 때는 목 뒤로)
+        let tagTh = Float.pi / 2, keep: Float = 55 * .pi / 180
+        var want = d.collarAngle(toward: rope.count == n ? rope[3] : hb) - tagTh
+        want = want.truncatingRemainder(dividingBy: 2 * .pi); if want < 0 { want += 2 * .pi }
+        want = min(2 * .pi - keep, max(keep, want))
+        ringPh = rope.count == n ? ringPh + (want - ringPh) * min(1, dt * 4) : want
+        let th = tagTh + ringPh
+        let base = d.collarPoint(th), tan = d.collarTangent(th)
+        let gs = 0.6 + 0.4 * min(1, d.size)                     // 쇠붙이 크기 (아기는 조금 작게)
+        let ringR = 0.0065 * gs, hookL = 0.026 * gs
+        var u = (rope.count == n ? rope[2] : hb) - base
+        let ul = simd_length(u); u = ul > 1e-4 ? u / ul : SIMD3<Float>(0, 1, 0)
+        let tip = base + u * (2 * ringR)
+        let a = tip + u * hookL                                   // 줄이 시작하는 곳 (고리 → 걸쇠 끝)
+        let dist = simd_distance(a, hb)
+        // 처음 · 크게 튐(순간이동): 살짝 처진 모양으로 새로
+        if rope.count != n || simd_distance(rope[0], a) > 0.5 || simd_distance(rope[n - 1], hb) > 0.8 {
+            ropeLen = dist * 1.03
+            rope = (0..<n).map { i -> SIMD3<Float> in
+                let t = Float(i) / Float(n - 1)
+                return a + (hb - a) * t - SIMD3<Float>(0, 0.4 * t * (1 - t) * dist * 0.25, 0)
+            }
+            ropeOld = rope; ropeSlackT = 0; ropeLastD = dist
+        }
+        // 길이: 멀어지면 팽팽 / 가까워지면 늘어짐 (다가오는 동안은 그대로) → 잠시 뒤 거둬들임
+        let closing = (ropeLastD - dist) / max(dt, 1e-4)
+        ropeLastD = dist
+        let leashMax: Float = 1.6
+        if dist >= ropeLen { ropeLen = dist; ropeSlackT = 0 }
+        else {
+            ropeLen = min(ropeLen, max(leashMax, dist))
+            ropeSlackT = closing > 0.15 ? 0 : ropeSlackT + dt
+            let tight = dist * 1.015
+            if ropeSlackT > 1.0 && ropeLen > tight { ropeLen += (tight - ropeLen) * min(1, dt / 1.0) }
+        }
+        let seg = ropeLen / Float(n - 1)
+        let h = min(dt, 1.0 / 45)
+        let blk = d.ropeBlockers()
+        let fy = (room.floorY ?? d.pos.y) + 0.004
+        let gv = SIMD3<Float>(0, -9.8 * h * h, 0)
+        for i in 1..<(n - 1) {
+            let v = (rope[i] - ropeOld[i]) * 0.985
+            ropeOld[i] = rope[i]
+            rope[i] += v + gv
+        }
+        rope[0] = a; rope[n - 1] = hb
+        func collide(_ last: Bool) {
+            for i in 1..<(n - 1) {
+                var p = rope[i]
+                for b in blk {
+                    let c = SIMD3<Float>(b.x, b.y, b.z), dv = p - c, l = simd_length(dv), r = b.w + 0.005
+                    if l < r { p = l > 1e-5 ? c + dv / l * r : c + SIMD3<Float>(0, r, 0) }
+                }
+                if p.y < fy {
+                    p.y = fy
+                    // 바닥에 닿은 줄은 미끄러지지 않고 놓임 (마찰)
+                    if last { ropeOld[i].y = p.y; ropeOld[i].x += (p.x - ropeOld[i].x) * 0.7; ropeOld[i].z += (p.z - ropeOld[i].z) * 0.7 }
+                }
+                rope[i] = p
+            }
+        }
+        for it in 0..<24 {
+            let fwd = it % 2 == 0
+            for k in 0..<(n - 1) {
+                let i = fwd ? k : n - 2 - k
+                let dv = rope[i + 1] - rope[i], l = simd_length(dv)
+                if l < 1e-6 { continue }
+                let w0: Float = i == 0 ? 0 : 1, w1: Float = i + 1 == n - 1 ? 0 : 1
+                if w0 + w1 == 0 { continue }
+                let c = dv * ((l - seg) / l) / (w0 + w1)
+                rope[i] += c * w0; rope[i + 1] -= c * w1
+            }
+            // 양 끝에서 잰 거리 묶음 (줄이 무게로 늘어나 보이지 않게 — 팽팽할 땐 곧게)
+            for i in 1..<(n - 1) {
+                let m0 = Float(i) * seg, m1 = Float(n - 1 - i) * seg
+                var dv = rope[i] - a, l = simd_length(dv)
+                if l > m0 { rope[i] = a + dv * (m0 / l) }
+                dv = rope[i] - hb; l = simd_length(dv)
+                if l > m1 { rope[i] = hb + dv * (m1 / l) }
+            }
+            if it % 4 == 3 { collide(it == 23) }
+        }
+        // 그리기: 마디마다 원기둥 (꼰 줄: 말티즈 지름 7.6mm · 코카 8.8mm · 아기 6mm쯤) + 고리(D링) + 걸쇠
+        let rr: Float = 0.0028 + 0.0010 * min(1.6, d.size)
+        for i in 0..<(n - 1) {
+            let p0 = rope[i], p1 = rope[i + 1], dv = p1 - p0, l = max(5e-4, simd_length(dv))
+            let e = ropeSegs[i]
+            e.setPosition((p0 + p1) / 2, relativeTo: nil)
+            e.setOrientation(simd_quatf(from: SIMD3<Float>(0, 1, 0), to: dv / l), relativeTo: nil)
+            e.setScale(SIMD3<Float>(rr, l * 1.12, rr), relativeTo: nil)
+        }
+        if let r = ringE {
+            var nr = simd_cross(tan, u); let nl = simd_length(nr)
+            nr = nl > 1e-4 ? nr / nl : SIMD3<Float>(0, 1, 0)
+            r.setPosition(base + u * ringR, relativeTo: nil)
+            r.setOrientation(simd_quatf(from: SIMD3<Float>(0, 1, 0), to: nr), relativeTo: nil)
+            r.setScale(SIMD3<Float>(repeating: ringR), relativeTo: nil)
+        }
+        if let k = hookE {
+            k.setPosition((tip + a) / 2, relativeTo: nil)
+            k.setOrientation(simd_quatf(from: SIMD3<Float>(0, 1, 0), to: u), relativeTo: nil)
+            k.setScale(SIMD3<Float>(0.0032 * gs, hookL, 0.0032 * gs), relativeTo: nil)
+        }
     }
 
     private func foamShow() {
