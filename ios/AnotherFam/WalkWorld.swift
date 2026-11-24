@@ -89,7 +89,7 @@ final class WalkWorld {
             furnCache = r.0.furnMap
             phase = .aligning
             pinWaitFrom = CACurrentMediaTime()
-            note = "방을 천천히 한 바퀴 둘러봐 주세요 — 공간을 맞추는 중"
+            note = "공간을 맞추는 중…"
         }
     }
 
@@ -227,18 +227,27 @@ final class WalkWorld {
         let eye = head.map { $0.columns.3.y } ?? 1.6
         let fy = s.room.floorY
         Task {
-            let r = await Task.detached(priority: .userInitiated) { () -> ASFit? in
+            let r = await Task.detached(priority: .userInitiated) { () -> (ASFit?, Int) in
                 var tris: [(SIMD3<Float>, SIMD3<Float>, SIMD3<Float>, UInt8)] = []
                 for c in copies { tris += c.tris }
                 let live = ASAlign.live(triangles: tris)
-                return ASAlign.solve(am, live, liveFloorFallback: eye - 1.6)?.fit
+                return (ASAlign.solve(am, live, liveFloorFallback: eye - 1.6)?.fit, live.pts.count)
             }.value
             solving = false
             guard phase == .aligning else { return }
-            if var f = r {
+            if var f = r.0 {
                 if let fy { f.y = fy - m.floorY }
                 accept(f)
+                return
             }
+            // 무엇을 하면 되는지 숫자로 (0.13.4): 벽이 모자라면 벽을, 충분한데 못 정하면 다른 벽 쪽을 보게
+            let waited = Int(now - pinWaitFrom)
+            if r.1 < 150 {
+                note = "벽을 찾는 중 — 지금까지 본 벽 \(r.1)/150칸. 방의 벽들을 하나씩 천천히 바라봐 주세요"
+            } else {
+                note = "벽은 충분한데(\(r.1)칸) 저장된 공간과 아직 딱 맞는 자리를 못 찾았어요 — 다른 쪽 벽과 모서리도 바라봐 주세요"
+            }
+            if waited > 40 { note! += ". 계속 안 되면 설정 > 산책 공간 > 공간 스캔하기로 어나더 팸에서 직접 스캔해 주세요" }
         }
     }
 

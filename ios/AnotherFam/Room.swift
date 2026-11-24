@@ -343,7 +343,7 @@ final class Room {
             planesP = p; providers.append(p)
         }
         if sensingOK && SceneReconstructionProvider.isSupported {
-            let s = SceneReconstructionProvider()
+            let s = SceneReconstructionProvider(modes: [.classification])     // 면 분류(벽·바닥·문…) — 가상 산책 벽 맞추기·공간 스캔에 필요 (0.13.4)
             sceneP = s; providers.append(s)
         } else {
             nav.open = true
