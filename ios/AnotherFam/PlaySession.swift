@@ -85,12 +85,16 @@ final class PlaySession {
     @ObservationIgnored private var lastUser = SIMD3<Float>(0, 0, 0)
     @ObservationIgnored private var leash: Entity?                  // 산책 줄 묶음 (줄 마디·고리·걸쇠)
     // 산책 줄 (0.12.10): 점 24개를 이은 실제 줄처럼 (무게로 처지고 몸·바닥에 걸림)
-    @ObservationIgnored private var rope: [SIMD3<Float>] = [], ropeOld: [SIMD3<Float>] = []
-    @ObservationIgnored private var ropeLen: Float = 0, ropeSlackT: Float = 0, ropeLastD: Float = 0
+    @ObservationIgnored private var rope: [SIMD3<Float>] = []
+    @ObservationIgnored private var ropeOld: [SIMD3<Float>] = []
+    @ObservationIgnored private var ropeLen: Float = 0
+    @ObservationIgnored private var ropeSlackT: Float = 0
+    @ObservationIgnored private var ropeLastD: Float = 0
     @ObservationIgnored private var ringPh: Float = .pi                // 고리 자리: 이름표(목 앞 아래)에서 잰 목걸이 둘레 각
     @ObservationIgnored private var ropeHand: SIMD3<Float>?
     @ObservationIgnored private var ropeSegs: [ModelEntity] = []
-    @ObservationIgnored private var ringE: ModelEntity?, hookE: ModelEntity?
+    @ObservationIgnored private var ringE: ModelEntity?
+    @ObservationIgnored private var hookE: ModelEntity?
     @ObservationIgnored private var foamBalls: [String: [ModelEntity]] = [:]
     @ObservationIgnored private var ended = false
     @ObservationIgnored private var hourAt: Double = -99
