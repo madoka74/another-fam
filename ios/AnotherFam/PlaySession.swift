@@ -1141,6 +1141,10 @@ final class PlaySession {
                     if vn < -0.05 {
                         let out = SIMD2<Float>(v.x, v.z) - n * (1.35 * vn)
                         p.setVelocity(SIMD3<Float>(out.x, v.y, out.y))
+                    } else if vn < 0.25 && dd < c.r {
+                        // 내 몸(앉은 다리 등) 자리에 멈춰 있는 장난감은 다리에서 굴러 떨어지듯 바깥으로 (0.12.9: 다리 둘레에 놓인 장난감을
+                        // 팸이 줍지 못하고 다가가기만 끝없이 되풀이했음 — 실제로도 다리 위에 놓인 장난감은 굴러 내려옴)
+                        p.setVelocity(SIMD3<Float>(n.x * 0.35, v.y, n.y * 0.35))
                     }
                     break
                 }
