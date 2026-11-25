@@ -6,32 +6,32 @@ struct PhoneView: View {
     private var m: PhoneModel { PhoneModel.shared }
     @State private var stage = DogStage()
     @State private var info: (key: String, text: String)?
+    @State private var settings = false
 
     private let ground = Color(red: 0.105, green: 0.110, blue: 0.120)
     private let card = Color.white.opacity(0.06)
 
     var body: some View {
+        // 0.13.9: 스크롤 없이 한 화면 — 위: 팸 이름들 + 오른쪽 설정, 가운데: 3D 팸(남는 높이 전부), 아래: 상태 고리.
+        // 고리를 눌러 나오는 글·건강 관리 알림은 새 자리를 차지하지 않고 3D 위 아래쪽에 겹쳐 보임. 알림 설정·버전은 설정 화면으로
         ZStack {
             ground.ignoresSafeArea()
-            ScrollView {
-                VStack(spacing: 14) {
-                    if let p = m.pet {
-                        if m.pets.count > 1 { petRow(p.id) }
-                        stageCard(p)
-                        needsCard(p)
-                        alertsCard
-                    } else {
-                        emptyCard
-                    }
-                    footer
+            VStack(spacing: 12) {
+                topBar
+                if let p = m.pet {
+                    stageCard(p)
+                    needsCard(p)
+                } else {
+                    emptyCard
+                    Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 8)
-                .padding(.bottom, 24)
             }
-            .refreshable { await m.update() }
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .padding(.bottom, 8)
         }
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $settings) { settingsSheet }
         .task {
             // 열어 둔 동안 1분마다 새로 (시간이 흐르면 상태도 바뀜)
             while !Task.isCancelled {
@@ -49,6 +49,19 @@ struct PhoneView: View {
         .onChange(of: m.pet) { _, p in
             if let p { stage.show(p, m.doing) }
         }
+    }
+
+    // MARK: 위 줄: 팸 이름들(둘 이상일 때) + 오른쪽 설정
+    private var topBar: some View {
+        HStack(spacing: 8) {
+            if let p = m.pet, m.pets.count > 1 { petRow(p.id) } else { Spacer(minLength: 0) }
+            Button { settings = true } label: {
+                Image(systemName: "gearshape.fill").font(.title3).foregroundStyle(.secondary)
+                    .frame(width: 40, height: 40).background(.white.opacity(0.07), in: Circle())
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(height: 44)
     }
 
     // MARK: 우리 집 팸들 (0.10.15): 둘 이상이면 위에 이름 줄 — 누르면 그 팸을 봄 (알림은 모든 팸 것)
@@ -110,19 +123,28 @@ struct PhoneView: View {
                         .background(.white.opacity(0.14), in: Capsule())
                 }
                 Spacer()
-                HStack {
-                    Label(doing.text(baby: p.age() < 21), systemImage: doing.icon)
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(.black.opacity(0.35), in: Capsule())
-                    Spacer()
-                    Image(systemName: "rotate.3d").font(.footnote).foregroundStyle(.white.opacity(0.4))
+                if let info {
+                    // 고리를 눌러 본 글: 3D 아래쪽에 겹쳐 (자리를 새로 차지하지 않게). 다시 누르거나 글을 누르면 닫힘
+                    Text(info.text).font(.subheadline).multilineTextAlignment(.leading)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.black.opacity(0.55), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .transition(.opacity)
+                } else {
+                    HStack {
+                        Label(doing.text(baby: p.age() < 21), systemImage: doing.icon)
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(.black.opacity(0.35), in: Capsule())
+                        Spacer()
+                        Image(systemName: "rotate.3d").font(.footnote).foregroundStyle(.white.opacity(0.4))
+                    }
                 }
             }
             .padding(18)
             .allowsHitTesting(false)
         }
-        .frame(height: 400)
+        .frame(maxHeight: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
     }
 
@@ -130,12 +152,7 @@ struct PhoneView: View {
     private func needsCard(_ p: PetState) -> some View {
         let items = needs(p)
         return VStack(spacing: 14) {
-            // 건강 관리 (0.13.8): 앓는 병·챙길 때 (상점은 비전에서)
-            if let c = Care.summary(p) {
-                Label(c, systemImage: p.ill.isEmpty ? "syringe.fill" : "cross.case.fill").font(.subheadline)
-                    .foregroundStyle(p.ill.isEmpty ? Color.orange : Color.red).frame(maxWidth: .infinity, alignment: .leading)
-            }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 16) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 14) {
                 ForEach(0..<items.count, id: \.self) { i in
                     let k = NeedInfo.key(items[i].0)
                     Button {
@@ -143,7 +160,8 @@ struct PhoneView: View {
                         if info?.key == k { info = nil } else { info = (k, NeedInfo.text(p, k)) }
                     } label: {
                         VStack(spacing: 5) {
-                            Ring(icon: items[i].1, value: items[i].2)
+                            // 건강 고리: 앓거나 챙길 때가 되면 점 표시 (빨강 = 앓음, 주황 = 챙길 때) — 누르면 무엇인지 나옴
+                            Ring(icon: items[i].1, value: items[i].2, badge: PetNote.badge(p, k))
                                 .overlay(Circle().stroke(.white.opacity(info?.key == k ? 0.5 : 0), lineWidth: 2).padding(-4))
                             Text(items[i].0).font(.caption2).foregroundStyle(.secondary)
                         }
@@ -151,12 +169,8 @@ struct PhoneView: View {
                     .buttonStyle(.plain)
                 }
             }
-            if let info {
-                Text(info.text).font(.subheadline).multilineTextAlignment(.center).frame(maxWidth: .infinity)
-                    .padding(.horizontal, 6).transition(.opacity)
-            }
         }
-        .padding(.vertical, 18).padding(.horizontal, 12)
+        .padding(.vertical, 16).padding(.horizontal, 12)
         .background(card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .animation(.easeOut(duration: 0.2), value: info?.key)
     }
@@ -173,20 +187,30 @@ struct PhoneView: View {
         return out
     }
 
-    // MARK: 알림 — 미리 정해진 목록은 보여 주지 않음 (사용자가 하기에 따라 달라지는 일이라 예정표처럼 보이면 어색함)
-    private var alertsCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label("알림", systemImage: "bell.fill").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-            if m.allowed == false {
-                Button { m.askPermission() } label: {
-                    Text("알림 허용하기").font(.subheadline.weight(.semibold)).frame(maxWidth: .infinity).padding(.vertical, 10)
+    // MARK: 설정 (오른쪽 위 톱니) — 알림·소식·버전
+    private var settingsSheet: some View {
+        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        return NavigationStack {
+            Form {
+                Section("알림") {
+                    if m.allowed == false {
+                        Button("알림 허용하기") { m.askPermission() }
+                    }
+                    Toggle("밤(23~7시)에도 알림", isOn: Binding(get: { m.night }, set: { m.night = $0 }))
                 }
-                .buttonStyle(.borderedProminent)
+                Section {
+                    if m.pet != nil { LabeledContent("비전 프로 소식", value: ago(m.seenAt)) }
+                    Button("지금 새로 받기") { Task { await m.update() } }
+                    LabeledContent("버전", value: "\(v) (\(b))")
+                }
             }
-            Toggle("밤(23~7시)에도 알림", isOn: Binding(get: { m.night }, set: { m.night = $0 })).font(.subheadline)
+            .navigationTitle("설정")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("닫기") { settings = false } } }
         }
-        .padding(18)
-        .background(card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .presentationDetents([.medium])
+        .preferredColorScheme(.dark)
     }
 
     private var emptyCard: some View {
@@ -196,17 +220,6 @@ struct PhoneView: View {
         }
         .frame(maxWidth: .infinity).padding(.vertical, 70)
         .background(card, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
-    }
-
-    private var footer: some View {
-        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-        let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
-        return VStack(spacing: 4) {
-            if m.pet != nil { Text("비전 프로 소식 · \(ago(m.seenAt))") }
-            Text("어나더 팸 \(v) (\(b))")
-        }
-        .font(.caption2).foregroundStyle(.tertiary)
-        .padding(.top, 6)
     }
 
     private func ago(_ t: Double) -> String {
@@ -222,6 +235,7 @@ struct PhoneView: View {
 struct Ring: View {
     let icon: String
     let value: Float
+    var badge: Color? = nil
 
     var body: some View {
         let v = CGFloat(min(1, max(0, value)))
@@ -232,5 +246,8 @@ struct Ring: View {
             Image(systemName: icon).font(.system(size: 18)).foregroundStyle(value < 0.25 ? Color.red : .primary)
         }
         .frame(width: 54, height: 54)
+        .overlay(alignment: .topTrailing) {
+            if let badge { Circle().fill(badge).frame(width: 13, height: 13).overlay(Circle().stroke(.black.opacity(0.5), lineWidth: 1.5)).offset(x: 3, y: -3) }
+        }
     }
 }

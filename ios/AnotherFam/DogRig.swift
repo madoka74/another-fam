@@ -184,11 +184,18 @@ final class DogData: @unchecked Sendable {
         self.eye = eye; self.eyeR = eyeR; self.nose = nose; self.noseS = noseS; self.pawFront = pawFront; self.pawHind = pawHind; self.hipY = hipY
         self.stride = stride; self.frames = frames; self.clips = clips
         self.kind = kind; self.look = look; self.zones = zones; self.mouthP = mouthP; self.mouthS = mouthS; self.tongueP = tongueP; self.tongueS = tongueS; self.furTex = furTex
-        // 땅 맞춤용 겉면 점 (약 400개, 고르게)
+        // 땅 맞춤용 겉면 점 (약 400개, 고르게) — 0.13.9: 다리·귀에 붙은 점은 뺌. 다리는 발바닥 자리(pawFront/pawHind)로만 맞추고,
+        // 엎드릴 때 접힌 앞다리 팔꿈치나 바닥까지 늘어진 긴 귀가 바닥 밑으로 조금 내려가는 것은 털 껍질이 바닥에 눌려 납작해지게 둠.
+        // 전엔 접힌 앞다리(코카는 가슴이 깊어 5cm)·가슴을 바닥 위로 올리려고 몸 전체를 들어 올려 반대쪽 발이 공중에 떴음
         var g: [Int] = []
         let step = max(1, nv / 400)
         var v = 0
-        while v < nv { g.append(v); v += step }
+        while v < nv {
+            var best = 0, bw0: Float = -1
+            for k in 0..<4 where bw[v * 4 + k] > bw0 { bw0 = bw[v * 4 + k]; best = Int(bi[v * 4 + k]) }
+            if !(best >= J.FL0 && best <= J.HR2) && best != J.earL && best != J.earR { g.append(v) }
+            v += step
+        }
         self.ground = g
     }
 
@@ -331,6 +338,9 @@ final class DogData: @unchecked Sendable {
         }
         // 몸 겉면 점들을 실제로 옮겨 가장 낮은 곳 (0.7.0 까지는 몸통 뼈 아래 5cm 로 어림해서, 배를 보이고 눕거나
         // 옆으로 누우면 등·머리가 바닥 속으로 최대 9cm 파묻혔음 — 머리는 아예 셈에 없었음)
+        // 몸통·머리·꼬리 겉면은 2.5cm(성견 몸 단위)까지 바닥에 눌려도 됨 — 엎드리면 가슴·배 털이 바닥에 닿아 납작해지는 만큼.
+        // 그 이상 내려가면(배를 보이고 눕기·옆으로 눕기에서 등·옆구리) 그만큼 들어 올림
+        let squash: Float = 0.025
         for v in ground {
             var y: Float = 0
             for k in 0..<4 {
@@ -339,7 +349,7 @@ final class DogData: @unchecked Sendable {
                 let b = Int(bi[v * 4 + k])
                 y += w * (T[b] + R[b] * ((pos[v] - rest[b]) * S[b])).y
             }
-            lo = min(lo, y)
+            lo = min(lo, y + squash)
         }
         return lo
     }

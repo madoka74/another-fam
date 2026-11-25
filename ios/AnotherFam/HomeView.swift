@@ -22,7 +22,9 @@ struct HomeView: View {
                 .padding(8)
                 .glassBackgroundEffect()
         }
-        .overlay(alignment: .bottom) {
+        // 알림 (0.13.9): 창 안 아래쪽에 겹쳐 놀기·쉬기 단추를 가리던 것을, 창 바깥 아래에 따로 띄움. 8초 뒤 저절로 닫힘.
+        // 팸 하나에 대한 알림(건강 관리·사고)은 여기 띄우지 않고 그 팸의 고리에 점으로 — 고리를 누르면 내용
+        .ornament(visibility: model.notice != nil ? .visible : .hidden, attachmentAnchor: .scene(.bottom), contentAlignment: .top) {
             if let n = model.notice {
                 HStack(spacing: 12) {
                     Text(n).font(.callout)
@@ -30,7 +32,11 @@ struct HomeView: View {
                 }
                 .padding(.horizontal, 20).padding(.vertical, 10)
                 .glassBackgroundEffect()
-                .padding(.bottom, 24)
+                .padding(.top, 12)
+                .task(id: n) {
+                    try? await Task.sleep(nanoseconds: 8_000_000_000)
+                    if model.notice == n { model.notice = nil }
+                }
             }
         }
         .onAppear {
@@ -233,18 +239,13 @@ struct HomeTab: View {
                 Text("함께한 지 \(days)일").font(.caption).foregroundStyle(.secondary)
             }
             ProgressView(value: min(1, age / p.maxAge))
-            // 건강 관리 (0.13.8): 앓는 병·챙길 때가 된 것 — 건강 고리를 누르지 않아도 보이게
-            if let c = Care.summary(p) {
-                Label(c, systemImage: p.ill.isEmpty ? "syringe.fill" : "cross.case.fill").font(.callout)
-                    .foregroundStyle(p.ill.isEmpty ? Color.orange : Color.red)
-            }
             HStack(spacing: 14) {
                 ForEach(0..<items.count, id: \.self) { i in
                     let k = NeedInfo.key(items[i].0)
                     Button {
                         if info?.pid == p.id && info?.key == k { info = nil } else { info = (p.id, k, NeedInfo.text(p, k)) }
                     } label: {
-                        NeedRing(label: items[i].0, icon: items[i].1, value: items[i].2, size: 48, tappable: true)
+                        NeedRing(label: items[i].0, icon: items[i].1, value: items[i].2, size: 48, tappable: true, badge: PetNote.badge(p, k))
                     }
                     .buttonStyle(RingPress())
                 }
@@ -284,8 +285,7 @@ struct HomeTab: View {
                             } label: {
                                 Label("산책", systemImage: "figure.walk").frame(minWidth: 110, minHeight: 40)
                             }
-                            .disabled(walkBlock(p) != nil)
-                            if let why = walkBlock(p) { Text(why).font(.caption).foregroundStyle(.secondary).frame(maxWidth: 220) }
+                            .disabled(walkBlock(p) != nil)          // 못 할 땐 흐리게만 (설명 글로 줄이 길어지지 않게)
                         }
                         if walkingMe, let n = model.session?.walkNote { Text(n).font(.caption).foregroundStyle(.orange).frame(maxWidth: 220) }
                         Text("오늘 \(Int(p.walkM))m").font(.caption).foregroundStyle(.secondary)
@@ -510,16 +510,21 @@ extension StorageTab {
                 slot(a)
                 slot(b)
             }
-            // 바로 쓰는 것(접종·영양제·물티슈 등): 누구에게 쓸지 팸 이름 단추
+            // 건강 관리(접종·약·물티슈 등, 0.13.9): 누구 몫으로 꺼낼지 팸 이름 단추 — 손에 들고 그 팸에게 직접 씀 (다른 팸에겐 효과 없음).
+            // 꺼내 둔 팸은 '넣기'(쓰지 않았으면 보관함으로). 예전엔 메뉴에서 바로 적용되어 아무 움직임도 없었음
             if let it, StorageTab.instant.contains(it.id) {
                 HStack(spacing: 8) {
-                    Text("쓰기").font(.callout).foregroundStyle(.secondary).frame(width: 44)
+                    Text("꺼내기").font(.callout).foregroundStyle(.secondary).frame(width: 56)
                     // 팸마다 같은 칸 (못 쓰는 팸은 빈칸) — 0.12.2
                     ForEach(model.family.pets, id: \.id) { p in
+                        let key = Own.key(it.id, p.key)
+                        let out = model.session?.isOut(key) == true
                         Group {
                             if it.fits(p) {
-                                Button { model.useNow(it.id, pet: p.id) } label: { Text(p.name).lineLimit(1).frame(width: 96) }
-                                    .disabled(model.family.home.count(it.id) == 0)
+                                Button { out ? model.putBack(key) : model.takeOut(key) } label: {
+                                    Text(out ? "\(p.name) 넣기" : p.name).lineLimit(1).frame(width: 96)
+                                }
+                                .disabled(!out && model.family.home.count(it.id) == 0)
                             } else { Color.clear.frame(height: 1) }
                         }
                         .frame(width: 130)

@@ -23,7 +23,7 @@ struct WalkNavMask: Sendable {
 @MainActor
 final class WalkWorld {
     enum Phase { case loading, aligning, entering, on, leaving, done }
-    let place: WalkPlace
+    private(set) var place: WalkPlace
     let spaceId: String
     weak var s: PlaySession?
     let root = Entity()                       // 저장 좌표 → 지금 좌표 (fit)
@@ -113,7 +113,30 @@ final class WalkWorld {
         }
     }
 
+    /// 산책 중 다른 가상 장소로 곧바로 (0.13.9): 현실로 나왔다 다시 들어가지 않고 — 새 장소를 뒤에 다 만들어 두고
+    /// 지금 장소가 1초 동안 걷히듯 사라짐(그 사이에도 현실은 보이지 않음). 맞춘 자리·날씨는 그대로
+    func morph(to np: WalkPlace) -> Bool {
+        guard np != .real, np != place, phase == .on || phase == .entering, let m = map, let old = env else { return false }
+        if phase == .entering { phase = .on; fx?.root.removeFromParent(); fx = nil; envOpacity = 1; applyOpacity() }
+        place = np
+        oldEnv = old
+        morphT = 0
+        env = WalkEnv(map: m, place: np, seed: seed &+ UInt64(np.hashValue & 0xffff), time: WalkTime.at(s?.hour ?? 14, sun: WalkWeather.shared.sun), wx: wx)
+        if let e = env {
+            makeBlankys(e, m)
+            root.addChild(e.root)                                 // 이전 블랭키씨·갈매기는 이전 장소와 함께 걷힘
+        }
+        old.root.components.set(OpacityComponent(opacity: 1))
+        WalkWorld.sfx("scan", in: root, at: headSaved, gain: -10)
+        fadeAmbience()
+        startAmbience()
+        return true
+    }
+    private var oldEnv: WalkEnv?
+    private var morphT: Float = 0
+
     func remove() {
+        oldEnv?.root.removeFromParent(); oldEnv = nil
         blankys = nil
         root.removeFromParent()
         circle.removeFromParent()
@@ -148,6 +171,12 @@ final class WalkWorld {
             if t > ScanFX.reveal && amb.isEmpty { startAmbience() }
         case .on:
             if now > refineAt { refineAt = now + 10; refine() }
+            if let o = oldEnv {
+                morphT += dt
+                let k = 1 - smooth(morphT / 1.0)
+                o.root.components.set(OpacityComponent(opacity: k))
+                if morphT >= 1.0 { o.root.removeFromParent(); oldEnv = nil }
+            }
         case .leaving:
             t += dt
             fx?.tick(t)
@@ -387,7 +416,13 @@ final class WalkWorld {
     // MARK: 문 (어나더 스페이스 문서 3-4·3-5 — 산책은 사람이 실제로 걸어 다니므로 "모르면 닫힘")
     /// 문마다 상태 하나(실제 문 닫힘). 기본은 닫힘 — 열림 증거(문 자리에 섬, 문틀 그물이 비어 있음 1.5초)가 와야 열림.
     /// 닫힘은 새 증거(문틀 그물 55%↑)가 1초 이어져야. 늦게 아는 문제가 '부딪힘'이 아니라 '현실이 조금 더 오래 보임'이 되게
-    private struct DoorSt { var closed = true; var openEv: Float = 0; var closeEv: Float = 0; var openUntil: Double = 0; var near = false; var ratio: Float = 1; var checks = 0 }
+    /// 0.13.9 — 문을 건너갈 때 현실 원이 깜빡이던 것 (어나더 스페이스에서 이미 겪고 고친 것과 같은 원인):
+    /// ① 문 자리에 서서 '열림'이 된 뒤 2초가 지나면, 비전프로가 아직 고쳐 보내지 않은 예전(닫힌 문짝) 그물로 다시 '닫힘'이 됨
+    ///    → 문을 막 지난 자리에서 닫힘·열림이 오가며 원이 켜졌다 꺼졌다 함. 이제 닫힘은 '열린 뒤 3초 넘어 새로 온 그물'로만 판단
+    /// ② 문을 건너가면(문 면 12cm 넘게 반대편) 6초 동안 닫힘으로 바뀌지 않음
+    /// ③ 문이 열림이 되면 원을 바로 거둠 (예전엔 '시선이 잠깐 벗어나도 0.7초 유지'가 열린 문에도 걸려 원이 남았다가 다시 켜짐)
+    private struct DoorSt { var closed = true; var openEv: Float = 0; var closeEv: Float = 0; var openUntil: Double = 0; var near = false; var ratio: Float = 1; var checks = 0
+        var openedAt: Double = -100; var side: Float = 0 }
     private var doorSt: [DoorSt] = []
     private var doorAt: Double = 0
     private var doorWant: SIMD3<Float>?
@@ -413,7 +448,7 @@ final class WalkWorld {
         let check = now > doorAt
         if check { doorAt = now + 0.25 }
         var best: (Int, Float)?
-        var meshTris: [(SIMD3<Float>, SIMD3<Float>, SIMD3<Float>, UInt8)]?
+        var meshTris: [(SIMD3<Float>, SIMD3<Float>, SIMD3<Float>, UInt8, Double)]?     // 마지막 값 = 그 그물 조각이 새로 온 때
         for (i, d) in m.doors.enumerated() {
             let pa = m.flat(d.a), pb = m.flat(d.b)
             let a = f.toCurrent(SIMD3<Float>(pa.x, 0, pa.y)), b = f.toCurrent(SIMD3<Float>(pb.x, 0, pb.y))
@@ -426,15 +461,31 @@ final class WalkWorld {
             var st = doorSt[i]
             st.near = st.near ? dist < 1.2 : dist < 1.0                 // 곁: 1m 안, 1.2m 밖으로 나가야 멀어짐
             // 열림 증거 ① 문 자리에 섬 (문틀 안 깊숙이: 면 ±8cm·폭 안쪽) → 바로 열림, 2초 동안 닫힘 판정 막음
-            if along > 0.08 && along < len - 0.08 && abs(off) < 0.08 { st.closed = false; st.openUntil = max(st.openUntil, now + 2); st.openEv = 0; st.closeEv = 0 }
+            let standing = along > 0.08 && along < len - 0.08 && abs(off) < 0.08
+            if standing { st.closed = false; st.openUntil = max(st.openUntil, now + 2); st.openEv = 0; st.closeEv = 0; st.openedAt = now }
+            // 어느 쪽에 있는지 (문 면 12cm 밖에서만 바꿈 — 문턱에서 오락가락하지 않게). 열린 문을 건너가면 6초 동안 닫힘으로 안 바뀜
+            if abs(off) > 0.12 {
+                let sd: Float = off > 0 ? 1 : -1
+                if st.side != 0 && sd != st.side && !st.closed { st.openUntil = max(st.openUntil, now + 6) }
+                st.side = sd
+            }
             // 문틀 그물 검사 (곁의 문, 0.25초마다): 문 자리를 가로지르는 쪽을 향한 면(법선 성분 > 0.75)만, 바닥·천장 분류 뺌,
             // 문틀 안쪽(양옆 8cm 뺀 폭 × 높이 0.3~1.9m)을 10cm 칸으로, 면 전체를 4cm 격자로 찍어 덮인 칸을 셈
             if check && !d.glass && dist < 4 {
-                if meshTris == nil { var t: [(SIMD3<Float>, SIMD3<Float>, SIMD3<Float>, UInt8)] = []; for c in s.room.meshCopies(near: SIMD3<Float>(eye.x, fy, eye.z), r: 6) { t += c.tris }; meshTris = t }
+                if meshTris == nil {
+                    var t: [(SIMD3<Float>, SIMD3<Float>, SIMD3<Float>, UInt8, Double)] = []
+                    for c in s.room.meshCopies(near: SIMD3<Float>(eye.x, fy, eye.z), r: 6) {
+                        let at = s.room.meshUpdated[c.id] ?? 0
+                        t += c.tris.map { ($0.0, $0.1, $0.2, $0.3, at) }
+                    }
+                    meshTris = t
+                }
                 let cols = max(1, Int((len - 0.16) / 0.1)), rows = 16
-                var hit = Set<Int>()
+                var hit = Set<Int>(), fresh = Set<Int>()
+                let freshFrom = st.openedAt + 3
                 let n3 = SIMD3<Float>(nrm.x, 0, nrm.y)
-                for (p0, p1, p2, cl) in meshTris ?? [] where cl != MeshCls.floor && cl != MeshCls.ceiling {
+                for (p0, p1, p2, cl, isNew) in meshTris ?? [] where cl != MeshCls.floor && cl != MeshCls.ceiling {
+                    let newer = isNew > freshFrom
                     let c = (p0 + p1 + p2) / 3
                     let rc = SIMD2<Float>(c.x - a.x, c.z - a.z)
                     guard abs(simd_dot(rc, nrm)) < 0.2, simd_dot(rc, dir) > -0.3, simd_dot(rc, dir) < len + 0.3 else { continue }
@@ -447,20 +498,23 @@ final class WalkWorld {
                         let rq = SIMD2<Float>(q.x - a.x, q.z - a.z)
                         let al = simd_dot(rq, dir) - 0.08, hh = q.y - fy
                         guard abs(simd_dot(rq, nrm)) < 0.12, al >= 0, al < len - 0.16, hh > 0.3, hh < 1.9 else { continue }
-                        hit.insert(min(rows - 1, Int((hh - 0.3) / 0.1)) * cols + min(cols - 1, Int(al / 0.1)))
+                        let cell = min(rows - 1, Int((hh - 0.3) / 0.1)) * cols + min(cols - 1, Int(al / 0.1))
+                        hit.insert(cell)
+                        if newer { fresh.insert(cell) }
                     } }
                 }
                 st.ratio = Float(hit.count) / Float(cols * rows)
                 st.checks += 1
                 if st.closed {
                     // 열림 증거 ② 문틀 그물이 30% 밑으로 1.5초 넘게, 검사 2번 넘게
-                    if st.ratio < 0.30 { st.openEv += 0.25; if st.openEv >= 1.5 && st.checks >= 2 { st.closed = false; st.openUntil = now + 5; st.openEv = 0 } } else { st.openEv = 0 }
+                    if st.ratio < 0.30 { st.openEv += 0.25; if st.openEv >= 1.5 && st.checks >= 2 { st.closed = false; st.openUntil = now + 5; st.openEv = 0; st.openedAt = now } } else { st.openEv = 0 }
                 } else if now > st.openUntil {
-                    // 닫힘 증거: 문틀 그물 55%↑ 가 1초 이어짐
-                    if st.ratio > 0.55 { st.closeEv += 0.25; if st.closeEv >= 1 { st.closed = true; st.closeEv = 0; st.checks = 0 } } else { st.closeEv = 0 }
+                    // 닫힘 증거: 열린 뒤 3초 넘어 새로 온 그물이 문틀을 55%↑ 덮음이 1초 이어짐
+                    let fr = Float(fresh.count) / Float(cols * rows)
+                    if fr > 0.55 { st.closeEv += 0.25; if st.closeEv >= 1 { st.closed = true; st.closeEv = 0; st.checks = 0 } } else { st.closeEv = 0 }
                 }
             }
-            if d.glass && !(along > 0.08 && along < len - 0.08 && abs(off) < 0.08) { st.closed = true }       // 유리문·통창: 늘 닫힘
+            if d.glass && !standing { st.closed = true }       // 유리문·통창: 늘 닫힘
             doorSt[i] = st
             // 바라봄: 시선(3D)이 문 자리 상자(양옆 35cm·앞뒤 15cm 여유)에 닿는 곳의 높이가 바닥 5cm~2.3m
             guard st.closed && st.near else { continue }
@@ -474,6 +528,8 @@ final class WalkWorld {
             doorWant = SIMD3<Float>(c.x, eye.y, c.z)
             doorWantAt = now
             autoDoor = i
+        } else if let a = autoDoor, a < doorSt.count, !doorSt[a].closed || !doorSt[a].near {
+            doorWant = nil                                                   // 문이 열림이 되었거나 멀어짐 → 바로 거둠 (유지 시간 없이)
         } else if now - doorWantAt > 0.7 {                                 // 한 번 보면 0.7초 동안은 시선이 잠깐 벗어나도 유지
             doorWant = nil
         }

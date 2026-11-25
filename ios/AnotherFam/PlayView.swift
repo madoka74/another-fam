@@ -47,6 +47,8 @@ struct NeedRing: View {
     let value: Float
     var size: CGFloat = 40
     var tappable = false
+    /// 알릴 것이 있으면 고리 오른쪽 위에 점 (빨강 = 앓음, 주황 = 챙길 때·사고) — 고리를 누르면 내용
+    var badge: Color? = nil
 
     var body: some View {
         let v = CGFloat(min(1, max(0, value)))
@@ -58,6 +60,9 @@ struct NeedRing: View {
                 Image(systemName: icon).font(.system(size: size * 0.38)).foregroundStyle(value < 0.25 ? Color.red : .primary)
             }
             .frame(width: size, height: size)
+            .overlay(alignment: .topTrailing) {
+                if let badge { Circle().fill(badge).frame(width: size * 0.26, height: size * 0.26).overlay(Circle().stroke(.black.opacity(0.4), lineWidth: 1)).offset(x: size * 0.06, y: -size * 0.06) }
+            }
             .padding(tappable ? size * 0.08 : 0)
             // 바라보면 고리가 15% 커지고 둥글게 밝아짐 (0.10.13: 밝아지기만 해서 어느 고리를 보고 있는지 알 수 없었음)
             .contentShape(.hoverEffect, Circle())
@@ -120,7 +125,7 @@ struct StatusCard: View {
                     let items = Needs.list(p)
                     ForEach(0..<items.count, id: \.self) { i in
                         // 고리를 보고 집으면 그 욕구의 지금과 앞으로 (아이폰·메인 메뉴와 같은 글)
-                        Button { s.showRing(NeedInfo.key(items[i].0)) } label: { NeedRing(label: items[i].0, icon: items[i].1, value: items[i].2, size: 46, tappable: true) }
+                        Button { s.showRing(NeedInfo.key(items[i].0)) } label: { NeedRing(label: items[i].0, icon: items[i].1, value: items[i].2, size: 46, tappable: true, badge: PetNote.badge(p, NeedInfo.key(items[i].0))) }
                             .buttonStyle(RingPress())
                     }
                 }

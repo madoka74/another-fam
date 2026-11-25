@@ -29,6 +29,8 @@ struct ToolWork {
     var wipeT: Float = 0
     var wipeOf = ""                // 닦고 있는 패드 (새 패드를 꺼내면 처음부터)
     var litterT: Float = 0         // 모래를 부은 시간 (0.12.0)
+    var careT: Float = 0           // 건강 관리 물건을 팸에게 댄 시간 (0.13.9)
+    var careOf = ""
 }
 
 @MainActor
@@ -54,6 +56,17 @@ final class Prop {
     var used = false { didSet { if used != oldValue { showUsed() } } }
     /// 붓는 입구 (물건 기준)
     private(set) var spout = SIMD3<Float>(0, 0.1, 0)
+    /// 건강 관리 물건 (0.13.9): 보관함에서 그 팸 몫으로 하나 꺼내 손에 들고 팸에게 직접 씀 — 주사·청진기·물티슈는 몸에, 약·칫솔은 입에
+    static let careItems: Set<String> = ["vaccine", "checkup", "deworm", "heartworm", "joint", "probiotic", "toothpaste", "wipes"]
+    static let careMouth: Set<String> = ["deworm", "heartworm", "joint", "probiotic", "toothpaste"]
+    /// 팸에게 닿는 끝 (물건 좌표): 주삿바늘 끝·청진기 판·칫솔 머리 — 약·물티슈는 한가운데
+    private(set) var careTip = SIMD3<Float>(0, 0, 0)
+    /// 모서리 입구면 그 쪽이 아래로 기울었는지 (반대쪽으로 기울이면 안 쏟아짐 — 위로 간 입구에서 쏟아지는 그림이 안 나오게, 0.13.9)
+    var spoutSideDown: Bool {
+        guard abs(spout.x) > 0.01 else { return true }
+        let d = entity.convert(direction: SIMD3<Float>(spout.x > 0 ? 1 : -1, 0, 0), to: nil)
+        return d.y < -0.25
+    }
     private var content: ModelEntity?
     private var kib: [Entity] = []                  // 사료 알갱이 층 (밥그릇)
     private var padStains: [ModelEntity] = []       // 패드: 쓸 때마다 하나씩 생기는 얼룩
@@ -136,6 +149,7 @@ final class Prop {
         switch base {
         case "ball", "rope", "squeak", "chewbone", "blanky": kind = .toy
         case "bottle", "brush", "treat", "shampoo", "dental", "foodbag", "jug", "padsheet", "bag", "litterbag", "wand": kind = .tool
+        case _ where Prop.careItems.contains(Own.item(id)): kind = .tool
         case "poop", "pee": kind = .mess
         default: kind = .fixed
         }
@@ -252,9 +266,66 @@ final class Prop {
             // 고양이 모래 봉지: 회색 큰 봉지 + 모래색 띠, 위 모서리 입구 (기울여 부음)
             add(.generateBox(width: 0.14, height: 0.19, depth: 0.06, cornerRadius: 0.014), Geo.mat(SIMD3<Float>(0.72, 0.74, 0.76), rough: 0.6))
             add(.generateBox(width: 0.12, height: 0.06, depth: 0.062, cornerRadius: 0.006), Geo.mat(SIMD3<Float>(0.86, 0.78, 0.62), rough: 0.7), at: SIMD3<Float>(0, -0.03, 0))
-            add(.generateSphere(radius: 0.012), Geo.mat(SIMD3<Float>(0.55, 0.50, 0.42), rough: 0.9), at: SIMD3<Float>(0.052, 0.09, 0))
-            spout = SIMD3<Float>(0.058, 0.098, 0)
+            // 입구는 왼쪽 위 모서리 (0.13.9): 오른손으로 쥐고 왼쪽으로 기울여 붓는 게 자연스러움 — 전엔 오른쪽이라 왼쪽으로 기울이면 위에서 쏟아졌음
+            add(.generateSphere(radius: 0.012), Geo.mat(SIMD3<Float>(0.55, 0.50, 0.42), rough: 0.9), at: SIMD3<Float>(-0.052, 0.09, 0))
+            spout = SIMD3<Float>(-0.058, 0.098, 0)
             r = 0.11; mass = 0.5; bounce = 0.05
+        // ---- 건강 관리 (0.13.9): 손에 들고 팸에게 직접 씀. 앞(-z)이 팸 쪽 ----
+        case "vaccine":
+            // 주사기: 비치는 통 + 안의 약(연한 호박색) + 바늘 + 뒤의 누르개. y 축 회전체를 눕혀 바늘이 앞(-z)으로
+            let lay = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(1, 0, 0))
+            var clear = PhysicallyBasedMaterial()
+            clear.baseColor = .init(tint: UIColor(red: 0.92, green: 0.96, blue: 1.0, alpha: 1))
+            clear.roughness = .init(floatLiteral: 0.12)
+            clear.blending = .transparent(opacity: .init(floatLiteral: 0.38))
+            add(Geo.lathe([(0, -0.046), (0.0075, -0.044), (0.0075, 0), (0, 0)], seg: 20), clear, rot: lay)
+            add(Geo.lathe([(0, -0.042), (0.0062, -0.042), (0.0062, -0.016), (0, -0.016)], seg: 16), Geo.mat(SIMD3<Float>(0.98, 0.80, 0.40), rough: 0.3), rot: lay)
+            add(Geo.lathe([(0, -0.052), (0.0026, -0.05), (0.0026, -0.044), (0, -0.044)], seg: 12), Geo.mat(SIMD3<Float>(0.30, 0.62, 0.90), rough: 0.4), rot: lay)
+            add(Geo.lathe([(0, -0.074), (0.0009, -0.073), (0.0009, -0.05), (0, -0.05)], seg: 8), Geo.mat(SIMD3<Float>(0.85, 0.86, 0.88), rough: 0.15, metal: 1), rot: lay)
+            add(.generateBox(width: 0.026, height: 0.003, depth: 0.004, cornerRadius: 0.001), Geo.mat(SIMD3<Float>(0.95, 0.95, 0.95), rough: 0.4), at: SIMD3<Float>(0, 0, 0.001))
+            add(Geo.lathe([(0, -0.016), (0.0058, -0.016), (0.0058, -0.013), (0.002, -0.013), (0.002, 0.018), (0.008, 0.018), (0.008, 0.021), (0, 0.021)], seg: 16),
+                Geo.mat(SIMD3<Float>(0.95, 0.95, 0.95), rough: 0.5), rot: lay)
+            careTip = SIMD3<Float>(0, 0, -0.074)
+            r = 0.06; shape = .generateBox(size: SIMD3<Float>(0.02, 0.02, 0.1)); mass = 0.02; bounce = 0.1
+        case "checkup":
+            // 청진기: 은빛 판 + 검은 줄 (판을 팸 가슴에 댐)
+            add(Geo.lathe([(0, 0), (0.017, 0), (0.019, 0.004), (0.017, 0.010), (0, 0.010)], seg: 24), Geo.mat(SIMD3<Float>(0.82, 0.83, 0.85), rough: 0.18, metal: 1),
+                at: SIMD3<Float>(0, 0, -0.03), rot: simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(1, 0, 0)))
+            let tube = Geo.mat(SIMD3<Float>(0.10, 0.10, 0.11), rough: 0.6)
+            for k in 0..<10 {
+                let u = Float(k) / 9
+                add(.generateSphere(radius: 0.0045), tube, at: SIMD3<Float>(0.02 * sin(u * .pi), 0.012 * u, -0.03 + 0.012 + u * 0.09))
+            }
+            careTip = SIMD3<Float>(0, 0, -0.03)
+            r = 0.06; shape = .generateBox(size: SIMD3<Float>(0.04, 0.03, 0.11)); mass = 0.05; bounce = 0.1
+        case "deworm", "heartworm", "joint", "probiotic":
+            // 약 한 알: 구충제 = 흰 둥근 알, 심장사상충 예방약 = 고기맛 갈색 네모 츄어블, 관절 영양제 = 연갈색 뼈 모양, 유산균 = 노르스름한 둥근 알
+            switch item {
+            case "heartworm":
+                add(.generateBox(width: 0.016, height: 0.010, depth: 0.016, cornerRadius: 0.003), Geo.mat(SIMD3<Float>(0.45, 0.26, 0.16), rough: 0.85))
+            case "joint":
+                let m = Geo.mat(SIMD3<Float>(0.78, 0.62, 0.42), rough: 0.8)
+                add(.generateBox(width: 0.018, height: 0.006, depth: 0.007, cornerRadius: 0.002), m)
+                for sx: Float in [-1, 1] { for sz: Float in [-1, 1] { add(.generateSphere(radius: 0.004), m, at: SIMD3<Float>(sx * 0.009, 0, sz * 0.0032)) } }
+            default:
+                let m = item == "deworm" ? Geo.mat(SIMD3<Float>(0.96, 0.96, 0.94), rough: 0.5) : Geo.mat(SIMD3<Float>(0.96, 0.88, 0.62), rough: 0.6)
+                let e = ModelEntity(mesh: .generateSphere(radius: 1), materials: [m])
+                e.scale = SIMD3<Float>(0.008, 0.004, 0.008)
+                entity.addChild(e)
+            }
+            r = 0.03; mass = 0.004; bounce = 0.1
+        case "toothpaste":
+            // 칫솔에 치약을 짠 것: 손잡이 + 머리의 흰 솔 + 파르스름한 치약 (머리를 입에 대고 문지름)
+            add(.generateBox(width: 0.010, height: 0.007, depth: 0.12, cornerRadius: 0.003), Geo.mat(SIMD3<Float>(0.35, 0.70, 0.62), rough: 0.4), at: SIMD3<Float>(0, 0, 0.01))
+            add(.generateBox(width: 0.010, height: 0.010, depth: 0.022, cornerRadius: 0.002), Geo.mat(SIMD3<Float>(0.96, 0.96, 0.96), rough: 0.9), at: SIMD3<Float>(0, 0.008, -0.04))
+            add(.generateBox(width: 0.007, height: 0.005, depth: 0.018, cornerRadius: 0.0025), Geo.mat(SIMD3<Float>(0.70, 0.88, 0.95), rough: 0.3), at: SIMD3<Float>(0, 0.015, -0.04))
+            careTip = SIMD3<Float>(0, 0.01, -0.04)
+            r = 0.07; shape = .generateBox(size: SIMD3<Float>(0.012, 0.02, 0.13)); mass = 0.015; bounce = 0.1
+        case "wipes":
+            // 물티슈 한 장 (접힌 것)
+            add(.generateBox(width: 0.07, height: 0.004, depth: 0.05, cornerRadius: 0.0015), Geo.mat(SIMD3<Float>(0.92, 0.96, 0.98), rough: 0.85))
+            add(.generateBox(width: 0.07, height: 0.003, depth: 0.05, cornerRadius: 0.0015), Geo.mat(SIMD3<Float>(0.88, 0.93, 0.96), rough: 0.85), at: SIMD3<Float>(0.002, 0.0035, 0.002))
+            r = 0.05; shape = .generateBox(size: SIMD3<Float>(0.07, 0.008, 0.05)); mass = 0.005; bounce = 0.05
         case "wand":
             // 낚싯대 장난감: 손잡이 + 가는 막대(앞으로 45cm). 끝의 줄·깃털은 swingWand 가 매단 채 흔듦
             let st = Geo.mat(SIMD3<Float>(0.92, 0.86, 0.55), rough: 0.5)
@@ -376,15 +447,15 @@ final class Prop {
             add(Geo.lathe([(0, 0), (0.024, 0), (0.024, 0.09), (0.010, 0.10), (0.010, 0.118), (0, 0.118)], seg: 20), Geo.mat(SIMD3<Float>(0.80, 0.90, 0.96), rough: 0.3), at: SIMD3<Float>(0, -0.055, 0))
             r = 0.06; shape = .generateBox(size: SIMD3<Float>(0.048, 0.12, 0.048)); mass = 0.1; bounce = 0.1
         case "foodbag":
-            // 지퍼 달린 사료 봉지 (세워 두는 봉지): 사료 종류에 따라 띠 색, 위 오른쪽 모서리를 뜯어 입구
+            // 지퍼 달린 사료 봉지 (세워 두는 봉지): 사료 종류에 따라 띠 색, 위 왼쪽 모서리를 뜯어 입구 (0.13.9 — 오른손으로 쥐고 왼쪽으로 기울여 부음)
             add(.generateBox(width: 0.12, height: 0.17, depth: 0.05, cornerRadius: 0.012), Geo.mat(SIMD3<Float>(0.93, 0.91, 0.86), rough: 0.55), at: SIMD3<Float>(0, 0, 0))
             add(.generateBox(width: 0.12, height: 0.012, depth: 0.012, cornerRadius: 0.003), Geo.mat(SIMD3<Float>(0.75, 0.73, 0.70), rough: 0.5), at: SIMD3<Float>(0, 0.088, 0))
             let l = ModelEntity(mesh: .generateBox(width: 0.10, height: 0.07, depth: 0.052, cornerRadius: 0.006), materials: [Geo.mat(SIMD3<Float>(0.85, 0.50, 0.20), rough: 0.6)])
             l.position = SIMD3<Float>(0, -0.02, 0)
             entity.addChild(l)
             label = l
-            add(.generateSphere(radius: 0.012), Geo.mat(SIMD3<Float>(0.32, 0.20, 0.10), rough: 0.9), at: SIMD3<Float>(0.044, 0.08, 0))
-            spout = SIMD3<Float>(0.05, 0.088, 0)
+            add(.generateSphere(radius: 0.012), Geo.mat(SIMD3<Float>(0.32, 0.20, 0.10), rough: 0.9), at: SIMD3<Float>(-0.044, 0.08, 0))
+            spout = SIMD3<Float>(-0.05, 0.088, 0)
             r = 0.1; mass = 0.35; bounce = 0.05
         case "jug":
             // 물병: 비치는 파란 플라스틱 + 안의 물 + 손잡이 + 주둥이
@@ -524,7 +595,7 @@ final class Prop {
     private var halfV: SIMD3<Float>?
     private var centerV = SIMD3<Float>(0, 0, 0)
     /// 작아서 손이 조금 빗나가도 잡혀야 하는 것
-    var small: Bool { ["treat", "dental", "ball", "bag"].contains(base) }
+    var small: Bool { ["treat", "dental", "ball", "bag", "deworm", "heartworm", "joint", "probiotic"].contains(base) }
 
     private func add(_ mesh: MeshResource?, _ m: RealityKit.Material, at p: SIMD3<Float> = .zero, rot: simd_quatf? = nil) {
         guard let mesh else { return }

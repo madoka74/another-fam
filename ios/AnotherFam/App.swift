@@ -175,21 +175,6 @@ final class AppModel {
         }
     }
 
-    /// 바로 쓰는 것 (접종·검진·영양제·물티슈 등): 공용 보관함에서 하나 쓰고 고른 팸에게
-    func useNow(_ id: String, pet pid: String) {
-        mutate { f in
-            guard let i = f.pets.firstIndex(where: { $0.id == pid }), f.home.use(id) else { return }
-            var p = f.pets[i]
-            switch id {
-            case "vaccine", "checkup", "joint", "toothpaste", "heartworm", "deworm": Care.apply(id, to: &p)       // 0.13.8 건강 관리
-            case "wipes": p.clean = min(1, p.clean + 0.2)
-            case "probiotic": p.health = min(1, p.health + 0.03)
-            default: break
-            }
-            f.pets[i] = p
-        }
-    }
-
     /// 꺼내기·넣기: 열쇠(공용 = 물건 이름, 개별 = 물건:팸)
     func takeOut(_ key: String) {
         guard let s = session else { notice = "먼저 '함께하기'를 눌러 주세요"; return }

@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 /// 시간·나이·욕구·포인트 (화면·공간과 상관없는 계산만)
 /// - 하루는 현실과 같은 24시간 (밥·물·잠·배변·놀이는 현실 시간으로 흐름)
@@ -869,6 +870,11 @@ enum NeedInfo {
     static func nextVaccine(_ n: Int) -> Double { Care.vaccineAt(n) }
 
     static func text(_ p: PetState, _ key: String) -> String {
+        // 그 팸 그 고리에 알릴 것(사고 등)이 있으면 맨 앞에 (0.13.9)
+        if let n = PetNote.get(p.id, key) { return n + " · " + body(p, key) }
+        return body(p, key)
+    }
+    private static func body(_ p: PetState, _ key: String) -> String {
         let age = p.age()
         let cat = p.breed.kind == .cat
         let st = Stage.of(age, p.breed.kind)
@@ -1037,7 +1043,7 @@ enum Care {
         return e
     }
 
-    /// 물건을 썼을 때 (상점의 바로 쓰기 · 비전에서 덴탈 껌을 먹음)
+    /// 물건을 썼을 때 (보관함에서 그 팸 몫으로 꺼내 손으로 씀 · 덴탈 껌을 먹음)
     static func apply(_ id: String, to p: inout PetState) {
         let a = p.age()
         switch id {
@@ -1062,5 +1068,28 @@ enum Care {
         if let i = ills[p.ill] { return "\(i.name)에 걸렸어요 — \(i.sign) · \(i.cure)이 필요해요" }
         if let d = dues(p).first { return d.late ? d.text + " · 늦어지면 병에 걸릴 수 있어요" : d.text }
         return nil
+    }
+}
+
+
+// MARK: - 팸 하나에 대한 알림 (0.13.9)
+// 건강 관리(앓음·챙길 때)와 사고 같은 '이 팸 이야기'는 창 전체 알림으로 띄우지 않고 그 팸의 해당 고리에 점을 찍고,
+// 고리를 누르면 내용이 나옴 (비전 메뉴·비전 공간 카드·아이폰 같은 규칙)
+enum PetNote {
+    nonisolated(unsafe) private static var all: [String: (text: String, until: Double)] = [:]
+    static func set(_ pid: String, _ key: String, _ text: String, for sec: Double = 3600) {
+        all[pid + "/" + key] = (text, Date().timeIntervalSince1970 + sec)
+    }
+    static func get(_ pid: String, _ key: String) -> String? {
+        guard let n = all[pid + "/" + key], n.until > Date().timeIntervalSince1970 else { return nil }
+        return n.text
+    }
+    /// 고리 점 색: 건강 — 앓으면 빨강, 챙길 때가 되면 주황 / 그 밖 — 알릴 것이 있으면 주황
+    static func badge(_ p: PetState, _ key: String) -> Color? {
+        if key == "health" {
+            if !p.ill.isEmpty { return .red }
+            if !Care.dues(p).isEmpty { return .orange }
+        }
+        return get(p.id, key) != nil ? .orange : nil
     }
 }

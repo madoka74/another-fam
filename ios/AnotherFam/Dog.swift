@@ -731,6 +731,20 @@ final class Dog {
     private var ballNudges = 0
 
     /// 사람이 손으로 삑삑이를 쥠: 귀 쫑긋하고 돌아봄, 놀 기분이면 달려옴
+    /// 건강 관리 물건을 받음 (0.13.9 — 보관함에서 이 팸 몫으로 꺼내 손으로 씀): 효과를 적용하고 작게 반응 (약은 냠냠)
+    func cared(_ item: String) {
+        var p = pet
+        switch item {
+        case "wipes": p.clean = min(1, p.clean + 0.2)
+        case "probiotic": p.health = min(1, p.health + 0.03)
+        default: Care.apply(item, to: &p)
+        }
+        p.love = min(1, p.love + 0.01)
+        pet = p
+        if Prop.careMouth.contains(item) && item != "toothpaste" { fx("chomp", gain: -12); anim.overlay("chew_head") }
+        else if item == "vaccine" { fx(cat ? "mewl" : "whimper", gain: -20) }     // 따끔해서 작게 낑
+    }
+
     func heardSqueak(_ p: Prop) {
         if baby || stage.rawValue < Stage.social.rawValue { if act != .sleep { anim.overlay("ear_perk") }; return }
         if act == .sleep { if pet.energy > 0.5 && Float.random(in: 0...1) < 0.3 { begin(.idle, for: 1.5); anim.play("wake", then: "down"); pet.asleep = false }; return }
@@ -1325,9 +1339,9 @@ final class Dog {
                 fx("rustle", gain: -12)
                 if pad {
                     s.tearPad(pid)
-                    AppModel.shared.notice = "\(nameGa) 패드를 물어뜯었어요 — 기운이 남아돌아요. 산책을 나가 주세요"
+                    PetNote.set(pid, "fun", "\(nameGa) 패드를 물어뜯었어요 — 기운이 남아돌아요. 산책을 나가 주세요")
                 } else {
-                    AppModel.shared.notice = "\(nameGa) 잠자리를 파헤치고 있어요 — 오늘 산책이 부족해요"
+                    PetNote.set(pid, "fun", "\(nameGa) 잠자리를 파헤쳤어요 — 오늘 산책이 부족해요")
                 }
                 return
             }
@@ -1617,6 +1631,7 @@ final class Dog {
     }
     private var perchGoal: Perch?
     private var mischiefAt: Double = 0
+    private var padOut = SIMD2<Float>(0, 1)
     /// 사고 치기 (코카, 산책 부족): 깔린 패드로 가서 물어뜯어 못 쓰게 함 — 없으면 잠자리(방석·담요)를 파헤치고 물고 흔듦
     private func mischief() -> Bool {
         if let pad = s.props.first(where: { $0.base == "pad" && simd_distance($0.pos, pos) < 6 }) {
@@ -1888,7 +1903,13 @@ final class Dog {
             let pad = s.prop("pad")
             // 배변 훈련(pet.train)만큼 패드로: 처음엔 25%, 패드에서 쌀 때마다 훈련 +0.06, 400일 넘으면 늘 패드 (사용자 확인: 원래대로)
             if let pad, Float.random(in: 0...1) < 0.25 + 0.75 * pet.train || age > 400 {
-                spot = SIMD2<Float>(pad.pos.x, pad.pos.z); target = pad
+                // 0.13.9: 패드 가운데에 엉덩이가 오게 — 들어온 쪽으로 몸 반 길이만큼 앞에 서서 바깥을 보고 앉음
+                // (전엔 가장자리에서 안쪽을 보고 앉아, 흔적이 앞쪽 가운데에 남아 어색했음)
+                let c = SIMD2<Float>(pad.pos.x, pad.pos.z)
+                var out = xz - c
+                out = simd_length(out) > 0.01 ? simd_normalize(out) : SIMD2<Float>(0, 1)
+                padOut = out
+                spot = c + out * (0.10 * g); target = pad
             } else {
                 target = nil
                 // 위가 트인 빈 바닥 (가구 밑에 싸서 보이지 않았음)
@@ -1897,11 +1918,16 @@ final class Dog {
             }
             phase = 1
         case 1:
-            let r = travel(dt, to: spot, reach: 0.09, fast: 1)
+            let r = travel(dt, to: spot, reach: target != nil ? 0.05 : 0.09, fast: 1)
             if r == 0 { return }
             anim.play("sniff_ground", then: "stand")
             fx("sniff", gain: -22)
-            phase = 2; until = now + 1.6
+            phase = target != nil && r == 1 ? 5 : 2; until = now + 1.6
+        case 5:
+            // 패드 위: 냄새를 맡고 나서 바깥쪽으로 돌아섬 (엉덩이가 가운데)
+            if anim.busy { return }
+            let o = SIMD3<Float>(pos.x + padOut.x, pos.y, pos.z + padOut.y)
+            if face(o, dt, rate: 2.5) { phase = 2; until = now + 0.4 }
         case 2:
             if now < until { return }
             let poop = needPoop

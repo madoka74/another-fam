@@ -322,6 +322,8 @@ final class Room {
     private var occluders: [UUID: ModelEntity] = [:]
     private var colliders: [UUID: Entity] = [:]
     private var meshAt: [UUID: Double] = [:], shapeAt: [UUID: Double] = [:]
+    /// 그물 조각마다 마지막으로 새로 온 때 (산책 문 닫힘 판단: 문이 열린 뒤 새로 온 그물만 닫힘 증거로 — 늦게 오는 예전 문짝 그물로 다시 닫지 않게)
+    private(set) var meshUpdated: [UUID: Double] = [:]
     private let floorSlab = Entity()
     var occlusion = true { didSet { for e in occluders.values { e.isEnabled = occlusion } } }
     var onAnchor: ((WorldAnchor, Bool) -> Void)?
@@ -541,6 +543,7 @@ final class Room {
             vertCache[a.id] = nil
             onMesh?(a)
             let now = CACurrentMediaTime()
+            meshUpdated[a.id] = now
             if now - (meshAt[a.id] ?? 0) > 1.2 {
                 meshAt[a.id] = now
                 enqueue(a.id)
