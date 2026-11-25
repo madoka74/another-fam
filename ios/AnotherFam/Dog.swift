@@ -1473,7 +1473,7 @@ final class Dog {
     /// 줄 끝: 다 풀린 줄(leashMax)보다 멀어지면 줄에 끌려 따라옴 — 목이 손잡이에서 줄 길이 안으로 오도록 몸을 옮기고,
     /// 다른 일을 하던 중이면(자다가·놀다가도) 산책 따라가기로. 끌려오는 동안은 걷는 모습으로 (미끄러지지 않게 걸음 맞춤)
     private func leashPull(_ dt: Float) {
-        guard s.walkPid == pid, let h = s.leashHand, act != .held, act != .fall, onPerch == nil || act == .perch else { return }
+        guard s.walkPid == pid, let h = s.leashTip, act != .held, act != .fall, onPerch == nil || act == .perch else { return }
         let hx = SIMD2<Float>(h.x, h.z)
         let d = simd_distance(xz, hx)
         let lim = s.leashMax - 0.08
@@ -1485,7 +1485,7 @@ final class Dog {
         let dir = (hx - xz) / max(d, 1e-4)
         let ex = min(d - lim, 1.2 * dt)                          // 한 화면에 끌리는 만큼 (초당 1.2m 까지 — 순간이동처럼 튀지 않게)
         let np = xz + dir * ex
-        if s.room.nav.walkable(np) { pos.x = np.x; pos.z = np.y }
+        if s.room.nav.walkable(np.x, np.y) { pos.x = np.x; pos.z = np.y }
         if !anim.moving { anim.setGait("walk") }
     }
 

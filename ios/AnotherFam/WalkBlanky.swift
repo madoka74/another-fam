@@ -459,7 +459,7 @@ final class WalkDog {
     /// 목 (줄 매는 자리)
     func neck(relativeTo e: Entity) -> SIMD3<Float> { entity.convert(position: skin.T[J.neck], to: e) }
 
-    func tick(_ dt: Float, speed: Float, owner moving: Bool) {
+    func tick(_ dt: Float, speed: Float, owner ownerMoving: Bool) {
         let gg = anim.growth.g
         moving = speed > 0.06
         if speed > 0.06 {
@@ -477,11 +477,11 @@ final class WalkDog {
             anim.rate = 1
             idleT += dt
             // 주인이 서 있으면: 잠깐 뒤 냄새 맡거나 곁에 앉음 (주인이 다시 걸으면 일어남)
-            if !moving && idleT > 1.2 && rest == "stand" {
+            if !ownerMoving && idleT > 1.2 && rest == "stand" {
                 rest = Float.random(in: 0...1, using: &g) < 0.55 ? "sit" : "sniff"
                 if rest == "sit" { anim.setPosture("sit") } else { anim.play("sniff_ground", then: "stand") }
             }
-            if moving && rest != "stand" { rest = "stand"; anim.setPosture("stand") }
+            if ownerMoving && rest != "stand" { rest = "stand"; anim.setPosture("stand") }
         }
         if speed > 0.06 && rest != "stand" { rest = "stand" }
         anim.wagBoost = 0.8

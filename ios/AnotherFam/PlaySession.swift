@@ -36,7 +36,7 @@ final class PlaySession {
     let leashMax: Float = 2.6
     @ObservationIgnored var leashTaut = false
     @ObservationIgnored var leashJerkAt: Double = -9
-    @ObservationIgnored var leashHand: SIMD3<Float>?
+    @ObservationIgnored var leashTip: SIMD3<Float>?
     var walking: Bool { walkPid != nil }
     var loading = true
     var canRehome = false                // 지난 자리를 못 찾을 때: '여기에 새로 자리 잡기' 단추
@@ -977,7 +977,7 @@ final class PlaySession {
     /// 산책: 그 팸에게 줄을 맴 (한 번에 한 팸) — 0.11.0
     func setWalking(_ pid: String, _ on: Bool) {
         walkPid = on ? pid : (walkPid == pid ? nil : walkPid)
-        if walkPid == nil { leash?.isEnabled = false; leashHand = nil; leashTaut = false }
+        if walkPid == nil { leash?.isEnabled = false; leashTip = nil; leashTaut = false }
         // 줄을 매면 자고 있어도 깨어 일어나 산책을 시작함 (0.13.8 — 전엔 자는 팸은 그대로 자고 줄만 늘어났음)
         if on, let d = dog(pid) { d.leashOn() }
     }
@@ -2141,7 +2141,7 @@ final class PlaySession {
         } else { handleQ = hq }
         ropeHand = hp
         let hb = hp + handleQ.act(SIMD3<Float>(0, 0.025, 0.118))                 // 줄이 나오는 곳: 통 앞 끝
-        leashHand = hb
+        leashTip = hb
         if leash == nil {
             let g = Entity()
             root.addChild(g)
