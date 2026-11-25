@@ -29,8 +29,9 @@ def sdf_body(p):
     d = smin(d, sd_ell(p, (0, .240, .136), (.043, .046, .044)), .014)             # 둥근 돔 머리
     d = smin(d, sd_ell(p, (0, .232, .166), (.026, .022, .016)), .010)             # 이마 턱(스톱)
     d = smin(d, sd_cone(p, (0, .2225, .170), (0, .2185, .205), .0265, .0225), .010)  # 넓고 네모난 주둥이
+    d = smin(d, sd_ell(p, (0, .2190, .190), (.0300, .0240, .0210)), .008)              # 0.13.8 사진: 옆으로 넓고 깊은 주둥이 (앞은 그대로 — 코 자리)
     for s in (1, -1):
-        d = smin(d, sd_ell(p, (s * .0135, .2085, .192), (.0135, .0145, .0185)), .008)  # 늘어진 윗입술
+        d = smin(d, sd_ell(p, (s * .0150, .2060, .192), (.0160, .0180, .0190)), .008)  # 늘어진 윗입술 (사진처럼 두툼하게 아래로)
     for s in (1, -1):
         d = smin(d, sd_cone(p, (s*.036, .146, .066), (s*.040, .085, .058), .028, .0185), .018)
         d = smin(d, sd_cone(p, (s*.040, .085, .058), (s*.040, .034, .066), .0185, .0145), .006)
@@ -39,8 +40,8 @@ def sdf_body(p):
         d = smin(d, sd_cone(p, (s*.042, .090, -.084), (s*.042, .048, -.124), .0205, .0135), .006)
         d = smin(d, sd_cone(p, (s*.042, .048, -.124), (s*.042, .022, -.116), .0135, .0135), .004)
         d = smin(d, sd_ell(p, (s*.042, .0150, -.108), (.0185, .0150, .0240)), .008)
-    # 꼬리: 등 높이에서 뒤로 곧게 (말티즈처럼 등 위로 말리지 않음) — 꼬리 첫 뼈에 붙어 통째로 흔들림
-    d = smin(d, sd_cone(p, (0, .172, -.124), (0, .186, -.215), .015, .009), .012)
+    # 꼬리: 등 높이에서 뒤로 곧게, 짧게 (0.13.8 사진·자료: 짧은 꼬리 — 전엔 길게 뻗은 깃털 꼬리)
+    d = smin(d, sd_cone(p, (0, .172, -.124), (0, .181, -.170), .015, .011), .012)
     return d
 
 
@@ -52,7 +53,7 @@ def sdf_jaw(p):
 def sdf_ear(s):
     """길고 넓은 늘어진 귀: 눈높이(머리 옆 낮게)에서 시작해 턱 아래까지"""
     def f(p):
-        d = sd_ell(p, (s*.049, .214, .132), (.0085, .044, .030))
+        d = sd_ell(p, (s*.049, .198, .130), (.0090, .060, .032))    # 0.13.8 사진: 턱 아래 가슴께까지 내려오는 긴 귀
         d = smin(d, sd_ell(p, (s*.046, .246, .134), (.010, .014, .022)), .010)       # 귀 뿌리
         return d
     return f
@@ -69,7 +70,7 @@ def bone_segs():
     segs[IDX["root"]].append((REST[IDX["root"]], np.array([0, .165, -.125])))
     segs[IDX["chest"]].append((REST[IDX["chest"]], np.array([0, .150, .085])))
     # 곧은 꼬리: 첫 뼈는 뿌리 쪽 절반, 둘째 뼈는 끝 쪽 (말티즈의 말린 꼬리 뼈 자리 대신 곧은 선)
-    segs[IDX["tail1"]].append((np.array([0, .172, -.126]), np.array([0, .186, -.215])))
+    segs[IDX["tail1"]].append((np.array([0, .172, -.126]), np.array([0, .181, -.170])))
     return segs
 
 
@@ -109,15 +110,15 @@ def fur_fields(v, n, part):
         L *= .05 + .95 * ss(dn, .010, .030)
         # 꼬리: 아래로 늘어지는 장식털
         tail = z < -.122
-        L = np.where(tail, .055, L); lg = np.where(tail, .9, lg)
+        L = np.where(tail, .028, L); lg = np.where(tail, .6, lg)
         comb[tail] = (0, -.8, -.2)
     elif part == "jaw":
         L[:] = .008; lg[:] = .2; comb[:] = (0, -.7, .05)
         L *= .2 + .8 * ss(.2165 - y, .0, .010)
     else:
         # 귀: 길고 물결진 장식털 — 아래로 갈수록 길게
-        t = ss(.250 - y, 0, .07)
-        L = .022 + .040 * t; lg = .35 + .45 * t
+        t = ss(.250 - y, 0, .09)
+        L = .024 + .050 * t; lg = .40 + .45 * t       # 아래로 갈수록 길고 물결진 털 (사진의 '머리카락처럼 웨이브 진 귀')
         comb[:] = (0, -.9, 0)
     return L, lg, comb
 
@@ -170,8 +171,8 @@ def main():
     rng = np.random.default_rng(9)
     parts = [("body", sdf_body, (-.09, -.005, -.235), (.09, .31, .24), 5800, None),
              ("jaw", sdf_jaw, (-.03, .188, .13), (.03, .235, .22), 260, ["jaw"]),
-             ("earL", sdf_ear(1), (.025, .155, .090), (.075, .275, .180), 360, ["earL", "head"]),
-             ("earR", sdf_ear(-1), (-.075, .155, .090), (-.025, .275, .180), 360, ["earR", "head"])]
+             ("earL", sdf_ear(1), (.025, .125, .085), (.075, .275, .180), 360, ["earL", "head"]),
+             ("earR", sdf_ear(-1), (-.075, .125, .085), (-.025, .275, .180), 360, ["earR", "head"])]
     V = []; Nn = []; UV = []; T = []; BI = []; BW = []; FL = []; LG = []; CB = []; PT = []; TZ = []
     off = 0
     for pi, (name, f, lo, hi, target, bones) in enumerate(parts):
@@ -213,7 +214,7 @@ def main():
             "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE_C), "nose": list(NOSE),
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
-            "noseS": [.0104, .0080, .0072], "eyeR": .0118, "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "fur": "cocker_fur"}
+            "noseS": [.0104, .0080, .0072], "eyeR": .0102, "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "fur": "cocker_fur"}
     js = json.dumps(meta).encode()
     js += b' ' * ((4 - len(js) % 4) % 4)
     with open(os.path.join(OUT, 'cocker.bin'), 'wb') as f:

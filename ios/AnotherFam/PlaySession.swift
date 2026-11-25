@@ -32,6 +32,11 @@ final class PlaySession {
     var shown = Family()
     var cardPid = ""                    // 카드에 보이는 팸 (탭한 팸)
     var walkPid: String?                // 산책 중인 팸 (줄을 맨 팸)
+    /// 줄이 다 풀리는 길이 (0.13.8) · 지금 다 풀려 팽팽한지 · 마지막으로 손으로 홱 당긴 때 · 줄 손잡이 자리(지금 좌표, 없으면 nil)
+    let leashMax: Float = 2.6
+    @ObservationIgnored var leashTaut = false
+    @ObservationIgnored var leashJerkAt: Double = -9
+    @ObservationIgnored var leashHand: SIMD3<Float>?
     var walking: Bool { walkPid != nil }
     var loading = true
     var canRehome = false                // 지난 자리를 못 찾을 때: '여기에 새로 자리 잡기' 단추
@@ -972,7 +977,9 @@ final class PlaySession {
     /// 산책: 그 팸에게 줄을 맴 (한 번에 한 팸) — 0.11.0
     func setWalking(_ pid: String, _ on: Bool) {
         walkPid = on ? pid : (walkPid == pid ? nil : walkPid)
-        if walkPid == nil { leash?.isEnabled = false }
+        if walkPid == nil { leash?.isEnabled = false; leashHand = nil; leashTaut = false }
+        // 줄을 매면 자고 있어도 깨어 일어나 산책을 시작함 (0.13.8 — 전엔 자는 팸은 그대로 자고 줄만 늘어났음)
+        if on, let d = dog(pid) { d.leashOn() }
     }
 
     // MARK: 가상 산책·산책 공간 (0.13.0)
@@ -1008,8 +1015,34 @@ final class PlaySession {
         return nil
     }
 
+    /// 코카가 패드를 물어뜯음 (0.13.8): 깔린 패드는 못 쓰게 됨(가득 찬 것처럼) — 새 패드로 갈아야 함
+    func tearPad(_ pid: String) {
+        home.padUses = 0
+        for p in props where p.base == "pad" { p.fill = 1 }
+    }
+
+    /// 산책 중 장소 바꾸기 (0.13.8): 산책은 그대로(줄도 맨 채) — 가상이면 나오는 연출 뒤에 새 장소로 들어가는 연출
+    @ObservationIgnored private var nextPlace: WalkPlace?
+    func switchWalk(to pl: WalkPlace) -> String? {
+        guard let pid = walkPid, pl != walkPlace || walkWorld?.phase == .leaving else { return nil }
+        if pl != .real {
+            guard scan == nil else { return "공간 스캔을 먼저 마쳐 주세요" }
+            guard let sid = WalkStore.shared.selected, WalkStore.shared.list.contains(where: { $0.id == sid }) else {
+                return "가상 산책에는 산책 공간이 필요해요 — 설정 > 산책 공간에서 집을 스캔하거나 어나더 스페이스에서 가져와 주세요"
+            }
+        }
+        if let w = walkWorld, w.phase != .done {
+            nextPlace = pl
+            walkPlace = pl
+            w.leave()
+            return nil
+        }
+        return startWalk(pid, place: pl)
+    }
+
     /// 산책 끝: 가상 산책이면 나오는 연출 뒤에 끝남
     func endWalk() {
+        nextPlace = nil
         if let w = walkWorld, w.phase != .done { w.leave(); return }
         finishWalk()
     }
@@ -1050,7 +1083,18 @@ final class PlaySession {
         room.nav.mask = w.navMask
         let wn = w.note ?? w.wxNote
         if walkNote != wn { walkNote = wn }
-        if w.phase == .done { finishWalk() }
+        if w.phase == .done {
+            if let np = nextPlace, let pid = walkPid {
+                // 장소 바꾸기: 지금 세계만 걷고 산책은 이어서 새 장소로
+                nextPlace = nil
+                walkWorld?.remove()
+                walkWorld = nil
+                room.nav.mask = nil
+                walkNote = nil
+                walkPlace = .real
+                if np != .real { _ = startWalk(pid, place: np) }
+            } else { finishWalk() }
+        }
         applyWalkHide()
     }
 
@@ -1524,6 +1568,8 @@ final class PlaySession {
     }
 
     /// 여는 동안의 시간 흐름 (욕구는 현실 시간으로, 포인트는 쓴 시간으로 — 팸 수만큼 더 쌓임, 0.11.0)
+    /// 이미 알린 '챙길 때' (팸 → 종류)
+    @ObservationIgnored private var careSeen: [String: Set<String>] = [:]
     private func live(_ dt: Float) {
         let h = dt / 3600
         func c(_ v: Float) -> Float { min(1, max(0, v)) }
@@ -1535,14 +1581,29 @@ final class PlaySession {
             let sleeping = pet.asleep
             let k: Float = sleeping ? 0.45 : 1
             let a = dog(pet.id)?.act
-            let active: Float = (a == .zoom || a == .fetch || a == .tug || a == .social) ? 6 : 1
-            pet.food = c(pet.food - d.food * h * k)
+            let active: Float = (a == .zoom || a == .fetch || a == .tug || a == .social || a == .heel) ? (a == .heel ? 2 : 6) : 1
+            // 건강 관리 (0.13.8): 함께하는 동안에도 같은 규칙 — 때를 놓치면 병이 날 수 있고, 앓으면 덜 먹고 쉽게 지치고 건강이 떨어짐
+            let ag = pet.age()
+            let before = pet.ill
+            Care.risk(&pet, ag: ag, h: h, month: Calendar.current.component(.month, from: Date()))
+            if pet.ill != before, let i = Care.ills[pet.ill] { AppModel.shared.notice = "\(pet.name) — \(i.name)에 걸린 것 같아요 · \(i.sign) · \(i.cure)이 필요해요" }
+            let fx = Care.effect(pet, ag: ag)
+            // 새로 챙길 때가 된 것은 바로 알려 줌 (한 가지씩 한 번)
+            let dues = Care.dues(pet, ag: ag)
+            let ids = Set(dues.map(\.id))
+            if let d = dues.first(where: { !(careSeen[pet.id] ?? []).contains($0.id) }) {
+                AppModel.shared.notice = "\(pet.name) · \(d.text)" + (d.late ? " — 늦어지면 병에 걸릴 수 있어요" : " · 상점 › 건강에서")
+            }
+            careSeen[pet.id] = ids
+            pet.food = c(pet.food - d.food * h * k * fx.hunger)
             pet.water = c(pet.water - d.water * h * k * (active > 1 ? 2 : 1))
             pet.potty = c(pet.potty - d.potty * h * k)
-            pet.energy = c(pet.energy + (sleeping ? 0.22 : -st.awakeDrain(kd) * active) * h)
+            pet.energy = min(fx.energyCap, c(pet.energy + (sleeping ? 0.22 : -st.awakeDrain(kd) * active * fx.drain) * h))
             if !sleeping { pet.fun = c(pet.fun - d.fun * h); pet.love = c(pet.love - d.love * h * 0.5) }
-            pet.clean = c(pet.clean - 0.004 * h)
-            if pet.food < 0.08 || (pet.water < 0.08 && d.water > 0) { pet.health = max(0.25, pet.health - 0.02 * h) } else { pet.health = min(1, pet.health + 0.012 * h) }
+            pet.clean = c(pet.clean - (0.004 + fx.messy) * h)
+            if pet.food < 0.08 || (pet.water < 0.08 && d.water > 0) { pet.health = max(0.25, pet.health - 0.02 * h) }
+            else if fx.healthLoss > 0 { pet.health = max(fx.floor, pet.health - fx.healthLoss * h) }
+            else { pet.health = min(1, pet.health + 0.012 * h * fx.recover) }
             fam.pets[i] = pet
         }
         // 포인트: 함께한 시간 6초에 1P × 팸 수 (1마리 1분 10P, 3마리 1분 30P)
@@ -2080,6 +2141,7 @@ final class PlaySession {
         } else { handleQ = hq }
         ropeHand = hp
         let hb = hp + handleQ.act(SIMD3<Float>(0, 0.025, 0.118))                 // 줄이 나오는 곳: 통 앞 끝
+        leashHand = hb
         if leash == nil {
             let g = Entity()
             root.addChild(g)
@@ -2148,17 +2210,21 @@ final class PlaySession {
             ropeOld = rope; ropeSlackT = 0; ropeLastD = dist
         }
         // 길이: 멀어지면 팽팽 / 가까워지면 늘어진 만큼 곧바로 감아 들임
+        // 0.13.8: 줄은 leashMax(2.6m)까지만 풀림 — 거기서 멈춰 팽팽해지고, 그보다 멀어지면 팸이 끌려옴(Dog.leashPull).
+        // 0.13.7 까지는 한도 없이 거리만큼 계속 풀려, 멀리서 자는 팸까지 늘어진 줄이 끝없이 이어졌음
+        leashTaut = dist >= leashMax - 0.03
+        // 손을 팸 반대쪽으로 홱 당김(팽팽할 때 손이 초당 0.7m 넘게 멀어짐): 팸이 곧바로 따라옴
+        let away = (dist - ropeLastD) / max(dt, 1e-3)
+        if leashTaut && away > 0.7 { leashJerkAt = now }
         ropeLastD = dist
-        let leashMax: Float = 3.0                                   // 자동 줄 3m
-        if dist >= ropeLen { ropeLen = dist; ropeSlackT = 0 }
+        if dist >= ropeLen { ropeLen = min(dist, leashMax); ropeSlackT = 0 }
         else {
-            ropeLen = min(ropeLen, max(leashMax, dist))
+            ropeLen = min(ropeLen, leashMax)
             ropeSlackT += dt
             let tight = dist * 1.015
-            // 손잡이 태엽이 감아 들임 (0.13.6: 0.6초 기다렸다 0.7초에 걸쳐 감던 것을, 다가오는 중에도 0.1초 뒤부터 곧바로 —
-            // 남은 길이를 0.2초 남짓에 감되 초당 2.5m 를 넘지 않게. 실제 자동 줄처럼 늘어진 줄이 오래 남지 않음)
-            if ropeSlackT > 0.1 && ropeLen > tight {
-                let step = min((ropeLen - tight) * min(1, dt / 0.2), 2.5 * dt)
+            // 손잡이 태엽이 감아 들임: 늘어지면 0.05초 뒤부터 남은 길이를 0.15초 남짓에, 초당 3m 까지 (자동 줄처럼 거의 바로)
+            if ropeSlackT > 0.05 && ropeLen > tight {
+                let step = min((ropeLen - tight) * min(1, dt / 0.15), 3.0 * dt)
                 ropeLen -= step
             }
         }

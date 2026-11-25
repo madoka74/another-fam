@@ -1017,6 +1017,12 @@ final class Dog {
         senseHands(dt)
         react(dt)
         step(dt)
+        leashPull(dt)
+        // 심장사상충: 움직이다 이따금 기침 (0.13.8 — 재채기 소리로)
+        if pet.ill == "heartworm" && act != .sleep && s.now > coughAt {
+            coughAt = s.now + Double.random(in: 25...70)
+            fx("sneeze", gain: -16)
+        }
         chatter()
         // 높이: 디딘 면에 붙음 (안겼을 때·떨어질 때 빼고)
         // 앞발·뒷발 아래 높이를 따로 봄: 방석 둘레 쿠션처럼 높이가 다른 곳에선 몸을 기울여 넘어감
@@ -1310,6 +1316,21 @@ final class Dog {
             thinking = false
         case .wander:
             let r = travel(dt, to: spot, reach: 0.1, fast: 0)
+            if r != 0 && (mischiefPad || mischiefBed) {
+                // 도착: 앞발로 파헤치고 물어 흔듦 → 패드면 못 쓰게 됨 (알림)
+                let pad = mischiefPad
+                mischiefPad = false; mischiefBed = false
+                begin(.idle, for: 4)
+                anim.play("dig", then: standName)
+                fx("rustle", gain: -12)
+                if pad {
+                    s.tearPad(pid)
+                    AppModel.shared.notice = "\(nameGa) 패드를 물어뜯었어요 — 기운이 남아돌아요. 산책을 나가 주세요"
+                } else {
+                    AppModel.shared.notice = "\(nameGa) 잠자리를 파헤치고 있어요 — 오늘 산책이 부족해요"
+                }
+                return
+            }
             if r != 0 {
                 begin(.idle, for: Double.random(in: 1.5...5))
                 // 코카: 냄새를 따라온 곳에서 한참 킁킁 (0.13.6)
@@ -1413,16 +1434,59 @@ final class Dog {
                 else { begin(.idle, for: 1) }
             }
         case .heel:
-            // 산책: 사람 왼쪽 옆 조금 앞을 따라가고, 멈추면 냄새를 맡음
+            // 산책: 사람 왼쪽 옆 조금 앞을 따라가고, 멈추면 냄새를 맡음.
+            // 0.13.8: 지쳐도(기운 25% 아래) 멈추지 않고 천천히 걸어서 따라옴. 밖(가상 산책)에서는 신이 나서 더 활발 —
+            // 떨어지면 빨리 따라붙고(종종걸음), 냄새를 더 자주 맡고, 꼬리를 더 흔들고, 기분·놀이가 차오름. 줄을 홱 당기면 바로 붙음
             guard (s.walkPid == pid) else { begin(.idle, for: 1); return }
+            let outside = s.walkPlace != .real
+            let tired = pet.energy < 0.25
             let f = s.userFwd, side = SIMD3<Float>(f.z, 0, -f.x)
             let hp: SIMD3<Float> = s.userPos + f * 0.45 + side * 0.4
-            let r = travel(dt, to: SIMD2<Float>(hp.x, hp.z), reach: 0.3, fast: 1)
+            let dh = simd_distance(xz, SIMD2<Float>(hp.x, hp.z))
+            let jerked = s.now - s.leashJerkAt < 1.5
+            let lvl = tired ? (jerked || s.leashTaut ? 1 : 0) : ((dh > (outside ? 0.9 : 1.6) || jerked || s.leashTaut) ? 1 : 0)
+            let r = travel(dt, to: SIMD2<Float>(hp.x, hp.z), reach: 0.3, fast: lvl)
             if r == 1 && !anim.busy && now > nextFidget {
-                nextFidget = now + Double.random(in: 4...9)
-                anim.play("sniff_ground", then: "stand")
+                nextFidget = now + (outside ? Double.random(in: 2.5...6) : Double.random(in: 4...9))
+                anim.play(outside && Float.random(in: 0...1) < 0.3 ? "sniff_air" : "sniff_ground", then: "stand")
+            }
+            if outside {
+                pet.love = min(1, pet.love + Float(dt) * 0.002)
+                pet.fun = min(1, pet.fun + Float(dt) * 0.006)
             }
         }
+    }
+
+    // MARK: 산책 줄 (0.13.8)
+    /// 줄을 맴: 자고 있으면 깨서(하품·기지개) 산책을 시작, 소파 위면 내려와서
+    func leashOn() {
+        if pet.asleep || act == .sleep {
+            pet.asleep = false
+            awakeUntil = s.now + 1800
+            anim.overlay("yawn")
+        }
+        if let pc = onPerch { perchGoal = pc; begin(.perch); phase = 5; return }
+        if act == .held || act == .fall { return }
+        begin(.heel)
+    }
+
+    /// 줄 끝: 다 풀린 줄(leashMax)보다 멀어지면 줄에 끌려 따라옴 — 목이 손잡이에서 줄 길이 안으로 오도록 몸을 옮기고,
+    /// 다른 일을 하던 중이면(자다가·놀다가도) 산책 따라가기로. 끌려오는 동안은 걷는 모습으로 (미끄러지지 않게 걸음 맞춤)
+    private func leashPull(_ dt: Float) {
+        guard s.walkPid == pid, let h = s.leashHand, act != .held, act != .fall, onPerch == nil || act == .perch else { return }
+        let hx = SIMD2<Float>(h.x, h.z)
+        let d = simd_distance(xz, hx)
+        let lim = s.leashMax - 0.08
+        guard d > lim else { return }
+        if act != .heel && act != .perch {
+            if pet.asleep { pet.asleep = false; awakeUntil = s.now + 1800 }
+            begin(.heel)
+        }
+        let dir = (hx - xz) / max(d, 1e-4)
+        let ex = min(d - lim, 1.2 * dt)                          // 한 화면에 끌리는 만큼 (초당 1.2m 까지 — 순간이동처럼 튀지 않게)
+        let np = xz + dir * ex
+        if s.room.nav.walkable(np) { pos.x = np.x; pos.z = np.y }
+        if !anim.moving { anim.setGait("walk") }
     }
 
     // MARK: 무엇을 할지
@@ -1430,7 +1494,7 @@ final class Dog {
         if cat { thinkCat(); return }
         var p = pet
         let now = s.now
-        let sleepy = PetState.sleepy(hour: s.hour, stage: stage, energy: p.energy) && (s.now > awakeUntil || p.energy < 0.1)      // 이름 불러 깨운 뒤 한동안은 깨어 있음 (0.12.8)
+        let sleepy = (PetState.sleepy(hour: s.hour, stage: stage, energy: p.energy) || (p.ill == "infect" && p.energy < 0.6)) && (s.now > awakeUntil || p.energy < 0.1)      // 이름 불러 깨운 뒤 한동안은 깨어 있음 (0.12.8). 전염병을 앓으면 축 처져 자꾸 잠 (0.13.8)
         if let pc = onPerch {
             // 소파 위에서 다른 일을 하다 돌아옴: 조금 더 쉬다가 내려감
             perchGoal = pc
@@ -1473,14 +1537,24 @@ final class Dog {
         if simd_distance(me, userAnchor) > 0.6 { userAnchor = me; userMovedAt = now }
         let dUser = simd_distance(pos, s.userPos)
         let ageNear: [Stage: Float] = [.social: 0.12, .juvenile: 0.05, .adolescent: -0.05, .adult: 0, .mature: 0.05, .senior: 0.1]
-        let want = max(0.05, min(0.9, 0.32 + (ageNear[stage] ?? 0) + 0.5 * (1 - p.love) + 0.15 * p.bond
+        // 코카(0.13.8 자료): 사람을 좋아하고 관심받기를 무척 좋아함 — 곁에 오려는 마음이 더 큼
+        let want = max(0.05, min(0.9, 0.32 + (cocker ? 0.12 : 0) + (ageNear[stage] ?? 0) + 0.5 * (1 - p.love) + 0.15 * p.bond
                                       + min(0.35, awayT / 150) - min(0.45, nearT / 100)))
         if now - userMovedAt < 4 && dUser > 1.1 && p.energy > 0.2 && Float.random(in: 0...1) < want * (0.4 + 0.4 * p.bond) { begin(.come); return }
         // 놀이: 말티즈는 깨어 있으면 장난이 많음 — 나이마다 다르게 (어린 강아지·청소년기가 가장, 노견은 덜)
         // 코카스패니얼(0.13.6): 운동량이 많은 사냥개라 다 자라서도 잘 놀고(성견 1.0·중년 0.8), 물어 오기를 무척 좋아함
         let livelyMap: [Stage: Float] = cocker ? [.social: 1.0, .juvenile: 1.2, .adolescent: 1.2, .adult: 1.0, .mature: 0.8, .senior: 0.45]
                                                : [.social: 1.0, .juvenile: 1.2, .adolescent: 1.15, .adult: 0.85, .mature: 0.65, .senior: 0.35]
-        let lively: Float = livelyMap[stage] ?? 0.8
+        // 코카(0.13.8 자료 — '활동량이 넘쳐 에너지를 못 풀면 사고를 쳐 악마견'): 오후가 되도록 오늘 산책이 300m 에 못 미치면
+        // 기운이 남아돌아 더 들뜨고(뛰어다니기·짖기), 이따금 사고를 침(패드를 물어뜯음). 산책을 넉넉히(800m 넘게) 한 날은 차분함
+        let restless = cocker && stage.rawValue >= Stage.juvenile.rawValue && stage != .senior && s.hour >= 12 && p.walkM < 300 && p.energy > 0.5
+        let walkedWell = cocker && p.walkM >= 800
+        if restless && now > mischiefAt && Float.random(in: 0...1) < 0.12 {
+            mischiefAt = now + Double.random(in: 240...600)
+            if mischief() { return }
+        }
+        // 앓는 동안은 잘 놀지 않음 (0.13.8)
+        let lively: Float = (livelyMap[stage] ?? 0.8) * (pet.ill.isEmpty ? 1 : (pet.ill == "teeth" ? 0.8 : 0.35)) * (restless ? 1.35 : (walkedWell ? 0.8 : 1))
         let playful: Float = min(1, 0.3 + 0.7 * (1 - p.fun)) * lively * (p.energy > 0.25 ? 1 : 0.25)
         if Float.random(in: 0...1) < playful * 0.6 {
             let toys = s.props.filter { $0.kind == .toy && $0.heldBy == nil && simd_distance($0.pos, pos) < 5 && $0.pos.y - (s.room.floorY ?? 0) < 0.25 && canReach($0) }
@@ -1492,7 +1566,7 @@ final class Dog {
             }
             if stage.rawValue >= Stage.social.rawValue && stage != .senior && Float.random(in: 0...1) < 0.5 * lively, let q = s.room.nav.randomSpot(near: xz, rMin: 0.8, rMax: 2.5) {
                 spot = q; begin(.zoom); until = now + 9
-                if Float.random(in: 0...1) < (cocker ? 0.2 : 0.5) { bark() }
+                if Float.random(in: 0...1) < (cocker ? (restless ? 0.6 : 0.2) : 0.5) { bark() }
                 return
             }
             if dUser < 3 && p.bond > 0.1 && Float.random(in: 0...1) < want * 0.6 { begin(.come); return }      // 사람에게 와서 놀자고 조름
@@ -1542,6 +1616,31 @@ final class Dog {
         fidget()
     }
     private var perchGoal: Perch?
+    private var mischiefAt: Double = 0
+    /// 사고 치기 (코카, 산책 부족): 깔린 패드로 가서 물어뜯어 못 쓰게 함 — 없으면 잠자리(방석·담요)를 파헤치고 물고 흔듦
+    private func mischief() -> Bool {
+        if let pad = s.props.first(where: { $0.base == "pad" && simd_distance($0.pos, pos) < 6 }) {
+            spot = SIMD2<Float>(pad.pos.x, pad.pos.z)
+            mischiefPad = true
+            begin(.wander); sniffy = false
+            return true
+        }
+        if let bed = s.props.first(where: { ["bed", "blanket", "cushion"].contains($0.base) && simd_distance($0.pos, pos) < 6 }) {
+            spot = SIMD2<Float>(bed.pos.x, bed.pos.z)
+            mischiefPad = false
+            begin(.wander); sniffy = false
+            mischiefBed = true
+            return true
+        }
+        return false
+    }
+    /// 이름 + 이/가 (받침 있으면 '깨몽이가')
+    private var nameGa: String {
+        guard let c = pet.name.unicodeScalars.last, c.value >= 0xAC00, c.value <= 0xD7A3 else { return pet.name + "가" }
+        return pet.name + ((c.value - 0xAC00) % 28 == 0 ? "가" : "이가")
+    }
+    private var mischiefPad = false
+    private var mischiefBed = false
     private var bringToUser = false
     private var shakeIt = false
     private var userAnchor = SIMD2<Float>(0, 0)
@@ -2438,7 +2537,7 @@ final class Dog {
         p.food = min(1, p.food + 0.04)
         p.fun = min(1, p.fun + 0.05)
         p.bond = min(1, p.bond + 0.006)
-        if t.base == "dental" { p.clean = min(1, p.clean + 0.05) }
+        if t.base == "dental" { p.clean = min(1, p.clean + 0.05); Care.apply("dental", to: &p) }    // 덴탈 껌 = 양치 (0.13.8)
         pet = p
         s.removeProp(t)
         target = nil
@@ -2658,7 +2757,8 @@ final class Dog {
 
     /// 재주를 해서 간식을 받음: 그 재주를 더 익히고, 6초 안에 들은 낱말을 그 재주와 짝지음 (다른 재주와의 짝은 조금 약해짐)
     private func associate(_ k: String, _ p: inout PetState) {
-        let v = min(1, (p.tricks[k] ?? 0) + 0.12)
+        // 코카(0.13.8 자료): 지능이 높고 호기심이 많아 재주를 더 빨리 익힘
+        let v = min(1, (p.tricks[k] ?? 0) + (cocker ? 0.15 : 0.12))
         p.tricks[k] = v
         let name = p.name.lowercased().replacingOccurrences(of: " ", with: "")
         // 간식을 먹기 전 15초 안에 들은 말 (0.10.4 까지 6초 — 엎드린 뒤 말하고 간식을 주기까지 넘기 쉬웠음)
@@ -2667,7 +2767,7 @@ final class Dog {
         for w in ws {
             var m = p.words[w] ?? [:]
             let before = m[k] ?? 0
-            m[k] = min(1, before + 0.2)
+            m[k] = min(1, before + (cocker ? 0.25 : 0.2))
             for (o, x) in m where o != k { m[o] = max(0, x - 0.08) }
             p.words[w] = m
             // 배우는 만큼 바로 보여 줌 (0.9: 20%·80% 넘을 때만 알려 줘 배우는지 알 수 없었음)
@@ -2831,6 +2931,7 @@ final class Dog {
     private var fromP = SIMD3<Float>(0, 0, 0), toP = SIMD3<Float>(0, 0, 0)
     private var perchSpot = SIMD2<Float>(0, 0)
     private var lapNext: Double = 0
+    private var coughAt: Double = 0
     private var landY: Float = 0
 
     /// 소파·탁자 위에 내려놓임: 그 면 위에서 쉬다가, 뛰어내릴 만한 높이면 스스로 내려옴 (너무 높으면 낑낑대며 안아 주길 기다림)
@@ -3316,7 +3417,7 @@ extension Dog {
     func thinkCat() {
         var p = pet
         let now = s.now
-        let sleepy = PetState.sleepy(hour: s.hour, stage: stage, energy: p.energy) && (s.now > awakeUntil || p.energy < 0.1)      // 이름 불러 깨운 뒤 한동안은 깨어 있음 (0.12.8)
+        let sleepy = (PetState.sleepy(hour: s.hour, stage: stage, energy: p.energy) || (p.ill == "infect" && p.energy < 0.6)) && (s.now > awakeUntil || p.energy < 0.1)      // 이름 불러 깨운 뒤 한동안은 깨어 있음 (0.12.8). 전염병을 앓으면 축 처져 자꾸 잠 (0.13.8)
         if let pc = onPerch {
             perchGoal = pc
             begin(.perch)

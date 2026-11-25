@@ -208,6 +208,14 @@ struct HomeTab: View {
         }
     }
 
+    /// 지금 산책을 못 하는 까닭 (nil 이면 산책 가능)
+    private func walkBlock(_ p: PetState) -> String? {
+        guard let s = model.session else { return "'팸들과 함께하기'를 누르면 산책할 수 있어요" }
+        if let w = s.walkPid, w != p.id { return "다른 팸이 산책 중이에요" }
+        if s.scan != nil { return "공간 스캔 중이에요" }
+        return nil
+    }
+
     /// 팸 하나: 이름·나이·시기, 고리 8개(누르면 그 욕구 안내), 산책
     private func petCard(_ p: PetState) -> some View {
         let age = p.age()
@@ -225,6 +233,11 @@ struct HomeTab: View {
                 Text("함께한 지 \(days)일").font(.caption).foregroundStyle(.secondary)
             }
             ProgressView(value: min(1, age / p.maxAge))
+            // 건강 관리 (0.13.8): 앓는 병·챙길 때가 된 것 — 건강 고리를 누르지 않아도 보이게
+            if let c = Care.summary(p) {
+                Label(c, systemImage: p.ill.isEmpty ? "syringe.fill" : "cross.case.fill").font(.callout)
+                    .foregroundStyle(p.ill.isEmpty ? Color.orange : Color.red)
+            }
             HStack(spacing: 14) {
                 ForEach(0..<items.count, id: \.self) { i in
                     let k = NeedInfo.key(items[i].0)
@@ -236,13 +249,26 @@ struct HomeTab: View {
                     .buttonStyle(RingPress())
                 }
                 Spacer(minLength: 0)
-                if p.has("leash") && age >= 70 {
+                // 산책 (0.13.8): 고양이는 산책하지 않음(따로 구상 중). '팸들과 함께하기'로 팸들이 나와 있을 때만 누를 수 있고, 다른 팸이 산책 중이면 끝난 뒤에
+                if p.breed.kind == .dog && p.has("leash") && age >= 70 {
                     VStack(spacing: 4) {
                         if walkingMe {
                             Button {
                                 model.session?.endWalk()
                             } label: {
                                 Label("산책 끝", systemImage: "figure.walk").frame(minWidth: 110, minHeight: 40)
+                            }
+                            // 산책을 끝내지 않고 다른 장소로 (0.13.8)
+                            Menu {
+                                ForEach(WalkPlace.allCases.filter { $0 != model.session?.walkPlace }) { pl in
+                                    Button {
+                                        if let n = model.session?.switchWalk(to: pl) { model.notice = n }
+                                    } label: {
+                                        Label(pl.title + " — " + pl.note, systemImage: pl.icon)
+                                    }
+                                }
+                            } label: {
+                                Label("장소 바꾸기", systemImage: "arrow.triangle.2.circlepath").frame(minWidth: 110, minHeight: 34)
                             }
                         } else {
                             // 어디를 산책할지 (0.13.0): 현실 / 집 앞 / 공원 / 바닷가
@@ -258,6 +284,8 @@ struct HomeTab: View {
                             } label: {
                                 Label("산책", systemImage: "figure.walk").frame(minWidth: 110, minHeight: 40)
                             }
+                            .disabled(walkBlock(p) != nil)
+                            if let why = walkBlock(p) { Text(why).font(.caption).foregroundStyle(.secondary).frame(maxWidth: 220) }
                         }
                         if walkingMe, let n = model.session?.walkNote { Text(n).font(.caption).foregroundStyle(.orange).frame(maxWidth: 220) }
                         Text("오늘 \(Int(p.walkM))m").font(.caption).foregroundStyle(.secondary)
@@ -350,7 +378,7 @@ struct ScopeBadge: View {
 /// 위: 공용 살림(상점과 같은 갈래). 아래: 팸마다 따로 쓰는 물건(이름 붙은 그릇·잠자리·줄·젖병) — 0.11.0
 struct StorageTab: View {
     private var model: AppModel { AppModel.shared }
-    private static let instant: Set<String> = ["vaccine", "checkup", "joint", "wipes", "toothpaste", "heartworm", "probiotic"]
+    private static let instant: Set<String> = ["vaccine", "checkup", "joint", "wipes", "toothpaste", "heartworm", "probiotic", "deworm"]
     private static let handy: Set<String> = ["bottle", "brush", "treat", "dental", "shampoo", "wand"]
 
     // 상점과 같은 갈래로 나눠 보여 줌 (0.10.7: 한 줄로 이어져 사료는 위·물병은 맨 아래라 오가기 번거로웠음)

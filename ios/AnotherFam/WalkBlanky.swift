@@ -116,7 +116,9 @@ final class WalkBlankys {
     private func add(inside: Bool, at p0: SIMD3<Float>, yaw: Float, height h: Float) -> Agent? {
         guard let f = BlankyFigure(height: h, look: .color, tint: env.light, orbs: 1, seed: g.next(), pen: 0.004, order: 6) else { return nil }
         var p = p0; p.y = env.ground
-        let a = Agent(f, inside: inside, at: p, yaw: yaw, speed: Float.random(in: 0.34...0.48, using: &g),
+        // 걷는 빠르기 (0.13.8): 사람이 천천히 산책하는 빠르기(바깥 0.65~0.9m/s, 안쪽 0.5~0.65m/s) — 0.13.7 의 0.34~0.48m/s 는
+        // 보폭(키의 62%로 두 걸음)에 비해 너무 느려 걸음 수가 적고 미끄러져 가는 듯 보였음
+        let a = Agent(f, inside: inside, at: p, yaw: yaw, speed: inside ? Float.random(in: 0.5...0.65, using: &g) : Float.random(in: 0.65...0.9, using: &g),
                       t: Float.random(in: 0...50, using: &g), wait: Float.random(in: 1...6, using: &g))
         f.root.position = p
         f.root.orientation = BK.ry(yaw)
@@ -351,6 +353,7 @@ final class WalkBlankys {
         v.y = 0
         let dist = simd_length(v)
         var sp: Float = 0
+        var mv = SIMD3<Float>(0, 0, 0), mvMax: Float = 0              // 이번 화면에 갈 쪽·최대 거리 (다리 동작 빠르기만큼 감 — 아래)
         if a.turnWait > 0 {
             // 돌아서려는 블랭키씨 곁으로 (옆 45cm)
             let side = SIMD3<Float>(cos(a.yaw), 0, -sin(a.yaw))
@@ -358,17 +361,31 @@ final class WalkBlankys {
             to.y = 0
             let l = simd_length(to)
             if l > 0.05 && (!a.inside || env.inFree(d.pos + to / l * 0.1, 0.12)) {
-                sp = min(0.6, l * 2)
-                d.pos += to / l * min(l, sp * dt)
+                sp = d.gaitSpeed(min(0.6, l * 2))
                 d.yaw += BK.adiff(atan2(to.x, to.z), d.yaw) * min(1, dt * 4)
+                let fwd = SIMD3<Float>(sin(d.yaw), 0, cos(d.yaw))
+                mv = fwd * max(0, simd_dot(fwd, to / l)); mvMax = l
             }
-        } else if dist > 0.04 {
-            sp = min(max(a.speed * 1.15, dist * 1.6), 1.2)
-            d.pos += v / dist * min(dist, sp * dt)
-            d.yaw += BK.adiff(atan2(v.x, v.z), d.yaw) * min(1, dt * 5)
+        } else if dist > (d.moving ? 0.08 : 0.3) {
+            // 다리 놀림과 맞는 빠르기로만 움직임 (0.13.8 — 거리에 비례해 아무 빠르기로나 끌려가 미끄러져 보였음):
+            // 걷기·종종걸음 동작의 빠르기 범위 안에서 고르고, 가까워지면 멈춤(30cm 넘게 벌어져야 다시 걸음 — 찔끔찔끔 미끄러지지 않게)
+            let want = min(max(a.speed, dist * 1.3), a.speed * 1.6)
+            sp = d.gaitSpeed(want)
+            let turn = BK.adiff(atan2(v.x, v.z), d.yaw)
+            d.yaw += max(-3 * dt, min(3 * dt, turn))
+            if abs(turn) < 1.2 {
+                let fwd = SIMD3<Float>(sin(d.yaw), 0, cos(d.yaw))
+                // 앞으로만 걸음 (옆걸음으로 미끄러지지 않게): 몸이 향한 쪽으로, 목표 쪽 성분만큼
+                mv = fwd * max(0, simd_dot(fwd, v / dist)); mvMax = dist
+            }
         }
-        d.pos.y = env.ground
         d.tick(dt, speed: sp, owner: walking || a.turnWait > 0)
+        var np = d.pos + mv * min(mvMax, d.curSpeed * dt)
+        // 안쪽: 몸이 향한 쪽이 가구 가까이로 빗나가면 지나온 길 쪽 그대로 (가구에 묻히지 않게)
+        if a.inside && simd_length(mv) > 0 && !env.inFree(np, 0.1) && dist > 1e-3 { np = d.pos + v / dist * min(dist, d.curSpeed * dt) }
+        d.pos = np
+        d.pos.y = env.ground
+        d.place()
         // 줄: 블랭키씨 손 → 팸 목 (가까우면 늘어짐 — 짧은 현수선)
         let hand = a.fig.hand.position(relativeTo: root)
         let neck = d.neck(relativeTo: root)
@@ -407,6 +424,16 @@ final class WalkDog {
     var pos = SIMD3<Float>(0, 0, 0)
     var yaw: Float = 0
     private var idleT: Float = 0
+    private(set) var moving = false
+    /// 지금 다리 동작이 내는 빠르기 (걸음이 빨라지고 느려지는 사이에도 발과 땅이 맞게 — 이만큼만 옮김)
+    var curSpeed: Float { anim.speed }
+    /// 원하는 빠르기 → 걷기/종종걸음 동작으로 낼 수 있는 빠르기 (동작 빠르기 0.75~1.3배 안)
+    func gaitSpeed(_ want: Float) -> Float {
+        let gg = anim.growth.g
+        let w = walkSpeed * gg, t = trotSpeed * gg
+        if want <= w * 1.3 { return min(max(want, w * 0.75), w * 1.3) }
+        return min(max(want, t * 0.75), t * 1.3)
+    }
     private var rest = "stand"
     private var g: SeededRNG
 
@@ -434,15 +461,16 @@ final class WalkDog {
 
     func tick(_ dt: Float, speed: Float, owner moving: Bool) {
         let gg = anim.growth.g
+        moving = speed > 0.06
         if speed > 0.06 {
             idleT = 0
             let base = walkSpeed * gg
-            if speed > base * 1.5 {
+            if speed > base * 1.3 {
                 anim.setGait("trot")
-                anim.rate = min(1.5, max(0.7, speed / max(0.05, trotSpeed * gg)))
+                anim.rate = min(1.3, max(0.75, speed / max(0.05, trotSpeed * gg)))
             } else {
                 anim.setGait("walk")
-                anim.rate = min(1.5, max(0.6, speed / max(0.05, base)))
+                anim.rate = min(1.3, max(0.75, speed / max(0.05, base)))
             }
         } else {
             anim.setGait(nil)

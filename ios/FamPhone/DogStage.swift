@@ -118,9 +118,15 @@ final class DogStage {
         }
         switch doing {
         case .sleeping:
+            // 자는 자세 (0.13.8): 늘 웅크린 자세 하나였던 것을, 비전 앱처럼 웅크리기·옆으로 눕기·엎드려 턱 괴기(고양이는 식빵도) 중에서
+            // 팸마다·시간마다 바뀌게 (한 잠 동안은 같은 자세). 늙으면 옆으로 눕기를 더 자주
             let senior = Stage.of(pet.age(), pet.breed.kind) == .senior
-            a.setPosture(senior ? "side" : "curl")
-            holdNext = senior ? "sleep_side" : "sleep_curl"
+            let opts: [(String, String)] = cat ? [("curl", "sleep_curl"), ("side", "sleep_side"), ("rest", "sleep_rest"), ("loaf", "sleep_loaf")]
+                                               : [("curl", "sleep_curl"), ("side", "sleep_side"), ("rest", "sleep_rest")]
+            let h = Int(Date().timeIntervalSince1970 / 5400) &+ pet.id.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }
+            let pick = senior && h % 2 == 0 ? ("side", "sleep_side") : opts[h % opts.count]
+            a.setPosture(pick.0)
+            holdNext = pick.1
         case .bored: a.setPosture(cat ? "loaf" : "rest")
         case .potty, .together, .happy: a.setPosture("stand")
         default: a.setPosture("sit")

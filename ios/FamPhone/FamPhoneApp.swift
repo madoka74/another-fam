@@ -203,9 +203,9 @@ final class PhoneModel {
 /// 처음 그렇게 될 때 알리고, 그대로 두면 몇 시간마다 다시(점점 간절하게) 알림 — 0.9 까지는 종류마다 처음 한 번만 울려,
 /// 새벽에 밥을 준 뒤 오후까지 알림이 하나뿐이었음. 비전 앱이 새 상태를 올릴 때마다 처음부터 다시 셈
 enum Forecast {
-    static let kinds = ["food", "water", "fun", "love", "mess", "potty", "health"]
+    static let kinds = ["food", "water", "fun", "love", "mess", "potty", "health", "care"]
     /// 다시 알리는 간격 (시간)
-    private static let again: [String: Double] = ["food": 3, "water": 3, "fun": 4, "love": 4, "mess": 3, "potty": 5, "health": 6]
+    private static let again: [String: Double] = ["food": 3, "water": 3, "fun": 4, "love": 4, "mess": 3, "potty": 5, "health": 6, "care": 12]
     private static let maxAgain = 3
 
     private static func bad(_ k: String, _ p: PetState) -> Bool {
@@ -218,12 +218,21 @@ enum Forecast {
         case "love": return !p.asleep && p.love < 0.2
         case "mess": return p.poops > 0
         case "potty": return p.breed.kind == .cat ? p.placed.contains("litterbox") && p.litterUses == 0 : p.placed.contains("pad") && p.padUses == 0
+        case "care": return Care.summary(p) != nil          // 접종·약·양치·검진 때 / 앓는 병 (0.13.8)
         default: return p.health < 0.5
         }
     }
 
     private static func text(_ k: String, _ p: PetState, _ n: Int) -> String {
         let nm = p.name + josa(p.name)
+        if k == "care" {
+            // 앓으면 모습과 낫는 법, 아니면 챙길 것 (늦었으면 늦었다고)
+            if let i = Care.ills[p.ill] { return "\(nm) \(i.name)에 걸린 것 같아요 · \(i.sign) · \(i.cure)이 필요해요" }
+            let d = Care.dues(p)
+            guard let f = d.first else { return "\(p.name) 건강 관리" }
+            let more = d.count > 1 ? " 외 \(d.count - 1)가지" : ""
+            return "\(p.name) · \(f.text)\(more)" + (f.late ? " — 늦어지면 병에 걸릴 수 있어요" : "")
+        }
         let baby = Stage.of(p.age(), p.breed.kind).rawValue < Stage.social.rawValue
         // 같은 상황도 그때그때 다르게, 다시 알릴수록 더 간절하게
         var say: [String]
@@ -328,7 +337,7 @@ enum Forecast {
             }
             poops = p.poops
             t += 600
-            p.catchUp(t)
+            p.catchUp(t, risk: false)
         }
         // 같은 때 몰리지 않게 (20분 간격) + 밤에 미뤄진 같은 종류는 하나만 + iOS 예약 한도(64) 안
         out.sort { $0.at < $1.at }

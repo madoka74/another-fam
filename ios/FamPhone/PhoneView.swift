@@ -130,6 +130,11 @@ struct PhoneView: View {
     private func needsCard(_ p: PetState) -> some View {
         let items = needs(p)
         return VStack(spacing: 14) {
+            // 건강 관리 (0.13.8): 앓는 병·챙길 때 (상점은 비전에서)
+            if let c = Care.summary(p) {
+                Label(c, systemImage: p.ill.isEmpty ? "syringe.fill" : "cross.case.fill").font(.subheadline)
+                    .foregroundStyle(p.ill.isEmpty ? Color.orange : Color.red).frame(maxWidth: .infinity, alignment: .leading)
+            }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 16) {
                 ForEach(0..<items.count, id: \.self) { i in
                     let k = NeedInfo.key(items[i].0)

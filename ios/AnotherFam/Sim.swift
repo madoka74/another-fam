@@ -247,6 +247,13 @@ struct PetState: Codable, Equatable {
     var vaccines = 0
     var checkupAge: Double = -1
     var jointUntil: Double = 0
+    // 건강 관리 (0.13.8): 마지막으로 챙긴 나이(일, -1 = 아직) · 지금 앓는 병("" 없음) · 앓기 시작한 나이
+    var heartwormAge: Double = -1
+    var dewormAge: Double = -1
+    var teethAge: Double = -1
+    var ill = ""
+    var illSince: Double = 0
+    var careFrom: Double = 0                                         // 건강 관리를 셈하기 시작한 나이 (0.13.8 전 팸은 업데이트한 날부터)
     var asleep = false
     var walkM: Float = 0                                             // 오늘 산책한 거리
     var walkDay = ""
@@ -294,6 +301,8 @@ struct PetState: Codable, Equatable {
         foodBowl = g(.foodBowl, z.foodBowl); waterBowl = g(.waterBowl, z.waterBowl); foodKind = g(.foodKind, z.foodKind)
         poops = g(.poops, z.poops); padUses = g(.padUses, z.padUses); litterUses = g(.litterUses, z.litterUses); vaccines = g(.vaccines, z.vaccines)
         checkupAge = g(.checkupAge, z.checkupAge); jointUntil = g(.jointUntil, z.jointUntil); asleep = g(.asleep, z.asleep)
+        heartwormAge = g(.heartwormAge, z.heartwormAge); dewormAge = g(.dewormAge, z.dewormAge); teethAge = g(.teethAge, z.teethAge)
+        ill = g(.ill, z.ill); illSince = g(.illSince, z.illSince); careFrom = g(.careFrom, z.careFrom)
         walkM = g(.walkM, z.walkM); walkDay = g(.walkDay, z.walkDay); meals = g(.meals, z.meals)
         bottle = g(.bottle, z.bottle); together = g(.together, z.together)
         // 나이 빠르기가 바뀜(0.10.8: 26배 → 13배): 지금 나이는 그대로 두고 그 나이가 되는 born 으로 옮김
@@ -306,7 +315,11 @@ struct PetState: Codable, Equatable {
             born = now - a / br.rate * 86400
         }
         rate = br.rate
-    }
+        // 0.13.8 전에 키우던 팸: 약·양치는 지금 챙긴 것으로 두고, 접종·검진은 알리되 병은 오늘부터 셈 (갑자기 아프지 않게)
+        if (try? c.decodeIfPresent(Double.self, forKey: .heartwormAge)) == nil {
+            let a = age()
+            heartwormAge = a; dewormAge = a; teethAge = a; careFrom = a
+        }
 
     // MARK: 나이 — 종마다 평균 수명이 현실 1년 (말티즈 13년 → 현실 하루에 13일)
     func age(_ now: Double = Date().timeIntervalSince1970) -> Double {
@@ -343,7 +356,7 @@ struct PetState: Codable, Equatable {
     }
 
     /// 앱을 안 켠 동안 흐른 시간을 따라잡음 (밥그릇·물그릇·패드가 있으면 알아서 먹고 싸고, 없으면 배고프고 실수함)
-    mutating func catchUp(_ now: Double = Date().timeIntervalSince1970) {
+    mutating func catchUp(_ now: Double = Date().timeIntervalSince1970, risk: Bool = true) {
         var left = min(now - lastSim, 14 * 86400)
         lastSim = now
         guard left > 1 else { return }
@@ -356,13 +369,17 @@ struct PetState: Codable, Equatable {
             let d = st.decay(kd)
             let cal = Calendar.current.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: t))
             let hour = Double(cal.hour ?? 12) + Double(cal.minute ?? 0) / 60
-            let sleeping = PetState.sleepy(hour: hour, stage: st, energy: energy) || (energy < 0.9 && asleep)
+            let ag = age(t)
+            // 건강 관리 (0.13.8): 때를 놓치면 병이 생길 수 있고, 앓는 동안 밥·기운·놀이·건강에 실제로 드러남
+            if risk { Care.risk(&self, ag: ag, h: h, month: Calendar.current.component(.month, from: Date(timeIntervalSince1970: t))) }
+            let fx = Care.effect(self, ag: ag)
+            let sleeping = PetState.sleepy(hour: hour, stage: st, energy: energy) || (energy < 0.9 && asleep) || (fx.lethargic && energy < 0.6)
             asleep = sleeping
             let k: Float = sleeping ? 0.45 : 1
-            food = PetState.clamp(food - d.food * h * k)
+            food = PetState.clamp(food - d.food * h * k * fx.hunger)
             water = PetState.clamp(water - d.water * h * k)
             potty = PetState.clamp(potty - d.potty * h * k)
-            energy = PetState.clamp(energy + (sleeping ? 0.22 : -st.awakeDrain(kd)) * h)
+            energy = min(fx.energyCap, PetState.clamp(energy + (sleeping ? 0.22 : -st.awakeDrain(kd) * fx.drain) * h))
             if !sleeping {
                 fun = PetState.clamp(fun - d.fun * h)
                 love = PetState.clamp(love - d.love * h)
@@ -371,7 +388,7 @@ struct PetState: Codable, Equatable {
             // 그릇에 남은 밥·물: 배고프거나 목마르면 자다가도(밤에도) 일어나 먹고 마심. 필요한 만큼만 먹고 남김 (젖먹이는 혼자 못 먹음)
             // (0.9: 자는 동안엔 먹지 않아, 밤새 그릇이 가득한데 배고프다는 알림이 왔음 / 한 번 먹으면 그릇을 통째로 비웠음)
             if st.rawValue >= Stage.social.rawValue {
-                if food < (sleeping ? 0.3 : 0.45), foodBowl > 0.05 {
+                if food < (sleeping ? 0.3 : 0.45) * fx.appetite, foodBowl > 0.05 {
                     let take = min(foodBowl, (1 - food) / st.meal)
                     food = PetState.clamp(food + st.meal * take); foodBowl = max(0, foodBowl - take); meals += 1; potty = PetState.clamp(potty - 0.2)
                 }
@@ -390,7 +407,9 @@ struct PetState: Codable, Equatable {
                 else { poops = min(3, poops + 1); clean = PetState.clamp(clean - 0.05) }
             }
             if food < 0.08 || (water < 0.08 && d.water > 0) { health = max(0.25, health - 0.02 * h) }
-            else { health = min(1, health + 0.012 * h) }
+            else if fx.healthLoss > 0 { health = max(fx.floor, health - fx.healthLoss * h) }
+            else { health = min(1, health + 0.012 * h * fx.recover) }
+            if fx.messy > 0 { clean = PetState.clamp(clean - fx.messy * h) }
             if love < 0.15 { bond = max(0, bond - 0.004 * h) }
             left -= dt
             t += dt
@@ -731,7 +750,7 @@ enum Catalog {
         Item(id: "shampoo", name: "거품 샴푸", cat: .care, price: 200, qty: 5, unit: "회", icon: "bubbles.and.sparkles.fill", note: "물 없이 씻기기", ageMin: 56),
         Item(id: "brush", name: "빗", cat: .care, price: 150, qty: 0, unit: "", icon: "comb.fill", note: "손에 쥐고 빗겨 주기"),
         Item(id: "wipes", name: "반려동물 물티슈", cat: .care, price: 80, qty: 20, unit: "장", icon: "hand.raised.fill", note: "발·얼굴 닦기 · 청결 조금", ageMin: 21),
-        Item(id: "toothpaste", name: "반려동물 치약", cat: .care, price: 120, qty: 10, unit: "회", icon: "mouth", note: "양치 · 건강 조금", ageMin: 90),
+        Item(id: "toothpaste", name: "반려동물 치약", cat: .care, price: 120, qty: 10, unit: "회", icon: "mouth", note: "두 주에 한 번은 양치 · 안 하면 치주염", ageMin: 90),
         Item(id: "bottle", name: "젖병", cat: .living, price: 100, qty: 0, unit: "", icon: "waterbottle.fill", note: "분유 먹일 때", ageMax: 60),
         Item(id: "bowl_food", name: "밥그릇", cat: .living, price: 80, qty: 0, unit: "", icon: "circle.circle.fill", note: "사료를 담는 그릇"),
         Item(id: "bowl_water", name: "물그릇", cat: .living, price: 0, qty: 0, unit: "", icon: "drop.circle.fill", note: "입양 키트 · 물은 무료"),
@@ -750,10 +769,11 @@ enum Catalog {
         Item(id: "chewbone", name: "씹는 뼈", cat: .toy, price: 200, qty: 0, unit: "", icon: "capsule.fill", note: "오래 씹기", ageMin: 60),
         Item(id: "antler", name: "사슴뿔 개껌", cat: .toy, price: 260, qty: 0, unit: "", icon: "leaf.fill", note: "단단해 오래 씹음", ageMin: 180),
         Item(id: "blanky", name: "블랭키씨 인형", cat: .toy, price: 300, qty: 0, unit: "", icon: "figure.stand", note: "물고 다니는 애착 인형", ageMin: 21),
-        Item(id: "vaccine", name: "예방 접종", cat: .health, price: 250, qty: 1, unit: "회", icon: "syringe.fill", note: "6·9·12주, 그 뒤 해마다", ageMin: 42),
-        Item(id: "checkup", name: "건강 검진", cat: .health, price: 200, qty: 1, unit: "회", icon: "stethoscope", note: "해마다 한 번", ageMin: 180),
+        Item(id: "vaccine", name: "예방 접종", cat: .health, price: 250, qty: 1, unit: "회", icon: "syringe.fill", note: "6·9·12주, 그 뒤 해마다 · 놓치면 전염병", ageMin: 42),
+        Item(id: "checkup", name: "건강 검진", cat: .health, price: 200, qty: 1, unit: "회", icon: "stethoscope", note: "해마다 한 번 · 아플 때 치료", ageMin: 21),
         Item(id: "joint", name: "관절 영양제", cat: .health, price: 300, qty: 1, unit: "달", icon: "pills.fill", note: "7살부터 · 한 달", ageMin: 2400),
-        Item(id: "heartworm", name: "심장사상충 예방약", cat: .health, price: 220, qty: 1, unit: "달", icon: "heart.text.square.fill", note: "한 달에 한 번", ageMin: 56),
+        Item(id: "heartworm", name: "심장사상충 예방약", cat: .health, price: 220, qty: 1, unit: "달", icon: "heart.text.square.fill", note: "한 달에 한 번 · 놓치면 모기 철에 감염", ageMin: 56),
+        Item(id: "deworm", name: "구충제", cat: .health, price: 150, qty: 1, unit: "회", icon: "cross.vial.fill", note: "4·8·12주, 그 뒤 석 달마다", ageMin: 21),
         Item(id: "probiotic", name: "유산균", cat: .health, price: 180, qty: 10, unit: "회", icon: "leaf.circle.fill", note: "장 건강 · 건강 조금", ageMin: 42),
         // ---- 고양이 (0.12.0) ----
         Item(id: "formula_cat", name: "고양이 분유", cat: .food, price: 80, qty: 8, unit: "회", icon: "drop.fill", note: "생후 4주까지 · 하루치", ageMax: 35),
@@ -775,7 +795,7 @@ enum Catalog {
     static let kindsOf: [String: [Kind]] = {
         var m: [String: [Kind]] = [:]
         for id in ["formula", "food_puppy", "food_adult", "food_adult_l", "food_senior", "food_salmon", "treat", "jerky", "cheese", "dental",
-                   "chewbone", "antler", "leash"] { m[id] = [.dog] }
+                   "chewbone", "antler", "leash", "heartworm"] { m[id] = [.dog] }
         for id in ["formula_cat", "food_kitten", "food_cat", "food_cat_l", "food_cat_senior", "cat_treat", "litterbox", "litter", "scratcher", "wand"] { m[id] = [.cat] }
         return m
     }()
@@ -828,7 +848,7 @@ enum NeedInfo {
         var t = now
         while t < now + h * 3600 {
             t += 600
-            p.catchUp(t)
+            p.catchUp(t, risk: false)
             if f(p) { return t - now }
         }
         return nil
@@ -845,10 +865,7 @@ enum NeedInfo {
     }
 
     /// 다음 예방 접종 때 (생후 6·9·12주, 그 뒤 해마다)
-    static func nextVaccine(_ n: Int) -> Double {
-        let early: [Double] = [42, 63, 84]
-        return n < 3 ? early[n] : 84 + 365 * Double(n - 2)
-    }
+    static func nextVaccine(_ n: Int) -> Double { Care.vaccineAt(n) }
 
     static func text(_ p: PetState, _ key: String) -> String {
         let age = p.age()
@@ -911,14 +928,138 @@ enum NeedInfo {
             let lv = p.clean > 0.7 ? "깨끗해요" : (p.clean > 0.4 ? "조금 꼬질꼬질해요" : "많이 더러워요")
             return age < 56 ? lv : "\(lv) · 빗질·거품 샴푸로 깨끗해져요"
         default:
-            var a: [String] = [p.health > 0.7 ? "건강해요" : (p.health > 0.4 ? "기운이 없어요" : "아파요 · 밥·물을 챙겨 주세요")]
-            if age >= 35 {
-                let due = nextVaccine(p.vaccines)
-                if age >= due { a.append("예방 접종을 맞힐 때예요 (\(p.vaccines)번 맞음)") }
-                else { a.append("다음 접종 \(PetState.ageText(due)) · \(later((due - age) / p.breed.rate * 86400))") }
+            // 0.13.8: 앓는 병·챙길 때가 된 것(늦은 것 먼저)을 모두 — 건강 고리를 누르지 않아도 알림·표시로 먼저 알려 줌
+            var a: [String] = []
+            if let i = Care.ills[p.ill] { a.append("\(i.name)에 걸렸어요 · \(i.sign) · \(i.cure)") }
+            else { a.append(p.health > 0.7 ? "건강해요" : (p.health > 0.4 ? "기운이 없어요" : "아파요 · 밥·물을 챙겨 주세요")) }
+            for d in Care.dues(p) { a.append(d.late ? d.text + " (늦었어요)" : d.text) }
+            if age >= 35 && !Care.dues(p).contains(where: { $0.id == "vaccine" }) {
+                let due = Care.vaccineAt(p.vaccines)
+                a.append("다음 접종 \(PetState.ageText(due)) · \(later((due - age) / p.breed.rate * 86400))")
             }
-            if age >= 180 && (p.checkupAge < 0 || age - p.checkupAge >= 365) { a.append("건강 검진을 받을 때예요") }
             return a.joined(separator: " · ")
         }
+    }
+}
+
+// MARK: - 건강 관리 (0.13.8)
+// 예방 접종·심장사상충 예방약·구충제·양치·건강 검진·관절 영양제. 때가 되면 알리고(비전 알림·아이폰 알림·건강 고리),
+// 놓치면 실제처럼 병이 생길 수 있음. 앓는 동안은 밥을 덜 먹고 기운이 없어 잠이 늘고 건강이 떨어짐 — 동물병원(건강 검진)이나 약으로 나음.
+// 제때 챙기면 건강이 더 잘 회복됨. 나이는 모두 '팸 나이(일)'
+enum Care {
+    struct Due: Equatable { let id: String; let item: String; let text: String; let late: Bool }
+    /// 병: 이름 · 보이는 모습 · 낫는 법
+    static let ills: [String: (name: String, sign: String, cure: String)] = [
+        "infect": ("전염병", "열이 나고 밥을 거의 안 먹으며 축 처져 잠만 자요", "건강 검진(동물병원)에서 치료"),
+        "heartworm": ("심장사상충", "조금만 움직여도 숨차 하고 기침을 하며 쉽게 지쳐요", "건강 검진(동물병원)에서 치료"),
+        "worms": ("기생충", "밥을 먹어도 자꾸 배고파하고 배탈로 지저분해져요", "구충제"),
+        "teeth": ("치주염", "입 냄새가 나고 딱딱한 걸 씹기 싫어해 밥을 덜 먹어요", "건강 검진(스케일링)"),
+    ]
+
+    /// 다음 예방 접종 나이: 생후 6·9·12주(기초 접종 세 번), 그 뒤 해마다 추가 접종
+    static func vaccineAt(_ n: Int) -> Double { n < 3 ? [42, 63, 84][n] : 84 + 365 * Double(n - 2) }
+    /// 다음 구충 나이: 4·8·12주, 그 뒤 석 달마다
+    static func dewormAt(_ last: Double) -> Double {
+        if last < 0 { return 28 }
+        if last < 84 { return [56.0, 84.0].first { $0 > last + 14 } ?? last + 90 }
+        return last + 90
+    }
+    static func heartwormAt(_ last: Double) -> Double { last < 0 ? 56 : last + 30 }
+    static func checkupAt(_ last: Double) -> Double { last < 0 ? 180 : last + 365 }
+    static func teethAt(_ last: Double) -> Double { last < 0 ? 180 : last + 14 }
+
+    /// 지금 챙겨야 할 것 (늦은 것 먼저)
+    static func dues(_ p: PetState, ag: Double? = nil) -> [Due] {
+        let a = ag ?? p.age()
+        let dog = p.breed.kind == .dog
+        var r: [Due] = []
+        func add(_ id: String, _ item: String, _ at: Double, _ grace: Double, _ txt: String) {
+            guard a >= at else { return }
+            r.append(Due(id: id, item: item, text: txt, late: a >= at + grace))
+        }
+        add("vaccine", "vaccine", vaccineAt(p.vaccines), 7, p.vaccines < 3 ? "예방 접종 \(p.vaccines + 1)차를 맞힐 때예요" : "해마다 맞는 추가 접종 때예요")
+        add("deworm", "deworm", dewormAt(p.dewormAge), 14, "구충제를 먹일 때예요")
+        if dog { add("heartworm", "heartworm", heartwormAt(p.heartwormAge), 15, "심장사상충 예방약을 먹일 때예요 (한 달에 한 번)") }
+        add("teeth", "toothpaste", teethAt(p.teethAge), 14, "양치해 줄 때예요 (치약이나 덴탈 껌)")
+        add("checkup", "checkup", checkupAt(p.checkupAge), 30, "해마다 받는 건강 검진 때예요")
+        if Stage.of(a, p.breed.kind) == .senior && p.jointUntil < Date().timeIntervalSince1970 {
+            r.append(Due(id: "joint", item: "joint", text: "나이가 들어 관절 영양제가 필요해요", late: true))
+        }
+        return r.sorted { $0.late && !$1.late }
+    }
+
+    /// 때를 놓친 만큼 병에 걸릴 수 있음 (h 시간 동안). 이미 앓으면 그대로
+    static func risk(_ p: inout PetState, ag: Double, h: Float, month: Int) {
+        guard p.ill.isEmpty, ag >= 21 else { return }
+        let dog = p.breed.kind == .dog
+        let baby = ag < 120
+        var c: [(String, Float)] = []
+        // 접종을 놓치면: 전염병 (어릴수록 위험 — 어린 강아지 파보·홍역, 아기 고양이 범백)
+        if ag >= max(vaccineAt(p.vaccines), p.careFrom) + 7 { c.append(("infect", (baby ? 0.0025 : 0.0008) * (p.vaccines == 0 ? 1.5 : 1))) }
+        // 심장사상충: 모기 철(4~11월)에 예방약을 놓치면 (고양이는 드묾)
+        let mosquito: Float = (4...11).contains(month) ? 1 : 0.15
+        if dog && ag >= max(heartwormAt(p.heartwormAge), p.careFrom) + 15 { c.append(("heartworm", 0.0005 * mosquito)) }
+        if ag >= max(dewormAt(p.dewormAge), p.careFrom) + 14 { c.append(("worms", baby ? 0.0015 : 0.0007)) }
+        if ag >= max(teethAt(p.teethAge), p.careFrom) + 30 && ag >= 365 { c.append(("teeth", 0.0004 * (ag > 2400 ? 2 : 1))) }
+        for (id, perH) in c where Float.random(in: 0...1) < perH * h {
+            p.ill = id
+            p.illSince = ag
+            return
+        }
+    }
+
+    struct Effect {
+        var hunger: Float = 1       // 배고파지는 빠르기
+        var appetite: Float = 1     // 그릇의 밥을 먹으러 가는 문턱 (작을수록 덜 먹음)
+        var drain: Float = 1        // 깨어 있을 때 기운 닳는 빠르기
+        var energyCap: Float = 1    // 기운 최대
+        var healthLoss: Float = 0   // 시간당 건강 감소
+        var floor: Float = 0.2      // 건강이 이 밑으로는 안 내려감
+        var recover: Float = 1      // 건강 회복 빠르기
+        var messy: Float = 0        // 시간당 청결 감소 (배탈)
+        var lethargic = false       // 축 처져 잠이 늚
+    }
+    static func effect(_ p: PetState, ag: Double) -> Effect {
+        var e = Effect()
+        switch p.ill {
+        case "infect": e.hunger = 0.6; e.appetite = 0.35; e.drain = 2.0; e.energyCap = 0.4; e.healthLoss = 0.012; e.floor = 0.2; e.lethargic = true
+        case "heartworm": e.drain = 1.8; e.energyCap = 0.7; e.healthLoss = 0.003; e.floor = 0.35
+        case "worms": e.hunger = 1.5; e.healthLoss = 0.003; e.floor = 0.4; e.messy = 0.006
+        case "teeth": e.appetite = 0.7; e.healthLoss = 0.002; e.floor = 0.5
+        default:
+            // 제때 다 챙기면 건강이 더 잘 회복되고, 늦은 게 많을수록 덜
+            let late = dues(p, ag: ag).filter { $0.late }.count
+            e.recover = late == 0 ? 1.3 : max(0.5, 1 - 0.15 * Float(late))
+        }
+        // 늙었는데 관절 영양제가 없으면 움직일 때 더 지침
+        if Stage.of(ag, p.breed.kind) == .senior && p.jointUntil < Date().timeIntervalSince1970 { e.drain *= 1.25 }
+        return e
+    }
+
+    /// 물건을 썼을 때 (상점의 바로 쓰기 · 비전에서 덴탈 껌을 먹음)
+    static func apply(_ id: String, to p: inout PetState) {
+        let a = p.age()
+        switch id {
+        case "vaccine": p.vaccines += 1; p.health = min(1, p.health + 0.05)
+        case "deworm": p.dewormAge = a; if p.ill == "worms" { p.ill = "" }; p.health = min(1, p.health + 0.05)
+        case "heartworm": p.heartwormAge = a; p.health = min(1, p.health + 0.03)
+        case "toothpaste", "dental": p.teethAge = a; p.health = min(1, p.health + 0.02)
+        case "checkup":
+            // 동물병원: 앓던 병을 치료하고 (기생충은 구충제도 함께 처방), 이가 안 좋으면 스케일링
+            p.checkupAge = a
+            if p.ill == "worms" { p.dewormAge = a }
+            if p.ill == "teeth" { p.teethAge = a }
+            p.ill = ""
+            p.health = min(1, p.health + 0.15)
+        case "joint": p.jointUntil = Date().timeIntervalSince1970 + 30 / p.breed.rate * 86400; p.health = min(1, p.health + 0.05)
+        default: break
+        }
+    }
+
+    /// 건강 고리·알림에 쓰는 한 줄
+    static func summary(_ p: PetState) -> String? {
+        if let i = ills[p.ill] { return "\(i.name)에 걸렸어요 — \(i.sign) · \(i.cure)이 필요해요" }
+        if let d = dues(p).first { return d.late ? d.text + " · 늦어지면 병에 걸릴 수 있어요" : d.text }
+        return nil
     }
 }

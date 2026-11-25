@@ -49,7 +49,7 @@ def export(name, rot, root_pos=(0, 0, 0), age=None, extra=None):
     sc = S[hd]
     EY = (0.0215, .2375, .1772) if LOOK == 'cocker' else EYE
     def hp(q): return (T[hd] + R[hd] @ ((np.array(q) - REST[hd]) * sc)).tolist()
-    d = {"nsh": len(sh), "nv": sh.shape[1], "g": g, "eyeR": (.0118 if LOOK == "cocker" else EYE_R) * sc[0],
+    d = {"nsh": len(sh), "nv": sh.shape[1], "g": g, "eyeR": (.0102 if LOOK == "cocker" else EYE_R) * sc[0],
          "eyes": [hp(EY), hp((-EY[0], EY[1], EY[2]))], "nose": hp(NOSE), "noseS": float(sc[0]), "joints": T.tolist()}
     if CAT:
         d["cat"] = 1; d["zones"] = np.bincount(C['TZ'], minlength=5).tolist()
