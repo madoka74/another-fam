@@ -10,7 +10,7 @@ enum WalkYacht {
     static func make<G: RandomNumberGenerator>(L: Float, night: Bool, light: SIMD3<Float>, using g: inout G) -> Entity {
         let root = Entity()
         let line = false
-        func C(_ c: SIMD3<Float>) -> UIColor { BKC(c * light) }
+        func C(_ c: SIMD3<Float>) -> UIColor { BKTex.color(c * light) }
         // 배마다 다르게: 선체 색(흰·남색·짙은 초록·빨강·크림·하늘색), 줄무늬 색, 돛 빛깔(흰·크림·옛 갈색 돛·연회색), 돛대(알루미늄·니스 칠한 나무),
         // 돛 모양(한 돛대 슬루프 / 뒤에 작은 돛대가 하나 더 있는 케치), 폭(날씬한·통통한)
         let hulls: [(SIMD3<Float>, SIMD3<Float>)] = [([0.95, 0.95, 0.93], [0.12, 0.2, 0.42]), ([0.1, 0.16, 0.32], [0.86, 0.78, 0.5]),
@@ -113,7 +113,7 @@ enum WalkYacht {
         if let e = rig.entity("yachtRig", rigM) { root.addChild(e) }
         if let e = wires.entity("yachtWires", wireM) { root.addChild(e) }
         // 돛: 바람에 부푼 면 (가운데가 바깥으로 불룩) — 메인(돛대·붐 사이 세모), 지브(앞 버팀줄 쪽 세모)
-        func sail(_ a: SIMD3<Float>, _ top: SIMD3<Float>, _ clew: SIMD3<Float>, belly: SIMD3<Float>) -> Geo {
+        func sail(_ a: SIMD3<Float>, _ top: SIMD3<Float>, _ clew: SIMD3<Float>, belly: SIMD3<Float>) -> BKGeo {
             var s2 = BKGeo()
             let rows = 6
             for r in 0..<rows {
