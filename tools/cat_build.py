@@ -193,6 +193,11 @@ def accent(v, n, part):
     a = 1 - ss(np.linalg.norm((v - np.array([0, .2105, .1660])) * np.array([1.0, .8, 1.4]), axis=1), .006, .013)      # 콧등 (눈 사이)
     for s in (1, -1):
         a = np.maximum(a, 1 - ss(np.linalg.norm((v - np.array([s * .0135, .2045, .1665])) * np.array([1.2, 1, 1.5]), axis=1), .004, .0095))   # 눈 안쪽 아래
+        # 0.13.6 (사용자 사진): 이마에서 콧등으로 내려오는 옅은 베이지 줄무늬 둘 + 눈 둘레를 감싸는 크림빛 테
+        a0 = np.array([s * .0065, .2215, .1600]); a1 = np.array([s * .0090, .2530, .1500])
+        a = np.maximum(a, 1 - ss(seg_dist(v, a0, a1), .0028, .0060))
+        de = np.linalg.norm(v - np.array([s * .0245, .2165, .1630]), axis=1)
+        a = np.maximum(a, (1 - ss(np.abs(de - .0160), .0020, .0055)) * (v[:, 1] > .2080))
     return a * (n[:, 2] > .2)
 
 

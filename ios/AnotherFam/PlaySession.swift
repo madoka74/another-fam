@@ -305,6 +305,16 @@ final class PlaySession {
         }
     }
 
+    /// 앉아 있는 내 무릎 (0.13.6): 바닥(책상다리·다리 뻗음)이나 의자·소파에 5초 넘게 앉아 있으면 허벅지 위 자리 — 고양이가 올라와 쉼.
+    /// 높이: 바닥에 앉으면 허벅지 윗면 약 15cm, 의자면 눈높이에서 어림(눈 - 0.70m, 35~70cm)
+    var lapPerch: Perch? {
+        guard userMode != 0, now - userModeAt > 5, let fy = room.floorY else { return nil }
+        let f = SIMD2<Float>(sin(bodyYaw), cos(bodyYaw)), sd = SIMD2<Float>(f.y, -f.x)
+        let c = hipXZ + f * (userMode == 2 ? 0.30 : 0.20)
+        let y = userMode == 2 ? fy + 0.15 : fy + min(0.70, max(0.35, userPos.y - fy - 0.70))
+        return Perch(center: SIMD3<Float>(c.x, y, c.y), ax: SIMD3<Float>(sd.x, 0, sd.y), az: SIMD3<Float>(f.x, 0, f.y), half: SIMD2<Float>(0.15, 0.12), lap: true)
+    }
+
     /// 선분 a–b 에서 p 까지 거리와 가장 가까운 점
     nonisolated static func segNear(_ p: SIMD2<Float>, _ a: SIMD2<Float>, _ b: SIMD2<Float>) -> (Float, SIMD2<Float>) {
         let ab = b - a, l2 = simd_dot(ab, ab)

@@ -141,7 +141,8 @@ final class DogSkin {
     /// 친칠라 끝털 (0.12.8, tools/preview.py 와 같음): 털 끝 30% 쯤만 은회색으로 — 0.12.7 까지는 끝털이 길고 갈색빛이 짙어(아기는 더)
     /// 어두운 방에서 몸이 회갈색으로 보였음(사진 1). 구역 4 = 크림빛(눈 안쪽·콧등·귀 끝)
     private static let tipStart: [Float] = [2, 0.70, 0.60, 0.50, 2]
-    private static let tipColor: [SIMD3<Float>] = [SIMD3<Float>(1, 1, 1), SIMD3<Float>(0.80, 0.78, 0.76), SIMD3<Float>(0.70, 0.68, 0.66), SIMD3<Float>(0.58, 0.56, 0.55), SIMD3<Float>(1, 1, 1)]
+    /// 0.13.6: 사용자가 준 친칠라 사진처럼 끝털이 은회색이 아닌 옅은 베이지·크림빛 (얼굴·귀·등·꼬리가 따뜻하게 물듦)
+    private static let tipColor: [SIMD3<Float>] = [SIMD3<Float>(1, 1, 1), SIMD3<Float>(0.86, 0.79, 0.70), SIMD3<Float>(0.80, 0.71, 0.60), SIMD3<Float>(0.72, 0.62, 0.51), SIMD3<Float>(1, 1, 1)]
 
     /// 겹 k·구역 z 의 재질. clean(0~1)이 낮으면 누렇게, thin(노견)이면 털이 성김
     /// 코카스패니얼 빛깔 구역 (0.12.6, tools/preview.py 와 같음): 0 옅은 크림(주둥이·턱·가슴 아래), 1 황금빛(몸), 2 짙은 황금빛(귀·등·머리 위).
@@ -158,7 +159,7 @@ final class DogSkin {
             base = w
             let z = max(0, min(4, zone))
             if z == 4 {
-                base = SIMD3<Float>(0.84 + 0.12 * t, 0.70 + 0.16 * t, 0.58 + 0.18 * t)           // 크림빛
+                base = SIMD3<Float>(0.84 + 0.12 * t, 0.68 + 0.16 * t, 0.53 + 0.17 * t)           // 크림·살구빛 (0.13.6 조금 더 짙게)
             } else {
                 let st = tipStart[z] - 0.04 * dark
                 if t > st {
@@ -257,7 +258,7 @@ final class DogSkin {
     /// 털 빛깔 (깨끗함·노견 성김)이 눈에 띄게 달라졌을 때만 재질을 다시 만듦
     private var eyeOld: Float = -1
     /// 노견의 눈: 수정체가 뿌옇게 푸른 잿빛으로 (핵경화).
-    /// 고양이: 아기 때는 파란 눈 → 7주쯤부터 초록 눈 (친칠라는 에메랄드빛), 늙으면 조금 흐려짐
+    /// 고양이: 아기 때는 짙은 파란 눈 → 7주쯤부터 맑은 하늘빛 파란 눈 (사용자 사진의 친칠라), 늙으면 조금 흐려짐
     func setEyeAge(_ old: Float, age: Double = 400) {
         let baby: Float = D.kind == .cat ? Q.interp(Float(age), [0, 35, 70], [1, 1, 0]) : 0
         let k = (old * 10).rounded() / 10 + ((baby * 10).rounded() / 10) * 100
@@ -266,7 +267,8 @@ final class DogSkin {
         let o = (old * 10).rounded() / 10
         var em = PhysicallyBasedMaterial()
         if D.kind == .cat {
-            let green = SIMD3<Float>(0.40, 0.53, 0.23), blue = SIMD3<Float>(0.36, 0.50, 0.66), cloud = SIMD3<Float>(0.50, 0.55, 0.45)      // 다 자라면 올리브빛 초록 (사진)
+            // 0.13.6: 사용자가 준 친칠라 사진(다 자란 고양이)처럼 맑은 하늘빛 파란 눈 — 아기 땐 조금 짙은 파랑. (0.13.5 까지 다 자라면 올리브빛 초록)
+            let green = SIMD3<Float>(0.42, 0.60, 0.74), blue = SIMD3<Float>(0.33, 0.47, 0.66), cloud = SIMD3<Float>(0.55, 0.60, 0.64)
             let b = (baby * 10).rounded() / 10
             let c0 = green + (blue - green) * b
             em.baseColor = .init(tint: DogSkin.color(c0 + (cloud - c0) * (0.35 * o)))
@@ -319,7 +321,7 @@ final class DogSkin {
                 holder.addChild(iris)
                 let pupil = ModelEntity(mesh: .generateSphere(radius: 1), materials: [DogSkin.plain(SIMD3<Float>(0.02, 0.02, 0.02), rough: 0.1)])
                 pupil.position = SIMD3<Float>(0, 0, D.eyeR * 0.52)
-                pupil.scale = SIMD3<Float>(D.eyeR * 0.30, D.eyeR * 0.62, D.eyeR * 0.16)
+                pupil.scale = SIMD3<Float>(D.eyeR * 0.33, D.eyeR * 0.54, D.eyeR * 0.16)      // 0.13.6: 실내 사진처럼 둥근 편 (가는 세로 동공은 뱀눈처럼 보였음)
                 holder.addChild(pupil)
                 let rim = ModelEntity(mesh: .generateSphere(radius: D.eyeR * 1.13), materials: [DogSkin.plain(SIMD3<Float>(0.08, 0.075, 0.075), rough: 0.5)])
                 rim.position = SIMD3<Float>(0, 0, -D.eyeR * 0.32)
