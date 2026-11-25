@@ -320,6 +320,7 @@ struct PetState: Codable, Equatable {
             let a = age()
             heartwormAge = a; dewormAge = a; teethAge = a; careFrom = a
         }
+    }
 
     // MARK: 나이 — 종마다 평균 수명이 현실 1년 (말티즈 13년 → 현실 하루에 13일)
     func age(_ now: Double = Date().timeIntervalSince1970) -> Double {
