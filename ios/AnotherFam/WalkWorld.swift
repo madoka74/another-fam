@@ -114,6 +114,7 @@ final class WalkWorld {
     }
 
     func remove() {
+        blankys = nil
         root.removeFromParent()
         circle.removeFromParent()
         for e in amb { e.removeFromParent() }
@@ -164,6 +165,17 @@ final class WalkWorld {
         }
         if phase == .on || phase == .entering || phase == .leaving {
             if let e = env { e.precipHead(headSaved) }
+            // 블랭키씨·갈매기가 나와 팸을 알게 (저장 좌표)
+            let pets = (fit.map { f in s.dogs.map { f.toSaved($0.pos) } }) ?? []
+            if let b = blankys {
+                b.user = head == nil ? nil : headSaved
+                b.pets = pets
+                b.tick(dt)
+            }
+            if let gf = env?.gullFlock {
+                gf.viewer = head == nil ? nil : headSaved
+                gf.others = (blankys?.walkers ?? []) + pets
+            }
             env?.tick(dt, now: now) { [weak self] name, p, g in
                 guard let self else { return }
                 WalkWorld.sfx(name, in: self.root, at: p, gain: g)
@@ -262,13 +274,74 @@ final class WalkWorld {
     private func accept(_ f: ASFit) {
         guard let m = map else { return }
         setFit(f)
-        env = WalkEnv(map: m, place: place, seed: seed, time: WalkTime.at(s?.hour ?? 14), wx: wx)
+        env = WalkEnv(map: m, place: place, seed: seed, time: WalkTime.at(s?.hour ?? 14, sun: WalkWeather.shared.sun), wx: wx)
+        if let e = env { makeBlankys(e, m) }
         doorSt = []
         phase = .entering
         t = 0
         note = nil
         startFX()
         WalkWorld.sfx("scan", in: root, at: headSaved, gain: -8)
+    }
+
+    // MARK: 블랭키씨 (0.13.6)
+    private(set) var blankys: WalkBlankys?
+    /// 안쪽 블랭키씨·그 팸 몸 (지금 좌표, 팸 길찾기에서 비켜 가게)
+    var blankyBodies: [(c: SIMD2<Float>, r: Float)] {
+        guard let b = blankys, let f = fit, phase == .entering || phase == .on else { return [] }
+        return b.insideBodies.map { let q = f.toCurrent($0.0); return (c: SIMD2<Float>(q.x, q.z), r: $0.1) }
+    }
+
+    /// 장소의 바깥 길 + 안쪽(걸을 수 있는 곳, 가구 자리 빼고)에 블랭키씨. 안쪽 길찾기는 팸과 같은 길찾기(지금 좌표)를 저장 좌표로 바꿔 씀
+    private func makeBlankys(_ e: WalkEnv, _ m: WalkMap) {
+        guard place != .real else { return }
+        let furn = furnCache, fc = m.furnCell
+        func open(_ p: SIMD2<Float>) -> Bool {
+            guard m.walkable(p) else { return false }
+            let k = SIMD2<Int32>(Int32((p.x / fc).rounded(.down)), Int32((p.y / fc).rounded(.down)))
+            return (furn[k] ?? 0) < 0.04
+        }
+        // 안쪽 빈 바닥 칸 (평면 좌표)
+        var cells: [SIMD2<Float>] = []
+        if m.walk.count == m.W * m.H {
+            for j in 0..<m.H { for i in 0..<m.W where m.walk[j * m.W + i] != 0 {
+                let p = SIMD2<Float>(m.u0 + (Float(i) + 0.5) * m.res, m.v0 + (Float(j) + 0.5) * m.res)
+                if open(p) { cells.append(p) }
+            } }
+        }
+        let area = Float(cells.count) * m.res * m.res
+        var rng = SeededRNG(seed: seed &+ 77)
+        let inN = area < 5 ? 0 : (area < 12 ? 1 : Int.random(in: 1...2, using: &rng))
+        let outN = Int.random(in: 3...4, using: &rng)
+        let fy = m.floorY
+        func saved(_ p: SIMD2<Float>) -> SIMD3<Float> { let q = m.flat(p); return SIMD3<Float>(q.x, fy, q.y) }
+        let benv = WalkBlankys.Env(
+            ground: fy, light: e.light, lanes: e.lanes, outN: outN, inN: inN,
+            inHeight: max(1.3, min(1.74, 1.25 + 0.06 * area)),
+            inRandom: { cells.isEmpty ? nil : saved(cells[Int.random(in: 0..<cells.count)]) },
+            inPath: { [weak self] a, b in
+                guard let self, let f = self.fit, let s = self.s, s.room.nav.ready else { return nil }
+                let ca = f.toCurrent(a), cb = f.toCurrent(b)
+                let a2 = SIMD2<Float>(ca.x, ca.z)
+                // 자기 몸(안쪽 블랭키씨 둘레)은 빼고 찾음 — 시작 자리가 막혀 길을 못 찾지 않게
+                let keep = s.room.nav.extra
+                s.room.nav.extra.removeAll { simd_distance($0.c, a2) < 0.45 }
+                let r = s.room.nav.path(from: a2, to: SIMD2<Float>(cb.x, cb.z))
+                s.room.nav.extra = keep
+                return r?.map { let q = f.toSaved(SIMD3<Float>($0.x, ca.y, $0.y)); return SIMD3<Float>(q.x, fy, q.z) }
+            },
+            inFree: { q, r in
+                let c = m.plane(SIMD2<Float>(q.x, q.z))
+                guard open(c) else { return false }
+                for k in 0..<8 {
+                    let a = Float(k) * .pi / 4
+                    if !open(c + SIMD2<Float>(cos(a), sin(a)) * r) { return false }
+                }
+                return true
+            })
+        let b = WalkBlankys(benv, seed: seed &+ 1234)
+        e.root.addChild(b.root)
+        blankys = b
     }
 
     /// 산책 중 다듬기: 벽 맞추기를 다시 해서 작은 차이(30cm·0.1rad 안)는 30%씩 섞음, 큰 차이는 무시 (공간이 튀지 않게)
@@ -459,7 +532,7 @@ final class WalkWorld {
     // MARK: 소리
     private func startAmbience() {
         guard let s else { return }
-        let time = WalkTime.at(s.hour).rawValue
+        let time = WalkTime.at(s.hour, sun: WalkWeather.shared.sun).rawValue
         let w = wx.rawValue
         let places = place.ambient
         let holder = Entity()

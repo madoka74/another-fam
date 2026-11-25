@@ -80,6 +80,16 @@ enum WalkWX: String, Sendable {
 /// 시간대 (빛 색·하늘)
 enum WalkTime: String, Sendable {
     case dawn, morning, afternoon, dusk, night
+    /// 그 날 그 곳의 해 뜨고 지는 시각으로 (있으면): 해 뜨기 1시간 전~뜬 뒤 40분 새벽, 11시까지 아침, 해 지기 1시간 전까지 오후,
+    /// 해 진 뒤 40분까지 해질녘, 그 밖은 밤
+    static func at(_ h: Double, sun: (rise: Double, set: Double)?) -> WalkTime {
+        guard let s = sun, s.rise < s.set else { return at(h) }
+        if h >= s.rise - 1 && h < s.rise + 0.67 { return .dawn }
+        if h >= s.rise + 0.67 && h < max(s.rise + 1, 11) { return .morning }
+        if h < s.set - 1 && h >= s.rise { return .afternoon }
+        if h >= s.set - 1 && h < s.set + 0.67 { return .dusk }
+        return .night
+    }
     static func at(_ h: Double) -> WalkTime {
         switch h {
         case 5..<7: return .dawn
@@ -112,13 +122,19 @@ enum WalkTime: String, Sendable {
     }
 }
 
-/// 지금 계신 곳의 날씨 (15분 동안 기억)
+/// 지금 계신 곳의 날씨 (받은 것만 15분 동안 기억 — 못 받은 결과는 기억하지 않고 다음 산책에서 다시 시도)
+/// 0.13.6: 0.13.5 는 ① 위치를 '아직 모름(kCLErrorLocationUnknown)'이라는 잠깐의 알림에도 바로 포기했고 ② 그 실패를 15분 동안 기억해,
+/// 권한을 허용한 뒤에도 계속 '위치를 알 수 없어'가 떴음. 이제 위치는 계속 받기(startUpdatingLocation)로 15초까지 기다리고,
+/// 그래도 없으면 기기 시간대의 대표 도시(서울 등) 날씨를 씀. 해 뜨고 지는 시각도 그 날 그 곳 값으로 받아 시간대(새벽·해질녘…)를 정함
 @MainActor
 final class WalkWeather: NSObject, CLLocationManagerDelegate {
     static let shared = WalkWeather()
     private let lm = CLLocationManager()
     private var waiters: [CheckedContinuation<CLLocation?, Never>] = []
-    private(set) var last: (wx: WalkWX, at: Date, note: String?)?
+    private var updating = false
+    private(set) var last: (wx: WalkWX, at: Date)?
+    /// 오늘 해 뜨는·지는 시각 (그 곳 시각, 시 단위 — 못 받으면 nil)
+    private(set) var sun: (rise: Double, set: Double)?
 
     override init() {
         super.init()
@@ -126,61 +142,103 @@ final class WalkWeather: NSObject, CLLocationManagerDelegate {
         lm.desiredAccuracy = kCLLocationAccuracyKilometer
     }
 
-    /// 지금 날씨 (못 알면 맑음 + 이유)
+    /// 지금 날씨 (+ 알려 드릴 말: 위치 대신 시간대 도시를 썼거나 날씨를 못 받았을 때)
     func now() async -> (WalkWX, String?) {
-        if let l = last, Date().timeIntervalSince(l.at) < 900 { return (l.wx, l.note) }
-        guard let loc = await location() else {
-            let n = "위치를 알 수 없어 날씨는 맑음으로 보여요 (설정 › 개인정보 보호 › 위치 서비스에서 어나더 팸을 허용하면 지금 날씨로)"
-            last = (.clear, Date(), n)
-            return (.clear, n)
+        if let l = last, Date().timeIntervalSince(l.at) < 900 { return (l.wx, nil) }
+        var note: String?
+        var coord: (Double, Double)
+        if let loc = await location() {
+            coord = (loc.coordinate.latitude, loc.coordinate.longitude)
+        } else if let c = WalkWeather.zoneCity() {
+            coord = (c.lat, c.lon)
+            note = lm.authorizationStatus == .denied || lm.authorizationStatus == .restricted
+                ? "위치 권한이 꺼져 있어 \(c.name) 날씨로 보여요"
+                : "지금 위치를 받지 못해 \(c.name) 날씨로 보여요"
+        } else {
+            return (.clear, "위치를 받지 못해 날씨는 맑음으로 보여요")
         }
-        let lat = loc.coordinate.latitude, lon = loc.coordinate.longitude
-        let u = URL(string: String(format: "https://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f&current=weather_code,wind_speed_10m", lat, lon))!
+        let u = URL(string: String(format: "https://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f&current=weather_code,wind_speed_10m&daily=sunrise,sunset&timezone=auto&forecast_days=1", coord.0, coord.1))!
         do {
-            let (d, _) = try await URLSession.shared.data(from: u)
-            struct R: Decodable { struct C: Decodable { let weather_code: Int; let wind_speed_10m: Double }; let current: C }
+            var rq = URLRequest(url: u)
+            rq.timeoutInterval = 10
+            let (d, _) = try await URLSession.shared.data(for: rq)
+            struct R: Decodable {
+                struct C: Decodable { let weather_code: Int; let wind_speed_10m: Double }
+                struct D: Decodable { let sunrise: [String]; let sunset: [String] }
+                let current: C
+                let daily: D?
+            }
             let r = try JSONDecoder().decode(R.self, from: d)
             let wx = WalkWX.from(code: r.current.weather_code, wind: r.current.wind_speed_10m)
-            last = (wx, Date(), nil)
-            return (wx, nil)
+            last = (wx, Date())
+            // "2026-11-25T07:21" → 7.35 (그 곳 시각)
+            func hh(_ t: String?) -> Double? {
+                guard let t, let i = t.firstIndex(of: "T") else { return nil }
+                let p = t[t.index(after: i)...].split(separator: ":")
+                guard p.count >= 2, let h = Double(p[0]), let m = Double(p[1]) else { return nil }
+                return h + m / 60
+            }
+            if let a = hh(r.daily?.sunrise.first), let b = hh(r.daily?.sunset.first) { sun = (a, b) }
+            return (wx, note)
         } catch {
-            let n = "날씨를 받아오지 못해 맑음으로 보여요 (인터넷 연결 확인)"
-            last = (.clear, Date(), n)
-            return (.clear, n)
+            return (.clear, "날씨를 받아오지 못해 맑음으로 보여요 (인터넷 연결 확인)")
         }
+    }
+
+    /// 기기 시간대의 대표 도시 (위치를 못 받을 때)
+    static func zoneCity() -> (name: String, lat: Double, lon: Double)? {
+        let t: [String: (String, Double, Double)] = [
+            "Asia/Seoul": ("서울", 37.566, 126.978), "Asia/Tokyo": ("도쿄", 35.68, 139.69), "Asia/Shanghai": ("상하이", 31.23, 121.47),
+            "Asia/Taipei": ("타이베이", 25.03, 121.56), "Asia/Hong_Kong": ("홍콩", 22.32, 114.17), "Asia/Singapore": ("싱가포르", 1.35, 103.82),
+            "America/Los_Angeles": ("로스앤젤레스", 34.05, -118.24), "America/New_York": ("뉴욕", 40.71, -74.01), "America/Chicago": ("시카고", 41.88, -87.63),
+            "Europe/London": ("런던", 51.51, -0.13), "Europe/Paris": ("파리", 48.86, 2.35), "Europe/Berlin": ("베를린", 52.52, 13.40),
+            "Australia/Sydney": ("시드니", -33.87, 151.21),
+        ]
+        guard let c = t[TimeZone.current.identifier] else { return nil }
+        return (c.0, c.1, c.2)
     }
 
     private func location() async -> CLLocation? {
         switch lm.authorizationStatus {
         case .denied, .restricted: return nil
-        case .notDetermined: lm.requestWhenInUseAuthorization()
         default: break
         }
         if let l = lm.location, Date().timeIntervalSince(l.timestamp) < 3600 { return l }
         return await withCheckedContinuation { (c: CheckedContinuation<CLLocation?, Never>) in
             waiters.append(c)
-            lm.requestLocation()
-            Task { try? await Task.sleep(for: .seconds(8)); self.finish(nil) }
+            if lm.authorizationStatus == .notDetermined { lm.requestWhenInUseAuthorization() }   // 허용되면 아래 권한 바뀜에서 받기 시작
+            else { begin() }
+            Task { try? await Task.sleep(for: .seconds(15)); self.finish(nil) }
         }
     }
 
+    private func begin() {
+        guard !updating else { return }
+        updating = true
+        lm.startUpdatingLocation()
+    }
+
     private func finish(_ l: CLLocation?) {
+        guard !waiters.isEmpty else { return }
         let w = waiters
         waiters.removeAll()
+        if updating { lm.stopUpdatingLocation(); updating = false }
         for c in w { c.resume(returning: l) }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        let l = locations.last
+        guard let l = locations.last else { return }
         Task { @MainActor in self.finish(l) }
     }
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        Task { @MainActor in self.finish(nil) }
+        // '아직 모름'은 잠깐의 알림 — 계속 기다림. 거절만 포기
+        let denied = (error as? CLError)?.code == .denied
+        Task { @MainActor in if denied { self.finish(nil) } }
     }
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         Task { @MainActor in
             let st = manager.authorizationStatus
-            if st == .authorizedWhenInUse { manager.requestLocation() }
+            if st == .authorizedWhenInUse { if !self.waiters.isEmpty { self.begin() } }
             else if st == .denied || st == .restricted { self.finish(nil) }
         }
     }

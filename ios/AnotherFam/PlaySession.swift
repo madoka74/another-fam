@@ -1363,7 +1363,8 @@ final class PlaySession {
                 }
             }
         }
-        room.nav.extra = ex
+        // 가상 산책 안쪽 블랭키씨·그 팸 몸은 비켜 감 (0.13.6)
+        room.nav.extra = ex + (walkWorld?.blankyBodies ?? [])
         // 가림 그물: 강아지를 안고 있을 때만 끔 (안은 강아지는 늘 내 앞이라 가릴 것이 없고, 내 몸 스캔 면에 잘리지 않게).
         // 0.10.3 까지는 강아지가 75cm 안이거나 만지기만 해도 방 전체의 가림을 꺼서, 소파에 앉아 곁에 강아지가 있으면
         // 소파·가구 뒤의 그릇·패드·강아지까지 모두 가구를 뚫고 보였음. 속의 눈·혀가 보이던 진짜 원인(눈앞 잘림)은 0.10.1 에서 고침
@@ -2021,7 +2022,7 @@ final class PlaySession {
     /// 산책 줄 (0.12.10): 목걸이 고리 ↔ 내 손(없으면 허리께).
     /// · 고리: 목걸이 둘레에서 줄이 끌리는 쪽으로 미끄러져 감 (실제 목걸이가 당기는 쪽으로 돌아가듯). 이름표 둘레(목 앞 아래 ±55°)는 비켜 목 뒤로 돌아감
     /// · 줄: 점 24개를 이은 줄 — 무게로 처지고, 머리·몸·목·바닥에 걸려 몸을 뚫지 않음
-    /// · 길이: 멀어지면 손잡이에서 풀려 팽팽, 가까워지면 그만큼 남아 늘어짐 → 0.6초쯤 지나면 손잡이 태엽이 감아 들여 다시 거의 팽팽 (자동 줄 3m)
+    /// · 길이: 멀어지면 손잡이에서 풀려 팽팽, 가까워지면 그만큼 남아 늘어짐 → 곧바로(0.1초 뒤, 0.2초 남짓에) 손잡이 태엽이 감아 들여 다시 거의 팽팽 (자동 줄 3m)
     private func leashStep(_ d: Dog, _ dt: Float) {
         let n = 24
         // 손잡이 (0.13.0): 자동 줄 손잡이를 쥔 손 — 주먹 안을 가로지르는 손잡이 막대, 그 앞(손가락 쪽)에 줄이 감긴 통, 통 앞 끝에서 줄이 나옴.
@@ -2136,16 +2137,20 @@ final class PlaySession {
             }
             ropeOld = rope; ropeSlackT = 0; ropeLastD = dist
         }
-        // 길이: 멀어지면 팽팽 / 가까워지면 늘어짐 (다가오는 동안은 그대로) → 잠시 뒤 거둬들임
-        let closing = (ropeLastD - dist) / max(dt, 1e-4)
+        // 길이: 멀어지면 팽팽 / 가까워지면 늘어진 만큼 곧바로 감아 들임
         ropeLastD = dist
         let leashMax: Float = 3.0                                   // 자동 줄 3m
         if dist >= ropeLen { ropeLen = dist; ropeSlackT = 0 }
         else {
             ropeLen = min(ropeLen, max(leashMax, dist))
-            ropeSlackT = closing > 0.15 ? 0 : ropeSlackT + dt
+            ropeSlackT += dt
             let tight = dist * 1.015
-            if ropeSlackT > 0.6 && ropeLen > tight { ropeLen += (tight - ropeLen) * min(1, dt / 0.7) }      // 손잡이 태엽이 감아 들임
+            // 손잡이 태엽이 감아 들임 (0.13.6: 0.6초 기다렸다 0.7초에 걸쳐 감던 것을, 다가오는 중에도 0.1초 뒤부터 곧바로 —
+            // 남은 길이를 0.2초 남짓에 감되 초당 2.5m 를 넘지 않게. 실제 자동 줄처럼 늘어진 줄이 오래 남지 않음)
+            if ropeSlackT > 0.1 && ropeLen > tight {
+                let step = min((ropeLen - tight) * min(1, dt / 0.2), 2.5 * dt)
+                ropeLen -= step
+            }
         }
         let seg = ropeLen / Float(n - 1)
         let h = min(dt, 1.0 / 45)

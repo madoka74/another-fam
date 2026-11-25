@@ -25,7 +25,12 @@ final class WalkEnv {
     var cars: [Car] = []
     var carAt: Double = 0
     var yachts: [(e: Entity, v: Float, s: Float, t: Float)] = []
-    var gulls: [Gull] = []
+    /// 검은머리갈매기 (어나더 스페이스 BeachGulls 그대로, 0.13.6)
+    var gullFlock: BeachGulls?
+    /// 블랭키씨가 걸을 바깥 길 (장소마다) · 피할 것(파라솔 등 둘레)
+    var lanes: [WalkBlankys.Lane] = []
+    var parasols: [SIMD3<Float>] = []
+    var flyCaps: [(SIMD3<Float>, SIMD3<Float>, Float)] = []
     var surf: [(e: Entity, ph: Float)] = []
     var sea: Entity?, swell: Entity?
     var seaT: Float = 0
@@ -34,7 +39,6 @@ final class WalkEnv {
     var shoreT: Float = 0
 
     struct Car { let e: Entity; var s: Float; let dir: Float; let lane: Float; let v: Float; let snd: Entity? }
-    struct Gull { let e: Entity; let wl: Entity; let wr: Entity; var a: Float; let r: Float; let h: Float; let w: Float; let c: SIMD2<Float>; var flap: Float; var callAt: Double }
 
     let time: WalkTime, wx: WalkWX
     /// 비·눈 (안쪽 1m 칸은 머리 둘레 90cm 에서 끔 — 눈앞을 지나는 송이가 큰 얼룩처럼 번쩍이지 않게)
@@ -67,6 +71,11 @@ final class WalkEnv {
     }
     /// 평면 좌표 → 저장 좌표
     func Q(_ p: SIMD2<Float>, _ y: Float) -> SIMD3<Float> { let q = map.flat(p); return V3(q.x, map.floorY + y, q.y) }
+    /// 저장 좌표 → 장면 좌표 (s: A 쪽, t: B 쪽)
+    func st(_ q: SIMD3<Float>) -> SIMD2<Float> {
+        let p = map.plane(V2(q.x, q.z)) - C
+        return V2(simd_dot(p, A), simd_dot(p, B))
+    }
     var dA: SIMD3<Float> { let d = map.ex * A.x + map.ez * A.y; return V3(d.x, 0, d.y) }
     var dB: SIMD3<Float> { let d = map.ex * B.x + map.ez * B.y; return V3(d.x, 0, d.y) }
     func tint(_ k: Float) -> SIMD3<Float> { light * k }
@@ -239,6 +248,9 @@ final class WalkEnv {
         let t0 = LB + 1.6                       // 보도 시작 (걸을 수 있는 곳 + 1.5m 밖)
         let road0 = t0 + 1.6, road1 = road0 + 5.4, walk1 = road1 + 1.6
         roadT = (road0, road1)
+        // 블랭키씨 길: 우리 쪽 보도(전봇대 안쪽) · 건너편 보도(가로등 바깥쪽)
+        lanes = [WalkBlankys.Lane(a: P(-35, t0 + 0.55, 0), b: P(35, t0 + 0.55, 0), half: 0.2),
+                 WalkBlankys.Lane(a: P(-35, road1 + 1.0, 0), b: P(35, road1 + 1.0, 0), half: 0.2)]
         groundStrip("city_ground", -far, far, -LB - 8, t0, y: 0.0, tile: 3, k: 0.95)
         groundStrip("sidewalk", -far, far, t0, road0, y: 0.012, tile: 2, k: 1)
         groundStrip("asphalt", -far, far, road0, road1, y: 0.004, tile: 4, k: 0.92)
@@ -383,6 +395,11 @@ final class WalkEnv {
         groundStrip("grass", -far, far, -far, far, y: 0, tile: 3, k: 0.95)
         // 오솔길: 걸을 수 있는 곳 양 끝에서 A 쪽으로 이어지고, 바깥에서 고리처럼 돎
         let pw: Float = 1.3
+        // 블랭키씨 길: 가운데 오솔길 양쪽(걸을 수 있는 곳 끝에서 2m 밖부터) · 바깥 고리 오솔길 둘
+        lanes = [WalkBlankys.Lane(a: P(LA + 2, 0, 0), b: P(48, 0, 0), half: 0.55),
+                 WalkBlankys.Lane(a: P(-48, 0, 0), b: P(-LA - 2, 0, 0), half: 0.55),
+                 WalkBlankys.Lane(a: P(-48, LB + 9, 0), b: P(48, LB + 9, 0), half: 0.55),
+                 WalkBlankys.Lane(a: P(-48, -LB - 9, 0), b: P(48, -LB - 9, 0), half: 0.55)]
         groundStrip("dirt", LA + 0.5, 60, -pw, pw, y: 0.004, tile: 2, k: 1)
         groundStrip("dirt", -60, -LA - 0.5, -pw, pw, y: 0.004, tile: 2, k: 1)
         groundStrip("dirt", -60, 60, LB + 9 - pw, LB + 9 + pw, y: 0.005, tile: 2, k: 1)
@@ -488,6 +505,9 @@ final class WalkEnv {
         let far: Float = 150
         // 모래사장 (B 쪽으로 물가까지) — 걸을 수 있는 곳은 해변 산책로 데크
         shoreT = LB + 10
+        // 블랭키씨 길: 물가 젖은 모래 · 데크 가 마른 모래 (파라솔은 이 두 길을 비켜 꽂음)
+        lanes = [WalkBlankys.Lane(a: P(-40, shoreT - 1.7, 0), b: P(40, shoreT - 1.7, 0), half: 0.6),
+                 WalkBlankys.Lane(a: P(-30, LB + 2.0, 0), b: P(30, LB + 2.0, 0), half: 0.15)]
         groundStrip("sand", -far, far, -far, shoreT - 3, y: 0, tile: 3, k: 1)
         groundStrip("sand_wet", -far, far, shoreT - 3.2, shoreT + 0.4, y: -0.01, tile: 3, k: 0.9)
         // 바다: 물가부터 수평선(하늘 반구 안쪽)까지, 무늬가 천천히 흐름
@@ -521,16 +541,19 @@ final class WalkEnv {
         add(grass, WTex.cutout("barrier_sea", tint(0.95), sampler: WTex.clamp))
         for _ in 0..<45 {
             let s = rng.f(-110...110), t = -LB - rng.f(18...45)
-            crossCard(&pines, P(s, t, 0), w: rng.f(5...7), h: rng.f(9...14), rot: rng.f(0...3))
+            let w = rng.f(5...7), h = rng.f(9...14)
+            crossCard(&pines, P(s, t, 0), w: w, h: h, rot: rng.f(0...3))
+            flyCaps.append((P(s, t, 0), P(s, t, h), w * 0.3))
         }
         add(pines, WTex.cutout("tree_pine", tint(0.92), sampler: WTex.clamp), "tree")
         // 파라솔 몇 개
         var pole = WMesh()
         let colors: [SIMD3<Float>] = [V3(0.9, 0.3, 0.25), V3(0.2, 0.45, 0.85), V3(0.95, 0.8, 0.25), V3(0.25, 0.7, 0.55)]
         for _ in 0..<7 {
-            let s = rng.f(-60...60), t = rng.f((LB + 3)...(shoreT - 3))
+            let s = rng.f(-60...60), t = rng.f((LB + 3)...(shoreT - 4.5))         // 물가 젖은 모래(블랭키씨 걷는 길)는 비움
             if abs(s) < LA + 3 { continue }
             let b = P(s, t, 0)
+            parasols.append(b)
             pole.cylinder(b, r: 0.025, h: 2.2, seg: 6)
             var top = WMesh()
             for k in 0..<10 {
@@ -546,72 +569,41 @@ final class WalkEnv {
         // 수평선 섬 띠 (바다 쪽 반만)
         let base = atan2(dB.z, dB.x)
         ring("far_islands", r: 260, h: 14, y: -2, arcs: [(base - 1.2)...(base + 1.2)], k: 0.95)
-        // 요트 셋 (먼 바다, 천천히 A 쪽으로)
-        for _ in 0..<3 {
-            let y = yacht()
-            let t = rng.f(90...230), s = rng.f(-200...200)
-            let v = rng.f(0.6...1.6) * (rng.chance(0.5) ? 1 : -1)
+        // 요트 넷 (어나더 스페이스와 같은 모양 — 길이·선체 색·돛·돛대·슬루프/케치가 배마다 다름). 먼 바다(60~220m)를 0.6~1.4m/s 로 천천히
+        var yg = SeededRNG(seed: rng.next())
+        for i in 0..<4 {
+            let L: Float = [rng.f(7...9), rng.f(10...13), rng.f(14...17), rng.f(8...12)][i]
+            let y = WalkYacht.make(L: L, night: night, light: light, using: &yg)
+            let t = rng.f(60...220), s = rng.f(-200...200)
+            let v = rng.f(0.6...1.4) * (rng.chance(0.5) ? 1 : -1)
+            let d = dA * (v > 0 ? 1 : -1)
             y.position = P(s, t, -0.05)
-            y.orientation = simd_quatf(angle: atan2(-(dA.z * (v > 0 ? 1 : -1)), dA.x * (v > 0 ? 1 : -1)), axis: V3(0, 1, 0))
+            y.orientation = simd_quatf(angle: atan2(d.x, d.z), axis: V3(0, 1, 0))
             root.addChild(y)
             yachts.append((y, v, s, t))
         }
-        // 갈매기 넷 (검은머리갈매기: 흰 몸·검은 두건·잿빛 날개·검은 날개 끝)
-        for _ in 0..<4 {
-            let g = gull()
-            let c = V2(rng.f(-20...20), shoreT + rng.f(-4...14))
-            gulls.append(Gull(e: g.0, wl: g.1, wr: g.2, a: rng.f(0...6.28), r: rng.f(9...22), h: rng.f(7...16), w: rng.f(0.14...0.22) * (rng.chance(0.5) ? 1 : -1),
-                              c: c, flap: rng.f(0...6), callAt: CACurrentMediaTime() + Double(rng.f(4...14))))
-            root.addChild(g.0)
-        }
-    }
-
-    /// 요트 (흰 몸체 + 돛대 + 큰 돛·앞 돛) — 앞이 +x
-    private func yacht() -> Entity {
-        let e = Entity()
-        var hull = WMesh(), sail = WMesh(), mast = WMesh()
-        let L: Float = 9, Wd: Float = 1.6
-        // 몸체: 가운데 상자 + 뾰족한 앞
-        hull.box(V3(-0.6, 0.45, 0), V3(L * 0.36, 0.45, Wd / 2), tile: 3)
-        hull.tri(V3(L * 0.36 - 0.6, 0.9, -Wd / 2), V3(L / 2, 0.95, 0), V3(L * 0.36 - 0.6, 0.9, Wd / 2), normal: V3(0, 1, 0), uv: (V2(0, 0), V2(1, 0), V2(0, 1)))
-        hull.tri(V3(L * 0.36 - 0.6, 0.0, -Wd / 2), V3(L * 0.36 - 0.6, 0.9, -Wd / 2), V3(L / 2, 0.95, 0), normal: simd_normalize(V3(0.4, 0, -1)), uv: (V2(0, 0), V2(0, 1), V2(1, 1)))
-        hull.tri(V3(L * 0.36 - 0.6, 0.9, Wd / 2), V3(L * 0.36 - 0.6, 0.0, Wd / 2), V3(L / 2, 0.95, 0), normal: simd_normalize(V3(0.4, 0, 1)), uv: (V2(0, 1), V2(0, 0), V2(1, 1)))
-        mast.cylinder(V3(0.6, 0.9, 0), r: 0.06, h: 11, seg: 6, cap: false)
-        sail.tri(V3(0.5, 1.6, 0), V3(-3.4, 1.7, 0), V3(0.5, 11.6, 0), normal: V3(0, 0, 1), uv: (V2(0, 0), V2(1, 0), V2(0, 1)))
-        sail.tri(V3(0.5, 1.6, 0), V3(0.5, 11.6, 0), V3(-3.4, 1.7, 0), normal: V3(0, 0, -1), uv: (V2(0, 0), V2(0, 1), V2(1, 0)))
-        sail.tri(V3(0.7, 1.4, 0), V3(0.7, 10.4, 0), V3(L / 2 - 0.2, 1.1, 0), normal: V3(0, 0, 1), uv: (V2(0, 0), V2(0, 1), V2(1, 0)))
-        sail.tri(V3(0.7, 1.4, 0), V3(L / 2 - 0.2, 1.1, 0), V3(0.7, 10.4, 0), normal: V3(0, 0, -1), uv: (V2(0, 0), V2(1, 0), V2(0, 1)))
-        if let h = hull.entity(WTex.plain(tint(0.95))) { e.addChild(h) }
-        if let s = sail.entity(WTex.plain(tint(0.97))) { e.addChild(s) }
-        if let m = mast.entity(WTex.plain(tint(0.7))) { e.addChild(m) }
-        return e
-    }
-
-    /// 갈매기 (몸 길이 약 38cm): (몸, 왼날개, 오른날개) — 앞이 +x
-    private func gull() -> (Entity, Entity, Entity) {
-        let e = Entity()
-        let white = WTex.plain(tint(0.98)), grey = WTex.plain(tint(0.72)), black = WTex.plain(tint(0.08)), red = WTex.plain(tint(1) * V3(0.75, 0.15, 0.12))
-        let body = ModelEntity(mesh: .generateSphere(radius: 0.1), materials: [white])
-        body.scale = V3(1.9, 0.75, 0.8)
-        let head = ModelEntity(mesh: .generateSphere(radius: 0.055), materials: [black])
-        head.position = V3(0.2, 0.04, 0)
-        let beak = ModelEntity(mesh: .generateBox(size: V3(0.06, 0.016, 0.016)), materials: [red])
-        beak.position = V3(0.27, 0.03, 0)
-        let tail = ModelEntity(mesh: .generateBox(size: V3(0.1, 0.012, 0.08)), materials: [white])
-        tail.position = V3(-0.21, 0.0, 0)
-        e.addChild(body); e.addChild(head); e.addChild(beak); e.addChild(tail)
-        func wing(_ side: Float) -> Entity {
-            let pivot = Entity()
-            pivot.position = V3(0.02, 0.03, 0.05 * side)
-            let w = ModelEntity(mesh: .generateBox(size: V3(0.16, 0.01, 0.44)), materials: [grey])
-            w.position = V3(0, 0, 0.22 * side)
-            let tip = ModelEntity(mesh: .generateBox(size: V3(0.1, 0.011, 0.14)), materials: [black])
-            tip.position = V3(-0.02, 0, 0.5 * side)
-            pivot.addChild(w); pivot.addChild(tip)
-            e.addChild(pivot)
-            return pivot
-        }
-        return (e, wing(-1), wing(1))
+        // 검은머리갈매기 넷 (어나더 스페이스와 같은 모델·움직임): 걸을 수 있는 곳 둘레를 날다가 바다 쪽에서 내려와
+        // 가까운 모래사장(걸을 수 있는 곳에서 1.5m 넘게 밖)에 내려앉아 서성이다 날아오름 — 나·팸·블랭키씨가 다가오면 놀라 날아오름
+        let sh = shoreT
+        let gEnv = BeachGulls.Env(
+            center: P(0, 0, 0), ground: map.floorY, inner: max(LA, LB), sea: dB,
+            free: { [weak self] q, r in
+                guard let self else { return false }
+                let p = self.st(q)
+                if abs(p.x) < self.LA + r && abs(p.y) < self.LB + r { return false }
+                if p.y > sh - 0.2 || p.y < -self.LB - 3 || abs(p.x) > 70 { return false }
+                return !self.parasols.contains { simd_distance(V2($0.x, $0.z), V2(q.x, q.z)) < 0.7 }
+            },
+            sand: { [weak self] in
+                guard let self else { return .zero }
+                return self.P(Float.random(in: -22...22), Float.random(in: (self.LB + 1.6)...(sh - 0.3)), 0)
+            },
+            look: .color, light: light)
+        let gf = BeachGulls(gEnv, count: 4)
+        gf.caps = flyCaps
+        gf.blobs = parasols.map { ($0 + V3(0, 2.2, 0), Float(1.2), Float(0.35)) }
+        root.addChild(gf.root)
+        gullFlock = gf
     }
 
     // MARK: 비·눈 (어나더 스페이스 RoomWorld.precip 와 같은 규칙)
@@ -696,7 +688,7 @@ final class WalkEnv {
     }
 
     // MARK: 움직임 (매 화면)
-    func tick(_ dt: Float, now: Double, sound: (String, SIMD3<Float>, Double) -> Void) {
+    func tick(_ dt: Float, now: Double, sound: @escaping (String, SIMD3<Float>, Double) -> Void) {
         switch place {
         case .alley:
             if now > carAt { spawnCar(); carAt = now + Double(rng.f(14...38)) }
@@ -720,27 +712,16 @@ final class WalkEnv {
             for i in yachts.indices {
                 yachts[i].s += yachts[i].v * dt
                 if yachts[i].s > 240 { yachts[i].s = -240 } else if yachts[i].s < -240 { yachts[i].s = 240 }
-                let bob = sin(seaT * 0.8 + Float(i)) * 0.08
+                // 물결: 위아래 0.12m, 옆 흔들림 0.04 rad (어나더 스페이스와 같음)
+                let bob = sin(seaT * 0.8 + Float(i) * 1.7) * 0.12
                 yachts[i].e.position = P(yachts[i].s, yachts[i].t, -0.05 + bob)
+                let d = dA * (yachts[i].v > 0 ? 1 : -1)
+                yachts[i].e.orientation = simd_quatf(angle: atan2(d.x, d.z), axis: V3(0, 1, 0)) * simd_quatf(angle: 0.04 * sin(seaT * 0.6 + Float(i)), axis: V3(0, 0, 1))
             }
-            for i in gulls.indices {
-                var g = gulls[i]
-                g.a += g.w * dt
-                // 날갯짓: 6초 중 2초쯤 저음, 나머지는 미끄러짐
-                g.flap += dt
-                let cyc = g.flap.truncatingRemainder(dividingBy: 6)
-                let amp: Float = cyc < 2 ? 0.55 : 0.08
-                let wing = sin(g.flap * (cyc < 2 ? 9 : 2.5)) * amp
-                let pos2 = g.c + A * (cos(g.a) * g.r) + B * (sin(g.a) * g.r * 0.6)
-                let p = Q(pos2, g.h + sin(g.flap * 0.4) * 0.8)
-                let vel = A * (-sin(g.a) * g.r) * g.w + B * (cos(g.a) * g.r * 0.6) * g.w
-                let v3 = map.ex * vel.x + map.ez * vel.y
-                g.e.position = p
-                g.e.orientation = simd_quatf(angle: atan2(-v3.y, v3.x), axis: V3(0, 1, 0)) * simd_quatf(angle: -0.25 * (g.w > 0 ? 1 : -1), axis: V3(1, 0, 0))
-                g.wl.orientation = simd_quatf(angle: wing, axis: V3(1, 0, 0))
-                g.wr.orientation = simd_quatf(angle: -wing, axis: V3(1, 0, 0))
-                if now > g.callAt { g.callAt = now + Double(rng.f(6...20)); sound("gull_call\(Int(rng.f(1...4.99)))", p, Double(rng.f(-14 ... -9))) }
-                gulls[i] = g
+            if let gf = gullFlock {
+                gf.call = { n, p, g in sound(n, p, g) }
+                gf.tick(dt)
+                gf.call = nil
             }
         default: break
         }

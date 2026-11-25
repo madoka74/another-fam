@@ -177,8 +177,11 @@ BOW = S(pitch=.42, dy=-.012, dz=-.01, sp=(-.1, 0, 0), ch=(-.1, 0, 0), nk=(-.45, 
         FL=(.012, .014, .10, -1.3), FR=(.012, .014, .10, -1.3))
 BEG = S(SIT, dy=-.082, pitch=-1.2, dz=.055, sp=(.1, 0, 0), ch=(.25, 0, 0), nk=(.45, 0, 0), hd=(.5, 0, 0),
         FL=('a', -.9, .05, 1.5, 1.1), FR=('a', -.9, .05, 1.5, 1.1), HL=(.02, .012, .10, -1.3), HR=(.02, .012, .10, -1.3))
-HIND = S(dy=-.035, pitch=-1.15, dz=.085, sp=(.1, 0, 0), ch=(.2, 0, 0), nk=(.5, 0, 0), hd=(.45, 0, 0), wag=1,
-         FL=('a', -.7, .05, 1.2, .8), FR=('a', -.7, .05, 1.2, .8), HL=(.01, 0, .05, -.25), HR=(.01, 0, .05, -.25))
+# 두 발로 서기 (0.13.6): 몸을 거의 곧추 세우고(84°) 뒷다리를 펴서 키를 높임, 엉덩이가 뒷발 바로 위에 오게(균형),
+# 앞발은 가슴 앞에 모아 들고 고개는 들어 올려다봄 — 0.13.5 까지는 66° 만 기울고 뒷다리를 구부려 웅크린 채 앞으로 쏠려
+# '애교(앉아서 두 손 들기)'와 거의 같아 보였음
+HIND = S(dy=.06, pitch=-1.45, dz=-.03, sp=(0, 0, 0), ch=(0, 0, 0), nk=(.6, 0, 0), hd=(.6, 0, 0), wag=1,
+         FL=('a', -1.4, .05, 1.9, 1.4), FR=('a', -1.4, .05, 1.9, 1.4), HL=(.012, 0, -.01, -.05), HR=(.012, 0, -.01, -.05))
 CROUCH = S(dy=-.04, pitch=.05, nk=(-.1, 0, 0), FL=(.01, 0, .02, 0), FR=(.01, 0, .02, 0), HL=(.01, 0, .02, 0), HR=(.01, 0, .02, 0))
 HELD = S(dy=.0, pitch=-.35, sp=(.15, 0, 0), ch=(.1, 0, 0), nk=(.1, 0, 0), tail=(-.9, -.4), wag=.2,
          FL=('a', -.35, .05, .5, .5), FR=('a', -.3, .05, .6, .5), HL=('a', -.5, .1, -.5, .2), HR=('a', -.4, .1, -.6, .2))
@@ -226,8 +229,11 @@ def osc(key, amp, f, ph=0., idx=None):
 
 
 for nm, p in (("stand", STAND), ("sit", SIT), ("down", DOWN), ("rest", REST_), ("sploot", SPLOOT), ("side", SIDE), ("curl", CURL),
-              ("belly", BELLY), ("beg", BEG), ("hind", HIND), ("held", HELD), ("newborn", NEWBORN)):
+              ("belly", BELLY), ("beg", BEG), ("held", HELD), ("newborn", NEWBORN)):
     hold(nm, p, 2.0, tag="pose")
+# 두 발로 서 있는 동안: 균형을 잡느라 몸이 앞뒤로 살짝 흔들리고 앞발이 까딱임 (2초에 두 번 — 이어 돌려도 끊기지 않음)
+hold("hind", HIND, 2.0, tag="pose", mod=lambda s, t: dict(s, pitch=s["pitch"] + .035 * np.sin(2 * np.pi * t), dz=s["dz"] + .006 * np.sin(2 * np.pi * t),
+     FL=('a', -1.4 + .12 * np.sin(2 * np.pi * t), .05, 1.9, 1.4), FR=('a', -1.4 + .12 * np.sin(2 * np.pi * t), .05, 1.9, 1.4)))
 hold("sit_lazy", S(SIT, roll=.16, dx=-.012, sp=(.1, .12, 0), HL=(.05, .012, .13, -1.3), HR=(-.01, .012, .10, -1.3)), tag="pose")
 hold("down_alert", S(DOWN, nk=(-.45, 0, 0), hd=(.3, 0, 0), ear=(.25, -.1), wag=.2), tag="pose")
 hold("sleep_side", S(SIDE, lid=1, hd=(.2, 0, 0)), 4.0, tag="pose")
@@ -257,8 +263,8 @@ trans("side", "belly", SIDE, BELLY, .9, [(.5, S(BELLY, roll=2.2))])
 trans("belly", "side", BELLY, SIDE, .8, [(.5, S(SIDE, roll=2.2))])
 trans("sit", "beg", SIT, BEG, .6)
 trans("beg", "sit", BEG, SIT, .5)
-trans("stand", "hind", STAND, HIND, .5, [(.4, S(CROUCH, pitch=-.25))])
-trans("hind", "stand", HIND, STAND, .45, ev=[(.38, "step")])
+trans("stand", "hind", STAND, HIND, .65, [(.35, S(CROUCH, pitch=-.3))])
+trans("hind", "stand", HIND, STAND, .55, ev=[(.46, "step")])
 trans("stand", "bow", STAND, BOW, .35)
 trans("bow", "stand", BOW, STAND, .35)
 
