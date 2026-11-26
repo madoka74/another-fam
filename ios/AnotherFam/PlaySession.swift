@@ -286,6 +286,7 @@ final class PlaySession {
     @ObservationIgnored private var eyeStand: Float = 1.55
     @ObservationIgnored private var seatY: Float?
     @ObservationIgnored private var sitYaw: Float = 0
+    @ObservationIgnored private var seatEye: Float = 1
     /// 키에 맞춘 몸 크기 (키 170cm = 1)
     private var bodyK: Float { min(1.15, max(0.8, eyeStand / 0.935 / 1.70)) }
     private func updateBody(_ dt: Float) {
@@ -316,6 +317,7 @@ final class PlaySession {
             shiftT = 0
             bodyInit = true
             seatY = nil
+            seatEye = eye
         }
         if userMode == 0 {
             // 선 몸 (0.13.14): 비전프로(눈)는 목·몸 가운데보다 앞에 있고, 내려다볼수록 더 앞으로 나감 — 0.13.13 까지는 머리 바로 아래(4cm 뒤)를
@@ -324,8 +326,17 @@ final class PlaySession {
             let down = max(0, min(1, -userLook.y))
             hipXZ = head - SIMD2<Float>(sin(bodyYaw), cos(bodyYaw)) * (0.10 + 0.14 * down)
         } else {
-            if simd_distance(head, hipXZ) > 0.45 { shiftT += dt } else { shiftT = max(0, shiftT - 2 * dt) }
-            if shiftT > 2 { bodyYaw = hy; hipXZ = head - SIMD2<Float>(sin(hy), cos(hy)) * (0.10 + 0.14 * max(0, min(1, -userLook.y))); shiftT = 0; seatY = nil; bodySpots.removeAll() }
+            // 0.13.19 — 앉은 사진들에서 엉덩이(넓은 타원)·무릎(옆으로 긴 선)·다리(앞으로 긴 선)가 모두 실제보다 30~50cm 앞에 있던 원인:
+            // ① 앉음이 확정되는 순간(앉고 4초 뒤) 머리 자리로 엉덩이를 잡는데, 그때 팸·다리를 보느라 몸을 숙이고 있으면 머리가 엉덩이보다 한참 앞
+            // ② 숙여서 머리가 45cm 넘게 2초 앞에 있으면 '자리를 옮겨 앉음'으로 보고 숙인 머리 자리로 엉덩이를 다시 잡았음
+            // → 앉아 있는 동안 머리가 가장 뒤로 간 자리(똑바로 앉으면 머리가 엉덩이 바로 위, 눈은 6cm 앞)로 엉덩이를 계속 뒤로 바로잡고,
+            //   '옮겨 앉음'은 머리 높이가 앉은 눈높이 그대로(숙이면 낮아짐)인 채 45cm 넘게 움직였을 때만
+            let fwd = SIMD2<Float>(sin(bodyYaw), cos(bodyYaw))
+            let ahead = simd_dot(head - hipXZ, fwd)
+            if ahead < 0.06 { hipXZ += fwd * (ahead - 0.06) }
+            if eye > seatEye { seatEye += (eye - seatEye) * min(1, 2 * dt) }
+            if simd_distance(head, hipXZ) > 0.45 && eye > seatEye - 0.06 { shiftT += dt } else { shiftT = max(0, shiftT - 2 * dt) }
+            if shiftT > 2 { bodyYaw = hy; hipXZ = head - SIMD2<Float>(sin(hy), cos(hy)) * 0.06; shiftT = 0; seatY = nil; bodySpots.removeAll() }
             // 의자·소파 앉은 높이: 엉덩이 아래 스캔 면 (0.3~0.8m 일 때만)
             if userMode == 1 && seatY == nil, let y = surfaceBelow(SIMD3<Float>(hipXZ.x, fy, hipXZ.y), from: userPos.y - 0.35, roomOnly: true),
                y - fy > 0.3, y - fy < 0.8 { seatY = y }
