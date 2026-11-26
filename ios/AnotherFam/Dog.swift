@@ -1456,14 +1456,23 @@ final class Dog {
             if phase == 0 || Int(actT * 10) % 3 == 0 {
                 phase = 1
                 landY = s.surfaceBelow(pos, from: pos.y + 0.06) ?? fy
+                // 앉은 내 몸 어림(다리·무릎) 위 (0.13.12): 손을 멈추지 않고 놓거나 떨어뜨려도 다리 위면 다리 위에 앉음 — 바닥까지 뚫고 떨어지지 않게
+                landBody = false
+                if let bt = s.bodyTop(xz), bt > landY + 0.02, pos.y > bt - 0.06 { landY = bt; landBody = true }
             }
             vy -= 9.8 * dt
             pos.y += vy * dt
+            if pos.y <= landY && landBody && !s.placeOnBody(SIMD3<Float>(pos.x, landY, pos.z), measured: false) {
+                // 몸 위로 볼 수 없는 자리(머리에서 멀거나 너무 높음): 몸 위가 아니라 그 아래 면까지 마저 떨어짐
+                landBody = false
+                landY = s.surfaceBelow(pos, from: landY + 0.06) ?? fy
+            }
             if pos.y <= landY {
                 let hard = vy < -1.6
                 pos.y = landY
                 fx("thump", gain: hard ? -16 : -26)
-                if landY > fy + 0.12 { landUp(landY) } else { begin(.idle, for: 1.5) }
+                if landBody { placedOnBody() }
+                else if landY > fy + 0.12 { landUp(landY) } else { begin(.idle, for: 1.5) }
                 if hard { anim.play(g < 0.7 ? "plop" : "startle"); say(baby ? "mewl" : "yip", gain: -10); pet.love = max(0, pet.love - 0.05) }
             }
         case .hand: handStep(dt)
@@ -3004,6 +3013,7 @@ final class Dog {
     private var coughAt: Double = 0
     private var landY: Float = 0
     private var holdStill: Float = 0
+    private var landBody = false
     private var holdLast = SIMD3<Float>(0, 0, 0)
     private var holdPalmY: Float = 0
     /// 무릎·몸 위 자리가 아직 그대로인지: 내가 직접 놓은 자리면 같은 자세로 같은 자리에 앉아 있는지, 고양이가 스스로 오른 무릎이면 무릎 자리
