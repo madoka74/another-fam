@@ -472,11 +472,14 @@ final class PlaySession {
         guard let p = fam.pet(pid), dog(pid) == nil, makeBody(p) else { return }
         hintWords()
         guard spawned, let fy = room.floorY, let d = dog(pid) else { return }
+        let before = props.count
         for k in home.placed where Own.pet(k) == p.key && prop(k) == nil { placeNew(k) }
         var at = SIMD3<Float>(userPos.x + userFwd.x * 0.9, fy, userPos.z + userFwd.z * 0.9)
         if let b = bed(pid) { at = SIMD3<Float>(b.pos.x, fy, b.pos.z) }
         d.place(at: at, yaw: atan2(userPos.x - at.x, userPos.z - at.z))
-        d.entity.isEnabled = true
+        // 0.13.24: 산책 테마 중 입양하면 새 팸·입양 키트도 다른 팸처럼 숨김 (산책이 끝나면 함께 나타남)
+        d.entity.isEnabled = !hiddenForWalk
+        if hiddenForWalk { for q in props[before...] { q.entity.isEnabled = false; q.showExtras(false) } }
         d.arrive()
         saveLayout()
     }
@@ -938,6 +941,28 @@ final class PlaySession {
     }
 
     /// 이 자리 둘레에 이미 놓인 바닥 물건이 있는지
+    /// 바닥 25cm 안에 가구(스캔 면)가 없는 가장 가까운 자리 (가운데·네 모서리). 못 찾으면 그대로
+    private func lowClear(_ want: SIMD2<Float>, half: Float) -> SIMD2<Float> {
+        guard let fy = room.floorY else { return want }
+        func ok(_ q: SIMD2<Float>) -> Bool {
+            for (dx, dz) in [(Float(0), Float(0)), (half, half), (-half, half), (half, -half), (-half, -half)] {
+                if let t = surfaceBelow(SIMD3<Float>(q.x + dx, fy, q.y + dz), from: fy + 0.25, roomOnly: true), t > fy + 0.04 { return false }
+            }
+            return true
+        }
+        if ok(want) { return want }
+        let me = SIMD2<Float>(userPos.x, userPos.z)
+        var r: Float = 0.08
+        while r <= 1.5 {
+            let n = max(8, Int(2 * Float.pi * r / 0.08))
+            let cands = (0..<n).map { want + SIMD2<Float>(cos(Float($0) / Float(n) * 2 * .pi), sin(Float($0) / Float(n) * 2 * .pi)) * r }
+                .sorted { simd_distance($0, me) < simd_distance($1, me) }
+            if let c = cands.first(where: ok) { return c }
+            r += 0.08
+        }
+        return want
+    }
+
     private func occupied(_ q: SIMD2<Float>, r: Float) -> Bool {
         props.contains { $0.kind == .fixed && simd_distance(SIMD2<Float>($0.pos.x, $0.pos.z), q) < r }
     }
@@ -1014,6 +1039,9 @@ final class PlaySession {
             key = "litterbag"
         }
         let kindProbe = Prop(key)
+        // 0.13.24: 산책 테마 동안엔 집 물건(바닥 물건·장난감)을 꺼내 둘 수 없음 — 예전엔 꺼내면 가상 환경 한가운데 현실 자리에 그대로 보였음
+        // (테마가 켜질 때 한 번만 숨겨서, 그 뒤에 생긴 것은 숨겨지지 않았음). 손에 드는 것(간식·봉투·건강 관리)은 산책 중에도 씀
+        if hiddenForWalk && (kindProbe.kind == .fixed || kindProbe.kind == .toy) { return "산책 중엔 꺼내 둘 수 없어요 — 산책을 마친 뒤에 꺼내 주세요" }
         if key == "foodbag" {
             if let b = prop("foodbag") { if !foodId.isEmpty { b.foodId = foodId }; return nil }
             if foodId.isEmpty {
@@ -1828,7 +1856,11 @@ final class PlaySession {
                 useProp(p)
                 lastGrabAt = now
             } else {
-                p.entity.setPosition(SIMD3<Float>(p.pos.x, fy, p.pos.z), relativeTo: nil)
+                // 0.13.24: 소파·침대 같은 가구 위에서 놓으면 그 자리 바닥(가구 속)에 박혔음 → 낮은 곳(바닥 25cm 안)에 가구가 없는 가장 가까운 바닥으로.
+                // 탁자 밑처럼 아래가 비어 있는 곳은 놓은 자리 그대로
+                let ex = p.entity.visualBounds(relativeTo: p.entity).extents
+                let q = lowClear(SIMD2<Float>(p.pos.x, p.pos.z), half: max(0.05, min(0.35, max(ex.x, ex.z) / 2)))
+                p.entity.setPosition(SIMD3<Float>(q.x, fy, q.y), relativeTo: nil)
                 settleFixed()
                 SoundBank.shared.play("thump", on: p.entity, gain: -22)
                 commitHome()

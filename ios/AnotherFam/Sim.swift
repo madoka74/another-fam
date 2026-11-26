@@ -1010,7 +1010,8 @@ enum Care {
         if ag >= max(vaccineAt(p.vaccines), p.careFrom) + 7 { c.append(("infect", (baby ? 0.0025 : 0.0008) * (p.vaccines == 0 ? 1.5 : 1))) }
         // 심장사상충: 모기 철(4~11월)에 예방약을 놓치면 (고양이는 드묾)
         let mosquito: Float = (4...11).contains(month) ? 1 : 0.15
-        if dog && ag >= max(heartwormAt(p.heartwormAge), p.careFrom, Catalog.item("heartworm")?.ageMin ?? 0) + 15 {     // 약을 쓸 수 있는 나이 전엔 놓친 게 아님 (0.13.22) c.append(("heartworm", 0.0005 * mosquito)) }
+        // 약을 쓸 수 있는 나이 전엔 놓친 게 아님 (0.13.23)
+        if dog && ag >= max(heartwormAt(p.heartwormAge), p.careFrom, Catalog.item("heartworm")?.ageMin ?? 0) + 15 { c.append(("heartworm", 0.0005 * mosquito)) }
         if ag >= max(dewormAt(p.dewormAge), p.careFrom) + 14 { c.append(("worms", baby ? 0.0015 : 0.0007)) }
         if ag >= max(teethAt(p.teethAge), p.careFrom) + 30 && ag >= 365 { c.append(("teeth", 0.0004 * (ag > 2400 ? 2 : 1))) }
         for (id, perH) in c where Float.random(in: 0...1) < perH * h {
