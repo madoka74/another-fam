@@ -314,6 +314,8 @@ final class PlaySession {
             shiftT = 0
             bodyInit = true
             seatY = nil
+            footAt = nil
+            footAskAt = now
         }
         if userMode == 0 {
             // 선 몸 (0.13.14): 비전프로(눈)는 목·몸 가운데보다 앞에 있고, 내려다볼수록 더 앞으로 나감 — 0.13.13 까지는 머리 바로 아래(4cm 뒤)를
@@ -323,7 +325,8 @@ final class PlaySession {
             hipXZ = head - SIMD2<Float>(sin(bodyYaw), cos(bodyYaw)) * (0.10 + 0.14 * down)
         } else {
             if simd_distance(head, hipXZ) > 0.45 { shiftT += dt } else { shiftT = max(0, shiftT - 2 * dt) }
-            if shiftT > 2 { bodyYaw = hy; hipXZ = head - SIMD2<Float>(sin(hy), cos(hy)) * 0.05; shiftT = 0; seatY = nil; bodySpots.removeAll() }
+            if shiftT > 2 { bodyYaw = hy; hipXZ = head - SIMD2<Float>(sin(hy), cos(hy)) * 0.05; shiftT = 0; seatY = nil; bodySpots.removeAll(); footAt = nil; footAskAt = now }
+            lookForFeet(dt, fy)
             // 의자·소파 앉은 높이: 엉덩이 아래 스캔 면 (0.3~0.8m 일 때만)
             if userMode == 1 && seatY == nil, let y = surfaceBelow(SIMD3<Float>(hipXZ.x, fy, hipXZ.y), from: userPos.y - 0.35, roomOnly: true),
                y - fy > 0.3, y - fy < 0.8 { seatY = y }
@@ -332,20 +335,53 @@ final class PlaySession {
             if let b = bodySpots.last(where: { $0.mode == userMode && $0.measured }) {
                 let v = SIMD2<Float>(b.p.x, b.p.z) - hipXZ
                 if simd_length(v) > 0.15 { bodyYaw += max(-3 * dt, min(3 * dt, Q.adiff(atan2(v.x, v.y), bodyYaw))) }
+            } else if let ft = footAt {
+                let v = ft - hipXZ
+                bodyYaw = atan2(v.x, v.y)                         // 바라본 발끝 쪽이 다리
             }
         }
         let k = bodyK
         let f = SIMD2<Float>(sin(bodyYaw), cos(bodyYaw)), sd = SIMD2<Float>(f.y, -f.x), h = hipXZ
         switch userMode {
         case 0: userCaps = [(h - f * 0.03 * k, h + f * 0.06 * k, 0.15 * k)]                                   // 선 몸·발 (발끝이 조금 앞)
-        case 1: userCaps = [(h - f * 0.05 * k, h + f * 0.05 * k, 0.22 * k), (h + f * 0.25 * k, h + f * 0.52 * k, 0.17 * k)]  // 의자: 엉덩이·종아리와 발
+        case 1:
+            // 의자: 엉덩이·종아리와 발 (발끝을 바라봤으면 거기까지)
+            let fr = footAt.map { max(0.3, min(0.9, simd_distance($0, h) + 0.05)) } ?? 0.52 * k
+            userCaps = [(h - f * 0.05 * k, h + f * 0.05 * k, 0.22 * k), (h + f * min(0.25 * k, fr - 0.1), h + f * fr, 0.17 * k)]
         default:
-            let reach = 0.78 * k                                                                                  // 뻗은 다리·책상다리를 함께 덮는 어림 (발끝 약 94cm)
+            // 바닥: 발끝을 바라봤으면 그 거리까지 (짧으면 책상다리), 아니면 뻗은 다리·책상다리를 함께 덮는 어림 (발끝 약 94cm)
+            let reach = footAt.map { max(0.3, min(1.2, simd_distance($0, h) + 0.06)) } ?? 0.78 * k
             userCaps = [(h - f * 0.06 * k, h + f * 0.06 * k, 0.22 * k),                                          // 바닥: 엉덩이
                         (h + f * 0.12 * k, h + f * reach, 0.16 * k),                                              //   앞으로 둔 두 다리
                         (h + (f * 0.30 - sd * 0.16) * k, h + (f * 0.30 + sd * 0.16) * k, 0.13 * k)]             //   책상다리·세운 무릎 (옆으로 약 29cm)
         }
         if PlaySession.showBodyLines { drawBodyLines(fy) } else if let e = bodyLinesE { e.removeFromParent(); bodyLinesE = nil }
+    }
+
+    // MARK: 발끝 한 번 보기 (0.13.16)
+    /// 비전프로는 다리를 알아보지 못함(스캔 그물에도 사람은 없고, 카메라 영상은 기업용 앱에만 열려 있어 바지 무늬로 찾을 수도 없음).
+    /// 대신 앉으면 한 번 '발끝을 잠깐 바라봐 주세요' — 고개를 숙여 0.6초 가만히 보면, 시선이 바닥(6cm 위)에 닿는 곳을 발끝으로 잼
+    /// (엉덩이에서 30cm~1.3m 일 때만). 그 쪽이 다리 방향, 그 거리가 다리 길이. 재면 안내는 바로 사라지고(작은 소리), 12초 안에 안 보면 그냥 넘어감.
+    /// 자리를 옮겨 앉거나 일어섰다 다시 앉으면 다시 물음. 팸을 내 몸 위에 내려놓은 자리가 있으면 그것이 먼저
+    @ObservationIgnored private var footAt: SIMD2<Float>?
+    @ObservationIgnored private var footAskAt: Double = 0
+    @ObservationIgnored private var footStill: Float = 0
+    @ObservationIgnored private var footLook = SIMD3<Float>(0, 0, -1)
+    private func lookForFeet(_ dt: Float, _ fy: Float) {
+        guard footAt == nil, spawned, now - footAskAt < 12, now - userModeAt > 0.5 else { footStill = 0; return }
+        note("발끝을 잠깐 바라봐 주세요")
+        let turn = acos(max(-1, min(1, simd_dot(footLook, userLook)))) / max(dt, 1e-4)
+        footLook = userLook
+        footStill = turn < 0.25 && userLook.y < -0.45 ? footStill + dt : 0
+        guard footStill > 0.6 else { return }
+        let t = (fy + 0.06 - userPos.y) / userLook.y
+        let p = userPos + userLook * t
+        let q = SIMD2<Float>(p.x, p.z)
+        let d = simd_distance(q, hipXZ)
+        guard d > 0.3, d < 1.3 else { return }
+        footAt = q
+        toastText = nil
+        SoundBank.shared.play("chime", on: root, gain: -24)
     }
 
     // MARK: 시험용 선 (0.13.13)
@@ -823,25 +859,28 @@ final class PlaySession {
     /// 시작 순서: 머리 자리 → 바닥(바닥 면을 알아볼 때까지, 8초 넘으면 어림) → 집 자리(지난번 것을 10초 기다림, 없으면 새로) → 놓기
     private func stepStart() {
         guard headOK else { return }
-        guard room.floorY != nil, room.floorFromPlane || now - startAt > 8 || !room.sensingOK else { note("바닥을 찾는 중"); return }
+        // 시작 안내는 한 가지 말로 (0.13.16: '바닥을 찾는 중' → '지난번 자리를 찾는 중' → '지난 자리를 맞추는 중'이 1~2초씩 바뀌며 떠
+        // 무엇인지 읽을 수도 없었음). 1.5초 안에 끝나면 아무것도 띄우지 않음. 지난 자리를 못 찾아 내가 정해야 할 때만 따로 알림
+        guard room.floorY != nil, room.floorFromPlane || now - startAt > 8 || !room.sensingOK else { startNote(); return }
         if homeM == nil {
             if homeId != nil {
                 // 지난 자리: 찾을 때까지 기다림 (저절로 옮기지 않음)
                 if homeLost { note("지난 자리를 찾지 못했어요"); canRehome = true }
                 else {
-                    note("지난번 자리를 찾는 중 · 그쪽을 둘러봐 주세요")
+                    startNote()
                     if now > homeWaitUntil { canRehome = true }
                 }
                 return
             }
-            if !(room.nav.ready || now - startAt > 12) { note("바닥을 둘러봐 주세요"); return }
+            if !(room.nav.ready || now - startAt > 12) { startNote(); return }
             makeHome()
             return
         }
         // 지난 자리: 비전프로가 방을 다시 알아보며 고정점을 고치는 동안은 기다림 (1.5초 동안 1cm 넘게 안 움직이면, 길어도 10초)
-        if !homeNew && !(now - homeMovedAt > 1.5 || now - homeFirstAt > 10) { note("지난 자리를 맞추는 중"); return }
+        if !homeNew && !(now - homeMovedAt > 1.5 || now - homeFirstAt > 10) { startNote(); return }
         spawnAll()
     }
+    private func startNote() { if now - startAt > 1.5 { note("공간을 알아보는 중 · 주변을 천천히 둘러봐 주세요") } }
 
     private func toWorld(_ l: [Float]) -> (SIMD3<Float>, Float)? {
         guard let m = homeM, l.count >= 4, !homeNew else { return nil }
