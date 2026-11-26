@@ -310,7 +310,9 @@ final class PlaySession {
             userMode = bodyInit ? modeCand : raw
             userModeAt = now
             bodyYaw = fromStand ? sitYaw : hy
-            hipXZ = head - SIMD2<Float>(sin(bodyYaw), cos(bodyYaw)) * (userMode == 0 ? 0.10 : 0.05)
+            // 엉덩이(앉음)·몸 가운데(섬): 눈은 몸보다 앞이고 내려다볼수록 더 앞 — 앉은 사진에서 엉덩이 어림이 실제보다 30cm 가까이 앞에 있었음
+            let down = max(0, min(1, -userLook.y))
+            hipXZ = head - SIMD2<Float>(sin(bodyYaw), cos(bodyYaw)) * (0.10 + 0.14 * down)
             shiftT = 0
             bodyInit = true
             seatY = nil
@@ -323,7 +325,7 @@ final class PlaySession {
             hipXZ = head - SIMD2<Float>(sin(bodyYaw), cos(bodyYaw)) * (0.10 + 0.14 * down)
         } else {
             if simd_distance(head, hipXZ) > 0.45 { shiftT += dt } else { shiftT = max(0, shiftT - 2 * dt) }
-            if shiftT > 2 { bodyYaw = hy; hipXZ = head - SIMD2<Float>(sin(hy), cos(hy)) * 0.05; shiftT = 0; seatY = nil; bodySpots.removeAll() }
+            if shiftT > 2 { bodyYaw = hy; hipXZ = head - SIMD2<Float>(sin(hy), cos(hy)) * (0.10 + 0.14 * max(0, min(1, -userLook.y))); shiftT = 0; seatY = nil; bodySpots.removeAll() }
             // 의자·소파 앉은 높이: 엉덩이 아래 스캔 면 (0.3~0.8m 일 때만)
             if userMode == 1 && seatY == nil, let y = surfaceBelow(SIMD3<Float>(hipXZ.x, fy, hipXZ.y), from: userPos.y - 0.35, roomOnly: true),
                y - fy > 0.3, y - fy < 0.8 { seatY = y }
@@ -434,7 +436,7 @@ final class PlaySession {
     /// 다리 모양을 머리로 어림하지 않고 '내가 실제로 팸을 내려놓은 자리'만 씀 — 손으로 잰 자리·높이라 틀리지 않음.
     /// 같은 자세로 같은 자리에 앉아 있는 동안(엉덩이 자리는 자리를 옮겨 앉을 때만 바뀜 — 고개를 숙이거나 몸을 기울여도 그대로) 그 자리는 내 몸:
     /// 팸이 그 위에 머물고, 뛰어내린 뒤엔 다른 팸이 그 자리를 지나가지 않고 비켜 감
-    struct BodySpot { let p: SIMD3<Float>; let hip: SIMD2<Float>; let mode: Int; var measured = true }
+    struct BodySpot { let p: SIMD3<Float>; let hip: SIMD2<Float>; let mode: Int; var measured = true; var head = SIMD3<Float>(0, 0, 0) }
     @ObservationIgnored private(set) var bodySpots: [BodySpot] = []
     /// 앉은 채 내 둘레(머리에서 가로 90cm 안)에, 스캔된 면(바닥·가구)보다 5~50cm 위에 살며시 놓았으면 내 몸 위로 봄
     /// measured: 손으로 내려놓아 잰 자리(몸 방향 바로잡기에도 씀) / 거짓이면 몸 어림 위에 떨어져 앉은 자리
@@ -444,13 +446,14 @@ final class PlaySession {
         let h = p.y - (surfaceBelow(p, from: p.y + 0.06) ?? fy)
         guard h > 0.05, h < 0.9 else { return false }                  // 의자·소파 무릎은 바닥에서 높으나 앉은 면 위로는 낮음
         bodySpots.removeAll { simd_distance($0.p, p) < 0.15 }
-        bodySpots.append(BodySpot(p: p, hip: hipXZ, mode: userMode, measured: measured))
+        bodySpots.append(BodySpot(p: p, hip: hipXZ, mode: userMode, measured: measured, head: userPos))
         if bodySpots.count > 4 { bodySpots.removeFirst() }
         return true
     }
     func bodyStill(_ p: SIMD3<Float>) -> Bool {
         guard let b = bodySpots.first(where: { simd_distance($0.p, p) < 0.2 }) else { return false }
-        return userMode == b.mode && simd_distance(hipXZ, b.hip) < 0.1
+        // 0.13.18: 머리가 놓았을 때 자리에서 22cm 넘게 움직이면(몸을 틀거나 다리를 옮기면 머리도 함께 움직임) 다리가 그대로라고 볼 수 없어 내려옴
+        return userMode == b.mode && simd_distance(hipXZ, b.hip) < 0.1 && simd_distance(userPos, b.head) < 0.22
     }
 
     /// 선분 a–b 에서 p 까지 거리와 가장 가까운 점
@@ -1545,7 +1548,7 @@ final class PlaySession {
             for k in 0...n { bodyCircles.append((c.a + (c.b - c.a) * (Float(k) / Float(n)), c.r + 0.05)) }
         }
         // 내가 팸을 내려놓았던 내 몸 자리 (0.13.11): 자세·자리가 그대로인 동안 길찾기에서 비켜 갈 원으로 (지금 그 위에 있는 팸 자리는 빼고)
-        bodySpots.removeAll { !(userMode == $0.mode && simd_distance(hipXZ, $0.hip) < 0.1) }
+        bodySpots.removeAll { !(userMode == $0.mode && simd_distance(hipXZ, $0.hip) < 0.1 && simd_distance(userPos, $0.head) < 0.22) }
         let onBody = dogs.compactMap { $0.bodyPerch }
         for b in bodySpots where !onBody.contains(where: { simd_distance($0, b.p) < 0.2 }) {
             bodyCircles.append((SIMD2<Float>(b.p.x, b.p.z), 0.18))

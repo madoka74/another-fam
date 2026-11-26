@@ -1231,6 +1231,9 @@ final class Dog {
             if carryBlend < 1 { carryBlend = min(1, carryBlend + dt / 0.15); at = carryFrom + (at - carryFrom) * carryBlend }   // 입으로 들어오는 0.15초
             c.entity.setPosition(at, relativeTo: nil)
             c.entity.setOrientation(ori, relativeTo: nil)
+            // 물고 있는 것이 바닥(팸이 딛고 있는 면)을 뚫지 않게 (0.13.18: 블랭키씨 인형을 문 채 엎드리면 입이 바닥 가까이 내려와 인형이 바닥 속으로 들어갔음)
+            let low = c.entity.visualBounds(relativeTo: nil).min.y
+            if low < pos.y + 0.003 { c.entity.setPosition(at + SIMD3<Float>(0, pos.y + 0.003 - low, 0), relativeTo: nil) }
         }
         _ = now
     }
@@ -1456,23 +1459,15 @@ final class Dog {
             if phase == 0 || Int(actT * 10) % 3 == 0 {
                 phase = 1
                 landY = s.surfaceBelow(pos, from: pos.y + 0.06) ?? fy
-                // 앉은 내 몸 어림(다리·무릎) 위 (0.13.12): 손을 멈추지 않고 놓거나 떨어뜨려도 다리 위면 다리 위에 앉음 — 바닥까지 뚫고 떨어지지 않게
-                landBody = false
-                if let bt = s.bodyTop(xz), bt > landY + 0.02, pos.y > bt - 0.06 { landY = bt; landBody = true }
+                // (0.13.12 의 '몸 어림 위에 떨어지면 그 위에 앉음'은 뺌 — 어림한 다리 자리에 다리가 없거나 다리를 옮기면 팸이 허공에 떠 있었음)
             }
             vy -= 9.8 * dt
             pos.y += vy * dt
-            if pos.y <= landY && landBody && !s.placeOnBody(SIMD3<Float>(pos.x, landY, pos.z), measured: false) {
-                // 몸 위로 볼 수 없는 자리(머리에서 멀거나 너무 높음): 몸 위가 아니라 그 아래 면까지 마저 떨어짐
-                landBody = false
-                landY = s.surfaceBelow(pos, from: landY + 0.06) ?? fy
-            }
             if pos.y <= landY {
                 let hard = vy < -1.6
                 pos.y = landY
                 fx("thump", gain: hard ? -16 : -26)
-                if landBody { placedOnBody() }
-                else if landY > fy + 0.12 { landUp(landY) } else { begin(.idle, for: 1.5) }
+                if landY > fy + 0.12 { landUp(landY) } else { begin(.idle, for: 1.5) }
                 if hard { anim.play(g < 0.7 ? "plop" : "startle"); say(baby ? "mewl" : "yip", gain: -10); pet.love = max(0, pet.love - 0.05) }
             }
         case .hand: handStep(dt)
@@ -3013,7 +3008,6 @@ final class Dog {
     private var coughAt: Double = 0
     private var landY: Float = 0
     private var holdStill: Float = 0
-    private var landBody = false
     private var holdLast = SIMD3<Float>(0, 0, 0)
     private var holdPalmY: Float = 0
     /// 무릎·몸 위 자리가 아직 그대로인지: 내가 직접 놓은 자리면 같은 자세로 같은 자리에 앉아 있는지, 고양이가 스스로 오른 무릎이면 무릎 자리
@@ -3037,7 +3031,8 @@ final class Dog {
         fx("thump", gain: -32)
         begin(.perch)
         phase = 4
-        until = s.now + (cat ? Double.random(in: 60...240) : Double.random(in: 20...60))
+        // 0.13.18: 오래 머물수록 그 사이 다리를 옮겨 허공에 떠 있게 될 수 있어 짧게 (강아지 8~15초, 고양이 15~30초) — 그 뒤 바닥으로 뛰어내림
+        until = s.now + (cat ? Double.random(in: 15...30) : Double.random(in: 8...15))
         anim.setPosture(baby ? "newborn" : ((cat ? ["loaf", "curl", "sit"] : ["sit", "down", "rest"]).randomElement() ?? "sit"))
     }
     /// 소파·탁자 위에 내려놓임: 그 면 위에서 쉬다가, 뛰어내릴 만한 높이면 스스로 내려옴 (너무 높으면 낑낑대며 안아 주길 기다림)
@@ -3386,8 +3381,10 @@ extension Dog {
     /// 골골송: 만져 주거나 안길 때·꾹꾹이할 때 (소리 한 토막 ≈ 2초를 이어 냄)
     func purrTick() {
         guard s.now < purrUntil, s.now > nextPurr, !baby || age > 10 else { return }
-        nextPurr = s.now + 1.9
-        SoundBank.shared.play("cat/purr", on: mouth, gain: -19)          // 골골은 입을 벌리지 않음 (say 는 입을 맞춰 벌림)
+        // 0.13.18: 골골 한 토막 = 숨 한 번(들숨·날숨, 2.3초 안팎 — 숨이 바뀌는 조용한 때에서 자름)이라, 토막 길이에 맞춰 바로 이어 냄
+        // (0.13.15 는 2초씩 아무 데서나 자른 토막을 1.9초마다 겹쳐 내 숨 도중에 끊기고 크기가 튀었음)
+        let n = SoundBank.shared.play("cat/purr", on: mouth, gain: -19)    // 골골은 입을 벌리지 않음 (say 는 입을 맞춰 벌림)
+        nextPurr = s.now + Double(max(1.2, (n.map { SoundBank.shared.duration($0) } ?? 1.94) - 0.04))
     }
 
     /// 손에 든 낚싯대·장난감을 봄 → 사냥 (Dog.react 에서 고양이일 때)
