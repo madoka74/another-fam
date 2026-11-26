@@ -277,12 +277,15 @@ final class PlaySession {
     /// · 키: 서 있을 때 눈높이로 잼 (눈 ≈ 키의 93.5%) — 자세 판정(섬·의자·바닥)과 다리 길이·굵기를 키에 맞춤 (전엔 모두 고정값)
     /// · 자세: 섬(눈이 선 눈높이 83% 위) · 의자/소파 · 바닥에 앉음(64% 아래). 앉는 건 4초, 일어서는 건 0.5초 이어질 때
     /// · 의자·소파의 앉은 높이: 엉덩이 아래 스캔 면(소파·의자는 스캔됨)에서 잼 — 못 찾으면 눈높이로 어림
-    /// · 몸 방향(다리가 뻗은 쪽): 앉는 순간의 방향에서 시작해, 실제로 잰 것이 들어올 때마다 바로잡음 —
-    ///   ① 내가 몸 위에 팸을 내려놓은 자리(그쪽이 다리) ② 앉은 채 두 손을 무릎께에 내려놓은 쪽. 고개만 돌릴 땐 그대로
+    /// · 몸 방향(다리가 뻗은 쪽): 앉는 순간의 방향에서 시작해 바로잡음 —
+    ///   내가 몸 위에 팸을 내려놓은 자리(그쪽이 다리). 고개만 돌릴 땐 그대로
+    ///   시작 방향(0.13.14): 앉기 시작한 순간의 '선 몸 방향' — 서서 앉으면 다리는 서 있던 몸 앞쪽으로 놓임. 0.13.13 까지는 앉음이 확정된 4초 뒤의
+    ///   고개 방향을 써서, 그 사이 팸을 보고 있으면 다리가 팸 쪽으로 잡혔음
     /// · 엉덩이 자리: 숙이거나 손을 뻗어 머리가 움직여도 그대로, 자리를 옮겨 앉으면(머리가 45cm 넘게 2초) 다시 잡음
     /// 이 몸 하나를 길찾기(비켜 감)·장난감 튕김·무릎 자리·내려놓기(다리 위에 앉음)에 함께 씀
     @ObservationIgnored private var eyeStand: Float = 1.55
     @ObservationIgnored private var seatY: Float?
+    @ObservationIgnored private var sitYaw: Float = 0
     /// 키에 맞춘 몸 크기 (키 170cm = 1)
     private var bodyK: Float { min(1.15, max(0.8, eyeStand / 0.935 / 1.70)) }
     private func updateBody(_ dt: Float) {
@@ -297,76 +300,57 @@ final class PlaySession {
         }
         let raw = eye > eyeStand * 0.83 ? 0 : (eye < eyeStand * 0.64 ? 2 : 1)
         if raw == modeCand { modeCandT += dt } else {
-            // 앉기 시작하는 순간: 둘레에 이미 스캔돼 있던 것(가구·물건)을 기억 — 그 뒤 새로 잡히는 것이 내 다리·발 (scanLegs)
-            if modeCand == 0 && raw != 0 { scanBase = blockedAround(head, 1.6) }
+            if modeCand == 0 && raw != 0 { sitYaw = bodyYaw }         // 앉기 시작한 순간의 선 몸 방향
             modeCand = raw; modeCandT = 0
         }
         // 앉는 것은 4초 넘게 그 높이일 때(잠깐 쪼그려 앉아 쓰다듬는 건 선 채로 봄), 일어서는 건 0.5초
         let need: Float = raw == 0 ? 0.5 : 4
         if !bodyInit || (modeCand != userMode && modeCandT > need) {
+            let fromStand = bodyInit && userMode == 0 && modeCand != 0
             userMode = bodyInit ? modeCand : raw
             userModeAt = now
-            bodyYaw = hy
-            hipXZ = head - SIMD2<Float>(sin(hy), cos(hy)) * 0.05
+            bodyYaw = fromStand ? sitYaw : hy
+            hipXZ = head - SIMD2<Float>(sin(bodyYaw), cos(bodyYaw)) * (userMode == 0 ? 0.10 : 0.05)
             shiftT = 0
             bodyInit = true
             seatY = nil
-            if userMode == 0 { scanBody = [] }
         }
         if userMode == 0 {
+            // 선 몸 (0.13.14): 비전프로(눈)는 목·몸 가운데보다 앞에 있고, 내려다볼수록 더 앞으로 나감 — 0.13.13 까지는 머리 바로 아래(4cm 뒤)를
+            // 몸 가운데로 잡아, 내려다보면 몸 어림이 실제 발보다 20cm 남짓 앞에 생겨 빈 곳에서 장난감이 튕겼음 (선 사진으로 확인)
             bodyYaw += max(-4 * dt, min(4 * dt, Q.adiff(hy, bodyYaw)))
-            hipXZ = head - SIMD2<Float>(sin(bodyYaw), cos(bodyYaw)) * 0.04
+            let down = max(0, min(1, -userLook.y))
+            hipXZ = head - SIMD2<Float>(sin(bodyYaw), cos(bodyYaw)) * (0.10 + 0.14 * down)
         } else {
             if simd_distance(head, hipXZ) > 0.45 { shiftT += dt } else { shiftT = max(0, shiftT - 2 * dt) }
             if shiftT > 2 { bodyYaw = hy; hipXZ = head - SIMD2<Float>(sin(hy), cos(hy)) * 0.05; shiftT = 0; seatY = nil; bodySpots.removeAll() }
             // 의자·소파 앉은 높이: 엉덩이 아래 스캔 면 (0.3~0.8m 일 때만)
             if userMode == 1 && seatY == nil, let y = surfaceBelow(SIMD3<Float>(hipXZ.x, fy, hipXZ.y), from: userPos.y - 0.35, roomOnly: true),
                y - fy > 0.3, y - fy < 0.8 { seatY = y }
-            // 몸 방향 바로잡기 ① 내려놓은 자리 (가장 확실 — 바로) ② 무릎께에 내려놓은 두 손 (천천히)
-            var want: Float?
-            var rate: Float = 0
-            if now > scanAt { scanAt = now + 0.5; scanLegs() }
+            // 몸 방향 바로잡기: 내가 몸 위에 팸을 내려놓은 자리 (손으로 잰 것 — 그쪽이 다리).
+            // (0.13.12 의 '무릎께에 둔 두 손'은 곁의 팸을 두 손으로 쓰다듬어도 그쪽으로 다리를 돌릴 수 있어 뺌 — 0.12.7 에 겪은 것과 같은 문제)
             if let b = bodySpots.last(where: { $0.mode == userMode && $0.measured }) {
                 let v = SIMD2<Float>(b.p.x, b.p.z) - hipXZ
-                if simd_length(v) > 0.15 { want = atan2(v.x, v.y); rate = 3 }
-            } else if let L = scanLeg {
-                want = L.yaw; rate = 1.5                       // 스캔에 잡힌 내 다리·발 쪽
-            } else {
-                let hs = room.hands.filter { $0.seen && $0.palm.y < userPos.y - 0.35 && $0.palm.y < fy + 0.75 }
-                if hs.count == 2 {
-                    let m = (hs[0].palm + hs[1].palm) * 0.5
-                    let v = SIMD2<Float>(m.x, m.z) - hipXZ
-                    if simd_length(v) > 0.15 && simd_length(v) < 0.7 && simd_length(hs[0].vel) < 0.1 && simd_length(hs[1].vel) < 0.1 { want = atan2(v.x, v.y); rate = 0.5 }
-                }
+                if simd_length(v) > 0.15 { bodyYaw += max(-3 * dt, min(3 * dt, Q.adiff(atan2(v.x, v.y), bodyYaw))) }
             }
-            if let w = want { bodyYaw += max(-rate * dt, min(rate * dt, Q.adiff(w, bodyYaw))) }
         }
         let k = bodyK
         let f = SIMD2<Float>(sin(bodyYaw), cos(bodyYaw)), sd = SIMD2<Float>(f.y, -f.x), h = hipXZ
         switch userMode {
-        case 0: userCaps = [(h, h + f * 0.08 * k, 0.17 * k)]                                                   // 선 몸·발
+        case 0: userCaps = [(h - f * 0.03 * k, h + f * 0.06 * k, 0.15 * k)]                                   // 선 몸·발 (발끝이 조금 앞)
         case 1: userCaps = [(h - f * 0.05 * k, h + f * 0.05 * k, 0.22 * k), (h + f * 0.25 * k, h + f * 0.52 * k, 0.17 * k)]  // 의자: 엉덩이·종아리와 발
         default:
-            // 다리 길이: 스캔에 다리가 잡히면 잡힌 끝까지 (짧으면 책상다리), 아니면 뻗은 다리·책상다리를 함께 덮는 어림 (발끝 약 94cm)
-            let reach = scanLeg.map { max(0.35, min(1.0, $0.reach + 0.06)) } ?? 0.78 * k
+            let reach = 0.78 * k                                                                                  // 뻗은 다리·책상다리를 함께 덮는 어림 (발끝 약 94cm)
             userCaps = [(h - f * 0.06 * k, h + f * 0.06 * k, 0.22 * k),                                          // 바닥: 엉덩이
                         (h + f * 0.12 * k, h + f * reach, 0.16 * k),                                              //   앞으로 둔 두 다리
                         (h + (f * 0.30 - sd * 0.16) * k, h + (f * 0.30 + sd * 0.16) * k, 0.13 * k)]             //   책상다리·세운 무릎 (옆으로 약 29cm)
         }
-        // 스캔에 새로 잡힌 내 다리·발 자리 (8cm 칸) — 어림 밖으로 삐져나온 곳도 몸으로
-        if userMode != 0 { for p in scanBody { userCaps.append((p, p, 0.06)) } }
         if PlaySession.showBodyLines { drawBodyLines(fy) } else if let e = bodyLinesE { e.removeFromParent(); bodyLinesE = nil }
     }
 
-    // MARK: 스캔으로 본 내 다리 (0.13.13)
-    /// 비전프로 스캔 그물이 내 다리·발을 사물로 잡으면 그것으로 몸 어림을 바로잡음: 앉기 시작한 순간 둘레(1.6m)에 이미 막혀 있던 칸(가구·물건)을
-    /// 기억해 두고, 앉아 있는 동안 엉덩이 둘레(18cm~1.3m)에 새로 막힌 칸(바닥 위 6~40cm 에 그물이 있는 8cm 칸 — 길찾기 칸과 같음)을 내 다리·발로 봄.
-    /// 다섯 칸 넘게 잡히면 → 몸 방향 = 그 칸들의 평균 쪽, 다리 길이 = 그 쪽으로 가장 먼 칸까지. 그 칸들 자체도 몸(반지름 6cm)으로 셈.
-    /// 스캔이 사람을 잡지 않으면 잡힌 칸이 없어 어림만 씀 (어림·잡힌 칸은 설정 › '내 몸 어림 선으로 보기'로 바닥에 선으로 보임 — 시험용)
-    @ObservationIgnored private var scanBase = Set<Int>()
-    @ObservationIgnored private var scanBody: [SIMD2<Float>] = []
-    @ObservationIgnored private var scanLeg: (yaw: Float, reach: Float)?
-    @ObservationIgnored private var scanAt: Double = 0
+    // MARK: 시험용 선 (0.13.13)
+    /// 0.13.13 은 '앉은 뒤 새로 스캔된 칸 = 내 다리'로 바로잡으려 했으나, 선 사진으로 보니 다리 위에는 하나도 안 잡히고
+    /// 그때 처음 비친 구석·가구 밑에만 잡혀(새로 스캔된 곳일 뿐) 오히려 몸 방향을 엉뚱한 쪽으로 끌었음 → 뺌. 비전프로 스캔은 내 몸을 잡지 않음
     @ObservationIgnored private var bodyLinesE: Entity?
     @ObservationIgnored private var bodyLinesAt: Double = 0
     static var showBodyLines: Bool {
@@ -374,50 +358,13 @@ final class PlaySession {
         set { UserDefaults.standard.set(newValue, forKey: "af.bodyLines") }
     }
 
-    private func blockedAround(_ c: SIMD2<Float>, _ R: Float) -> Set<Int> {
-        let nav = room.nav
-        var out = Set<Int>()
-        guard let c0 = nav.index(c.x, c.y) else { return out }
-        let N = NavGrid.n, r = Int(R / NavGrid.cell) + 1
-        let i0 = c0 % N, j0 = c0 / N
-        for dj in -r...r {
-            for di in -r...r {
-                let a = i0 + di, b = j0 + dj
-                guard a >= 0, b >= 0, a < N, b < N else { continue }
-                let ci = b * N + a
-                if nav.block[ci] > 0 && simd_distance(nav.center(ci), c) < R { out.insert(ci) }
-            }
-        }
-        return out
-    }
-
-    private func scanLegs() {
-        guard room.nav.ready, !room.nav.open else { scanBody = []; scanLeg = nil; return }
-        let k = bodyK
-        var pts: [SIMD2<Float>] = []
-        for ci in blockedAround(hipXZ, 1.3 * k) where !scanBase.contains(ci) {
-            let p = room.nav.center(ci)
-            if simd_distance(p, hipXZ) > 0.18 { pts.append(p) }
-        }
-        scanBody = pts
-        guard pts.count >= 5 else { scanLeg = nil; return }
-        var m = SIMD2<Float>(0, 0)
-        for p in pts { m += p - hipXZ }
-        m /= Float(pts.count)
-        guard simd_length(m) > 0.1 else { scanLeg = nil; return }
-        let d = simd_normalize(m)
-        let reach = pts.map { simd_dot($0 - hipXZ, d) }.max() ?? 0.5
-        scanLeg = (atan2(d.x, d.y), reach)
-    }
-
-    /// 시험용: 몸 어림(하늘색 선)과 스캔에 잡힌 내 다리·발 칸(주황 점)을 바닥에 그림 (0.5초마다)
+    /// 시험용: 몸 어림(하늘색 선)을 바닥에 그림 (0.5초마다)
     private func drawBodyLines(_ fy: Float) {
         guard now > bodyLinesAt else { return }
         bodyLinesAt = now + 0.5
         bodyLinesE?.removeFromParent()
         let g = Entity()
         let line = UnlitMaterial(color: UIColor(red: 0.3, green: 0.85, blue: 1, alpha: 1))
-        let dot = UnlitMaterial(color: UIColor(red: 1, green: 0.55, blue: 0.15, alpha: 1))
         let y = fy + 0.012
         func seg(_ a: SIMD2<Float>, _ b: SIMD2<Float>) {
             let l = simd_distance(a, b)
@@ -440,11 +387,6 @@ final class PlaySession {
                     seg(ctr + SIMD2<Float>(cos(t0), sin(t0)) * c.r, ctr + SIMD2<Float>(cos(t1), sin(t1)) * c.r)
                 }
             }
-        }
-        for p in scanBody {
-            let e = ModelEntity(mesh: .generateBox(width: 0.05, height: 0.004, depth: 0.05), materials: [dot])
-            e.position = SIMD3<Float>(p.x, y, p.y)
-            g.addChild(e)
         }
         root.addChild(g)
         bodyLinesE = g
