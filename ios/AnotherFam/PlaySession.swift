@@ -358,51 +358,6 @@ final class PlaySession {
                         (h + f * 0.12 * k, h + f * reach, 0.16 * k),                                              //   앞으로 둔 두 다리
                         (h + (f * 0.30 - sd * 0.16) * k, h + (f * 0.30 + sd * 0.16) * k, 0.13 * k)]             //   책상다리·세운 무릎 (옆으로 약 29cm)
         }
-        if PlaySession.showBodyLines { drawBodyLines(fy) } else if let e = bodyLinesE { e.removeFromParent(); bodyLinesE = nil }
-    }
-
-    // MARK: 시험용 선 (0.13.13)
-    /// 0.13.13 은 '앉은 뒤 새로 스캔된 칸 = 내 다리'로 바로잡으려 했으나, 선 사진으로 보니 다리 위에는 하나도 안 잡히고
-    /// 그때 처음 비친 구석·가구 밑에만 잡혀(새로 스캔된 곳일 뿐) 오히려 몸 방향을 엉뚱한 쪽으로 끌었음 → 뺌. 비전프로 스캔은 내 몸을 잡지 않음
-    @ObservationIgnored private var bodyLinesE: Entity?
-    @ObservationIgnored private var bodyLinesAt: Double = 0
-    static var showBodyLines: Bool {
-        get { UserDefaults.standard.object(forKey: "af.bodyLines") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "af.bodyLines") }
-    }
-
-    /// 시험용: 몸 어림(하늘색 선)을 바닥에 그림 (0.5초마다)
-    private func drawBodyLines(_ fy: Float) {
-        guard now > bodyLinesAt else { return }
-        bodyLinesAt = now + 0.5
-        bodyLinesE?.removeFromParent()
-        let g = Entity()
-        let line = UnlitMaterial(color: UIColor(red: 0.3, green: 0.85, blue: 1, alpha: 1))
-        let y = fy + 0.012
-        func seg(_ a: SIMD2<Float>, _ b: SIMD2<Float>) {
-            let l = simd_distance(a, b)
-            guard l > 1e-3 else { return }
-            let e = ModelEntity(mesh: .generateBox(width: 0.006, height: 0.004, depth: l), materials: [line])
-            let m = (a + b) * 0.5
-            e.position = SIMD3<Float>(m.x, y, m.y)
-            e.orientation = simd_quatf(angle: atan2(b.x - a.x, b.y - a.y), axis: SIMD3<Float>(0, 1, 0))
-            g.addChild(e)
-        }
-        for c in userCaps where c.r > 0.07 {
-            var d = c.b - c.a
-            d = simd_length(d) > 1e-4 ? simd_normalize(d) : SIMD2<Float>(0, 1)
-            let n = SIMD2<Float>(-d.y, d.x) * c.r
-            seg(c.a + n, c.b + n); seg(c.a - n, c.b - n)
-            let a0 = atan2(n.y, n.x)
-            for (ctr, s0) in [(c.b, a0 - .pi), (c.a, a0)] {
-                for i in 0..<6 {
-                    let t0 = s0 + Float(i) / 6 * .pi, t1 = s0 + Float(i + 1) / 6 * .pi
-                    seg(ctr + SIMD2<Float>(cos(t0), sin(t0)) * c.r, ctr + SIMD2<Float>(cos(t1), sin(t1)) * c.r)
-                }
-            }
-        }
-        root.addChild(g)
-        bodyLinesE = g
     }
 
     /// 앉아 있는 내 무릎 (0.13.6): 바닥(책상다리·다리 뻗음)이나 의자·소파에 5초 넘게 앉아 있으면 허벅지 위 자리 — 고양이가 올라와 쉼.
@@ -463,8 +418,8 @@ final class PlaySession {
     }
     func bodyStill(_ p: SIMD3<Float>) -> Bool {
         guard let b = bodySpots.first(where: { simd_distance($0.p, p) < 0.2 }) else { return false }
-        // 0.13.18: 머리가 놓았을 때 자리에서 22cm 넘게 움직이면(몸을 틀거나 다리를 옮기면 머리도 함께 움직임) 다리가 그대로라고 볼 수 없어 내려옴
-        return userMode == b.mode && simd_distance(hipXZ, b.hip) < 0.1 && simd_distance(userPos, b.head) < 0.22
+        // 0.13.18: 머리가 놓았을 때 자리에서 30cm 넘게 움직이면(몸을 틀거나 다리를 옮기면 머리도 함께 움직임) 다리가 그대로라고 볼 수 없어 내려옴
+        return userMode == b.mode && simd_distance(hipXZ, b.hip) < 0.1 && simd_distance(userPos, b.head) < 0.30
     }
 
     /// 선분 a–b 에서 p 까지 거리와 가장 가까운 점
@@ -1559,7 +1514,7 @@ final class PlaySession {
             for k in 0...n { bodyCircles.append((c.a + (c.b - c.a) * (Float(k) / Float(n)), c.r + 0.05)) }
         }
         // 내가 팸을 내려놓았던 내 몸 자리 (0.13.11): 자세·자리가 그대로인 동안 길찾기에서 비켜 갈 원으로 (지금 그 위에 있는 팸 자리는 빼고)
-        bodySpots.removeAll { !(userMode == $0.mode && simd_distance(hipXZ, $0.hip) < 0.1 && simd_distance(userPos, $0.head) < 0.22) }
+        bodySpots.removeAll { !(userMode == $0.mode && simd_distance(hipXZ, $0.hip) < 0.1 && simd_distance(userPos, $0.head) < 0.30) }
         let onBody = dogs.compactMap { $0.bodyPerch }
         for b in bodySpots where !onBody.contains(where: { simd_distance($0, b.p) < 0.2 }) {
             bodyCircles.append((SIMD2<Float>(b.p.x, b.p.z), 0.18))

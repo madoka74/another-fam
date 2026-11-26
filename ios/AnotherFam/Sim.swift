@@ -784,6 +784,8 @@ enum Catalog {
         Item(id: "food_cat_l", name: "어덜트 고양이 사료 대용량", cat: .food, price: 700, qty: 20, unit: "끼", icon: "shippingbox.fill", note: "1~7살 · 열흘치", ageMin: 300, ageMax: 2700),
         Item(id: "food_cat_senior", name: "시니어 고양이 사료", cat: .food, price: 160, qty: 4, unit: "끼", icon: "takeoutbag.and.cup.and.straw.fill", note: "7살부터 · 이틀치", ageMin: 2400),
         Item(id: "cat_treat", name: "고양이 간식", cat: .food, price: 120, qty: 10, unit: "개", icon: "fish.fill", note: "참치 트릿 · 손으로 주기 · 훈련", ageMin: 56),
+        // 0.13.20: 고양이가 먹는 덴탈 간식 (강아지 덴탈 껌은 강아지 전용이라 고양이는 안 먹음 — 양치 때라고 알려 놓고 고양이용이 없었음)
+        Item(id: "cat_dental", name: "고양이 덴탈 트릿", cat: .food, price: 150, qty: 8, unit: "개", icon: "mouth.fill", note: "바삭한 알갱이 · 치아 관리 · 손으로 주기", ageMin: 90),
         Item(id: "litterbox", name: "모래 화장실", cat: .living, price: 300, qty: 0, unit: "", icon: "tray.fill", note: "고양이 화장실 · 모래를 부어 씀", ageMin: 21),
         Item(id: "litter", name: "고양이 모래", cat: .care, price: 120, qty: 3, unit: "포", icon: "aqi.medium", note: "화장실에 부으면 8번 · 더러워지면 새로", ageMin: 21),
         Item(id: "scratcher", name: "골판지 스크래처", cat: .living, price: 220, qty: 0, unit: "", icon: "rectangle.split.3x1.fill", note: "발톱 긁기 · 기분 전환", ageMin: 42),
@@ -798,7 +800,7 @@ enum Catalog {
         var m: [String: [Kind]] = [:]
         for id in ["formula", "food_puppy", "food_adult", "food_adult_l", "food_senior", "food_salmon", "treat", "jerky", "cheese", "dental",
                    "chewbone", "antler", "leash", "heartworm"] { m[id] = [.dog] }
-        for id in ["formula_cat", "food_kitten", "food_cat", "food_cat_l", "food_cat_senior", "cat_treat", "litterbox", "litter", "scratcher", "wand"] { m[id] = [.cat] }
+        for id in ["formula_cat", "food_kitten", "food_cat", "food_cat_l", "food_cat_senior", "cat_treat", "cat_dental", "litterbox", "litter", "scratcher", "wand"] { m[id] = [.cat] }
         return m
     }()
     /// 그 종류의 분유
@@ -813,7 +815,7 @@ enum Catalog {
     static let toys: [String] = ["ball", "rope", "squeak", "chewbone", "blanky", "ball_mini", "frisbee", "squeak_ball", "rope_ring", "antler"]
     /// 같은 방식으로 쓰는 물건의 바탕 종류 (0.10.7 새 물건): 생김새는 저마다, 강아지와 노는 방식은 바탕 물건과 같음
     static let baseOf: [String: String] = ["jerky": "treat", "cheese": "treat", "ball_mini": "ball", "frisbee": "ball", "squeak_ball": "squeak",
-                                           "rope_ring": "rope", "antler": "chewbone", "cushion": "blanket", "cat_treat": "treat"]
+                                           "rope_ring": "rope", "antler": "chewbone", "cushion": "blanket", "cat_treat": "treat", "cat_dental": "dental"]
     static func base(_ id: String) -> String { let i = Own.item(id); return baseOf[i] ?? i }
     /// 손으로 주는 간식 (사료 봉지로 붓는 것이 아님)
     /// 그 종류가 쓸 수 있는 물건인지 (종류 전용이 아니면 모두)
@@ -987,7 +989,7 @@ enum Care {
         add("vaccine", "vaccine", vaccineAt(p.vaccines), 7, p.vaccines < 3 ? "예방 접종 \(p.vaccines + 1)차를 맞힐 때예요" : "해마다 맞는 추가 접종 때예요")
         add("deworm", "deworm", dewormAt(p.dewormAge), 14, "구충제를 먹일 때예요")
         if dog { add("heartworm", "heartworm", heartwormAt(p.heartwormAge), 15, "심장사상충 예방약을 먹일 때예요 (한 달에 한 번)") }
-        add("teeth", "toothpaste", teethAt(p.teethAge), 14, "양치해 줄 때예요 (치약이나 덴탈 껌)")
+        add("teeth", "toothpaste", teethAt(p.teethAge), 14, dog ? "양치해 줄 때예요 (치약이나 덴탈 껌)" : "양치해 줄 때예요 (치약이나 고양이 덴탈 트릿)")
         add("checkup", "checkup", checkupAt(p.checkupAge), 30, "해마다 받는 건강 검진 때예요")
         if Stage.of(a, p.breed.kind) == .senior && p.jointUntil < Date().timeIntervalSince1970 {
             r.append(Due(id: "joint", item: "joint", text: "나이가 들어 관절 영양제가 필요해요", late: true))

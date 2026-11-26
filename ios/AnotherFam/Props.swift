@@ -439,6 +439,14 @@ final class Prop {
             add(.generateBox(width: 0.024, height: 0.008, depth: 0.009, cornerRadius: 0.003), m)
             for sx: Float in [-1, 1] { for sz: Float in [-1, 1] { add(.generateSphere(radius: 0.0055), m, at: SIMD3<Float>(sx * 0.013, 0, sz * 0.0045)) } }
             r = 0.04; mass = 0.01; bounce = 0.1
+        case "cat_dental":
+            // 고양이 덴탈 트릿: 작고 바삭한 알갱이 (겉이 오톨도톨)
+            let m = Geo.mat(SIMD3<Float>(0.62, 0.45, 0.30), rough: 0.95)
+            let b = ModelEntity(mesh: .generateSphere(radius: 1), materials: [m])
+            b.scale = SIMD3<Float>(0.009, 0.006, 0.009)
+            entity.addChild(b)
+            for k in 0..<5 { let a = Float(k) / 5 * 2 * .pi; add(.generateSphere(radius: 0.0022), m, at: SIMD3<Float>(cos(a) * 0.006, 0.003, sin(a) * 0.006)) }
+            r = 0.03; mass = 0.005; bounce = 0.1
         case "dental":
             let m = Geo.mat(SIMD3<Float>(0.55, 0.78, 0.50), rough: 0.8)
             add(Geo.lathe([(0, -0.037), (0.006, -0.035), (0.0065, 0.035), (0, 0.037)], seg: 6), m, rot: simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(0, 0, 1)))

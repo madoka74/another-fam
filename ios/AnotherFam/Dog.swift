@@ -1015,10 +1015,9 @@ final class Dog {
         if act == .held {
             if hold {
                 var want = SIMD3<Float>(mid.x, mid.y + 0.012 - 0.105 * g * anim.growth.legY, mid.z)
-                // 손이 멈춰 있는 시간 (내려놓기: 살며시 놓았는지 — 0.13.11)
-                if dt > 0 { holdStill = simd_length(want - holdLast) / dt < 0.15 ? holdStill + dt : 0 }
-                holdLast = want
-                holdPalmY = mid.y
+                // 최근 1초 동안 받친 손바닥 높이 (내려놓기: 다리에 닿아 손이 가장 낮게 내려간 높이 — 0.13.20)
+                holdPalms.append((s.now, mid.y))
+                holdPalms.removeAll { s.now - $0.0 > 1.0 }
                 // 눈에 너무 가까이 오지 않게 (비전프로는 눈앞 아주 가까운 것을 잘라 그려서, 얼굴 앞에 바짝 들면
                 // 털·살갗이 잘려 나가고 그보다 안쪽의 눈알·혀만 보였음 — 0.10.0 의 가림 끄기로는 안 고쳐짐)
                 let minD: Float = 0.30 + 0.12 * g
@@ -1027,17 +1026,19 @@ final class Dog {
                 pos += (want - pos) * min(1, dt * 14)
                 _ = face(s.userPos, dt, rate: 2)
             } else if unheldT > 0.35 {
-                // 내 몸 위에 살며시 내려놓음 (0.13.11): 스캔 그물에는 사람 몸이 없어 다리·무릎 위에 놓아도 뚫고 바닥까지 떨어졌음.
-                // 다리 모양을 어림하지 않고, 앉은 채 손을 0.5초 넘게 멈췄다가 뺀 그 자리·높이(손이 다리에 닿아 멈춘 높이)에 그대로 앉음
-                // 놓인 면 높이 = 몸 아래를 받친 손바닥이 멈춘 높이 - 손 두께 2cm (팸 뿌리 높이는 발끝이라 손바닥보다 낮게 매달려 있음)
-                let at = SIMD3<Float>(pos.x, holdPalmY - 0.02, pos.z)
-                if holdStill >= 0.5 && s.placeOnBody(at) { pos = at; placedOnBody() }
+                // 내 몸(다리·무릎) 위에 내려놓음: 스캔 그물에는 사람 몸이 없어 다리 위에 놓아도 뚫고 바닥까지 떨어졌음.
+                // 앉아 있을 때 내 둘레(머리에서 90cm 안)에서, 스캔된 면(바닥·소파·의자)보다 5~90cm 위에 놓으면 내 다리·무릎 위로 봄 —
+                // 높이는 놓기 전 1초 동안 받친 손바닥이 가장 낮게 내려간 높이(다리에 닿은 높이) - 손 두께 2cm.
+                // (0.13.11~19 는 '손을 0.5초 멈춤'이 있어야 했는데, 손을 빼는 동안 손이 움직여 거의 늘 실패해 바닥까지 떨어졌음 → 뺌)
+                let low = holdPalms.map(\.1).min() ?? (pos.y + 0.05)
+                let at = SIMD3<Float>(pos.x, low - 0.02, pos.z)
+                if s.placeOnBody(at) { pos = at; placedOnBody() }
                 else {
                     begin(.fall)
                     vy = 0
                     anim.setPosture(standName)
                 }
-                holdStill = 0
+                holdPalms.removeAll()
             }
         } else if heldT > 0.3 && act != .potty && act != .fall {
             let liftable = (g < 0.75 || pet.bond > 0.25) && s.now > escapeUntil
@@ -3007,9 +3008,7 @@ final class Dog {
     private var lapNext: Double = 0
     private var coughAt: Double = 0
     private var landY: Float = 0
-    private var holdStill: Float = 0
-    private var holdLast = SIMD3<Float>(0, 0, 0)
-    private var holdPalmY: Float = 0
+    private var holdPalms: [(Double, Float)] = []
     /// 무릎·몸 위 자리가 아직 그대로인지: 내가 직접 놓은 자리면 같은 자세로 같은 자리에 앉아 있는지, 고양이가 스스로 오른 무릎이면 무릎 자리
     private func lapStill(_ pc: Perch) -> Bool {
         if pc.body { return s.bodyStill(pc.center) }
@@ -3031,8 +3030,8 @@ final class Dog {
         fx("thump", gain: -32)
         begin(.perch)
         phase = 4
-        // 0.13.18: 오래 머물수록 그 사이 다리를 옮겨 허공에 떠 있게 될 수 있어 짧게 (강아지 8~15초, 고양이 15~30초) — 그 뒤 바닥으로 뛰어내림
-        until = s.now + (cat ? Double.random(in: 15...30) : Double.random(in: 8...15))
+        // 강아지 20~40초, 고양이 40~90초 쉬다가 바닥으로 뛰어내림 (내가 자세를 바꾸면 그 전에 내려옴)
+        until = s.now + (cat ? Double.random(in: 40...90) : Double.random(in: 20...40))
         anim.setPosture(baby ? "newborn" : ((cat ? ["loaf", "curl", "sit"] : ["sit", "down", "rest"]).randomElement() ?? "sit"))
     }
     /// 소파·탁자 위에 내려놓임: 그 면 위에서 쉬다가, 뛰어내릴 만한 높이면 스스로 내려옴 (너무 높으면 낑낑대며 안아 주길 기다림)
