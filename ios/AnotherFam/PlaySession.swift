@@ -408,9 +408,16 @@ final class PlaySession {
     /// measured: 손으로 내려놓아 잰 자리(몸 방향 바로잡기에도 씀) / 거짓이면 몸 어림 위에 떨어져 앉은 자리
     func placeOnBody(_ p: SIMD3<Float>, measured: Bool = true) -> Bool {
         guard userMode != 0, now - userModeAt > 1.5, let fy = room.floorY else { return false }
-        guard simd_distance(SIMD2<Float>(p.x, p.z), SIMD2<Float>(userPos.x, userPos.z)) < 0.9 else { return false }
+        // 0.13.25: 허벅지 위만 — 엉덩이(시선·머리 높이로 어림한 자리)에서 40cm 안, 엉덩이 뒤로는 10cm 까지, 앉은 면 위 3~35cm.
+        // 그 밖은 예전처럼 아래 면까지 떨어짐 (0.13.24 까지는 머리에서 90cm 안·아래 면 위 90cm 안이면 어디든 공중에 머물러,
+        // 앉은 채 그냥 내려놓아도 매번 떠 있었음)
+        let fwd = SIMD2<Float>(sin(bodyYaw), cos(bodyYaw))
+        let v = SIMD2<Float>(p.x, p.z) - hipXZ
+        guard simd_length(v) < 0.40, simd_dot(v, fwd) > -0.10 else { return false }
+        let seat = userMode == 1 ? (seatY ?? surfaceBelow(SIMD3<Float>(hipXZ.x, fy, hipXZ.y), from: userPos.y - 0.35, roomOnly: true) ?? fy + 0.45) : fy
+        guard p.y - seat > 0.03, p.y - seat < 0.35 else { return false }
         let h = p.y - (surfaceBelow(p, from: p.y + 0.06) ?? fy)
-        guard h > 0.05, h < 0.9 else { return false }                  // 의자·소파 무릎은 바닥에서 높으나 앉은 면 위로는 낮음
+        guard h > 0.05 else { return false }                            // 바로 아래 면(소파 방석 등)에 닿아 있으면 그냥 그 면에 내려앉음
         bodySpots.removeAll { simd_distance($0.p, p) < 0.15 }
         bodySpots.append(BodySpot(p: p, hip: hipXZ, mode: userMode, measured: measured, head: userPos))
         if bodySpots.count > 4 { bodySpots.removeFirst() }
