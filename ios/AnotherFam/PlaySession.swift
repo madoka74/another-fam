@@ -320,43 +320,27 @@ final class PlaySession {
         return Perch(center: SIMD3<Float>(c.x, y, c.y), ax: SIMD3<Float>(sd.x, 0, sd.y), az: SIMD3<Float>(f.x, 0, f.y), half: SIMD2<Float>(0.15, 0.12), lap: true)
     }
 
-    /// 앉은 내 다리·무릎 윗면 높이 (0.13.10) — 팸을 내 다리 위에 내려놓으면 그 위에 앉게. 비전프로는 다리를 알아보지 못해
-    /// 몸 캡슐(updateBody: 앉는 순간 머리 방향으로 어림한 다리)과 같은 자리로 셈:
-    /// · 바닥에 앉음: 뻗은 다리 윗면 허벅지 16cm → 발목 10cm, 책상다리 무릎 14cm (단면이 둥글어 가장자리는 낮게)
-    /// · 의자·소파: 엉덩이 앞 5~45cm·옆 ±17cm 허벅지 위 (높이는 무릎 자리와 같은 어림)
-    /// 0.13.9 까지는 고양이가 스스로 무릎에 오르는 것만 있어, 내 다리에 내려놓으면 다리를 뚫고 바닥까지 떨어졌음
-    func bodyTop(_ p: SIMD2<Float>) -> Float? {
-        guard userMode != 0, now - userModeAt > 1.5, let fy = room.floorY, !userCaps.isEmpty else { return nil }
-        if userMode == 2 {
-            var best: Float?
-            for i in 1..<userCaps.count {
-                let c = userCaps[i]
-                let (d, q) = PlaySession.segNear(p, c.a, c.b)
-                guard d < c.r + 0.02 else { continue }
-                let ab = c.b - c.a
-                let u = max(0, min(1, simd_dot(q - c.a, ab) / max(1e-6, simd_dot(ab, ab))))
-                let h: Float = i == 1 ? 0.16 - 0.06 * u : 0.14
-                let x = min(1, d / c.r)
-                let y = fy + max(0.04, h * (0.4 + 0.6 * (1 - x * x).squareRoot()))
-                best = max(best ?? y, y)
-            }
-            return best
-        }
-        let f = SIMD2<Float>(sin(bodyYaw), cos(bodyYaw)), sd = SIMD2<Float>(f.y, -f.x)
-        let d = p - hipXZ
-        let along = simd_dot(d, f), side = simd_dot(d, sd)
-        guard along > 0.05, along < 0.45, abs(side) < 0.17 else { return nil }
-        return fy + min(0.70, max(0.35, userPos.y - fy - 0.70))
+    /// 내 몸에 내려놓은 자리 (0.13.11): 비전프로 스캔 그물에는 사람 몸이 들어오지 않아(그래서 다리 위에 놓아도 뚫고 떨어지고 다리를 그냥 지나감),
+    /// 다리 모양을 머리로 어림하지 않고 '내가 실제로 팸을 내려놓은 자리'만 씀 — 손으로 잰 자리·높이라 틀리지 않음.
+    /// 같은 자세로 같은 자리에 앉아 있는 동안(엉덩이 자리는 자리를 옮겨 앉을 때만 바뀜 — 고개를 숙이거나 몸을 기울여도 그대로) 그 자리는 내 몸:
+    /// 팸이 그 위에 머물고, 뛰어내린 뒤엔 다른 팸이 그 자리를 지나가지 않고 비켜 감
+    struct BodySpot { let p: SIMD3<Float>; let hip: SIMD2<Float>; let mode: Int }
+    @ObservationIgnored private(set) var bodySpots: [BodySpot] = []
+    /// 앉은 채 내 둘레(머리에서 가로 90cm 안)에, 스캔된 면(바닥·가구)보다 5~50cm 위에 살며시 놓았으면 내 몸 위로 봄
+    func placeOnBody(_ p: SIMD3<Float>) -> Bool {
+        guard userMode != 0, now - userModeAt > 1.5, let fy = room.floorY else { return false }
+        guard simd_distance(SIMD2<Float>(p.x, p.z), SIMD2<Float>(userPos.x, userPos.z)) < 0.9 else { return false }
+        let h = p.y - (surfaceBelow(p, from: p.y + 0.06) ?? fy)
+        guard h > 0.05, h < 0.5 else { return false }
+        bodySpots.removeAll { simd_distance($0.p, p) < 0.15 }
+        bodySpots.append(BodySpot(p: p, hip: hipXZ, mode: userMode))
+        if bodySpots.count > 4 { bodySpots.removeFirst() }
+        return true
     }
-    /// 내 다리·무릎 위 자리가 아직 그대로인지 (내가 일어서거나 옮겨 앉으면 거짓)
-    func bodyHolds(_ pc: Perch) -> Bool {
-        guard let y = bodyTop(SIMD2<Float>(pc.center.x, pc.center.z)) else { return false }
-        return abs(y - pc.center.y) < 0.07
+    func bodyStill(_ p: SIMD3<Float>) -> Bool {
+        guard let b = bodySpots.first(where: { simd_distance($0.p, p) < 0.2 }) else { return false }
+        return userMode == b.mode && simd_distance(hipXZ, b.hip) < 0.1
     }
-    /// 바닥에 앉아 앞으로 뻗은 다리 (팸이 폴짝 넘어갈 수 있음 — 엉덩이 쪽 30%는 빼고)
-    var legCap: (a: SIMD2<Float>, b: SIMD2<Float>, r: Float)? { userMode == 2 && now - userModeAt > 1.5 && userCaps.count > 1 ? userCaps[1] : nil }
-    /// 길찾기에서 뻗은 다리 끝쪽(넘어갈 수 있는 곳)을 뺀 내 몸 원들 — 넘어갈 수 있는 팸만 씀
-    @ObservationIgnored private(set) var bodyCirclesHop: [(c: SIMD2<Float>, r: Float)] = []
 
     /// 선분 a–b 에서 p 까지 거리와 가장 가까운 점
     nonisolated static func segNear(_ p: SIMD2<Float>, _ a: SIMD2<Float>, _ b: SIMD2<Float>) -> (Float, SIMD2<Float>) {
@@ -1446,21 +1430,13 @@ final class PlaySession {
             let n = max(1, Int(ceil(len / 0.1)))
             for k in 0...n { bodyCircles.append((c.a + (c.b - c.a) * (Float(k) / Float(n)), c.r + 0.05)) }
         }
+        // 내가 팸을 내려놓았던 내 몸 자리 (0.13.11): 자세·자리가 그대로인 동안 길찾기에서 비켜 갈 원으로 (지금 그 위에 있는 팸 자리는 빼고)
+        bodySpots.removeAll { !(userMode == $0.mode && simd_distance(hipXZ, $0.hip) < 0.1) }
+        let onBody = dogs.compactMap { $0.bodyPerch }
+        for b in bodySpots where !onBody.contains(where: { simd_distance($0, b.p) < 0.2 }) {
+            bodyCircles.append((SIMD2<Float>(b.p.x, b.p.z), 0.18))
+        }
         room.nav.body = bodyCircles
-        // 넘어갈 수 있는 팸용: 뻗은 다리의 끝쪽 70%(무릎~발)는 길을 막지 않음 — 다리 앞에서 폴짝 넘어감 (Dog.legHop)
-        if let L = legCap {
-            var hop: [(c: SIMD2<Float>, r: Float)] = []
-            for (i, c) in userCaps.enumerated() {
-                let len = simd_distance(c.a, c.b)
-                let n = max(1, Int(ceil(len / 0.1)))
-                for k in 0...n {
-                    let u = Float(k) / Float(n)
-                    if i == 1 && c.a == L.a && u > 0.3 { continue }
-                    hop.append((c.a + (c.b - c.a) * u, c.r + 0.05))
-                }
-            }
-            bodyCirclesHop = hop
-        } else { bodyCirclesHop = bodyCircles }
         // 굴러오는 장난감이 내 몸(앉으면 다리 포함)을 뚫지 않게: 몸 캡슐 안으로 '들어오는 중'인 것만 튕겨 냄 (물리 상자는 두지 않음 —
         // 0.10.1: 아래로 쏘는 면 찾기에 상자가 잡혀 내려놓은 물건이 그 위에 떴음). 0.12.7 까지는 서 있을 때 몸통만 튕겼음
         if let fy = room.floorY, !userCaps.isEmpty {

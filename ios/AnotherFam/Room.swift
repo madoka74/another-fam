@@ -26,6 +26,7 @@ struct Perch {
     var ax: SIMD3<Float>, az: SIMD3<Float>          // 면의 가로·세로 방향 (수평)
     var half: SIMD2<Float>
     var lap = false                                   // 앉아 있는 내 무릎 (0.13.6 고양이)
+    var body = false                                  // 내가 직접 내 몸(다리·무릎) 위에 내려놓은 자리 (0.13.11 — 높이·자리는 내려놓은 손으로 잰 값)
 }
 
 /// 바닥 길찾기 격자 (8cm 칸). 스캔 그물에서 '바닥이 보인 칸'과 '개 키 높이 안에 물건이 있는 칸'을 모음
