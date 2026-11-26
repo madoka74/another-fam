@@ -613,6 +613,7 @@ struct SettingsTab: View {
     @State private var volume: Double = UserDefaults.standard.object(forKey: "af.volume") as? Double ?? 0
     @State private var askRemove: PetState?
     @State private var voice = VoiceEar.enabled
+    @State private var bodyLines = PlaySession.showBodyLines
     private var model: AppModel { AppModel.shared }
 
     var body: some View {
@@ -643,6 +644,11 @@ struct SettingsTab: View {
                     }
                 }
                 Text("이름을 넣어 말하면 그 팸, 이름 없이 말하면 바라보는 팸(그 말을 알 때) 또는 그 말을 아는 팸 모두가 해요").font(.footnote).foregroundStyle(.secondary)
+            }
+            // 내 몸 어림 (0.13.13 시험용): 바닥에 하늘색 선 = 팸이 비켜 가고 올라앉는 내 몸 어림, 주황 점 = 스캔에 새로 잡힌 내 다리·발
+            Section("내 몸 어림 (시험)") {
+                Toggle("바닥에 선으로 보기", isOn: Binding(get: { bodyLines }, set: { bodyLines = $0; PlaySession.showBodyLines = $0 }))
+                Text("하늘색 선: 팸이 비켜 가고 올라앉는 내 몸 어림 · 주황 점: 스캔에 새로 잡힌 내 다리·발").font(.footnote).foregroundStyle(.secondary)
             }
             // 팸마다 재주·배운 말 (한 화면에 모두)
             ForEach(fam.pets, id: \.id) { p in
