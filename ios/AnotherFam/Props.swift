@@ -31,6 +31,7 @@ struct ToolWork {
     var litterT: Float = 0         // 모래를 부은 시간 (0.12.0)
     var careT: Float = 0           // 건강 관리 물건을 팸에게 댄 시간 (0.13.9)
     var careOf = ""
+    var careTold = ""              // 이 물건을 이 팸에게 '아직 아님'을 알린 적 있음 (물건 uid + 팸 id — 같은 걸 계속 알리지 않게)
 }
 
 @MainActor

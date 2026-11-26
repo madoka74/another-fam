@@ -1075,13 +1075,26 @@ enum Care {
         case "vaccine": return due.contains("vaccine")
         case "deworm": return due.contains("deworm") || p.ill == "worms"
         case "heartworm": return due.contains("heartworm")
-        case "toothpaste": return a >= 120
+        case "toothpaste": return a >= (Catalog.item(id)?.ageMin ?? 90)     // 0.13.21: 상점(생후 90일부터)과 같게 — 예전 120일은 상점과 달랐음
         case "checkup": return due.contains("checkup") || !p.ill.isEmpty
         case "joint": return due.contains("joint")
         case "probiotic": return a >= 21
         case "wipes": return true
         default: return false
         }
+    }
+
+    /// 0.13.21: 대도 아무 일 없을 때 이유 (예전엔 말없이 아무 일도 없어 되는지 안 되는지 알 수 없었음)
+    static func whyNot(_ id: String, _ p: PetState) -> String {
+        guard let it = Catalog.item(id) else { return "" }
+        // 받침 있으면 앞 것, 없으면 뒤 것 (타샤는 / 치약은 / 구충제는)
+        func j(_ w: String, _ yes: String, _ no: String) -> String {
+            guard let c = w.unicodeScalars.last?.value, c >= 0xAC00, c <= 0xD7A3 else { return w + no }
+            return w + ((c - 0xAC00) % 28 == 0 ? no : yes)
+        }
+        if !it.fits(p) { return "\(p.name)에게는 쓰지 않는 물건이에요" }
+        if p.age() < it.ageMin { return "\(j(p.name, "은", "는")) 아직 어려요 — \(j(it.name, "은", "는")) 생후 \(Int(it.ageMin))일부터 (\(max(1, Int((it.ageMin - p.age()).rounded(.up))))일 남음)" }
+        return "\(j(p.name, "은", "는")) 지금은 \(j(it.name, "이", "가")) 필요 없어요 — 때가 되면 알려 드려요"
     }
 
     /// 건강 고리·알림에 쓰는 한 줄

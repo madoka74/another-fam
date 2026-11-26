@@ -2072,7 +2072,13 @@ final class PlaySession {
             d.entity.isEnabled && (mouth ? simd_distance(tip, d.headWorld) < 0.10 * d.entity.scale.x + 0.05 : d.nearBody(tip, pad: 0.03))
         }
         if tools.careOf != p.uid { tools.careOf = p.uid; tools.careT = 0 }
-        guard let d = near, let st = fam.pets.first(where: { $0.id == d.pid }), Care.needs(p.item, st) else { return }   // 필요 없는 팸: 아무 일도 없음
+        guard let d = near, let st = fam.pets.first(where: { $0.id == d.pid }) else { return }
+        guard Care.needs(p.item, st) else {
+            // 필요 없는 팸: 물건은 그대로 두고 이유를 한 번 알림 (같은 물건·같은 팸엔 다시 안 알림)
+            let k = p.uid + "|" + st.id
+            if tools.careTold != k { tools.careTold = k; toast(Care.whyNot(p.item, st)) }
+            return
+        }
         let rub = p.item == "wipes" || p.item == "toothpaste"
         if rub {
             guard simd_length(room.hands[hi].vel) > 0.05 else { return }
