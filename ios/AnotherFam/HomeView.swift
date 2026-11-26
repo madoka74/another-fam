@@ -467,7 +467,12 @@ extension StorageTab {
     func buttons(_ key: String, _ it: Item) -> (Act?, Act?) {
         let s = model.session
         let h = model.family.home
-        if StorageTab.instant.contains(it.id) { return (nil, nil) }          // 바로 쓰는 것은 줄 아래 팸 이름 단추로
+        if StorageTab.instant.contains(it.id) {
+            // 건강 관리(접종·약·물티슈 등, 0.13.10): 다른 물건과 같은 자리의 꺼내기·넣기 — 손에 들고 필요한 팸에게 직접 씀
+            // (누구에게 쓸지는 대는 팸으로 정해짐, 필요 없는 팸에겐 아무 일도 없음). 0.13.9 는 팸 이름 단추로 먼저 골라야 했음
+            let out = s?.isOut(key) == true
+            return (out ? nil : take(key, h.count(key) > 0), out ? put(key) : nil)
+        }
         if it.id == "leash" || Catalog.isFormula(it.id) { return (nil, nil) }
         if it.id == "litter" {
             // 고양이 모래: 모래 봉지를 손 앞에 꺼냄(화장실 위에서 기울여 부음) / 꺼낸 봉지를 넣음 (0.12.0)
@@ -509,28 +514,6 @@ extension StorageTab {
                 Spacer()
                 slot(a)
                 slot(b)
-            }
-            // 건강 관리(접종·약·물티슈 등, 0.13.9): 누구 몫으로 꺼낼지 팸 이름 단추 — 손에 들고 그 팸에게 직접 씀 (다른 팸에겐 효과 없음).
-            // 꺼내 둔 팸은 '넣기'(쓰지 않았으면 보관함으로). 예전엔 메뉴에서 바로 적용되어 아무 움직임도 없었음
-            if let it, StorageTab.instant.contains(it.id) {
-                HStack(spacing: 8) {
-                    Text("꺼내기").font(.callout).foregroundStyle(.secondary).frame(width: 56)
-                    // 팸마다 같은 칸 (못 쓰는 팸은 빈칸) — 0.12.2
-                    ForEach(model.family.pets, id: \.id) { p in
-                        let key = Own.key(it.id, p.key)
-                        let out = model.session?.isOut(key) == true
-                        Group {
-                            if it.fits(p) {
-                                Button { out ? model.putBack(key) : model.takeOut(key) } label: {
-                                    Text(out ? "\(p.name) 넣기" : p.name).lineLimit(1).frame(width: 96)
-                                }
-                                .disabled(!out && model.family.home.count(it.id) == 0)
-                            } else { Color.clear.frame(height: 1) }
-                        }
-                        .frame(width: 130)
-                    }
-                    Spacer()
-                }
             }
         }
         .padding(.horizontal, 18).padding(.vertical, 10)

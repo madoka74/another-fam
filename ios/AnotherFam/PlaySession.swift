@@ -320,6 +320,44 @@ final class PlaySession {
         return Perch(center: SIMD3<Float>(c.x, y, c.y), ax: SIMD3<Float>(sd.x, 0, sd.y), az: SIMD3<Float>(f.x, 0, f.y), half: SIMD2<Float>(0.15, 0.12), lap: true)
     }
 
+    /// 앉은 내 다리·무릎 윗면 높이 (0.13.10) — 팸을 내 다리 위에 내려놓으면 그 위에 앉게. 비전프로는 다리를 알아보지 못해
+    /// 몸 캡슐(updateBody: 앉는 순간 머리 방향으로 어림한 다리)과 같은 자리로 셈:
+    /// · 바닥에 앉음: 뻗은 다리 윗면 허벅지 16cm → 발목 10cm, 책상다리 무릎 14cm (단면이 둥글어 가장자리는 낮게)
+    /// · 의자·소파: 엉덩이 앞 5~45cm·옆 ±17cm 허벅지 위 (높이는 무릎 자리와 같은 어림)
+    /// 0.13.9 까지는 고양이가 스스로 무릎에 오르는 것만 있어, 내 다리에 내려놓으면 다리를 뚫고 바닥까지 떨어졌음
+    func bodyTop(_ p: SIMD2<Float>) -> Float? {
+        guard userMode != 0, now - userModeAt > 1.5, let fy = room.floorY, !userCaps.isEmpty else { return nil }
+        if userMode == 2 {
+            var best: Float?
+            for i in 1..<userCaps.count {
+                let c = userCaps[i]
+                let (d, q) = PlaySession.segNear(p, c.a, c.b)
+                guard d < c.r + 0.02 else { continue }
+                let ab = c.b - c.a
+                let u = max(0, min(1, simd_dot(q - c.a, ab) / max(1e-6, simd_dot(ab, ab))))
+                let h: Float = i == 1 ? 0.16 - 0.06 * u : 0.14
+                let x = min(1, d / c.r)
+                let y = fy + max(0.04, h * (0.4 + 0.6 * (1 - x * x).squareRoot()))
+                best = max(best ?? y, y)
+            }
+            return best
+        }
+        let f = SIMD2<Float>(sin(bodyYaw), cos(bodyYaw)), sd = SIMD2<Float>(f.y, -f.x)
+        let d = p - hipXZ
+        let along = simd_dot(d, f), side = simd_dot(d, sd)
+        guard along > 0.05, along < 0.45, abs(side) < 0.17 else { return nil }
+        return fy + min(0.70, max(0.35, userPos.y - fy - 0.70))
+    }
+    /// 내 다리·무릎 위 자리가 아직 그대로인지 (내가 일어서거나 옮겨 앉으면 거짓)
+    func bodyHolds(_ pc: Perch) -> Bool {
+        guard let y = bodyTop(SIMD2<Float>(pc.center.x, pc.center.z)) else { return false }
+        return abs(y - pc.center.y) < 0.07
+    }
+    /// 바닥에 앉아 앞으로 뻗은 다리 (팸이 폴짝 넘어갈 수 있음 — 엉덩이 쪽 30%는 빼고)
+    var legCap: (a: SIMD2<Float>, b: SIMD2<Float>, r: Float)? { userMode == 2 && now - userModeAt > 1.5 && userCaps.count > 1 ? userCaps[1] : nil }
+    /// 길찾기에서 뻗은 다리 끝쪽(넘어갈 수 있는 곳)을 뺀 내 몸 원들 — 넘어갈 수 있는 팸만 씀
+    @ObservationIgnored private(set) var bodyCirclesHop: [(c: SIMD2<Float>, r: Float)] = []
+
     /// 선분 a–b 에서 p 까지 거리와 가장 가까운 점
     nonisolated static func segNear(_ p: SIMD2<Float>, _ a: SIMD2<Float>, _ b: SIMD2<Float>) -> (Float, SIMD2<Float>) {
         let ab = b - a, l2 = simd_dot(ab, ab)
@@ -927,7 +965,7 @@ final class PlaySession {
         } else if Catalog.isTreat(item) {
             guard home.use(item) else { return "남은 것이 없어요" }
         } else if Prop.careItems.contains(item) {
-            // 건강 관리 (0.13.9): 그 팸 몫으로 하나 꺼냄 (열쇠 = 물건:팸) — 손에 들고 그 팸에게 직접 씀. 쓰지 않고 넣으면 보관함으로 돌아감
+            // 건강 관리 (0.13.9 → 0.13.10): 하나 꺼냄 — 손에 들고 필요한 팸에게 직접 씀 (누구에게 쓸지는 대는 팸으로 정해짐). 쓰지 않고 넣으면 보관함으로
             if props.contains(where: { $0.id == key }) { return "이미 꺼내 두었어요" }
             guard home.use(item) else { return "남은 것이 없어요" }
         } else if props.contains(where: { $0.id == key }) { return "이미 꺼내 두었어요" }
@@ -1409,6 +1447,20 @@ final class PlaySession {
             for k in 0...n { bodyCircles.append((c.a + (c.b - c.a) * (Float(k) / Float(n)), c.r + 0.05)) }
         }
         room.nav.body = bodyCircles
+        // 넘어갈 수 있는 팸용: 뻗은 다리의 끝쪽 70%(무릎~발)는 길을 막지 않음 — 다리 앞에서 폴짝 넘어감 (Dog.legHop)
+        if let L = legCap {
+            var hop: [(c: SIMD2<Float>, r: Float)] = []
+            for (i, c) in userCaps.enumerated() {
+                let len = simd_distance(c.a, c.b)
+                let n = max(1, Int(ceil(len / 0.1)))
+                for k in 0...n {
+                    let u = Float(k) / Float(n)
+                    if i == 1 && c.a == L.a && u > 0.3 { continue }
+                    hop.append((c.a + (c.b - c.a) * u, c.r + 0.05))
+                }
+            }
+            bodyCirclesHop = hop
+        } else { bodyCirclesHop = bodyCircles }
         // 굴러오는 장난감이 내 몸(앉으면 다리 포함)을 뚫지 않게: 몸 캡슐 안으로 '들어오는 중'인 것만 튕겨 냄 (물리 상자는 두지 않음 —
         // 0.10.1: 아래로 쏘는 면 찾기에 상자가 잡혀 내려놓은 물건이 그 위에 떴음). 0.12.7 까지는 서 있을 때 몸통만 튕겼음
         if let fy = room.floorY, !userCaps.isEmpty {
@@ -1747,7 +1799,13 @@ final class PlaySession {
         var v = h.seen ? h.vel : SIMD3<Float>(0, 0, 0)
         let sp = simd_length(v)
         if sp > 7 { v *= 7 / sp }
-        p.setVelocity(v, spin: SIMD3<Float>(Float.random(in: -3...3), Float.random(in: -3...3), Float.random(in: -3...3)) * min(1, sp))
+        if p.item == "frisbee" {
+            // 원반 (0.13.10): 손목을 튕겨 던지듯 원반 면 둘레로만 빠르게 돎 (예전엔 공처럼 아무렇게나 굴러 바로 떨어졌음) — 날기는 frisbeeFly
+            let n = p.entity.convert(direction: SIMD3<Float>(0, 1, 0), to: nil)
+            p.setVelocity(v, spin: n * (n.y >= 0 ? 1 : -1) * 16 * min(1, sp / 1.5))
+        } else {
+            p.setVelocity(v, spin: SIMD3<Float>(Float.random(in: -3...3), Float.random(in: -3...3), Float.random(in: -3...3)) * min(1, sp))
+        }
         p.thrownAt = now
         // 던지면 쫓아가고, 곁에 내려놓으면 다가와 봄 — 여러 팸이면 가장 하고 싶어 하는 한 팸만 (모두 한 곳으로 달려가 겹치지 않게)
         if p.kind == .toy, let d = chaser(for: p) { if sp > 1.1 { d.thrown(p) } else { d.noticed(p) } }
@@ -1769,6 +1827,32 @@ final class PlaySession {
         animateHeals(dt)
         // 낚싯대: 끝에 달린 깃털이 줄에 매달려 흔들림 (손에 들었든 바닥에 놓였든)
         for p in props where p.item == "wand" { p.swingWand(dt, floor: fy) }
+        frisbeeFly(dt, fy)
+    }
+
+    /// 원반 날기 (0.13.10): 공 물리만 써서 아무리 살살 던져도 바로 바닥에 떨어졌음.
+    /// 빠르게 도는 원반은 기울어진 채 버팀(자이로) — 면을 천천히 수평 쪽으로 세우고, 앞으로 나아가는 빠르기의 제곱에 비례해 위로 들림
+    /// (2.5m/s 쯤에서 무게와 비슷 → 천천히 내려앉으며 미끄러지듯 날아감). 공기 저항으로 조금씩 느려지고, 느려지면(1m/s 아래) 그냥 떨어짐
+    private func frisbeeFly(_ dt: Float, _ fy: Float) {
+        for p in props where p.item == "frisbee" && p.heldBy == nil && !p.inMouth && now - p.thrownAt < 5 {
+            guard p.pos.y > fy + 0.05 else { continue }
+            var v = p.velocity
+            let hs = simd_length(SIMD2<Float>(v.x, v.z))
+            guard hs > 1.0 else { continue }
+            let up = p.entity.convert(direction: SIMD3<Float>(0, 1, 0), to: nil)
+            let flat = abs(up.y)                                         // 면이 수평일수록 잘 들림
+            let lift = min(10.5, 1.55 * hs * hs) * flat
+            v.y += lift * dt
+            if v.y > 1.2 { v.y = 1.2 }
+            let k = max(0, 1 - 0.22 * dt)
+            v.x *= k; v.z *= k
+            // 면을 수평 쪽으로 (기운 쪽으로 살짝 휘어 나감) + 면 둘레로 계속 돎
+            let n = up.y >= 0 ? up : -up
+            let fix = simd_quatf(from: n, to: simd_normalize(n + (SIMD3<Float>(0, 1, 0) - n) * min(1, 1.5 * dt)))
+            p.entity.setOrientation(fix * p.entity.orientation(relativeTo: nil), relativeTo: nil)
+            v.x += n.x * 1.2 * dt; v.z += n.z * 1.2 * dt
+            p.setVelocity(v, spin: SIMD3<Float>(0, 14, 0))
+        }
     }
 
     // MARK: 고양이 살림 (0.12.0)
@@ -1920,7 +2004,7 @@ final class PlaySession {
 
     // MARK: 건강 관리 (0.13.9) — 보관함에서 그 팸 몫으로 꺼낸 것을 손에 들고 그 팸에게 직접 씀
     /// 주사·청진기는 몸에 대고 잠깐, 물티슈는 몸에·칫솔은 입에 대고 문지르고, 약은 입에 대면 받아먹음.
-    /// 다 쓰면 팸 둘레에 초록 십자가 피어오르고(건강이 좋아짐) 건강 고리가 오름. 다른 팸 몫이면 아무 일도 없음
+    /// 다 쓰면 팸 둘레에 초록 십자가 피어오르고(건강이 좋아짐) 건강 고리가 오름. 그 물건이 필요 없는 팸(때가 아님·종류가 다름)에겐 아무 일도 없음
     private func careWork(_ p: Prop, _ dt: Float) {
         guard !p.used, let hi = p.heldBy else { return }
         let tip = p.entity.convert(position: p.careTip, to: nil)
@@ -1929,7 +2013,7 @@ final class PlaySession {
             d.entity.isEnabled && (mouth ? simd_distance(tip, d.headWorld) < 0.10 * d.entity.scale.x + 0.05 : d.nearBody(tip, pad: 0.03))
         }
         if tools.careOf != p.uid { tools.careOf = p.uid; tools.careT = 0 }
-        guard let d = near, let o = ownerPet(p), o.id == d.pid else { return }      // 다른 팸 몫: 아무 일도 없음
+        guard let d = near, let st = fam.pets.first(where: { $0.id == d.pid }), Care.needs(p.item, st) else { return }   // 필요 없는 팸: 아무 일도 없음
         let rub = p.item == "wipes" || p.item == "toothpaste"
         if rub {
             guard simd_length(room.hands[hi].vel) > 0.05 else { return }

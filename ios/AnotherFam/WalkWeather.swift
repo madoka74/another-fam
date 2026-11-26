@@ -63,7 +63,13 @@ enum WalkWX: String, Sendable {
         default: return nil
         }
     }
-    /// WMO 날씨 코드 + 바람(km/h) → 날씨
+    /// WMO 날씨 코드 + 바람(km/h) + 구름 양(%) → 날씨.
+    /// 0.13.10: 구름 양을 함께 봄 — 날씨 코드만 보면 기상청 '구름많음'(하늘의 6~8할)이 코드 1(대체로 맑음)로 와서 맑음으로 그렸음
+    static func from(code: Int, wind: Double, cover: Double?) -> WalkWX {
+        let base = from(code: code, wind: wind)
+        if base == .clear, let c = cover, c >= 55 { return .cloudy }
+        return base
+    }
     static func from(code: Int, wind: Double) -> WalkWX {
         switch code {
         case 51...57: return .drizzle
@@ -133,6 +139,10 @@ final class WalkWeather: NSObject, CLLocationManagerDelegate {
     private var waiters: [CheckedContinuation<CLLocation?, Never>] = []
     private var updating = false
     private(set) var last: (wx: WalkWX, at: Date)?
+    /// 지금 구름 양 (0~100%, 못 받으면 nil) — 하늘에 흐르는 구름 수
+    private(set) var cover: Double?
+    /// 날씨를 받은 곳 (달 높이 계산)
+    private(set) var coord: (lat: Double, lon: Double)?
     /// 오늘 해 뜨는·지는 시각 (그 곳 시각, 시 단위 — 못 받으면 nil)
     private(set) var sun: (rise: Double, set: Double)?
 
@@ -157,20 +167,22 @@ final class WalkWeather: NSObject, CLLocationManagerDelegate {
         } else {
             return (.clear, "위치를 받지 못해 날씨는 맑음으로 보여요")
         }
-        let u = URL(string: String(format: "https://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f&current=weather_code,wind_speed_10m&daily=sunrise,sunset&timezone=auto&forecast_days=1", coord.0, coord.1))!
+        let u = URL(string: String(format: "https://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f&current=weather_code,wind_speed_10m,cloud_cover&daily=sunrise,sunset&timezone=auto&forecast_days=1", coord.0, coord.1))!
         do {
             var rq = URLRequest(url: u)
             rq.timeoutInterval = 10
             let (d, _) = try await URLSession.shared.data(for: rq)
             struct R: Decodable {
-                struct C: Decodable { let weather_code: Int; let wind_speed_10m: Double }
+                struct C: Decodable { let weather_code: Int; let wind_speed_10m: Double; let cloud_cover: Double? }
                 struct D: Decodable { let sunrise: [String]; let sunset: [String] }
                 let current: C
                 let daily: D?
             }
             let r = try JSONDecoder().decode(R.self, from: d)
-            let wx = WalkWX.from(code: r.current.weather_code, wind: r.current.wind_speed_10m)
+            let wx = WalkWX.from(code: r.current.weather_code, wind: r.current.wind_speed_10m, cover: r.current.cloud_cover)
             last = (wx, Date())
+            cover = r.current.cloud_cover
+            self.coord = (coord.0, coord.1)
             // "2026-11-25T07:21" → 7.35 (그 곳 시각)
             func hh(_ t: String?) -> Double? {
                 guard let t, let i = t.firstIndex(of: "T") else { return nil }

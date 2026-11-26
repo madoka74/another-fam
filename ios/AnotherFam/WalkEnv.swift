@@ -91,6 +91,8 @@ final class WalkEnv {
     // MARK: 만들기
     private func build() {
         sky()
+        addClouds()
+        addMoon()
         insideGround()
         fences()
         props()
@@ -122,6 +124,123 @@ final class WalkEnv {
                    uv: (V2(u0, 0.002), V2(u1, 0.002), V2(u1, 0.002), V2(u0, 0.002)))
         }
         add(m, WTex.unlit(skyName, V3(1, 1, 1), folder: "sky", sampler: WTex.band), "sky")
+    }
+
+    // MARK: 구름·달 (0.13.10)
+    /// 하늘을 천천히 흐르는 구름 (어나더 스페이스 RoomWorld.addClouds 와 같은 구름 그림·높이·흐름): 지금 그곳 구름 양에 맞춰 수를 정함 —
+    /// 맑음이어도 구름이 조금(20~55%) 있으면 두세 개, 구름 많음 6개, 거의 덮이면 8개, 비·눈 5개(비구름), 폭우 6개. 바람 불면 빠르게.
+    /// 예전엔 하늘 그림 한 장뿐이라 구름이 많은 날도 하늘이 맑게 멈춰 보였음
+    var cloudEs: [(e: Entity, v: SIMD3<Float>)] = []
+    var cloudLeft: Float = 0
+    private func addClouds() {
+        let cover = WalkWeather.shared.cover ?? (wx == .clear ? 10 : 70)
+        let n: Int
+        switch wx {
+        case .clear: n = cover >= 20 ? (cover >= 40 ? 3 : 2) : 0
+        case .wind: n = 4
+        case .cloudy: n = cover >= 85 ? 8 : 6
+        case .storm: n = 6
+        default: n = 5
+        }
+        guard n > 0 else { return }
+        let kinds: [Int]
+        switch wx {
+        case .storm, .rain: kinds = [5, 5, 3, 0, 5, 2]
+        case .wind: kinds = [4, 3, 4, 1, 0, 4]
+        case .cloudy: kinds = [0, 1, 2, 3, 5, 1]
+        default: kinds = [0, 3, 1, 4, 2, 0]
+        }
+        let dim: Float = wx == .storm ? 0.45 : ([.rain, .drizzle].contains(wx) ? 0.7 : 1)
+        let wind: Float = wx == .wind || wx == .storm ? 6 : 2
+        let da = rng.f(0...(2 * .pi))
+        let dir = V3(cos(da), 0, sin(da))
+        // 빛깔: 밝기만 시간·날씨에서, 색은 살짝 푸른 회색 (밤·흐린 날 먹구름이 갈색 얼룩처럼 보이지 않게 — 어나더 스페이스와 같음)
+        let l0 = time.haze * 0.4 + light * 0.6
+        let lum = l0.x * 0.3 + l0.y * 0.59 + l0.z * 0.11
+        let col = V3(0.9, 0.93, 1.0) * lum * dim
+        let c = P(0, 0, 0)
+        for i in 0..<n {
+            var m = UnlitMaterial(color: WTex.color(col))
+            let k = kinds[i % kinds.count]
+            if let t = WTex.get("cloud_\(k)", "sky") { m.color = .init(tint: WTex.color(col), texture: .init(t)) }
+            if let a = WTex.get("cloud_\(k)_a", "sky", raw: true) {
+                m.blending = .transparent(opacity: .init(scale: 0.92, texture: .init(a)))
+            } else { m.blending = .transparent(opacity: .init(floatLiteral: 0.92)) }
+            m.writesDepth = false                 // 반투명 판이 뒤의 것을 네모나게 지우지 않게
+            let w = rng.f(70...160)
+            let e = ModelEntity(mesh: .generatePlane(width: w, depth: w * rng.f(0.42...0.6)), materials: [m])
+            e.name = "cloud"
+            e.orientation = simd_quatf(angle: .pi, axis: [1, 0, 0]) * simd_quatf(angle: rng.f(0...(2 * .pi)), axis: [0, 1, 0])
+            e.position = c + V3(rng.f(-160...160), rng.f(55...110), rng.f(-160...160))
+            root.addChild(e)
+            cloudEs.append((e, dir * wind * rng.f(0.7...1.3)))
+        }
+    }
+
+    /// 달 (0.13.10): 오늘 그곳의 실제 달 — 모양(차고 기욺)과 지금 높이를 날짜·시각·위치로 셈해, 지평선 위 4도 넘게 떠 있을 때만
+    /// (밤·새벽·해질녘, 흐림·비·눈이 아닐 때). 방향(동서남북)은 가상 산책 세계가 실제 나침반과 맞춰져 있지 않아 산책마다 정함.
+    /// 크기·그림은 어나더 스페이스 달과 같음(보이는 지름 2.2도, 달 모양 일곱 가지 그림 중 오늘에 가장 가까운 것)
+    private func addMoon() {
+        guard [.night, .dusk, .dawn].contains(time), [.clear, .cloudy, .wind].contains(wx) else { return }
+        var lat = 37.57, lon = 126.98
+        if let c = WalkWeather.shared.coord { lat = c.lat; lon = c.lon }
+        else if let z = WalkWeather.zoneCity() { lat = z.lat; lon = z.lon }
+        let m = WalkEnv.moonNow(lat: lat, lon: lon, at: Date())
+        guard m.alt > 4 * .pi / 180, let ph = m.phase else { return }
+        guard let tx = WTex.get("moon_ph\(ph)") else { return }
+        var mat = UnlitMaterial(color: .white)
+        var tp = MaterialParameters.Texture(tx); tp.sampler = WTex.clamp
+        let k: Float = time == .night ? 1 : 0.8
+        mat.color = .init(tint: WTex.color(V3(k, k, k * 0.97)), texture: tp)
+        if let a = WTex.get("moon_ph\(ph)_a", raw: true) {
+            var ap = MaterialParameters.Texture(a); ap.sampler = WTex.clamp
+            mat.blending = .transparent(opacity: .init(scale: 1, texture: ap))
+            mat.opacityThreshold = 0.5
+        }
+        let dist: Float = 270
+        let az = rng.f(0...(2 * .pi))
+        let v = V3(cos(m.alt) * cos(az), sin(m.alt), cos(m.alt) * sin(az))
+        let c = P(0, 0, 1.6)
+        let e = ModelEntity(mesh: .generatePlane(width: dist * 0.0384, height: dist * 0.0384), materials: [mat])
+        e.name = "moon"
+        let at = c + v * dist
+        root.addChild(e)
+        e.look(at: at + v, from: at, relativeTo: root)          // 판 앞면(+z)이 나를 봄
+    }
+
+    /// 지금 달의 높이(라디안)와 모양 번호 (0 초승 · 1 상현 · 2 차는 달 · 3 보름 · 4 기우는 달 · 5 하현 · 6 그믐달, 삭 무렵은 nil).
+    /// 간단한 달·해 위치식(오차 1~2도) — 달 황경·황위 → 적경·적위 → 그곳 항성시로 고도
+    static func moonNow(lat: Double, lon: Double, at d: Date) -> (alt: Float, phase: Int?) {
+        let rad = Double.pi / 180
+        let n = d.timeIntervalSince1970 / 86400 + 2440587.5 - 2451545.0
+        func norm(_ x: Double) -> Double { let y = x.truncatingRemainder(dividingBy: 360); return y < 0 ? y + 360 : y }
+        // 해
+        let gS = norm(357.528 + 0.9856003 * n) * rad
+        let lS = norm(280.460 + 0.9856474 * n + 1.915 * sin(gS) + 0.020 * sin(2 * gS))
+        // 달
+        let L = norm(218.316 + 13.176396 * n), M = norm(134.963 + 13.064993 * n) * rad, F = norm(93.272 + 13.229350 * n) * rad
+        let lam = norm(L + 6.289 * sin(M)) * rad, bet = 5.128 * sin(F) * rad
+        let eps = 23.439 * rad
+        let ra = atan2(sin(lam) * cos(eps) - tan(bet) * sin(eps), cos(lam))
+        let dec = asin(sin(bet) * cos(eps) + cos(bet) * sin(eps) * sin(lam))
+        let gmst = norm(280.46061837 + 360.98564736629 * n)
+        let H = (gmst + lon) * rad - ra
+        let p = lat * rad
+        let alt = asin(sin(p) * sin(dec) + cos(p) * cos(dec) * cos(H))
+        // 모양: 해와 달의 황경 차 (0 = 삭, 180 = 보름)
+        let e = norm(lam / rad - lS)
+        var ph: Int?
+        switch e {
+        case 15..<62: ph = 0
+        case 62..<112: ph = 1
+        case 112..<157: ph = 2
+        case 157..<203: ph = 3
+        case 203..<248: ph = 4
+        case 248..<298: ph = 5
+        case 298..<345: ph = 6
+        default: ph = nil
+        }
+        return (Float(alt), ph)
     }
 
     /// 걸을 수 있는 칸 바닥 (5cm 칸을 큰 사각형으로 합쳐서)
@@ -482,7 +601,8 @@ final class WalkEnv {
     }
 
     /// 둥근 띠 (먼 풍경): 반지름 r, 높이 h, 각 범위(평면 B 쪽 기준 아님 — 저장 좌표 방위)
-    private func ring(_ name: String, r: Float, h: Float, y: Float, arcs: [ClosedRange<Float>], k: Float) {
+    /// once: 그림을 호 전체에 한 번만 펼침 (되풀이하지 않음 — 바닷가 섬)
+    private func ring(_ name: String, r: Float, h: Float, y: Float, arcs: [ClosedRange<Float>], k: Float, once: Bool = false) {
         guard WTex.get(name) != nil else { return }
         var m = WMesh()
         let c = P(0, 0, y)
@@ -493,7 +613,8 @@ final class WalkEnv {
                 let a0 = arc.lowerBound + (arc.upperBound - arc.lowerBound) * Float(i) / Float(seg)
                 let a1 = arc.lowerBound + (arc.upperBound - arc.lowerBound) * Float(i + 1) / Float(seg)
                 let p0 = c + V3(cos(a0), 0, sin(a0)) * r, p1 = c + V3(cos(a1), 0, sin(a1)) * r
-                let u0 = a0 / (2 * .pi) * reps, u1 = a1 / (2 * .pi) * reps
+                var u0 = a0 / (2 * .pi) * reps, u1 = a1 / (2 * .pi) * reps
+                if once { u0 = Float(i) / Float(seg); u1 = Float(i + 1) / Float(seg) }
                 m.quad(p0, p1, p1 + V3(0, h, 0), p0 + V3(0, h, 0), normal: -simd_normalize(V3(cos(a0), 0, sin(a0))), uv: (V2(u0, 0), V2(u1, 0), V2(u1, 1), V2(u0, 1)))
             }
         }
@@ -568,7 +689,8 @@ final class WalkEnv {
         add(pole, WTex.plain(tint(0.85)))
         // 수평선 섬 띠 (바다 쪽 반만)
         let base = atan2(dB.z, dB.x)
-        ring("far_islands", r: 260, h: 14, y: -2, arcs: [(base - 1.2)...(base + 1.2)], k: 0.95)
+        // 0.13.10: 섬 그림(크기·생김·간격이 다른 섬 몇 개)을 호에 한 번만 — 예전엔 작은 그림을 스무 번 넘게 되풀이해 똑같은 섬이 줄지어 섰음
+        ring("far_islands", r: 260, h: 14, y: -2, arcs: [(base - 1.2)...(base + 1.2)], k: 0.95, once: true)
         // 요트 넷 (어나더 스페이스와 같은 모양 — 길이·선체 색·돛·돛대·슬루프/케치가 배마다 다름). 먼 바다(60~220m)를 0.6~1.4m/s 로 천천히
         var yg = SeededRNG(seed: rng.next())
         for i in 0..<4 {
@@ -689,6 +811,21 @@ final class WalkEnv {
 
     // MARK: 움직임 (매 화면)
     func tick(_ dt: Float, now: Double, sound: @escaping (String, SIMD3<Float>, Double) -> Void) {
+        // 구름: 20초짜리 곧은 이동을 RealityKit 에 맡김 (어나더 스페이스: 매 화면 옮기면 띄엄띄엄 흐릿하게 보였음). 가운데에서 180m 넘으면 반대편으로
+        cloudLeft -= dt
+        if cloudLeft <= 0 && !cloudEs.isEmpty && root.scene != nil {
+            cloudLeft = 20
+            let c = P(0, 0, 0)
+            for (e, v) in cloudEs {
+                var p = e.position
+                let off = p - c
+                if abs(off.x) > 180 { p.x = c.x - copysign(170, off.x); e.position = p }
+                if abs(off.z) > 180 { p.z = c.z - copysign(170, off.z); e.position = p }
+                var tr = e.transform
+                tr.translation = p + v * 20
+                _ = e.move(to: tr, relativeTo: root, duration: 20, timingFunction: .linear)
+            }
+        }
         switch place {
         case .alley:
             if now > carAt { spawnCar(); carAt = now + Double(rng.f(14...38)) }

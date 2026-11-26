@@ -19,6 +19,9 @@ done
 for n in scan_grid barrier_village barrier_forest barrier_sea tree_broad tree_pine water_swell surf_foam far_city near_broad pano_hills far_islands; do
   for f in "$n" "${n}_a"; do for e in png jpg; do [ -f "$R/tex/$f.$e" ] && cp "$R/tex/$f.$e" "$OUT/tex/"; done; done
 done
+# 흐르는 구름(0.13.10, 어나더 스페이스와 같은 구름 여섯 가지)·달 모양 일곱 가지
+for i in 0 1 2 3 4 5; do for f in "cloud_$i" "cloud_${i}_a"; do cp "$R/sky/$f.png" "$OUT/sky/" 2>/dev/null || true; done; done
+for k in 0 1 2 3 4 5 6; do for f in "moon_ph$k" "moon_ph${k}_a"; do cp "$R/tex/$f.png" "$OUT/tex/" 2>/dev/null || true; done; done
 for t in dawn morning afternoon dusk night; do for w in clear cloudy overcast storm; do cp "$R/sky/sky_${t}_${w}.jpg" "$OUT/sky/" 2>/dev/null || true; done; done
 for n in scan gull_call1 gull_call2 gull_call3 gull_call4; do cp "$R/sfx/$n.wav" "$OUT/sfx/" 2>/dev/null || true; done
 echo "산책 재료: tex $(ls "$OUT/tex" | wc -l)개, sky $(ls "$OUT/sky" | wc -l)개, sfx $(ls "$OUT/sfx" | wc -l)개"

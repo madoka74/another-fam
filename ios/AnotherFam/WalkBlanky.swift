@@ -48,6 +48,8 @@ final class WalkBlankys {
         var ropeLen: Float = 1.3
         var trail: [SIMD3<Float>] = []                                      // 지나온 길 (5cm 마다, 팸이 따라옴)
         var turnWait: Float = 0                                             // 돌아서기 전 팸이 곁으로 올 때까지
+        var greetT: Float = -1                                              // 손 인사 중 (0 → 1.8초), -1 = 안 함
+        var greetNext: Float = 0                                            // 다음 인사를 할 수 있는 때 (a.t 기준)
         init(_ f: BlankyFigure, inside: Bool, at p: SIMD3<Float>, yaw y: Float, speed s: Float, t t0: Float, wait w: Float) {
             fig = f; self.inside = inside; pos = p; yaw = y; speed = s; t = t0; wait = w
         }
@@ -250,10 +252,35 @@ final class WalkBlankys {
             // 줄 쥔 오른손: 허리 앞으로 조금 내밀고 팔꿈치를 굽혀 쥠 (걸을 때 흔들지 않음)
             BlankyFigure.setArm(&p, 1, SIMD4<Float>(0.32, 0.12, 0.55, 0))
         }
+        greet(a, &p, dt)
         a.fig.apply(p)
         a.fig.root.position = a.pos
         a.fig.root.orientation = BK.ry(a.yaw)
         if let d = a.dog { dogStep(a, d, dt, walking: walking) }
+    }
+
+    /// 가볍게 인사 (0.13.10): 안쪽 블랭키씨가 1.3~3m 앞에서 나를 마주 보게 되면 한 번 손을 들어 흔들고 고개를 살짝 끄덕임 (1.8초).
+    /// 자세(팔·고개)만 바꿈 — 걷기·서기·길·팸 줄은 그대로라 하던 일을 끊지 않음. 한 블랭키씨가 다시 인사하는 건 1~2분 뒤
+    private func greet(_ a: Agent, _ p: inout BlankyFigure.Pose, _ dt: Float) {
+        guard a.inside, let u = user else { a.greetT = -1; return }
+        if a.greetT < 0 {
+            let v = SIMD2<Float>(u.x - a.pos.x, u.z - a.pos.z)
+            let d = simd_length(v)
+            guard a.t > a.greetNext, d > 1.3, d < 3.0 else { return }
+            let facing = SIMD2<Float>(sin(a.yaw), cos(a.yaw))
+            guard simd_dot(facing, v / d) > 0.6 else { return }          // 나를 앞(±53°)에 두었을 때만
+            a.greetT = 0
+            a.greetNext = a.t + Float.random(in: 60...120, using: &g)
+        }
+        a.greetT += dt
+        let T: Float = 1.8
+        guard a.greetT < T else { a.greetT = -1; return }
+        let w = min(1, a.greetT / 0.3) * min(1, (T - a.greetT) / 0.3)    // 들고 내림 0.3초
+        let k = a.dog != nil ? 0 : 1                                       // 줄을 쥔 손(오른손)이면 왼손으로
+        let wave = SIMD4<Float>(0.95, 0.5, 1.9, 0.35 * sin(a.greetT * 11))  // 위팔을 앞옆으로 들고 아래팔을 세워 좌우로 흔듦
+        let base = SIMD4<Float>(p.arm[k].x, p.arm[k].y, p.arm[k].z, p.armTwist[k])
+        BlankyFigure.mixArm(&p, k, base, wave, w)
+        p.headPitch += 0.12 * w * max(0, sin(a.greetT * 3.5))              // 살짝 끄덕
     }
 
     private func arrived(_ a: Agent) {

@@ -843,17 +843,68 @@ def band_city(name, seed, night=False, H=1024):
 
 
 def band_islands(name, seed):
-    W, H = 2048, 256
+    """바닷가 수평선의 섬들 (0.13.10 다시 그림): 바다 쪽 2.4라디안 호(반지름 260m → 약 624m, 높이 14m) 에 한 번만 입힘.
+    크기·생김·간격이 모두 다른 섬 몇 개(큰 섬 1~2, 중간 섬 2~3, 바위섬 몇)와 아주 멀리 낮게 깔린 뭍 한 줄기 — 멀수록 옅게.
+    (예전 그림은 2048px 에 반달 모양 다섯을 두고 호 둘레로 스무 번 넘게 되풀이해, 똑같은 섬 무리가 줄지어 늘어서 보였음)"""
+    W, H = 4096, 256
+    SPAN, HM = 624.0, 14.0
+    sea = H * (1 - 2.0 / HM)                       # 바다 높이 (띠 아래 2m 는 바다 밑)
+    pxm = W / SPAN
     r = rng(seed)
-    top = np.ones(W)
-    for _ in range(5):
-        cx = r.random() * W; w = r.uniform(60, 220); h = r.uniform(0.2, 0.7)
-        xs = np.arange(int(cx - w), int(cx + w))
-        v = 1 - h * np.sqrt(np.clip(1 - ((xs - cx) / w) ** 2, 0, 1)) * (0.8 + 0.2 * noise1(len(xs), 2, int(cx)))
-        top[xs % W] = np.minimum(top[xs % W], v)
-    yy = np.mgrid[0:H, 0:W][0] / H
-    a = (yy >= top[None, :]).astype(float) * (yy < 0.995)
-    rgb = np.ones((H, W, 3)) * np.array([150, 166, 180.0]) * (0.9 + 0.15 * noise(1.5, W, seed, h=H))[..., None]
+    items = []                                     # (가운데 m, 폭 m, 높이 m, 옅음, 봉우리)
+    # 아주 먼 낮은 뭍 (있을 때도 없을 때도)
+    if r.random() < 0.7:
+        items.append((r.uniform(120, 500), r.uniform(150, 260), r.uniform(1.2, 2.4), r.uniform(0.68, 0.82), 'coast'))
+    x = r.uniform(15, 70)
+    while x < SPAN - 25:
+        k = r.random()
+        if k < 0.22:   w, h, kind = r.uniform(80, 150), r.uniform(5.0, 8.5), 'big'
+        elif k < 0.55: w, h, kind = r.uniform(25, 60), r.uniform(2.2, 4.5), 'mid'
+        else:          w, h, kind = r.uniform(5, 16), r.uniform(0.8, 2.2), 'rock'
+        if x + w > SPAN - 10:
+            break
+        items.append((x + w / 2, w, h, r.uniform(0.15, 0.6), kind))
+        # 큰·중간 섬 곁엔 가끔 작은 바위섬이 붙어 있음 (섬 무리)
+        if kind != 'rock' and r.random() < 0.5:
+            for _ in range(r.integers(1, 3)):
+                rw = r.uniform(3, 10)
+                items.append((x + w / 2 + r.choice([-1, 1]) * (w / 2 + r.uniform(2, 25)), rw, r.uniform(0.6, 1.8), r.uniform(0.2, 0.6), 'rock'))
+        gap = r.uniform(-0.25 * w, 90) if kind != 'rock' else r.uniform(3, 45)   # 겹쳐 이어진 섬 무리도
+        if r.random() < 0.2:
+            gap += r.uniform(50, 120)                  # 탁 트인 바다
+        x += w + gap
+    items.sort(key=lambda t: -t[3])                # 먼(옅은) 것부터 그려 가까운 것이 앞을 가림
+    rgb = np.zeros((H, W, 3)); a = np.zeros((H, W))
+    yy = np.arange(H)[:, None].astype(float)
+    tex = noise(1.4, W, seed + 7, h=H)
+    for n, (cx, w, h, hz, kind) in enumerate(items):
+        x0 = int((cx - w / 2) * pxm); x1 = int((cx + w / 2) * pxm)
+        x0 = max(0, x0); x1 = min(W, x1)
+        if x1 - x0 < 4:
+            continue
+        u = (np.arange(x0, x1) - (cx - w / 2) * pxm) / (w * pxm)
+        u = np.clip(u, 0, 1)
+        if kind == 'coast':
+            prof = np.clip(np.sin(np.pi * u), 0, 1) ** 0.35 * (0.55 + 0.45 * noise1(len(u), 2.6, seed + 50 + n))
+        else:
+            # 해안에서 완만히 오르는 몸통 + 넓은 능선 여럿 (뾰족한 송곳 봉우리가 되지 않게 폭을 넓게) + 숲·바위 결
+            u = u ** r.uniform(0.6, 1.7)                     # 한쪽은 가파르고 한쪽은 완만하게 (섬마다 다르게)
+            env = np.clip(np.sin(np.pi * u), 0, 1) ** r.uniform(0.45, 0.8)
+            peaks = np.zeros_like(u)
+            for _ in range({'big': r.integers(2, 5), 'mid': r.integers(1, 4), 'rock': 1}[kind]):
+                c = r.uniform(0.2, 0.8); sw = r.uniform(0.16, 0.38); ph = r.uniform(0.55, 1.0)
+                peaks = peaks + ph * np.exp(-((u - c) / sw) ** 2)
+            prof = env * (0.35 + peaks)
+            prof = prof * (0.88 + 0.12 * noise1(len(u), 1.6, seed + 60 + n)) * (0.97 + 0.03 * noise1(len(u), 0.6, seed + 70 + n))
+            prof = prof / max(1e-6, prof.max())
+        top = sea - prof * h * (H / HM)
+        cov = np.clip(yy - top[None, :] + 0.5, 0, 1)                          # 윗선 부드럽게
+        col = np.array([92, 108, 124.0]) * (1 - hz) + np.array([176, 190, 204.0]) * hz
+        shade_ = 0.92 + 0.12 * tex[:, x0:x1] - 0.06 * np.clip((yy - top[None, :]) / 40, 0, 1)
+        c3 = col[None, None, :] * shade_[..., None]
+        sl = a[:, x0:x1]
+        rgb[:, x0:x1] = rgb[:, x0:x1] * (1 - cov[..., None]) + c3 * cov[..., None]
+        a[:, x0:x1] = np.maximum(sl, cov)
     save_png(name, rgb, a)
 
 

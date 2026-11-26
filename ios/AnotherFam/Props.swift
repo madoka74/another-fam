@@ -595,6 +595,16 @@ final class Prop {
     private var halfV: SIMD3<Float>?
     private var centerV = SIMD3<Float>(0, 0, 0)
     /// 작아서 손이 조금 빗나가도 잡혀야 하는 것
+    /// 물 자리가 가운데에서 떨어진 거리 (0.13.10): 원반은 가장자리를 묾 — 가운데를 물면 입이 원반 한가운데에 꽂혀 얼굴이 원반에 파묻혔음
+    var biteOff: Float { item == "frisbee" ? 0.082 : 0 }
+    /// 그쪽(from)에서 다가갈 때 물 자리
+    func bitePoint(from q: SIMD3<Float>) -> SIMD3<Float> {
+        guard biteOff > 0 else { return pos }
+        var d = SIMD3<Float>(q.x - pos.x, 0, q.z - pos.z)
+        let l = simd_length(d)
+        d = l > 1e-3 ? d / l : SIMD3<Float>(0, 0, 1)
+        return pos + d * biteOff
+    }
     var small: Bool { ["treat", "dental", "ball", "bag", "deworm", "heartworm", "joint", "probiotic"].contains(base) }
 
     private func add(_ mesh: MeshResource?, _ m: RealityKit.Material, at p: SIMD3<Float> = .zero, rot: simd_quatf? = nil) {

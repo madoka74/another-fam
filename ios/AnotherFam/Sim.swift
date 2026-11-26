@@ -1063,6 +1063,25 @@ enum Care {
         }
     }
 
+    /// 이 팸에게 지금 쓸 만한지 (0.13.10): 챙길 때가 된 것·앓는 병을 고치는 것·늘 써도 되는 것(물티슈·유산균)만.
+    /// 아니면(때가 아직 아님·종류가 다름·아직 어림) 손에 든 채 대도 아무 일도 없고 물건도 그대로 — 필요한 팸에게 쓰면 됨
+    static func needs(_ id: String, _ p: PetState) -> Bool {
+        if let it = Catalog.item(id), !it.fits(p) { return false }
+        let a = p.age()
+        let due = Set(dues(p).map(\.id))
+        switch id {
+        case "vaccine": return due.contains("vaccine")
+        case "deworm": return due.contains("deworm") || p.ill == "worms"
+        case "heartworm": return due.contains("heartworm")
+        case "toothpaste": return a >= 120
+        case "checkup": return due.contains("checkup") || !p.ill.isEmpty
+        case "joint": return due.contains("joint")
+        case "probiotic": return a >= 21
+        case "wipes": return true
+        default: return false
+        }
+    }
+
     /// 건강 고리·알림에 쓰는 한 줄
     static func summary(_ p: PetState) -> String? {
         if let i = ills[p.ill] { return "\(i.name)에 걸렸어요 — \(i.sign) · \(i.cure)이 필요해요" }

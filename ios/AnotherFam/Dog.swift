@@ -426,6 +426,8 @@ final class Dog {
         if onPerch != nil { return -1 }
         if anim.posture != standName { anim.setPosture(standName); return 0 }
         if !anim.moving && anim.busy { return 0 }
+        if hopMove != nil { return 0 }
+        if legHop(to: t, dt) { return 0 }
         let nav = s.room.nav
         // 다가가지 못하는 채 4초: 포기 (0.10.3 까지: 가구 가장자리에서 길 점을 맴돌거나 막힌 걸음을 되풀이하며
         // 제자리에서 빙글빙글 돌았고, 손뼉 등으로 할 일이 바뀌어야 멈췄음)
@@ -438,6 +440,9 @@ final class Dog {
         if !retracing && (path.isEmpty || simd_distance(pathGoal, t) > 0.2 || s.now > repathAt) {
             // 다른 팸 몸은 길찾기에서 비켜 감 (지금 붙어 있는 팸은 빼고 — 시작 자리가 막혀 길을 못 찾지 않게)
             let saved = nav.extra
+            // 뻗은 내 다리를 넘어갈 수 있는 팸은 다리 끝쪽을 막힌 곳으로 보지 않음 — 다리 앞까지 와서 폴짝 넘어감 (legHop)
+            let savedBody = nav.body
+            if canHopLegs && s.legCap != nil { nav.body = s.bodyCirclesHop }
             for o in others where !(act == .social && mate === o) {
                 let r = 0.17 * o.size + 0.12 * g
                 if simd_distance(xz, o.xz) > r + 0.03 { nav.extra.append((c: o.xz, r: r)) }
@@ -448,10 +453,17 @@ final class Dog {
                 let c = SIMD2<Float>(lb.pos.x, lb.pos.z)
                 if simd_distance(xz, c) > 0.3, simd_distance(t, c) > 0.27 { nav.extra.append((c: c, r: 0.26)) }
             }
+            // 둥근 잠자리(둘레 쿠션 높이 10cm)도 비켜 감 — 그 잠자리로 가거나 이미 안에 있을 때만 들어감 (0.13.10: 길찾기가 잠자리를 몰라
+            // 다른 팸이 누워 있는 잠자리를 그대로 겹쳐 지나갔음 — 몸 높이는 뿌리 한 점만 재서 쿠션 둘레를 뚫고 지나감)
+            for b in s.props where b.base == "bed" && b.heldBy == nil {
+                let c = SIMD2<Float>(b.pos.x, b.pos.z)
+                if simd_distance(xz, c) > 0.30, simd_distance(t, c) > 0.30 { nav.extra.append((c: c, r: 0.28 + 0.05 * g)) }
+            }
             var found = nav.ready ? nav.path(from: xz, to: t) : nil
             var tail = Int.max
             if found == nil && nav.ready && !nav.open, let r = retrace(to: t) { found = r.path; tail = r.tail }
             nav.extra = saved
+            nav.body = savedBody
             guard let p = found else {
                 stuckN += 1
                 stopMoving()
@@ -581,6 +593,19 @@ final class Dog {
                 let t = max(0, min(1, simd_dot(c - a, ab) / max(1e-6, simd_dot(ab, ab))))
                 let q = a + ab * t
                 let d = q - c, dl = simd_length(d), need = rr + wid
+                if dl < need {
+                    let n = dl > 1e-4 ? d / dl : SIMD2<Float>(-f2.y, f2.x)
+                    push += n * (need - dl)
+                }
+            case "bed":
+                // 둥근 잠자리 (0.13.10): 그 잠자리로 들어가는 중이거나 이미 안에 있으면 그대로, 아니면 둘레(반지름 28cm) 밖으로
+                // (잠자리 안의 장난감을 주우러 가는 것도 들어감)
+                let inBed = { (q: Prop?) -> Bool in q.map { simd_distance(SIMD2<Float>($0.pos.x, $0.pos.z), c) < 0.30 } ?? false }
+                if act == .sleep || simd_distance(xz, c) < 0.30 || simd_distance(spot, c) < 0.30 || target === p || inBed(target) || inBed(pickTarget) { continue }
+                let ab = b - a
+                let t = max(0, min(1, simd_dot(c - a, ab) / max(1e-6, simd_dot(ab, ab))))
+                let q = a + ab * t
+                let d = q - c, dl = simd_length(d), need: Float = 0.28 + wid
                 if dl < need {
                     let n = dl > 1e-4 ? d / dl : SIMD2<Float>(-f2.y, f2.x)
                     push += n * (need - dl)
@@ -840,8 +865,9 @@ final class Dog {
             if let t = pickTarget, s.now >= pickGiveUp { unreachable[t.uid] = s.now + 20 }
             pickTarget = nil; return
         }
-        let tp = SIMD2<Float>(t.pos.x, t.pos.z)
-        var dv = tp - xz
+        let bp = t.bitePoint(from: pos)                                // 원반은 가장자리 (0.13.10)
+        let tp = SIMD2<Float>(bp.x, bp.z)
+        var dv = SIMD2<Float>(t.pos.x, t.pos.z) - xz
         let dl = simd_length(dv)
         if dl > 1e-3 { dv /= dl } else { dv = SIMD2<Float>(sin(yaw), cos(yaw)) }
         let reach: Float = 0.17 * g                                   // 고개를 숙였을 때 몸 가운데 → 입
@@ -856,7 +882,7 @@ final class Dog {
             return
         }
         stopMoving()
-        if !face(t.pos, dt, rate: 4) { return }
+        if !face(bp, dt, rate: 4) { return }
         pickStarted = true; pickByClip = true
         pickAt = s.now + 0.34
         anim.play("pick_up", then: standName)
@@ -1046,7 +1072,7 @@ final class Dog {
         if let pc = onPerch, act != .held && act != .fall && act != .perch {
             let d = pos - pc.center
             // 무릎 위(0.13.6)에서 다른 일(쓰다듬기 등)을 하는 중에 내가 일어서거나 옮겨 앉으면 그 자리에 떠 있지 않고 떨어져 내려옴
-            let lapGone = pc.lap && !(s.lapPerch.map { simd_distance($0.center, pc.center) < 0.2 } ?? false)
+            let lapGone = pc.lap && !s.bodyHolds(pc)
             if lapGone || abs(simd_dot(d, pc.ax)) > pc.half.x + 0.04 || abs(simd_dot(d, pc.az)) > pc.half.y + 0.04 {
                 onPerch = nil
                 if carry != nil { dropCarry(soft: true) }
@@ -1085,7 +1111,7 @@ final class Dog {
         entity.orientation = Q.ry(yaw) * Q.rx(-bodyTilt)
         if let t = pickTarget, pickStarted, s.now >= pickAt {
             pickTarget = nil
-            if s.props.contains(where: { $0 === t }), t.heldBy == nil, simd_distance(t.pos, mouthWorld) < (pickByClip ? 0.08 + 0.06 * g : 0.16 + 0.1 * g) {
+            if s.props.contains(where: { $0 === t }), t.heldBy == nil, simd_distance(t.bitePoint(from: pos), mouthWorld) < (pickByClip ? 0.08 + 0.06 * g : 0.16 + 0.1 * g) {
                 carryFrom = t.pos; carryBlend = 0
                 grab(t)
             }
@@ -1093,7 +1119,7 @@ final class Dog {
         // 고개 높이 맞추기: 먹고 마실 땐 입을 그릇 속 사료·물 높이까지, 물 땐 물건 높이까지 (동작만으론 큰 강아지 입이 그릇 위 10cm 에 떠 있었음)
         var dipY: Float?
         if (act == .eat || act == .drink) && phase == 2, let b = target { dipY = b.pos.y + b.contentY + 0.006 }
-        if let t = pickTarget, pickStarted { dipY = t.pos.y + 0.004 }
+        if let t = pickTarget, pickStarted { dipY = t.pos.y + (t.biteOff > 0 ? 0.008 : 0.004) }
         if act == .tug && phase == 1, let b = tugBite { dipY = b.y }                 // 물고 당길 땐 입을 장난감 높이로 (0.12.7)
         if let y = dipY {
             anim.dip = max(-0.25, min(0.9, anim.dip + (mouthWorld.y - y) * 9 * dt))
@@ -1188,9 +1214,16 @@ final class Dog {
             let hq = headRotWorld
             let hf = hq.act(SIMD3<Float>(0, 0, 1))
             var at = mouthWorld + hf * (c.base == "ball" ? 0.012 : 0.004) - SIMD3<Float>(0, c.base == "blanky" ? 0.03 : 0, 0)
+            var ori = c.base == "blanky" ? hq * Q.rz(.pi / 2) : hq * Q.ry(.pi / 2)
+            if c.biteOff > 0 {
+                // 원반 (0.13.10): 가장자리를 물어 세워 듦 — 원반 면이 고개 앞뒤·위아래로 서고, 가운데는 입 앞 아래쪽에 처짐
+                let down = hq.act(SIMD3<Float>(0, -1, 0))
+                at = mouthWorld + hf * (c.biteOff * 0.62) + down * (c.biteOff * 0.78)
+                ori = hq * Q.rz(.pi / 2)
+            }
             if carryBlend < 1 { carryBlend = min(1, carryBlend + dt / 0.15); at = carryFrom + (at - carryFrom) * carryBlend }   // 입으로 들어오는 0.15초
             c.entity.setPosition(at, relativeTo: nil)
-            c.entity.setOrientation(c.base == "blanky" ? hq * Q.rz(.pi / 2) : hq * Q.ry(.pi / 2), relativeTo: nil)
+            c.entity.setOrientation(ori, relativeTo: nil)
         }
         _ = now
     }
@@ -1416,6 +1449,9 @@ final class Dog {
             if phase == 0 || Int(actT * 10) % 3 == 0 {
                 phase = 1
                 landY = s.surfaceBelow(pos, from: pos.y + 0.06) ?? fy
+                // 앉은 내 다리·무릎 위 (0.13.10): 스캔 그물엔 사람이 없어 다리를 뚫고 바닥까지 떨어졌음
+                landBody = false
+                if let bt = s.bodyTop(xz), bt > landY + 0.02, pos.y > bt - 0.06 { landY = bt; landBody = true }
             }
             vy -= 9.8 * dt
             pos.y += vy * dt
@@ -1423,7 +1459,7 @@ final class Dog {
                 let hard = vy < -1.6
                 pos.y = landY
                 fx("thump", gain: hard ? -16 : -26)
-                if landY > fy + 0.12 { landUp(landY) } else { begin(.idle, for: 1.5) }
+                if landBody { landOnBody(landY) } else if landY > fy + 0.12 { landUp(landY) } else { begin(.idle, for: 1.5) }
                 if hard { anim.play(g < 0.7 ? "plop" : "startle"); say(baby ? "mewl" : "yip", gain: -10); pet.love = max(0, pet.love - 0.05) }
             }
         case .hand: handStep(dt)
@@ -2174,6 +2210,31 @@ final class Dog {
     private var tugBite: SIMD3<Float>?
     /// 짧게 뛰어넘기 (0.12.8) — 모래 화장실 테두리 넘기
     private var hopMove: (from: SIMD3<Float>, to: SIMD3<Float>, t: Float, start: Float, dur: Float, arc: Float)?
+    /// 뻗은 내 다리 넘기 (0.13.10): 바닥에 앉아 다리를 뻗고 있을 때, 가려는 곳이 다리 건너편이면 발끝까지 돌아가지 않고
+    /// 다리 앞에 와서 다리 쪽을 보고 폴짝 넘어감 (엉덩이 쪽 30%는 넘지 않음). 0.13.9 까지는 다리를 늘 막힌 곳으로만 봐서 돌아가기만 했음
+    private var hopLegAt: Double = 0
+    private var canHopLegs: Bool { !baby && age >= 60 }
+    private func legHop(to t: SIMD2<Float>, _ dt: Float) -> Bool {
+        guard canHopLegs, s.now > hopLegAt, let L = s.legCap, let fy = s.room.floorY else { return false }
+        let ab = L.b - L.a, l2 = simd_dot(ab, ab)
+        guard l2 > 1e-4 else { return false }
+        func side(_ p: SIMD2<Float>) -> Float { ab.x * (p.y - L.a.y) - ab.y * (p.x - L.a.x) }
+        let (d0, q0) = PlaySession.segNear(xz, L.a, L.b)
+        let u0 = simd_dot(q0 - L.a, ab) / l2
+        guard u0 > 0.3, u0 < 0.98, d0 > L.r * 0.8, d0 < L.r + 0.25 * g + 0.08 else { return false }
+        guard side(xz) * side(t) < 0, PlaySession.segNear(t, L.a, L.b).0 > L.r else { return false }    // 가려는 곳이 다리 건너편
+        var n = xz - q0
+        let nl = simd_length(n)
+        guard nl > 1e-3 else { return false }
+        n /= nl
+        let land = q0 - n * (L.r + 0.17 * g + 0.06)
+        guard s.room.nav.open || s.room.nav.walkable(land.x, land.y, body: false) else { return false }
+        stopMoving()
+        if !face(SIMD3<Float>(land.x, pos.y, land.y), dt, rate: 5) { return true }
+        hopLegAt = s.now + 1.5
+        hopTo(SIMD3<Float>(land.x, fy, land.y), arc: 0.17 + 0.05 * g)
+        return true
+    }
     private func hopTo(_ to: SIMD3<Float>, arc: Float) {
         anim.play("hop", then: standName)
         hopMove = (pos, to, 0, 0.14, 0.28, arc)        // 동작이 땅을 박차는 0.14초부터 0.42초 사이 (tools 로 잰 발 높이)
@@ -2923,8 +2984,11 @@ final class Dog {
         case 4:
             if pc.lap {
                 // 무릎: 내가 일어서거나 자리를 옮기면 바로 내려옴. 있는 동안 골골
-                let still = s.lapPerch.map { simd_distance($0.center, pc.center) < 0.2 } ?? false
-                if !still { anim.setPosture("stand"); phase = 5; return }
+                let still = s.bodyHolds(pc)
+                if !still {
+                    // 내가 일어서거나 옮겨 앉음: 다리가 사라진 자리에 떠 있지 않게 바로 떨어져 내려옴 (0.13.10 — 예전엔 뛰어내릴 자세를 잡는 동안 공중에 있었음)
+                    onPerch = nil; perchGoal = nil; vy = 0; begin(.fall); anim.setPosture(standName); return
+                }
                 if cat { purrUntil = max(purrUntil, s.now + 1.5) }
             }
             if s.now > until || pet.potty < 0.25 || (pet.food < 0.3 && s.own("bowl_food", pid)?.fill ?? 0 > 0.05) {
@@ -2959,6 +3023,23 @@ final class Dog {
     private var lapNext: Double = 0
     private var coughAt: Double = 0
     private var landY: Float = 0
+    private var landBody = false
+    /// 내 다리·무릎 위에 내려앉음 (0.13.10): 그 자리를 무릎 자리처럼 — 내가 일어서거나 옮겨 앉으면 떨어져 내려오고,
+    /// 쉬다가(강아지 20~60초, 고양이 1~4분) 다리 밖 바닥으로 뛰어내림
+    private func landOnBody(_ y: Float) {
+        let pc = Perch(center: SIMD3<Float>(pos.x, y, pos.z), ax: SIMD3<Float>(1, 0, 0), az: SIMD3<Float>(0, 0, 1), half: SIMD2<Float>(0.12, 0.12), lap: true)
+        onPerch = pc
+        perchGoal = pc
+        if let cell = s.room.nav.nearest(pos.x, pos.z, r: 12) { perchSpot = s.room.nav.center(cell) }
+        else {
+            let u = xz - SIMD2<Float>(s.userPos.x, s.userPos.z)
+            perchSpot = xz + (simd_length(u) > 0.01 ? simd_normalize(u) : SIMD2<Float>(0, 1)) * 0.45
+        }
+        begin(.perch)
+        phase = 4
+        until = s.now + (cat ? Double.random(in: 60...240) : Double.random(in: 20...60))
+        anim.setPosture(baby ? "newborn" : ((cat ? ["loaf", "curl", "sit"] : ["sit", "down", "rest"]).randomElement() ?? "sit"))
+    }
 
     /// 소파·탁자 위에 내려놓임: 그 면 위에서 쉬다가, 뛰어내릴 만한 높이면 스스로 내려옴 (너무 높으면 낑낑대며 안아 주길 기다림)
     private func landUp(_ y: Float) {
