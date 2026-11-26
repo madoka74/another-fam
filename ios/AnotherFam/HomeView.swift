@@ -251,6 +251,13 @@ struct HomeTab: View {
                 }
                 Spacer(minLength: 0)
                 // 산책 (0.13.8): 고양이는 산책하지 않음(따로 구상 중). '팸들과 함께하기'로 팸들이 나와 있을 때만 누를 수 있고, 다른 팸이 산책 중이면 끝난 뒤에
+                if p.breed.kind == .dog && p.has("leash") && age < 70 {
+                    // 0.13.21: 하네스는 있는데 아직 어림 — 버튼을 아예 숨기면 왜 없는지 알 수 없어서, 흐린 버튼과 남은 날을 보여 줌
+                    VStack(spacing: 4) {
+                        Label("산책", systemImage: "figure.walk").frame(minWidth: 110, minHeight: 40).opacity(0.4)
+                        Text("생후 70일부터 · \(max(1, Int((70 - age).rounded(.up))))일 남음").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 if p.breed.kind == .dog && p.has("leash") && age >= 70 {
                     VStack(spacing: 4) {
                         if walkingMe {
@@ -303,6 +310,8 @@ struct HomeTab: View {
 /// 가족 지갑으로 삼. 물건마다 쓰는 범위 표시(개별·종류 전용·공용). 개별 물건은 어느 팸 것인지 골라 삼 (이름이 붙음)
 struct ShopTab: View {
     @State private var cat: ItemCat = .food
+    /// 설명에 이미 나이가 적혀 있음 ('3주~1살', '7살부터', '생후 4주까지')
+    static func saysAge(_ n: String) -> Bool { n.contains("살") || n.contains("생후") || n.range(of: "[0-9]주", options: .regularExpression) != nil }
     private var model: AppModel { AppModel.shared }
 
     var body: some View {
@@ -327,7 +336,8 @@ struct ShopTab: View {
                                     Text(it.name + (it.permanent ? "" : " \(it.qty)\(it.unit)")).font(.headline)
                                     ScopeBadge(it)
                                 }
-                                Text(it.note).font(.caption).foregroundStyle(.secondary)
+                                // 0.13.21: 흐린 줄은 이유(나이)를 같이 — 흐리기만 하면 못 사는 줄로 보였음 (살 수는 있음)
+                                Text(it.note + (fits || who.isEmpty || ShopTab.saysAge(it.note) ? "" : (who.contains { $0.age() > it.ageMax } ? " · 생후 \(Int(it.ageMax))일까지" : " · 생후 \(Int(it.ageMin))일부터"))).font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
                             if it.personal {

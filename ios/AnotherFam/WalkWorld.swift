@@ -198,6 +198,10 @@ final class WalkWorld {
             let pets = (fit.map { f in s.dogs.map { f.toSaved($0.pos) } }) ?? []
             if let b = blankys {
                 b.user = head == nil ? nil : headSaved
+                if let h = head, let f = fit {
+                    let p = simd_make_float3(h.columns.3), fw = -simd_make_float3(h.columns.2)
+                    b.userFwd = f.toSaved(p + fw) - f.toSaved(p)
+                }
                 b.pets = pets
                 b.tick(dt)
             }
@@ -422,7 +426,7 @@ final class WalkWorld {
     /// ② 문을 건너가면(문 면 12cm 넘게 반대편) 6초 동안 닫힘으로 바뀌지 않음
     /// ③ 문이 열림이 되면 원을 바로 거둠 (예전엔 '시선이 잠깐 벗어나도 0.7초 유지'가 열린 문에도 걸려 원이 남았다가 다시 켜짐)
     private struct DoorSt { var closed = true; var openEv: Float = 0; var closeEv: Float = 0; var openUntil: Double = 0; var near = false; var ratio: Float = 1; var checks = 0
-        var openedAt: Double = -100; var side: Float = 0 }
+        var openedAt: Double = -100; var side: Float = 0; var byMesh = false }
     private var doorSt: [DoorSt] = []
     private var doorAt: Double = 0
     private var doorWant: SIMD3<Float>?
@@ -462,7 +466,7 @@ final class WalkWorld {
             st.near = st.near ? dist < 1.2 : dist < 1.0                 // 곁: 1m 안, 1.2m 밖으로 나가야 멀어짐
             // 열림 증거 ① 문 자리에 섬 (문틀 안 깊숙이: 면 ±8cm·폭 안쪽) → 바로 열림, 2초 동안 닫힘 판정 막음
             let standing = along > 0.08 && along < len - 0.08 && abs(off) < 0.08
-            if standing { st.closed = false; st.openUntil = max(st.openUntil, now + 2); st.openEv = 0; st.closeEv = 0; st.openedAt = now }
+            if standing { st.closed = false; st.openUntil = max(st.openUntil, now + 2); st.openEv = 0; st.closeEv = 0; st.openedAt = now; st.byMesh = false }
             // 어느 쪽에 있는지 (문 면 12cm 밖에서만 바꿈 — 문턱에서 오락가락하지 않게). 열린 문을 건너가면 6초 동안 닫힘으로 안 바뀜
             if abs(off) > 0.12 {
                 let sd: Float = off > 0 ? 1 : -1
@@ -481,14 +485,14 @@ final class WalkWorld {
                     meshTris = t
                 }
                 let cols = max(1, Int((len - 0.16) / 0.1)), rows = 16
-                var hit = Set<Int>(), fresh = Set<Int>()
+                var hit = Set<Int>(), fresh = Set<Int>(), jamb = Set<Int>()
                 let freshFrom = st.openedAt + 3
                 let n3 = SIMD3<Float>(nrm.x, 0, nrm.y)
                 for (p0, p1, p2, cl, isNew) in meshTris ?? [] where cl != MeshCls.floor && cl != MeshCls.ceiling {
                     let newer = isNew > freshFrom
                     let c = (p0 + p1 + p2) / 3
                     let rc = SIMD2<Float>(c.x - a.x, c.z - a.z)
-                    guard abs(simd_dot(rc, nrm)) < 0.2, simd_dot(rc, dir) > -0.3, simd_dot(rc, dir) < len + 0.3 else { continue }
+                    guard abs(simd_dot(rc, nrm)) < 0.2, simd_dot(rc, dir) > -0.45, simd_dot(rc, dir) < len + 0.45 else { continue }   // 양옆 벽 칸(35cm)까지
                     let cr = simd_cross(p1 - p0, p2 - p0), l = simd_length(cr)
                     guard l > 1e-8, abs(simd_dot(cr / l, n3)) > 0.75 else { continue }
                     let e = max(simd_distance(p0, p1), simd_distance(p1, p2), simd_distance(p2, p0))
@@ -497,7 +501,12 @@ final class WalkWorld {
                         let q = p0 + (p1 - p0) * (Float(ii) / Float(k)) + (p2 - p0) * (Float(jj) / Float(k))
                         let rq = SIMD2<Float>(q.x - a.x, q.z - a.z)
                         let al = simd_dot(rq, dir) - 0.08, hh = q.y - fy
-                        guard abs(simd_dot(rq, nrm)) < 0.12, al >= 0, al < len - 0.16, hh > 0.3, hh < 1.9 else { continue }
+                        guard abs(simd_dot(rq, nrm)) < 0.12, hh > 0.3, hh < 1.9 else { continue }
+                        // 문 양옆 벽(문틀 밖 5~35cm): 둘레가 스캔됐는지 보는 칸 (10cm, 한쪽 3칸 × 16줄)
+                        let ra = al + 0.08
+                        if ra > -0.35 && ra < -0.05 { jamb.insert(min(rows - 1, Int((hh - 0.3) / 0.1)) * 6 + min(2, Int((ra + 0.35) / 0.1))) }
+                        if ra > len + 0.05 && ra < len + 0.35 { jamb.insert(min(rows - 1, Int((hh - 0.3) / 0.1)) * 6 + 3 + min(2, Int((ra - len - 0.05) / 0.1))) }
+                        guard al >= 0, al < len - 0.16 else { continue }
                         let cell = min(rows - 1, Int((hh - 0.3) / 0.1)) * cols + min(cols - 1, Int(al / 0.1))
                         hit.insert(cell)
                         if newer { fresh.insert(cell) }
@@ -506,11 +515,18 @@ final class WalkWorld {
                 st.ratio = Float(hit.count) / Float(cols * rows)
                 st.checks += 1
                 if st.closed {
-                    // 열림 증거 ② 문틀 그물이 30% 밑으로 1.5초 넘게, 검사 2번 넘게
-                    if st.ratio < 0.30 { st.openEv += 0.25; if st.openEv >= 1.5 && st.checks >= 2 { st.closed = false; st.openUntil = now + 5; st.openEv = 0; st.openedAt = now } } else { st.openEv = 0 }
+                    // 열림 증거 ② 문틀 그물이 30% 밑으로 1.5초 넘게, 검사 2번 넘게 — 0.13.21: 그리고 문 양옆 벽이 60% 넘게 스캔돼 있을 때만.
+                    // (문짝이 아직 스캔되지 않아 그물이 비어 있는 것을 '열림'으로 봐서, 닫힌 문인데도 현실 원이 한참 안 떠 부딪혔음 —
+                    //  비어 있음은 둘레가 스캔됐을 때만 열림의 증거. 모르면 닫힘)
+                    //  (한쪽만 봐도 됨: 문이 구석 벽에 붙어 반대쪽 벽이 없을 수 있음)
+                    let l = jamb.filter { $0 % 6 < 3 }.count, r = jamb.count - l
+                    let seen = Float(max(l, r)) / Float(3 * rows)
+                    if st.ratio < 0.30 && seen > 0.6 { st.openEv += 0.25; if st.openEv >= 1.5 && st.checks >= 2 { st.closed = false; st.openUntil = now + 5; st.openEv = 0; st.openedAt = now; st.byMesh = true } } else { st.openEv = 0 }
                 } else if now > st.openUntil {
                     // 닫힘 증거: 열린 뒤 3초 넘어 새로 온 그물이 문틀을 55%↑ 덮음이 1초 이어짐
-                    let fr = Float(fresh.count) / Float(cols * rows)
+                    // 0.13.21: 그물이 '비어서' 열림으로 본 문은 그때 문틀에 옛 그물이 없었으니, 지금 덮인 그물은 모두 새것 → 전체 비율로 봄.
+                    // (새로 온 그물만 세면, 열림 판정 직후 3초 안에 문짝이 스캔된 경우 그 뒤 그물 조각이 안 바뀌어 영영 닫힘으로 못 돌아갔음)
+                    let fr = st.byMesh ? st.ratio : Float(fresh.count) / Float(cols * rows)
                     if fr > 0.55 { st.closeEv += 0.25; if st.closeEv >= 1 { st.closed = true; st.closeEv = 0; st.checks = 0 } } else { st.closeEv = 0 }
                 }
             }

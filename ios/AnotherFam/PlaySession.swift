@@ -1221,7 +1221,7 @@ final class PlaySession {
         guard hide != hiddenForWalk else { return }
         hiddenForWalk = hide
         for d in dogs where d.pid != walkPid { d.entity.isEnabled = !hide }
-        for p in props { p.entity.isEnabled = !hide }
+        for p in props { p.entity.isEnabled = !hide; p.showExtras(!hide) }
     }
 
     // MARK: 산책 공간 스캔

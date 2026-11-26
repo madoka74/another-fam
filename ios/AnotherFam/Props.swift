@@ -1034,6 +1034,8 @@ final class Prop {
             parent.addChild(line)
             strE = line
         }
+        // 줄·깃털은 막대와 따로(같은 부모에) 달려 있어, 막대가 숨겨질 때 함께 숨김 (0.13.21: 산책 테마에서 줄·깃털만 보였음)
+        if tipE?.isEnabled != entity.isEnabled { tipE?.isEnabled = entity.isEnabled; strE?.isEnabled = entity.isEnabled }
         if !tipStarted { tipStarted = true; tip = end - SIMD3<Float>(0, 0.28, 0); tipV = .zero }
         let L: Float = 0.28
         let h = max(0.001, min(0.05, dt))
@@ -1061,6 +1063,7 @@ final class Prop {
     }
 
     /// 물건을 치울 때 깃털·줄도 함께
+    func showExtras(_ on: Bool) { tipE?.isEnabled = on; strE?.isEnabled = on }
     func removeExtras() { tipE?.removeFromParent(); strE?.removeFromParent(); tipE = nil; strE = nil; tipStarted = false }
 
     func setMode(_ m: PhysicsBodyMode) {
