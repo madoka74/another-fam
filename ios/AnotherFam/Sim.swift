@@ -975,7 +975,8 @@ enum Care {
     }
     static func heartwormAt(_ last: Double) -> Double { last < 0 ? 56 : last + 30 }
     static func checkupAt(_ last: Double) -> Double { last < 0 ? 180 : last + 365 }
-    static func teethAt(_ last: Double) -> Double { last < 0 ? 180 : last + 14 }
+    /// 첫 양치 알림은 생후 180일 (0.13.22: 0.13.8 전부터 키우던 팸은 그때 나이를 '양치한 때'로 두어, 아기 고양이도 2주 뒤에 알림이 떴음 → 언제든 180일 전엔 안 알림)
+    static func teethAt(_ last: Double) -> Double { last < 0 ? 180 : max(180, last + 14) }
 
     /// 지금 챙겨야 할 것 (늦은 것 먼저)
     static func dues(_ p: PetState, ag: Double? = nil) -> [Due] {
@@ -983,6 +984,8 @@ enum Care {
         let dog = p.breed.kind == .dog
         var r: [Due] = []
         func add(_ id: String, _ item: String, _ at: Double, _ grace: Double, _ txt: String) {
+            // 0.13.22: 그 물건을 쓸 수 있는 나이 전엔 알리지 않음 — 알림은 떴는데 물건은 어려서 못 쓰는 일이 없게
+            let at = max(at, Catalog.item(item)?.ageMin ?? 0)
             guard a >= at else { return }
             r.append(Due(id: id, item: item, text: txt, late: a >= at + grace))
         }
@@ -1007,7 +1010,7 @@ enum Care {
         if ag >= max(vaccineAt(p.vaccines), p.careFrom) + 7 { c.append(("infect", (baby ? 0.0025 : 0.0008) * (p.vaccines == 0 ? 1.5 : 1))) }
         // 심장사상충: 모기 철(4~11월)에 예방약을 놓치면 (고양이는 드묾)
         let mosquito: Float = (4...11).contains(month) ? 1 : 0.15
-        if dog && ag >= max(heartwormAt(p.heartwormAge), p.careFrom) + 15 { c.append(("heartworm", 0.0005 * mosquito)) }
+        if dog && ag >= max(heartwormAt(p.heartwormAge), p.careFrom, Catalog.item("heartworm")?.ageMin ?? 0) + 15 {     // 약을 쓸 수 있는 나이 전엔 놓친 게 아님 (0.13.22) c.append(("heartworm", 0.0005 * mosquito)) }
         if ag >= max(dewormAt(p.dewormAge), p.careFrom) + 14 { c.append(("worms", baby ? 0.0015 : 0.0007)) }
         if ag >= max(teethAt(p.teethAge), p.careFrom) + 30 && ag >= 365 { c.append(("teeth", 0.0004 * (ag > 2400 ? 2 : 1))) }
         for (id, perH) in c where Float.random(in: 0...1) < perH * h {
