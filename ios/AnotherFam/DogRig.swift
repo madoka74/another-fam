@@ -138,7 +138,9 @@ struct Clip: Sendable {
     var mask: Bool
     var tag: String
     var off: Int
-    var dur: Float { Float(loop ? n : max(1, n - 1)) / DogData.fps }
+    /// 장/초 (0.13.34 — 걸음은 60, 나머지 30. 빠른 걸음을 30장으로 담으면 장 사이 발이 반 바퀴 넘게 돌았음)
+    var fps: Float = DogData.fps
+    var dur: Float { Float(loop ? n : max(1, n - 1)) / fps }
 }
 
 /// 읽기 전용 자료 (다른 스레드에서도 씀)
@@ -263,7 +265,8 @@ final class DogData: @unchecked Sendable {
             }
             let cl = Clip(name: name, n: (c["n"] as? NSNumber)?.intValue ?? 1, loop: (c["loop"] as? NSNumber)?.boolValue ?? false,
                           speed: Float((c["speed"] as? NSNumber)?.doubleValue ?? 0), events: ev, mask: ((c["mask"] as? String) ?? "") == "head",
-                          tag: (c["tag"] as? String) ?? "", off: (c["off"] as? NSNumber)?.intValue ?? 0)
+                          tag: (c["tag"] as? String) ?? "", off: (c["off"] as? NSNumber)?.intValue ?? 0,
+                          fps: max(1, Float((c["fps"] as? NSNumber)?.doubleValue ?? Double(DogData.fps))))
             guard cl.off / 2 + cl.n * stride <= frames.count else { continue }
             clips[name] = cl
         }
@@ -295,7 +298,7 @@ final class DogData: @unchecked Sendable {
     /// 동작의 t 초 자세 (장 사이는 이어 줌). 되풀이 동작은 끝과 처음을 이음
     func sample(_ c: Clip, _ t: Float) -> Pose {
         var a = Pose(), b = Pose()
-        let x = max(0, t) * DogData.fps
+        let x = max(0, t) * c.fps
         var f0 = Int(x)
         let u = x - Float(f0)
         var f1 = f0 + 1

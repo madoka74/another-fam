@@ -42,7 +42,7 @@ def mix(a, b, t):
     return {k: lerp(a[k], b[k], t) for k in a}
 
 
-def solve(s, pre=0.):
+def solve(s, pre=0., skip={}):
     """자세 → (뿌리 옮김 3, 관절 사원수 NJ×4, 덤 4). 디딘 발이 땅에 못 닿으면(다리가 다 펴짐) 몸을 그만큼 내림.
     pre: 미리 내려 둘 몸 높이 (clip 이 앞뒤 장과 이어지게 고른 값)"""
     q = np.tile(QI, (NJ, 1))
@@ -68,8 +68,9 @@ def solve(s, pre=0.):
     if s["tailY"]:
         q[IDX["tail1"]] = qmul(ry(s["tailY"]), q[IDX["tail1"]]); q[IDX["tail2"]] = qmul(ry(s["tailY"] * .4), q[IDX["tail2"]])
         if CAT: q[IDX["tail3"]] = qmul(ry(s["tailY"] * .3), q[IDX["tail3"]]); q[IDX["tail4"]] = qmul(ry(s["tailY"] * .2), q[IDX["tail4"]])
-    pos = np.array([s["dx"], s["dy"] * DYK - pre, s["dz"]])
-    for it in range(3):
+    pos = np.array([s["dx"], s["dy"] * DYK, s["dz"]])
+    far = {}; E0 = {}; last = None
+    for it in range(24):
         R, T, _ = fk(q, pos)
         for leg in LEGS:
             side = 1 if leg[1] == "L" else -1
@@ -83,33 +84,51 @@ def solve(s, pre=0.):
                 tgt = c - qmat(rx(v[3])) @ paw
                 pj = T[par] + R[par] @ (REST[i0] - REST[par])
                 q[i0], q[i0 + 1], q[i0 + 2] = leg_ik(leg, R[par], pj, tgt, v[3])
+                far[leg] = np.linalg.norm(tgt - pj) > LEGLEN[leg] - .001
         R, T, _ = fk(q, pos)
         err = 0.
         for leg in LEGS:
             v = s[leg]
+            # 0.13.34: 다 펴져도 못 닿는 다리만 몸을 내림 — 엉덩이가 발 가까이 내려와 다리를 더 접지 못하는 경우까지 내려서
+            # (뒷다리로 서기로 넘어갈 때) 내릴수록 더 못 닿아 골반이 바닥 밑 17cm 까지 들어갔다가 한 장 만에 튀어 올랐음.
+            # 발을 드는 중(높이 0.5 ~ 2.1cm)·떼어 드는 다리는 그 비율(w)만큼만 내림 — 처음 모자란 만큼(E0)의 (1−w) 는 남겨 둠.
+            # 전엔 '내릴지 말지'가 장마다 갈려 몸이 한 장 만에 1~3cm 툭 오르내렸고(뛰어오르기 박차기·기지개),
+            # 세 번째로 내린 뒤엔 다리를 다시 풀지 않아 그만큼 발이 바닥 밑으로 들어갔음
             if v[0] != 'a' and v[1] <= .021:
+                w = min(1., max(0., (.021 - v[1]) / .016)) * skip.get(leg, 1)
+                if w <= 0: continue
                 i2 = IDX[leg + "0"] + 2
                 cy = (T[i2] + R[i2] @ (PAW_FRONT if leg[0] == "F" else PAW_HIND))[1]
-                err = max(err, cy - v[1])
-        if err < .002: break
-        pos[1] -= err
+                e = cy - v[1] if far.get(leg) else 0.
+                if it == 0: E0[leg] = max(0., e)
+                err = max(err, e - (1 - w) * E0.get(leg, 0.))
+        # 미리 내려 둘 몸(pre)은 첫 재기(E0, 안 내린 자리) 다음에 — 내린 자리에서 재면 남겨 둘 몫까지 더 내려 1cm 툭 떨어졌음
+        if it == 0 and pre > 0: err = max(err, pre)
+        if err < .0003 or it == 23: break
+        # 몸을 내린 만큼 발이 다 내려오지 않으므로(다리가 비스듬) 지난번 비율로 나눠 한 번에 더 가깝게 — 세 번 만에 멈춰 덜 내린 채 끝나던 것
+        step = err
+        if last is not None and last[0] - err > 1e-5: step = err * min(4., last[1] / (last[0] - err))
+        last = (err, step)
+        pos[1] -= step
     return pos, q, np.array([s["lid"], s["tongue"], s["wag"], s["sq"]])
 
 
 CLIPS = []
+LEGLEN = {l: float(np.linalg.norm(REST[IDX[l + "1"]] - REST[IDX[l + "0"]]) + np.linalg.norm(REST[IDX[l + "2"]] - REST[IDX[l + "1"]])) for l in LEGS}
 
 
 def ease(t):
     return t * t * (3 - 2 * t)
 
 
-def clip(name, keys, loop=False, speed=0., mod=None, events=(), mask=None, tag="", lin=False):
-    """keys: [(시각, 자세)]. mod(자세, t) → 자세 (걸음처럼 식으로 만드는 움직임). mask='head' 면 머리 겹치기 동작"""
+def clip(name, keys, loop=False, speed=0., mod=None, events=(), mask=None, tag="", lin=False, fps=FPS):
+    """keys: [(시각, 자세)]. mod(자세, t) → 자세 (걸음처럼 식으로 만드는 움직임). mask='head' 면 머리 겹치기 동작.
+    fps: 동작마다 장 수 (0.13.34 — 한 바퀴 0.3초 남짓인 빠른 걸음은 30장/초로는 장 사이 발이 반 바퀴 넘게 돌아 앱이 잇는 길이 거꾸로였음)"""
     dur = keys[-1][0]
-    n = max(2, int(round(dur * FPS)) + (0 if loop else 1))
+    n = max(2, int(round(dur * fps)) + (0 if loop else 1))
     fr = []; st = []
     for f in range(n):
-        t = f / FPS
+        t = f / fps
         k = 0
         while k < len(keys) - 2 and t >= keys[k + 1][0]: k += 1
         t0, a = keys[k]; t1, b = keys[k + 1]
@@ -118,7 +137,9 @@ def clip(name, keys, loop=False, speed=0., mod=None, events=(), mask=None, tag="
         if mod: s = mod(copy.deepcopy(s), t)
         # 다리 방식(풀기/직접)이 바뀌는 구간은 양 끝을 풀어 사원수로 섞음
         swap = [l for l in LEGS if (a[l][0] == 'a') != (b[l][0] == 'a')]
-        p, q, e = solve(s)
+        # 0.13.34: 바닥에서 떼어 드는 다리(풀기 ↔ 직접 꺾기로 바뀌는 다리)는 아래에서 사원수로 섞으므로 '발이 땅에 닿게 몸 내리기'에서 서서히 뺌 (구간 앞 30%)
+        # — 뒷다리로 서며 몸이 서는 동안 앞발을 땅에 붙이려고 몸을 내려 골반이 바닥 밑 16cm 까지 들어갔다가 한 장 만에 튀어 올랐음
+        p, q, e = solve(s, skip={l: max(0., 1 - u / .3) for l in swap} if 0 < u < 1 else {})
         if swap and 0 < u < 1:
             _, qa, _ = solve(mix(a, b, 0)); _, qb, _ = solve(mix(a, b, 1))
             for l in swap:
@@ -130,17 +151,24 @@ def clip(name, keys, loop=False, speed=0., mod=None, events=(), mask=None, tag="
     # (걷기·종종걸음·몸 돌리기에서 덜컥거림) → 앞뒤 0.1초 안에서 가장 많이 내린 만큼을 고르게 이어 다시 풂 (발은 늘 땅에 닿음)
     drop = np.array([st[f][0]["dy"] * DYK - fr[f][0][1] for f in range(n)])
     if drop.max() > 5e-4:
-        W = 3
+        W = max(1, int(round(.1 * fps)))
         idx = lambda f: f % n if loop else min(n - 1, max(0, f))
         env = np.array([max(drop[idx(f + k)] for k in range(-W, W + 1)) for f in range(n)])
         sm = np.array([np.mean([env[idx(f + k)] for k in range(-W, W + 1)]) for f in range(n)])
+        # 선 몸이고 네 다리 모두 발 닿을 곳으로 푸는 장만 (누운·웅크린 자세는 더 내리면 다리가 접혀 뒤집히고,
+        # 다리를 직접 꺾는 장('a')은 몸만 내려가 발이 바닥 아래로 들어감).
+        # 0.13.34: 고르기를 하는 장 ↔ 안 하는 장 경계에서 몸이 한 장 만에 2cm 툭 오르내렸음(놀라 물러서기·덮치기·뒷다리로 서기 —
+        # 웅크리며 dy 가 −0.03 을 지나는 장, 다리 방식이 바뀌는 장) → 웅크림은 −0.03 ~ −0.05 사이에서 서서히, 경계 앞뒤는 0.1초에 걸쳐 서서히
+        ok = [not (st[f][1] or any(st[f][0][l][0] == 'a' for l in LEGS)) for f in range(n)]
         for f in range(n):
             s, swap, u, a, b = st[f]
-            # 선 몸이고 네 다리 모두 발 닿을 곳으로 푸는 장만 (누운·웅크린 자세는 더 내리면 다리가 접혀 뒤집히고,
-            # 다리를 직접 꺾는 장('a')은 몸만 내려가 발이 바닥 아래로 들어감)
-            if sm[f] - drop[f] < 2e-4 or s["dy"] < -.03 or swap or any(s[l][0] == 'a' for l in LEGS): continue
-            fr[f] = solve(s, pre=sm[f])
-    CLIPS.append(dict(name=name, n=n, loop=loop, speed=speed, events=[[round(float(t), 3), e] for t, e in events], mask=mask or "", tag=tag, fr=fr))
+            if not ok[f]: continue
+            k = 1
+            while k <= W and ok[idx(f - k)] and ok[idx(f + k)]: k += 1
+            w = min(1., k / (W + 1)) * min(1., max(0., (s["dy"] + .05) / .02))
+            if (sm[f] - drop[f]) * w < 2e-4: continue
+            fr[f] = solve(s, pre=drop[f] + (sm[f] - drop[f]) * w)
+    CLIPS.append(dict(name=name, n=n, fps=fps, loop=loop, speed=speed, events=[[round(float(t), 3), e] for t, e in events], mask=mask or "", tag=tag, fr=fr))
 
 
 def hold(name, s, dur=2.0, mod=None, **kw):
@@ -320,9 +348,12 @@ BND = dict(HL=0, HR=.03, FL=.45, FR=.48)
 
 
 def loco(name, base, T, stride, duty, offs, **kw):
-    g = gait(T, stride, duty, offs, **{k: v for k, v in kw.items() if k not in ("tag", "extra")})
+    # 0.13.34: 디딘 발이 한 걸음에 쓸고 가는 길(stride)을 다리 길이(성견 10cm)로 닿을 수 있는 만큼으로 — 뛰기는 30cm 를 쓸게 해
+    # 발을 땅에 붙이려 몸을 내려(solve) 가슴이 바닥 1.7cm 까지 내려앉은 채 달렸고(종종걸음도 3cm), 너무 접힌 다리가 한 장 만에 뒤집혔음.
+    # 빠르기(보폭 ÷ 디딘 시간)는 디딘 시간을 줄여 거의 그대로. 걸음은 60장/초 (빠른 걸음의 장 사이가 너무 벌어지지 않게)
+    g = gait(T, stride, duty, offs, **{k: v for k, v in kw.items() if k not in ("tag", "extra", "fps")})
     m = chain(g, kw["extra"]) if "extra" in kw else g
-    clip(name, [(0, base), (T, base)], loop=True, speed=stride / (duty * T), mod=m, events=steps(T, offs), tag="loco", lin=True)
+    clip(name, [(0, base), (T, base)], loop=True, speed=stride / (duty * T), mod=m, events=steps(T, offs), tag="loco", lin=True, fps=kw.get("fps", 60))
 
 
 loco("walk", S(tail=(.05, 0), wag=.35), .46, .105, .62, LAT, lift=.018, bob=.0025, rollA=.025, yawA=.03, headA=.02)
@@ -352,10 +383,10 @@ loco("walk_sniff", S(pitch=.1, nk=(.75, 0, 0), hd=(.5, 0, 0), tail=(-.2, 0), wag
 loco("walk_senior", S(dy=-.006, pitch=.04, nk=(.22, 0, 0), sp=(.06, 0, 0), tail=(-.7, -.3), wag=.12), .68, .075, .7, LAT, lift=.01, bob=.002, rollA=.035, yawA=.02, headA=.03, fp=.3)
 loco("stalk", S(dy=-.035, pitch=.06, nk=(.1, 0, 0), hd=(-.1, 0, 0), tail=(-.6, -.2), wag=.1, ear=(.2, -.1)), 1.1, .07, .78, LAT, lift=.012, rollA=.01)
 loco("backup", S(dy=-.008, nk=(-.1, 0, 0), tail=(-.4, 0)), .5, -.06, .64, LAT, lift=.014, bob=.002, rollA=.02)
-loco("trot", S(nk=(-.06, 0, 0), tail=(.1, 0), wag=.5), .33, .15, .46, TROT, lift=.026, bob=.006, pitchA=.012, rollA=.012, headA=.03)
-loco("prance", S(nk=(-.3, 0, 0), hd=(.18, 0, 0), tail=(.25, .1), wag=1, ear=(.2, 0)), .36, .12, .44, TROT, lift=.04, bob=.01, pitchA=.02, rollA=.02, headA=.05, fp=.9)
-loco("run", S(dy=-.008, nk=(.1, 0, 0), hd=(-.12, 0, 0), tail=(-.5, -.3), ear=(.5, .5), wag=.2), .29, .30, .30, GAL, lift=.04, bob=.014, pitchA=.11, spineA=.22, nb=1, fp=.9)
-loco("bound", S(nk=(-.1, 0, 0), tail=(.1, 0), ear=(.4, .3), wag=.7), .36, .16, .36, BND, lift=.045, bob=.02, pitchA=.16, spineA=.16, nb=1, fp=.8)
+loco("trot", S(nk=(-.06, 0, 0), tail=(.1, 0), wag=.5), .28, .10, .36, TROT, lift=.024, bob=.006, pitchA=.012, rollA=.012, headA=.03)
+loco("prance", S(nk=(-.3, 0, 0), hd=(.18, 0, 0), tail=(.25, .1), wag=1, ear=(.2, 0)), .36, .10, .37, TROT, lift=.04, bob=.01, pitchA=.02, rollA=.02, headA=.05, fp=.9)
+loco("run", S(dy=-.008, nk=(.1, 0, 0), hd=(-.12, 0, 0), tail=(-.5, -.3), ear=(.5, .5), wag=.2), .26, .13, .18, GAL, lift=.03, bob=.014, pitchA=.11, spineA=.22, nb=1, fp=.9)
+loco("bound", S(nk=(-.1, 0, 0), tail=(.1, 0), ear=(.4, .3), wag=.7), .30, .11, .30, BND, lift=.03, bob=.014, pitchA=.10, spineA=.16, nb=1, fp=.8)
 loco("toddle", S(dy=-.012, nk=(.1, 0, 0), tail=(-.3, 0), wag=.5), .6, .06, .7, LAT, lift=.012, bob=.004, rollA=.07, yawA=.07, headA=.06, wide=.01,
      extra=chain(osc("roll", .03, .7), osc("yaw", .05, .45, .3)))
 loco("crawl", S(NEWBORN, dy=-.10, FL=(.035, .012, .04, -1.2), FR=(.035, .012, .04, -1.2), HL=(.04, .012, .09, -1.2), HR=(.04, .012, .09, -1.2)),
@@ -640,8 +671,8 @@ if CAT:
     hold("loaf", LOAF, 2.0, tag="pose")
     # 달리기: 페르시안은 다리가 짧고 몸이 무거워 보폭을 줄임 (말티즈 보폭이면 몸이 바닥까지 내려앉음)
     drop("run", "bound")
-    loco("bound", S(nk=(-.1, 0, 0), tail=(.1, 0), ear=(.4, .3), wag=.7), .36, .11, .38, BND, lift=.04, bob=.016, pitchA=.12, spineA=.12, nb=1, fp=.7)
-    loco("run", S(dy=-.008, nk=(.1, 0, 0), hd=(-.12, 0, 0), tail=(-.5, -.3), ear=(.5, .5), wag=.2), .30, .21, .34, GAL, lift=.034, bob=.012, pitchA=.09, spineA=.18, nb=1, fp=.9)
+    loco("bound", S(nk=(-.1, 0, 0), tail=(.1, 0), ear=(.4, .3), wag=.7), .34, .09, .33, BND, lift=.032, bob=.014, pitchA=.10, spineA=.12, nb=1, fp=.7)
+    loco("run", S(dy=-.008, nk=(.1, 0, 0), hd=(-.12, 0, 0), tail=(-.5, -.3), ear=(.5, .5), wag=.2), .28, .12, .21, GAL, lift=.028, bob=.012, pitchA=.09, spineA=.18, nb=1, fp=.9)
     trans("down", "loaf", DOWN, LOAF, .8, [(.5, S(DOWN, dy=-.1, FL=('a', -.4, .02, 1.6, .9), FR=('a', -.6, .02, 1.2, .7)))])
     trans("loaf", "down", LOAF, DOWN, .7, [(.5, S(DOWN, dy=-.1, FL=('a', -.4, .02, 1.6, .9), FR=('a', -.6, .02, 1.2, .7)))])
     hold("sleep_loaf", S(LOAF, lid=1, nk=(.25, 0, 0), hd=(.25, 0, 0)), 4.0, tag="pose")
@@ -717,7 +748,7 @@ if CAT:
 def write():
     meta = []; blob = bytearray()
     for c in CLIPS:
-        meta.append(dict(name=c["name"], n=c["n"], loop=c["loop"], speed=round(float(c["speed"]), 4), events=c["events"], mask=c["mask"], tag=c["tag"], off=len(blob)))
+        meta.append(dict(name=c["name"], n=c["n"], fps=c["fps"], loop=c["loop"], speed=round(float(c["speed"]), 4), events=c["events"], mask=c["mask"], tag=c["tag"], off=len(blob)))
         for p, q, e in c["fr"]:
             a = np.concatenate([np.clip(p * 20000, -32767, 32767), np.clip(q.reshape(-1) * 32767, -32767, 32767), np.clip(e * 8000, -32767, 32767)])
             blob += np.round(a).astype('<i2').tobytes()
@@ -733,7 +764,7 @@ def write():
 
 def frame(name, t=0.):
     c = next(c for c in CLIPS if c["name"] == name)
-    return c["fr"][min(c["n"] - 1, int(t * FPS))]
+    return c["fr"][min(c["n"] - 1, int(t * c["fps"]))]
 
 
 if __name__ == '__main__':
