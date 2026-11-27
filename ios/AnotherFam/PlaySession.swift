@@ -286,7 +286,7 @@ final class PlaySession {
     ///   고개 방향을 써서, 그 사이 팸을 보고 있으면 다리가 팸 쪽으로 잡혔음
     /// · 엉덩이 자리: 숙이거나 손을 뻗어 머리가 움직여도 그대로, 자리를 옮겨 앉으면(머리가 45cm 넘게 2초) 다시 잡음
     /// 이 몸 하나를 길찾기(비켜 감)·장난감 튕김·무릎 자리·내려놓기(다리 위에 앉음)에 함께 씀
-    @ObservationIgnored private var eyeStand: Float = 1.60
+    @ObservationIgnored private var eyeStand: Float = 1.58
     @ObservationIgnored private var seatProbe: Float?
     @ObservationIgnored private var seatProbeAt: Double = 0
     /// 엉덩이 자리(머리 아래, 몸 뒤쪽 5~25cm) 둘레에 스캔된 앉는 면(바닥 위 28~85cm)이 있고, 그 면에서 눈까지가 앉은 눈높이 −30cm ~ +20cm 이면 그 높이
@@ -311,24 +311,25 @@ final class PlaySession {
         let eye = userPos.y - fy
         let head = SIMD2<Float>(userPos.x, userPos.z)
         let hy = atan2(userFwd.x, userFwd.z)
-        // 0.13.32 자세 판단 다시 — 키에 맞춘 눈높이 띠 + 실제 앉는 면 (예전: 고정 비율 0.83/0.64 + 4초 기다림 + 몸 어림만).
-        // 키: 선 눈높이(eyeStand). 처음엔 어른 평균(1.60m)으로 두고, 서 있는 높이를 보면 곧바로 그 사람 키로 맞춤(올라갈 땐 빠르게,
-        // 내려갈 땐 천천히 — 숙임에 휘둘리지 않게). 앉은 눈높이(앉은 면에서 눈까지)는 사람 몸 비율로 선 눈높이의 47% (키 178cm ≈ 78cm).
-        if eye > eyeStand * 0.86 && eye < 2.1 {
-            let r: Float = eye > eyeStand ? 0.8 : 0.05
+        // 0.13.33 자세 판단: 눈높이만으로 (앉는 면 스캔 없이). 0.13.32 는 의자를 '스캔된 앉는 면'으로 확인했는데, 앉아 있는 동안엔
+        // 몸이 의자를 가려 앉는 면이 스캔되지 않아(낮은 의자 32cm) '선 자세'가 되어 무릎 위 팸이 바닥으로 떨어졌음.
+        // 키: 선 눈높이 E (처음 1.58m, 서 있는 모습을 보면 그 사람 값으로 — 올라갈 땐 빠르게, 내려갈 땐 조금 천천히).
+        // 앉은 눈높이(앉은 면 위) S = E × 0.5 — 잰 값: 178cm 눈 158 → 바닥에 앉아 80 (0.506), 164cm 눈 144 → 70 (0.486).
+        //   바닥 = 눈 S 둘레, 의자(앉는 면 28~55cm) = S + 앉는 면, 섬 = E. 띠 경계는 그 사이 가운데, 오가는 경계엔 여유(히스테리시스)를 둠.
+        //   178cm: 섬 ≥ 1.46 · 의자 0.95~1.46 (32cm 의자 1.12, 47cm 1.27) · 바닥 ≤ 0.95 (80)
+        //   164cm: 섬 ≥ 1.35 · 의자 0.88~1.35 (32cm 1.02, 47cm 1.17) · 바닥 ≤ 0.88 (70)
+        let S = eyeStand * 0.5
+        let standLine = (S + 0.55 + eyeStand) / 2
+        let floorLine = S + 0.14
+        if userMode == 0 && bodyInit && eye > standLine && eye < 2.1 {
+            let r: Float = eye > eyeStand ? 0.8 : 0.15
             eyeStand += (eye - eyeStand) * min(1, r * dt)
         }
-        let sitEye = eyeStand * 0.47
-        let standMin = eyeStand * 0.84
-        let floorMax = 0.15 + sitEye                                   // 바닥(방석 15cm 까지)에 앉은 눈 높이 위 끝
         var raw: Int
-        if eye >= standMin { raw = 0 }
-        else if eye <= floorMax && !(userMode == 1 && seatProbe != nil) { raw = 2 }
-        else {
-            // 의자·소파·스툴 높이: 내 엉덩이 자리(머리 아래·조금 뒤)에 스캔된 앉는 면이 있고, 그 면에서 눈까지가 앉은 눈높이쯤일 때만.
-            // 앉는 면이 없으면 쪼그려 앉거나 숙인 것 — 선 자세로 봄 (팸을 쓰다듬으려 쪼그려도 '의자'가 되지 않게)
-            if now - seatProbeAt > 0.25 { seatProbeAt = now; seatProbe = seatUnder(head, hy, fy, eye: eye, sitEye: sitEye) }
-            raw = seatProbe != nil ? 1 : (eye <= floorMax ? 2 : 0)
+        switch userMode {
+        case 0: raw = eye > standLine - 0.03 ? 0 : (eye < floorLine ? 2 : 1)
+        case 1: raw = eye > standLine + 0.03 ? 0 : (eye < S + 0.02 ? 2 : 1)              // 의자에서 숙여도 바닥이 되지 않게
+        default: raw = eye > standLine + 0.03 ? 0 : (eye > S + 0.26 ? 1 : 2)            // 바닥에서 몸을 세워도 의자가 되지 않게
         }
         if raw == modeCand { modeCandT += dt } else {
             if modeCand == 0 && raw != 0 { sitYaw = bodyYaw }         // 앉기 시작한 순간의 선 몸 방향
@@ -347,7 +348,7 @@ final class PlaySession {
             hipStart = hipXZ
             shiftT = 0
             bodyInit = true
-            seatY = userMode == 1 ? seatProbe : nil
+            seatY = userMode == 1 ? (seatUnder(head, hy, fy, eye: eye, sitEye: eyeStand * 0.5) ?? fy + max(0.25, min(0.65, eye - eyeStand * 0.5))) : nil
             seatEye = eye
         }
         if userMode == 0 {
@@ -484,7 +485,9 @@ final class PlaySession {
         // 무릎에 올린 팸이 늘 떨어졌음. 앉은 면(바닥에 앉으면 바닥) 위 55cm 안, 눈보다 20cm 아래, 바로 아래 면보다 5cm 위
         let fwd = SIMD2<Float>(sin(bodyYaw), cos(bodyYaw))
         let v = SIMD2<Float>(p.x, p.z) - hipXZ
-        guard simd_length(v) < 0.22 * bodyK + 0.40 + 0.08, simd_dot(v, fwd) > -0.25 else { return false }
+        // 몸통 반지름 13cm·허벅지(몸통 앞에서 무릎까지) 33cm — 키 178cm 기준, 키에 비례 (0.13.33: 잰 허벅지 약 30cm. 예전 62~70cm 는 너무 멀리까지)
+        let k = eyeStand / 1.58
+        guard simd_length(v) < (0.13 + 0.33) * k + 0.05, simd_dot(v, fwd) > -0.25 else { return false }
         let seat = userMode == 1 ? (seatY ?? max(fy + 0.40, userPos.y - 0.80)) : fy
         guard p.y < seat + 0.55, p.y < userPos.y - 0.20 else { return false }
         let h = p.y - (surfaceBelow(p, from: p.y + 0.06) ?? fy)
@@ -498,7 +501,8 @@ final class PlaySession {
     /// 자세(서기·의자·바닥)와 엉덩이 자리(옮겨 앉을 때만 바뀜)가 그대로면 그대로, 머리 높이가 45cm 넘게 달라지면(일어나는 중 등) 바뀐 것.
     /// (0.13.18 은 머리가 30cm 넘게 움직이면 내려오게 해, 무릎 위 팸을 쓰다듬으려 숙이기만 해도 떨어졌음)
     nonisolated static func sameSeat(_ mode: Int, _ hip: SIMD2<Float>, _ head: SIMD3<Float>, _ b: BodySpot) -> Bool {
-        mode == b.mode && simd_distance(hip, b.hip) < 0.35 && head.y - b.head.y < 0.25 && b.head.y - head.y < 0.45      // 일어나기 시작해 머리가 25cm 넘게 오르면 바뀐 것. 엉덩이는 옮겨 앉을 때 한 번에 55cm 넘게 바뀜
+        mode == b.mode && simd_distance(hip, b.hip) < 0.35 && head.y - b.head.y < 0.25 && b.head.y - head.y < 0.45
+            && simd_distance(SIMD2<Float>(head.x, head.z), SIMD2<Float>(b.head.x, b.head.z)) < 0.65      // 앉은 채 끌어 옮기면(0.13.33)      // 일어나기 시작해 머리가 25cm 넘게 오르면 바뀐 것. 엉덩이는 옮겨 앉을 때 한 번에 55cm 넘게 바뀜
     }
     func bodyStill(_ p: SIMD3<Float>) -> Bool {
         guard let b = bodySpots.first(where: { simd_distance($0.p, p) < 0.2 }) else { return false }

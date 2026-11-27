@@ -30,9 +30,9 @@ def S(base=None, **kw):
 
 def lerp(a, b, t):
     if isinstance(a, tuple):
-        # 고양이(0.12.0): 둘 다 직접 꺾는 다리('a')면 각을 이어서 섞음 — 반에서 툭 바뀌면 그 장에 다리가 휙 움직임
-        # (말티즈 동작은 예전 그대로 둠: 이미 맞춰 본 동작이 달라지지 않게)
-        if CAT and a and b and a[0] == 'a' and b[0] == 'a': return ('a',) + tuple(x + (y - x) * t for x, y in zip(a[1:], b[1:]))
+        # 둘 다 직접 꺾는 다리('a')면 각을 이어서 섞음 — 반에서 툭 바뀌면 그 장에 다리가 휙 움직임.
+        # 0.13.33: 고양이만 그러던 것을 모든 종에 (말티즈·코카는 옆으로 눕기↔배 보이기·구르기·하이파이브·옆 기지개에서 다리가 한 장 만에 150° 휙 돌았음)
+        if a and b and a[0] == 'a' and b[0] == 'a': return ('a',) + tuple(x + (y - x) * t for x, y in zip(a[1:], b[1:]))
         if a and a[0] == 'a' or b and b[0] == 'a': return a if t < .5 else b
         return tuple(x + (y - x) * t for x, y in zip(a, b))
     return a + (b - a) * t
@@ -260,8 +260,12 @@ trans("stand", "down", STAND, DOWN, .9, [(.4, S(BOW, pitch=.3, wag=.3, nk=(-.3, 
 trans("down", "stand", DOWN, STAND, .8, [(.4, S(DOWN, dy=-.06, pitch=-.2, FL=(0, 0, .02, 0), FR=(0, 0, .02, 0))), (.75, S(STAND, dy=-.02, pitch=.06))])
 trans("down", "rest", DOWN, REST_, .8)
 trans("rest", "down", REST_, DOWN, .6)
-trans("down", "sploot", DOWN, SPLOOT, .8)
-trans("sploot", "down", SPLOOT, DOWN, .8)
+# 0.13.33: 엎드림 ↔ 뒷다리 쭉 뻗기 — 접힌 뒷다리(무릎이 배 옆 앞쪽)에서 뒤로 뻗은 다리까지 곧장 섞으면 넓적다리가 엉덩이 위(등 쪽)로
+# 넘어가며 돌아 로봇 다리처럼 보였음(무릎 높이 +5.1cm, 거꾸로 도는 꼴). 실제 개처럼 다리를 옆으로 벌려 바닥을 따라 뒤로 미끄러뜨림
+# (가운데 자세: 넓적다리를 옆으로 2.2rad 벌리고 무릎을 편 채 바닥 가까이 — 무릎이 엉덩이보다 높아지지 않음, 장마다 0.28rad 안)
+SPLOOT_MID = S(SPLOOT, HL=('a', .6, 2.2, -.4, .9), HR=('a', .6, 2.2, -.4, .9))
+trans("down", "sploot", DOWN, SPLOOT, 1.0, [(.45, SPLOOT_MID)])
+trans("sploot", "down", SPLOOT, DOWN, 1.0, [(.55, SPLOOT_MID)])
 trans("down", "side", DOWN, SIDE, 1.0, [(.5, S(DOWN, roll=.7, dy=-.104, dx=-.01))], [(.75, "thump")])
 trans("side", "down", SIDE, DOWN, 1.0, [(.5, S(DOWN, roll=.7, dy=-.104, dx=-.01))])
 trans("down", "curl", DOWN, CURL, 1.2)
