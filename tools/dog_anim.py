@@ -117,6 +117,97 @@ CLIPS = []
 LEGLEN = {l: float(np.linalg.norm(REST[IDX[l + "1"]] - REST[IDX[l + "0"]]) + np.linalg.norm(REST[IDX[l + "2"]] - REST[IDX[l + "1"]])) for l in LEGS}
 
 
+AIRBORNE = {"jump_down"}
+FLOOR_LIFT = {"knee": -.012, "wrist": -.01, "paw": 0.}   # 누운 몸은 팔꿈치·손목 관절이 바닥에 닿아 있음 (털 두께만큼 바닥 아래는 가려져 안 보임)
+
+
+def leg_low(p, q, leg):
+    R, T, _ = fk(q, p)
+    i0 = IDX[leg + "0"]; i2 = i0 + 2
+    paw = (T[i2] + R[i2] @ (PAW_FRONT if leg[0] == "F" else PAW_HIND))[1]
+    return min(T[i0 + 1][1] - FLOOR_LIFT["knee"], T[i2][1] - FLOOR_LIFT["wrist"], paw - FLOOR_LIFT["paw"])
+
+
+def leg_apply(q, leg, x):
+    side = 1 if leg[1] == "L" else -1
+    i0 = IDX[leg + "0"]
+    qq = q.copy()
+    qq[i0] = qmul(qmul(rz(side * x[1]), rx(x[0])), q[i0])
+    qq[i0 + 1] = qmul(q[i0 + 1], rx(x[2])); qq[i0 + 2] = qmul(q[i0 + 2], rx(x[3]))
+    return qq
+
+
+def leg_lift(p, q, leg, x):
+    """돌림 x(앞뒤·옆·무릎·발목)에서 시작해 다리가 바닥 위로 올 때까지 가장 작게 더 돌림 (가우스-뉴턴, 어깨·엉덩 쪽에 무게)"""
+    Wt = np.array([1., 1., .5, .35])
+    for it in range(30):
+        h = leg_low(p, leg_apply(q, leg, x), leg)
+        if h >= -.0005: break
+        g = np.zeros(4)
+        for k in range(4):
+            d = np.zeros(4); d[k] = .01
+            g[k] = (leg_low(p, leg_apply(q, leg, x + d), leg) - h) / .01
+        gg = float(g @ (Wt * g))
+        if gg < 1e-8: break
+        dx = Wt * g * (-h + .0005) / gg
+        x = x + dx * min(1., .2 / max(1e-9, np.abs(dx).max()))
+    return x
+
+
+def leg_turn(p, q, leg, th, axw=None):
+    """다리를 어깨·엉덩 관절에서 세계 축 axw 둘레로 th 만큼 돌림. axw 가 없으면 '발 쪽 방향을 위로 세우는' 축
+    (어깨→발 방향 × 위, 몸 바깥쪽으로 조금 기울여 다리가 곧게 아래를 볼 때도 바깥으로 들게) — 반환 (사원수, 축)"""
+    R, T, _ = fk(q, p)
+    i0 = IDX[leg + "0"]; i2 = i0 + 2; par = PARENT[i0]
+    if axw is None:
+        side = 1 if leg[1] == "L" else -1
+        paw = T[i2] + R[i2] @ (PAW_FRONT if leg[0] == "F" else PAW_HIND)
+        d = paw - T[i0]; d = d / (np.linalg.norm(d) + 1e-9) + .25 * (R[par] @ np.array([side, 0., 0.]))
+        axw = np.cross(d, np.array([0., 1., 0.]))
+        axw = axw / (np.linalg.norm(axw) + 1e-9)
+    qp = mat_q(R[par])
+    qq = q.copy()
+    qq[i0] = qmul(qmul(qmul(qconj(qp), qaxis(axw, th)), qp), q[i0])
+    return qq, axw
+
+
+def qconj(a):
+    return np.array([a[0], -a[1], -a[2], -a[3]])
+
+
+def floor_fix(fr, loop, fps):
+    """0.13.35: 다리 관절·발이 바닥 밑이면 그 다리를 어깨·엉덩에서 들어 올림 (누운 몸이 구를 때 아래쪽 다리가 몸에 깔려 4~9cm 묻혔음 —
+    엎드리기 ↔ 옆으로 눕기, 구르기, 넘어지기, 갓난아기, 고양이 식빵).
+    도는 축은 늘 '발 쪽 방향을 위로 세우는' 하나(자세 따라 이어서 바뀜)라 답이 갈리지 않음. 드는 각은 장마다 구해 앞뒤 0.1초로 고르게 펴고,
+    그래도 모자란 장만 더 들어 올림 — 전엔 장마다 앞뒤로 들지 옆으로 들지가 갈려 다리가 한 장 만에 휙 돌았음"""
+    n = len(fr)
+    W = max(1, int(round(.1 * fps)))
+    ix = (lambda f: f % n) if loop else (lambda f: min(n - 1, max(0, f)))
+
+    def need(p, q, leg, axw=None):
+        if leg_low(p, q, leg) >= -.0005: return 0.
+        lo, hi = 0., 1.6
+        if leg_low(p, leg_turn(p, q, leg, hi, axw)[0], leg) < -.0005: return hi
+        for _ in range(14):
+            m = (lo + hi) / 2
+            if leg_low(p, leg_turn(p, q, leg, m, axw)[0], leg) >= -.0005: hi = m
+            else: lo = m
+        return hi
+    for leg in LEGS:
+        th = np.array([need(p, q, leg) for p, q, e in fr])
+        if th.max() <= 0: continue
+        env = np.array([max(th[ix(f + k)] for k in range(-W, W + 1)) for f in range(n)])
+        wts = np.array([W + 1 - abs(k) for k in range(-W, W + 1)], float)
+        ts = np.array([sum(wts[k + W] * env[ix(f + k)] for k in range(-W, W + 1)) / wts.sum() for f in range(n)])
+        for f in range(n):
+            if ts[f] <= 1e-5: continue
+            p, q, e = fr[f]
+            qq, axw = leg_turn(p, q, leg, ts[f])
+            if leg_low(p, qq, leg) < -.0005: qq, _ = leg_turn(p, q, leg, ts[f] + need(p, qq, leg, axw), axw)
+            fr[f] = (p, qq, e)
+    return fr
+
+
 def ease(t):
     return t * t * (3 - 2 * t)
 
@@ -168,6 +259,10 @@ def clip(name, keys, loop=False, speed=0., mod=None, events=(), mask=None, tag="
             w = min(1., k / (W + 1)) * min(1., max(0., (s["dy"] + .05) / .02))
             if (sm[f] - drop[f]) * w < 2e-4: continue
             fr[f] = solve(s, pre=drop[f] + (sm[f] - drop[f]) * w)
+    # 0.13.35: 다리 관절·발이 바닥 밑이면 그 다리만 가장 적게 들어 올림 (어깨·엉덩 앞뒤·옆, 무릎, 발목 순으로 가볍게) —
+    # 옆으로 눕기 전환·구르기·갓난아기·고양이 식빵 전환에서 아래쪽 발이 바닥에 4~9cm 묻혔음. 공중 동작(뛰어내리기)은 땅 높이가 달라 뺌
+    if name not in AIRBORNE and os.environ.get('NOFLOOR') is None:
+        fr = floor_fix(fr, loop, fps)
     CLIPS.append(dict(name=name, n=n, fps=fps, loop=loop, speed=speed, events=[[round(float(t), 3), e] for t, e in events], mask=mask or "", tag=tag, fr=fr))
 
 
@@ -343,14 +438,14 @@ def steps(T, offs, n=1):
 
 LAT = dict(HL=0, FL=.25, HR=.5, FR=.75)
 TROT = dict(FL=0, HR=.03, FR=.5, HL=.53)
-GAL = dict(HL=0, HR=.09, FL=.42, FR=.52)
+GAL = dict(HL=0, HR=.13, FL=.45, FR=.58)   # 0.13.35: 좌우 발 사이를 벌림 (.09 로는 디딘 시간이 짧아지자 두 발로 동시에 뛰는 것처럼 보였음)
 BND = dict(HL=0, HR=.03, FL=.45, FR=.48)
 
 
 def loco(name, base, T, stride, duty, offs, **kw):
     # 0.13.34: 디딘 발이 한 걸음에 쓸고 가는 길(stride)을 다리 길이(성견 10cm)로 닿을 수 있는 만큼으로 — 뛰기는 30cm 를 쓸게 해
     # 발을 땅에 붙이려 몸을 내려(solve) 가슴이 바닥 1.7cm 까지 내려앉은 채 달렸고(종종걸음도 3cm), 너무 접힌 다리가 한 장 만에 뒤집혔음.
-    # 빠르기(보폭 ÷ 디딘 시간)는 디딘 시간을 줄여 거의 그대로. 걸음은 60장/초 (빠른 걸음의 장 사이가 너무 벌어지지 않게)
+    # 0.13.35: 걸음 박자는 예전 그대로(빨라 보였음) 두고 빠르기를 조금 낮춤 (뛰기 3.45→2.0m/s, 종종걸음 1.0→0.9). 걸음은 60장/초 (빠른 걸음의 장 사이가 너무 벌어지지 않게)
     g = gait(T, stride, duty, offs, **{k: v for k, v in kw.items() if k not in ("tag", "extra", "fps")})
     m = chain(g, kw["extra"]) if "extra" in kw else g
     clip(name, [(0, base), (T, base)], loop=True, speed=stride / (duty * T), mod=m, events=steps(T, offs), tag="loco", lin=True, fps=kw.get("fps", 60))
@@ -383,10 +478,10 @@ loco("walk_sniff", S(pitch=.1, nk=(.75, 0, 0), hd=(.5, 0, 0), tail=(-.2, 0), wag
 loco("walk_senior", S(dy=-.006, pitch=.04, nk=(.22, 0, 0), sp=(.06, 0, 0), tail=(-.7, -.3), wag=.12), .68, .075, .7, LAT, lift=.01, bob=.002, rollA=.035, yawA=.02, headA=.03, fp=.3)
 loco("stalk", S(dy=-.035, pitch=.06, nk=(.1, 0, 0), hd=(-.1, 0, 0), tail=(-.6, -.2), wag=.1, ear=(.2, -.1)), 1.1, .07, .78, LAT, lift=.012, rollA=.01)
 loco("backup", S(dy=-.008, nk=(-.1, 0, 0), tail=(-.4, 0)), .5, -.06, .64, LAT, lift=.014, bob=.002, rollA=.02)
-loco("trot", S(nk=(-.06, 0, 0), tail=(.1, 0), wag=.5), .28, .10, .36, TROT, lift=.024, bob=.006, pitchA=.012, rollA=.012, headA=.03)
+loco("trot", S(nk=(-.06, 0, 0), tail=(.1, 0), wag=.5), .33, .11, .38, TROT, lift=.024, bob=.006, pitchA=.012, rollA=.012, headA=.03)
 loco("prance", S(nk=(-.3, 0, 0), hd=(.18, 0, 0), tail=(.25, .1), wag=1, ear=(.2, 0)), .36, .10, .37, TROT, lift=.04, bob=.01, pitchA=.02, rollA=.02, headA=.05, fp=.9)
-loco("run", S(dy=-.008, nk=(.1, 0, 0), hd=(-.12, 0, 0), tail=(-.5, -.3), ear=(.5, .5), wag=.2), .26, .13, .18, GAL, lift=.03, bob=.014, pitchA=.11, spineA=.22, nb=1, fp=.9)
-loco("bound", S(nk=(-.1, 0, 0), tail=(.1, 0), ear=(.4, .3), wag=.7), .30, .11, .30, BND, lift=.03, bob=.014, pitchA=.10, spineA=.16, nb=1, fp=.8)
+loco("run", S(dy=-.008, nk=(.1, 0, 0), hd=(-.12, 0, 0), tail=(-.5, -.3), ear=(.5, .5), wag=.2), .29, .13, .22, GAL, lift=.03, bob=.014, pitchA=.11, spineA=.22, nb=1, fp=.9)
+loco("bound", S(nk=(-.1, 0, 0), tail=(.1, 0), ear=(.4, .3), wag=.7), .36, .11, .30, BND, lift=.03, bob=.014, pitchA=.10, spineA=.16, nb=1, fp=.8)
 loco("toddle", S(dy=-.012, nk=(.1, 0, 0), tail=(-.3, 0), wag=.5), .6, .06, .7, LAT, lift=.012, bob=.004, rollA=.07, yawA=.07, headA=.06, wide=.01,
      extra=chain(osc("roll", .03, .7), osc("yaw", .05, .45, .3)))
 loco("crawl", S(NEWBORN, dy=-.10, FL=(.035, .012, .04, -1.2), FR=(.035, .012, .04, -1.2), HL=(.04, .012, .09, -1.2), HR=(.04, .012, .09, -1.2)),
@@ -671,10 +766,11 @@ if CAT:
     hold("loaf", LOAF, 2.0, tag="pose")
     # 달리기: 페르시안은 다리가 짧고 몸이 무거워 보폭을 줄임 (말티즈 보폭이면 몸이 바닥까지 내려앉음)
     drop("run", "bound")
-    loco("bound", S(nk=(-.1, 0, 0), tail=(.1, 0), ear=(.4, .3), wag=.7), .34, .09, .33, BND, lift=.032, bob=.014, pitchA=.10, spineA=.12, nb=1, fp=.7)
-    loco("run", S(dy=-.008, nk=(.1, 0, 0), hd=(-.12, 0, 0), tail=(-.5, -.3), ear=(.5, .5), wag=.2), .28, .12, .21, GAL, lift=.028, bob=.012, pitchA=.09, spineA=.18, nb=1, fp=.9)
-    trans("down", "loaf", DOWN, LOAF, .8, [(.5, S(DOWN, dy=-.1, FL=('a', -.4, .02, 1.6, .9), FR=('a', -.6, .02, 1.2, .7)))])
-    trans("loaf", "down", LOAF, DOWN, .7, [(.5, S(DOWN, dy=-.1, FL=('a', -.4, .02, 1.6, .9), FR=('a', -.6, .02, 1.2, .7)))])
+    loco("bound", S(nk=(-.1, 0, 0), tail=(.1, 0), ear=(.4, .3), wag=.7), .36, .09, .32, BND, lift=.032, bob=.014, pitchA=.10, spineA=.12, nb=1, fp=.7)
+    loco("run", S(dy=-.008, nk=(.1, 0, 0), hd=(-.12, 0, 0), tail=(-.5, -.3), ear=(.5, .5), wag=.2), .30, .12, .24, GAL, lift=.028, bob=.012, pitchA=.09, spineA=.18, nb=1, fp=.9)
+    # 0.13.35: 가운데 자세의 앞발이 바닥 밑 9cm 를 지나갔음 → 앞발을 살짝 들어 손목을 말아 가슴 밑으로 (두 발 엇갈려)
+    trans("down", "loaf", DOWN, LOAF, .8, [(.5, S(DOWN, dy=-.1, FL=('a', -.2, .02, 2.2, 1.6), FR=('a', 0., .02, 2.0, 1.4)))])
+    trans("loaf", "down", LOAF, DOWN, .7, [(.5, S(DOWN, dy=-.1, FL=('a', -.2, .02, 2.2, 1.6), FR=('a', 0., .02, 2.0, 1.4)))])
     hold("sleep_loaf", S(LOAF, lid=1, nk=(.25, 0, 0), hd=(.25, 0, 0)), 4.0, tag="pose")
     # 얼굴 씻기: 앉아서 앞발을 핥고 그 발로 얼굴·귀 뒤를 쓸어내림 (두 번)
     lick_up = S(SIT, nk=(.35, -.25, 0), hd=(.35, -.15, .1), lid=.7, jaw=.1, FR=('a', -1.75, -.15, 2.1, 1.3))

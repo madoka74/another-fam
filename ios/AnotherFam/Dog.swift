@@ -343,7 +343,9 @@ final class Dog {
         switch stage {
         case .neonatal: return "crawl"
         case .transitional: return age < 17 ? "crawl" : "army"
-        case .social: return age < 35 ? "toddle" : (level >= 1 ? (prancy ? "prance" : "bound") : "walk")
+        // 0.13.35: 어린 강아지가 조금만 빨리 가도(1단) 두 뒷발을 함께 차는 '바운드'로 가 늘 깡충깡충 뛰는 것처럼 보였음 →
+        // 1단은 종종걸음(신나면 껑충), 바운드는 가장 빠를 때(2단)만 — 고양이와 같은 나눔
+        case .social: return age < 35 ? "toddle" : (level >= 2 ? "bound" : (level == 1 ? (prancy ? "prance" : "trot") : "walk"))
         case .senior: return level >= 1 ? "walk" : (sniffy ? "walk_sniff" : "walk_senior")
         default:
             if pet.health < 0.4 { return "walk" }
