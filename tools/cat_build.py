@@ -206,28 +206,8 @@ def accent(v, n, part):
 
 
 def fur_texture(size=512, seed=11):
-    """페르시안 털: 말티즈보다 가늘고 촘촘한 가닥 (뭉치 1,500개)"""
-    rng = np.random.default_rng(seed)
-    n = 1500
-    pts = rng.random((n, 2))
-    for _ in range(12):
-        tr = cKDTree(pts, boxsize=1.0)
-        d, j = tr.query(pts, 2)
-        dv = pts - pts[j[:, 1]]; dv -= np.round(dv)
-        pts = (pts + dv / (np.linalg.norm(dv, axis=1, keepdims=True) + 1e-9) * (.018 - np.minimum(d[:, 1:2], .018)) * .5) % 1
-    peak = .45 + .55 * rng.random(n) ** .7
-    rad = .024 + .010 * rng.random(n)
-    gx, gy = np.meshgrid((np.arange(size) + .5) / size, (np.arange(size) + .5) / size)
-    P = np.stack([gx.ravel(), gy.ravel()], 1)
-    tr = cKDTree(pts, boxsize=1.0)
-    d, j = tr.query(P, 6)
-    h = np.max(peak[j] * np.clip(1 - d / rad[j], 0, 1) ** 1.25, 1).reshape(size, size)
-    h = .12 + .88 * h
-    lum = .86 + .14 * h + rng.normal(0, .012, h.shape)
-    col = np.zeros((size, size, 3), np.uint8)
-    col[..., 0] = np.clip(lum * 255, 0, 255); col[..., 1] = np.clip(lum * 252, 0, 255); col[..., 2] = np.clip(lum * 247, 0, 255)      # 0.12.6: 따뜻한 상아빛
-    hh = np.clip(h * 255, 0, 255).astype(np.uint8)
-    return Image.fromarray(col, 'RGB'), Image.fromarray(np.stack([hh, hh, hh], -1), 'RGB')
+    """페르시안 털: 말티즈보다 가늘고 촘촘한 가닥 (0.13.28 가닥 다발 무늬 — dog_build.strand_texture)"""
+    return DB.strand_texture(size, seed, n=7000, r0=.0080, r1=.0045, nc=700, spread=.014, tint=(255, 252, 247), lum0=.86)
 
 
 def main():

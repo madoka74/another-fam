@@ -141,29 +141,8 @@ def zone(v, n, part):
 
 
 def fur_texture(size=512, seed=17):
-    """코카스패니얼 털: 비단결에 굵은 물결 뭉치 (뭉치 800개, 조금 더 큼)"""
-    rng = np.random.default_rng(seed)
-    n = 800
-    pts = rng.random((n, 2))
-    for _ in range(12):
-        tr = cKDTree(pts, boxsize=1.0)
-        d, j = tr.query(pts, 2)
-        dv = pts - pts[j[:, 1]]; dv -= np.round(dv)
-        pts = (pts + dv / (np.linalg.norm(dv, axis=1, keepdims=True) + 1e-9) * (.024 - np.minimum(d[:, 1:2], .024)) * .5) % 1
-    peak = .45 + .55 * rng.random(n) ** .7
-    rad = .032 + .014 * rng.random(n)
-    gx, gy = np.meshgrid((np.arange(size) + .5) / size, (np.arange(size) + .5) / size)
-    P = np.stack([gx.ravel(), gy.ravel()], 1)
-    tr = cKDTree(pts, boxsize=1.0)
-    d, j = tr.query(P, 6)
-    h = np.max(peak[j] * np.clip(1 - d / rad[j], 0, 1) ** 1.2, 1).reshape(size, size)
-    h = .12 + .88 * h
-    wave = .04 * np.sin(gy * 2 * np.pi * 9 + 2.5 * np.sin(gx * 2 * np.pi * 3))      # 물결 결
-    lum = .80 + .20 * h + wave + rng.normal(0, .015, h.shape)
-    col = np.zeros((size, size, 3), np.uint8)
-    col[..., 0] = np.clip(lum * 255, 0, 255); col[..., 1] = np.clip(lum * 248, 0, 255); col[..., 2] = np.clip(lum * 236, 0, 255)
-    hh = np.clip(h * 255, 0, 255).astype(np.uint8)
-    return Image.fromarray(col, 'RGB'), Image.fromarray(np.stack([hh, hh, hh], -1), 'RGB')
+    """코카스패니얼 털: 비단결에 물결진 굵은 다발 (0.13.28 가닥 다발 무늬 — dog_build.strand_texture)"""
+    return DB.strand_texture(size, seed, n=4200, r0=.0110, r1=.0065, nc=420, spread=.018, tint=(255, 248, 236), lum0=.80, wave=.04)
 
 
 def main():

@@ -194,31 +194,35 @@ def box_uv(v, n, t, scale=.06):
     return np.array(src), np.array(uv) / scale, nt
 
 
-def fur_texture(size=512, seed=7):
-    """털 높이 무늬 (이어 붙여도 이음 없음): 뭉치마다 뾰족한 봉우리. 알파 = 높이 → 겹(껍데기)마다 문턱을 올리면 위로 갈수록 가늘어짐.
-    멀리서 작게 보이면 높이가 평균돼 아래 겹만 남음 (지글거리지 않음)"""
+def strand_texture(size=512, seed=7, n=5200, r0=.0095, r1=.0055, nc=520, spread=.016, tint=(255, 253, 247), lum0=.84, wave=0.0):
+    """털 높이 무늬 (0.13.28): 가는 가닥이 다발로 모인 무늬. 가닥은 굵기가 거의 같다가 끝에서만 가늘어지고(원기둥),
+    다발 가운데 가닥이 길고 가장자리가 짧아 다발 끝이 모여 보임 → 비단결 털.
+    0.13.27 까지는 뭉치마다 뾰족한 봉우리(원뿔) 하나라, 겹(껍데기)마다 문턱을 올리면 뭉치가 가시처럼 서 보였음"""
     rng = np.random.default_rng(seed)
-    n = 950
-    pts = rng.random((n, 2))
-    for _ in range(12):                       # 고르게 퍼뜨림
-        tr = cKDTree(pts, boxsize=1.0)
-        d, j = tr.query(pts, 2)
-        dv = pts - pts[j[:, 1]]; dv -= np.round(dv)
-        pts = (pts + dv / (np.linalg.norm(dv, axis=1, keepdims=True) + 1e-9) * (.022 - np.minimum(d[:, 1:2], .022)) * .5) % 1
-    peak = .45 + .55 * rng.random(n) ** .7
-    rad = .030 + .012 * rng.random(n)
+    cc = rng.random((nc, 2)); ch = .62 + .38 * rng.random(nc) ** .5
+    k = rng.integers(0, nc, n); off = rng.normal(0, spread, (n, 2))
+    pts = (cc[k] + off) % 1
+    dd = np.linalg.norm(off, axis=1)
+    peak = np.clip(ch[k] * (1 - .9 * dd / (2.5 * spread)) * (.9 + .2 * rng.random(n)), .25, 1)
+    rad = r1 + (r0 - r1) * rng.random(n)
     gx, gy = np.meshgrid((np.arange(size) + .5) / size, (np.arange(size) + .5) / size)
     P = np.stack([gx.ravel(), gy.ravel()], 1)
     tr = cKDTree(pts, boxsize=1.0)
-    d, j = tr.query(P, 6)
-    h = np.max(peak[j] * np.clip(1 - d / rad[j], 0, 1) ** 1.25, 1).reshape(size, size)
-    h = .12 + .88 * h                                              # 바닥 겹은 다 채움
-    lum = .84 + .16 * h + rng.normal(0, .012, h.shape)             # 뿌리 쪽은 살짝 어둡게 (틈 사이 그늘)
+    d, j = tr.query(P, 8)
+    prof = np.clip(1 - (d / rad[j]) ** 3, 0, 1) ** .6
+    h = np.max(peak[j] * prof, 1).reshape(size, size)
+    h = .14 + .86 * h                                              # 바닥 겹은 다 채움 (속이 비치지 않게)
+    lum = lum0 + (1 - lum0) * h + rng.normal(0, .015, h.shape)
+    if wave: lum = lum + wave * np.sin(gy * 2 * np.pi * 9 + 2.5 * np.sin(gx * 2 * np.pi * 3))
     col = np.zeros((size, size, 3), np.uint8)
-    col[..., 0] = np.clip(lum * 255, 0, 255); col[..., 1] = np.clip(lum * 253, 0, 255); col[..., 2] = np.clip(lum * 247, 0, 255)
+    for c in range(3): col[..., c] = np.clip(lum * tint[c], 0, 255)
     hh = np.clip(h * 255, 0, 255).astype(np.uint8)
-    # 색 그림과 높이 그림(흰색 = 높음, 가림용)을 따로 — 앱에서 높이 그림을 '불투명도'로 쓰고 겹마다 문턱을 올림
     return Image.fromarray(col, 'RGB'), Image.fromarray(np.stack([hh, hh, hh], -1), 'RGB')
+
+
+def fur_texture(size=512, seed=7):
+    """말티즈 털: 비단결 가닥 다발 (strand_texture)"""
+    return strand_texture(size, seed)
 
 
 def main():
