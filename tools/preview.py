@@ -73,7 +73,7 @@ const ab=async u=>await (await fetch(u)).arrayBuffer();
 const uv=new Float32Array(await ab('data/uv.bin')), tri=new Uint32Array(await ab('data/tri.bin'));
 const scenes=[];
 // 앱 DogSkin.catShell 과 같은 식 (털 끝 물듦: 구역마다 시작 높이와 빛깔)
-const TS=[2,.70,.60,.50,2], TL=.30, TC=[[0,0,0],[.86,.79,.70],[.80,.71,.60],[.72,.62,.51],[0,0,0]];
+const TS=[2,.70,.60,.50,2], TL=.30, TC=[[0,0,0],[.86,.82,.77],[.79,.75,.70],[.70,.66,.61],[0,0,0]];
 function catColor(t,z,dk){ dk=dk||0; const w=[.80+.18*t,.76+.21*t,.71+.24*t]; if(z==4) return new THREE.Color().setRGB(...w); if(t<TS[z]-.04*dk) return new THREE.Color().setRGB(...w);
   const u=Math.min(1,(t-TS[z]+.04*dk)/TL); const c=TC[z].map(v=>v*(1-.12*dk)); return new THREE.Color().setRGB(w[0]+(c[0]-w[0])*u,w[1]+(c[1]-w[1])*u,w[2]+(c[2]-w[2])*u); }
 for(const nm of names){ const [name,azo]=nm.split('@'); const s=new THREE.Scene(); s.background=new THREE.Color(0x8a8f96);

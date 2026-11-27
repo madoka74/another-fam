@@ -143,7 +143,7 @@ final class DogSkin {
     /// 어두운 방에서 몸이 회갈색으로 보였음(사진 1). 구역 4 = 크림빛(눈 안쪽·콧등·귀 끝)
     private static let tipStart: [Float] = [2, 0.70, 0.60, 0.50, 2]
     /// 0.13.6: 사용자가 준 친칠라 사진처럼 끝털이 은회색이 아닌 옅은 베이지·크림빛 (얼굴·귀·등·꼬리가 따뜻하게 물듦)
-    private static let tipColor: [SIMD3<Float>] = [SIMD3<Float>(1, 1, 1), SIMD3<Float>(0.86, 0.79, 0.70), SIMD3<Float>(0.80, 0.71, 0.60), SIMD3<Float>(0.72, 0.62, 0.51), SIMD3<Float>(1, 1, 1)]
+    private static let tipColor: [SIMD3<Float>] = [SIMD3<Float>(1, 1, 1), SIMD3<Float>(0.86, 0.82, 0.77), SIMD3<Float>(0.79, 0.75, 0.70), SIMD3<Float>(0.70, 0.66, 0.61), SIMD3<Float>(1, 1, 1)]   // 0.13.27: 끝털을 덜 누렇게 (실내 빛에서 몸 전체가 황금빛으로 보였음 — 사진은 흰 털에 옅은 회갈색 끝)
 
     /// 겹 k·구역 z 의 재질. clean(0~1)이 낮으면 누렇게, thin(노견)이면 털이 성김
     /// 코카스패니얼 빛깔 구역 (0.12.6, tools/preview.py 와 같음): 0 옅은 크림(주둥이·턱·가슴 아래), 1 황금빛(몸), 2 짙은 황금빛(귀·등·머리 위).
