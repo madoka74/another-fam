@@ -7,6 +7,7 @@ struct PhoneView: View {
     @State private var stage = DogStage()
     @State private var info: (key: String, text: String)?
     @State private var settings = false
+    @State private var inviteNote: String?
 
     private let ground = Color(red: 0.105, green: 0.110, blue: 0.120)
     private let card = Color.white.opacity(0.06)
@@ -199,6 +200,23 @@ struct PhoneView: View {
                     }
                     Toggle("밤(23~7시)에도 알림", isOn: Binding(get: { m.night }, set: { m.night = $0 }))
                 }
+                // 가족 (0.13.37): 비전 프로가 한 대라도 가족이 각자 아이폰으로 소식·알림을 받게
+                Section {
+                    if m.source == .shared {
+                        Label("가족이 나눠 준 팸 소식을 받고 있어요", systemImage: "person.2.fill")
+                    } else if m.source == .own {
+                        Button {
+                            Task { inviteNote = await FamilyInvite.present() }
+                        } label: { Label("가족 초대하기", systemImage: "person.badge.plus") }
+                    }
+                    if let n = inviteNote ?? m.shareNote { Text(n).font(.footnote).foregroundStyle(.secondary) }
+                } header: { Text("가족") } footer: {
+                    if m.source == .own {
+                        Text("가족의 아이폰에 어나더 팸을 설치하고 보낸 링크를 열면, 같은 팸 소식과 알림을 받아요. 가족은 보기만 해요")
+                    } else if m.source == .none {
+                        Text("가족에게 받은 초대 링크를 열면 그 팸 소식과 알림을 받아요")
+                    }
+                }
                 Section {
                     if m.pet != nil { LabeledContent("비전 프로 소식", value: ago(m.seenAt)) }
                     Button("지금 새로 받기") { Task { await m.update() } }
@@ -217,6 +235,7 @@ struct PhoneView: View {
         VStack(spacing: 14) {
             Image(systemName: "dog.fill").font(.system(size: 52)).foregroundStyle(.secondary)
             Text("비전 프로에서 가족을 맞이하면\n여기서 만날 수 있어요").multilineTextAlignment(.center).foregroundStyle(.secondary)
+            Text(m.shareNote ?? "가족에게 받은 초대 링크를 열어도 돼요").font(.footnote).foregroundStyle(.tertiary)
         }
         .frame(maxWidth: .infinity).padding(.vertical, 70)
         .background(card, in: RoundedRectangle(cornerRadius: 28, style: .continuous))

@@ -1,6 +1,7 @@
 import SwiftUI
 import UserNotifications
 import BackgroundTasks
+import CloudKit
 
 /// 어나더 팸 아이폰 짝 앱: 비전 프로의 강아지 소식을 보고, 배고픔·목마름·심심함 등을 알림으로 받음.
 /// 비전 앱이 아이클라우드(키-값)에 올린 상태를 읽어, 앱을 안 켠 동안의 시간 흐름(Sim.swift 의 catchUp — 비전 앱과 같은 코드)으로
@@ -29,15 +30,33 @@ struct FamPhoneApp: App {
 final class PhoneDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         application.registerForRemoteNotifications()
-        Task { await CloudSync.subscribe() }
+        Task { await CloudSync.subscribe(); await CloudSync.subscribeShared() }
         return true
     }
 
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
-        guard let d = await CloudSync.pull() else { return .failed }
-        await MainActor.run { PhoneModel.cloudData = d }
+        // 주인 폰은 내 구역, 가족 폰은 공유 받은 구역이 바뀌어 깨어남 (update 가 둘 다 읽음)
         await PhoneModel.shared.update()
-        return .newData
+        return await MainActor.run { PhoneModel.shared.pets.isEmpty } ? .noData : .newData
+    }
+
+    /// 가족 초대 링크를 열면 이 장면 대리자가 받음 (0.13.37)
+    func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let c = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+        c.delegateClass = PhoneSceneDelegate.self
+        return c
+    }
+}
+
+/// 가족 초대 수락 (0.13.37): 앱이 꺼져 있을 때 링크로 열리면 연결 옵션에, 켜져 있으면 대리자 함수로 들어옴
+final class PhoneSceneDelegate: NSObject, UIWindowSceneDelegate {
+    func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
+        if let meta = connectionOptions.cloudKitShareMetadata { PhoneModel.shared.accept(meta) }
+    }
+
+    func windowScene(_ windowScene: UIWindowScene, userDidAcceptCloudKitShareWith cloudKitShareMetadata: CKShare.Metadata) {
+        PhoneModel.shared.accept(cloudKitShareMetadata)
     }
 }
 
@@ -61,6 +80,16 @@ final class PhoneModel {
         get { UserDefaults.standard.data(forKey: "af.ckpet") }
         set { UserDefaults.standard.set(newValue, forKey: "af.ckpet") }
     }
+    /// 가족이 나눠 준(공유 받은) 마지막 상태 (0.13.37)
+    static var sharedData: Foundation.Data? {
+        get { UserDefaults.standard.data(forKey: "af.ckshared") }
+        set { UserDefaults.standard.set(newValue, forKey: "af.ckshared") }
+    }
+    /// 지금 보여 주는 소식이 어디서 왔는지: 내 비전 프로(내 아이클라우드) / 가족이 나눠 준 것
+    enum Source { case none, own, shared }
+    var source: Source = .none
+    /// 가족 초대 받기 결과 (설정·빈 화면에 잠깐 보여 줌)
+    var shareNote: String?
 
     /// 우리 집 팸들 (지금 시각까지 따라잡은 상태). 화면에는 고른 팸 하나 — 알림은 모든 팸 것 (0.10.15)
     var pets: [PetState] = []
@@ -113,6 +142,16 @@ final class PhoneModel {
         Task { await update() }
     }
 
+    /// 가족 초대 링크 수락 → 바로 소식 받기 (0.13.37)
+    func accept(_ meta: CKShare.Metadata) {
+        Task {
+            let ok = await CloudSync.accept(meta)
+            shareNote = ok ? "가족의 팸 소식을 받기 시작했어요" : "초대를 받지 못했어요. 링크를 다시 열어 주세요"
+            if ok { await CloudSync.subscribeShared() }
+            await update()
+        }
+    }
+
     func askPermission() {
         Task {
             let ok = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
@@ -145,10 +184,18 @@ final class PhoneModel {
         Forecast.noteDelivered()
         center.removeAllPendingNotificationRequests()
         if let d = await CloudSync.pull() { PhoneModel.cloudData = d }      // 켤 때·깨어날 때 클라우드킷에서도 한 번
+        if let d = await CloudSync.pullShared() { PhoneModel.sharedData = d } // 가족이 나눠 준 것 (0.13.37)
         let kv = CloudPet.pull()
         let ck = PhoneModel.cloudData.flatMap { Family.decode($0) }
+        let sh = PhoneModel.sharedData.flatMap { Family.decode($0) }
         let newest = { (f: Family) in f.pets.map(\.lastSim).max() ?? 0 }
-        let fresh = [kv, ck].compactMap { $0 }.max { newest($0) < newest($1) }
+        let own = [kv, ck].compactMap { $0 }.filter { !$0.pets.isEmpty }.max { newest($0) < newest($1) }
+        // 내 비전 프로 소식이 있으면 그것, 없으면 가족이 나눠 준 것 (둘 다 있으면 더 새것)
+        let fresh: Family?
+        if let o = own, let s = sh, !s.pets.isEmpty { fresh = newest(s) > newest(o) ? s : o; source = newest(s) > newest(o) ? .shared : .own }
+        else if let o = own { fresh = o; source = .own }
+        else if let s = sh, !s.pets.isEmpty { fresh = s; source = .shared }
+        else { fresh = nil; source = .none }
         guard let fam = fresh, !fam.pets.isEmpty else {
             pets = []
             upcoming = []

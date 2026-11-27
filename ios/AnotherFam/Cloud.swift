@@ -59,6 +59,53 @@ enum CloudSync {
         return rec["state"] as? Foundation.Data
     }
 
+    // MARK: 가족 공유 (0.13.37) — 비전 프로는 한 대(주인 계정)인데 가족도 각자 아이폰으로 소식·알림을 받게.
+    // 주인 아이폰이 이 구역(Pet) 전체를 클라우드킷 공유로 내어 주고(읽기만), 가족은 받은 링크로 수락 → 가족 폰은 '공유 받은 데이터베이스'에서
+    // 같은 기록을 읽고, 같은 구독으로 조용한 푸시를 받아 알림을 다시 맞춤. 서버 없음
+    static var container: CKContainer { CKContainer(identifier: containerID) }
+
+    /// 주인 아이폰: 구역 전체 공유를 가져오거나(이미 있으면) 새로 만듦
+    static func zoneShare() async throws -> CKShare {
+        guard await ensureZone() else { throw CKError(.zoneNotFound) }
+        let shareID = CKRecord.ID(recordName: CKRecordNameZoneWideShare, zoneID: zoneID)
+        if let s = try? await db.record(for: shareID) as? CKShare { return s }
+        let share = CKShare(recordZoneID: zoneID)
+        share[CKShare.SystemFieldKey.title] = "어나더 팸" as CKRecordValue
+        share.publicPermission = .none
+        let res = try await db.modifyRecords(saving: [share], deleting: [])
+        if case .success(let rec)? = res.saveResults[share.recordID], let s = rec as? CKShare { return s }
+        if case .failure(let e)? = res.saveResults[share.recordID] { throw e }
+        return share
+    }
+
+    /// 가족 아이폰: 받은 초대 수락
+    static func accept(_ meta: CKShare.Metadata) async -> Bool {
+        do { _ = try await container.accept(meta); return true } catch { return false }
+    }
+
+    /// 가족 아이폰: 공유 받은 팸 상태 (여러 집에서 받았으면 가장 최근 것)
+    static func pullShared() async -> Foundation.Data? {
+        let sdb = container.sharedCloudDatabase
+        guard let zones = try? await sdb.allRecordZones() else { return nil }
+        var best: (at: Date, data: Foundation.Data)?
+        for z in zones where z.zoneID.zoneName == zoneID.zoneName {
+            guard let rec = try? await sdb.record(for: CKRecord.ID(recordName: recordID.recordName, zoneID: z.zoneID)),
+                  let d = rec["state"] as? Foundation.Data else { continue }
+            let at = rec["at"] as? Date ?? .distantPast
+            if best == nil || at > best!.at { best = (at, d) }
+        }
+        return best?.data
+    }
+
+    /// 아이폰 앱: 공유 받은 데이터베이스가 바뀌어도 조용한 푸시로 깨워 달라고 등록
+    static func subscribeShared() async {
+        let sub = CKDatabaseSubscription(subscriptionID: subID + "-shared")
+        let info = CKSubscription.NotificationInfo()
+        info.shouldSendContentAvailable = true
+        sub.notificationInfo = info
+        _ = try? await container.sharedCloudDatabase.modifySubscriptions(saving: [sub], deleting: [])
+    }
+
     /// 아이폰 앱: 구역이 바뀌면 조용한 푸시로 깨워 달라고 등록 (한 번 등록하면 남지만 켤 때마다 다시 해도 됨)
     static func subscribe() async {
         guard await ensureZone() else { return }
