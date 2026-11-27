@@ -54,6 +54,7 @@ final class DogSkin {
     private var shells: [ModelEntity] = []
     private let headPivot = Entity(), jawPivot = Entity()
     private var eyes: [ModelEntity] = [], eyeRest: [SIMD3<Float>] = []
+    private var eyeS = SIMD3<Float>(1, 1, 1)          // 눈 크기 (고양이 0.85·아몬드 꼴)
     private var eyeHolders: [Entity] = []
     private var eyeInner: [[ModelEntity]] = []           // 고양이: 감을 때 더 납작해지는 홍채·동공
     private var tongue: ModelEntity?
@@ -309,7 +310,8 @@ final class DogSkin {
         em.clearcoatRoughness = .init(scale: 0.03)
         let cat = D.kind == .cat
         for s: Float in [1, -1] {
-            let c = SIMD3<Float>(s * D.eye.x, D.eye.y, D.eye.z) - hr
+            // 고양이 눈은 1.2mm 안으로 (0.13.26: 얼굴 면 위에 붙어 튀어나와 보였음 — 사진은 눈이 눈두덩 안에 들어가 있음)
+            let c = SIMD3<Float>(s * D.eye.x, D.eye.y, D.eye.z - (cat ? 0.0012 : 0)) - hr
             // 눈 하나 = 받침(holder): 감을 때 받침을 위아래로 누름
             let holder = Entity()
             holder.position = c
@@ -319,13 +321,13 @@ final class DogSkin {
                 // 홍채·동공은 감을 때 더 빨리 납작해져, 다 감으면 검은 테만 가는 선으로 남음
                 holder.orientation = Q.ry(s * 0.10)
                 // 0.13.26: 눈을 85% 크기로 — 사진 속 친칠라보다 눈이 얼굴에서 너무 커 보였음 (눈 자리·감기 계산은 그대로)
-                holder.scale = SIMD3<Float>(repeating: 0.85)
+                eyeS = SIMD3<Float>(0.85, 0.78, 0.85)                  // 살짝 아몬드 꼴 (위아래가 조금 좁음) — 감기 계산(매 화면 holder 크기)에 곱함
                 let iris = ModelEntity(mesh: .generateSphere(radius: D.eyeR), materials: [em])
                 iris.scale = SIMD3<Float>(1, 1, 0.6)
                 holder.addChild(iris)
                 let pupil = ModelEntity(mesh: .generateSphere(radius: 1), materials: [DogSkin.plain(SIMD3<Float>(0.02, 0.02, 0.02), rough: 0.1)])
                 pupil.position = SIMD3<Float>(0, 0, D.eyeR * 0.52)
-                pupil.scale = SIMD3<Float>(D.eyeR * 0.33, D.eyeR * 0.54, D.eyeR * 0.16)      // 0.13.6: 실내 사진처럼 둥근 편 (가는 세로 동공은 뱀눈처럼 보였음)
+                pupil.scale = SIMD3<Float>(D.eyeR * 0.25, D.eyeR * 0.44, D.eyeR * 0.16)      // 0.13.26: 사진처럼 작은 동공 (밝은 곳의 고양이)      // 0.13.6: 실내 사진처럼 둥근 편 (가는 세로 동공은 뱀눈처럼 보였음)
                 holder.addChild(pupil)
                 let rim = ModelEntity(mesh: .generateSphere(radius: D.eyeR * 1.13), materials: [DogSkin.plain(SIMD3<Float>(0.08, 0.075, 0.075), rough: 0.5)])
                 rim.position = SIMD3<Float>(0, 0, -D.eyeR * 0.32)
@@ -336,6 +338,12 @@ final class DogSkin {
             } else {
                 let e = ModelEntity(mesh: .generateSphere(radius: D.eyeR), materials: [em])
                 holder.addChild(e)
+                if D.look != "cocker" { eyeS = SIMD3<Float>(repeating: 0.86) }      // 말티즈 눈은 코보다 작게 (사진 비율: 눈 지름 ≈ 코 너비의 2/3)
+                // 0.13.26: 눈가 검은 테(말티즈·코카의 눈 둘레 검은 피부) — 눈이 털 위에 붙은 구슬처럼 보이지 않고 눈두덩에 박혀 보이게
+                let rim = ModelEntity(mesh: .generateSphere(radius: D.eyeR * 1.16), materials: [DogSkin.plain(D.look == "cocker" ? SIMD3<Float>(0.10, 0.06, 0.04) : SIMD3<Float>(0.05, 0.045, 0.045), rough: 0.6)])
+                rim.position = SIMD3<Float>(0, 0, -D.eyeR * 0.30)
+                rim.scale = SIMD3<Float>(1, 1, 0.65)
+                holder.addChild(rim)
                 eyes.append(e)
                 eyeInner.append([])
             }
@@ -344,12 +352,28 @@ final class DogSkin {
         }
         var nm = PhysicallyBasedMaterial()
         // 코: 말티즈는 검은 코, 친칠라는 장밋빛 분홍 코
-        nm.baseColor = .init(tint: DogSkin.color(cat ? SIMD3<Float>(0.79, 0.54, 0.53) : SIMD3<Float>(0.02, 0.018, 0.018)))      // 친칠라 코: 장밋빛 분홍 (0.12.6)
-        nm.roughness = .init(floatLiteral: 0.32)
+        nm.baseColor = .init(tint: DogSkin.color(cat ? SIMD3<Float>(0.79, 0.54, 0.53) : SIMD3<Float>(0.06, 0.055, 0.055)))   // 0.13.26: 짙은 먹색 (콧구멍이 보이게 — 아주 검으면 콧구멍과 구분 안 됨)      // 친칠라 코: 장밋빛 분홍 (0.12.6)
+        nm.roughness = .init(floatLiteral: cat ? 0.32 : 0.48)          // 0.13.26: 개 코는 촉촉한 가죽 — 매끈한 플라스틱 구슬처럼 번들거리지 않게
         let nose = ModelEntity(mesh: .generateSphere(radius: 1), materials: [nm])
         nose.position = D.nose - hr
         nose.scale = D.noseS
         headPivot.addChild(nose)
+        if !cat {
+            // 콧구멍 둘 (앞 아래, 바깥으로 휜 쉼표 꼴) + 코 아래 가운데 홈 — 0.13.25 까지는 매끈한 검은 공 하나였음
+            let ns = D.noseS
+            let hole = DogSkin.plain(SIMD3<Float>(0.004, 0.004, 0.004), rough: 0.95)
+            for sx: Float in [1, -1] {
+                let h = ModelEntity(mesh: .generateSphere(radius: 1), materials: [hole])
+                h.position = D.nose - hr + SIMD3<Float>(sx * ns.x * 0.42, -ns.y * 0.12, ns.z * 0.78)
+                h.scale = SIMD3<Float>(ns.x * 0.24, ns.y * 0.20, ns.z * 0.26)
+                h.orientation = Q.rz(sx * 0.5)
+                headPivot.addChild(h)
+            }
+            let g = ModelEntity(mesh: .generateSphere(radius: 1), materials: [hole])
+            g.position = D.nose - hr + SIMD3<Float>(0, -ns.y * 0.62, ns.z * 0.62)
+            g.scale = SIMD3<Float>(ns.x * 0.06, ns.y * 0.40, ns.z * 0.12)
+            headPivot.addChild(g)
+        }
         if cat {
             // 친칠라 코 (0.12.8, tools/preview.py 와 같음): 위가 넓고 아래가 좁은 둥근 세모 + 콧구멍 둘 + 코 밑 인중 선.
             // 0.12.7 까지는 작은 타원 하나라 '코가 너무 작고 이상'했음
@@ -456,8 +480,8 @@ final class DogSkin {
         let open: Float = 1 - lidv
         let h: Float = 0.14 + 0.86 * open
         for (i, e) in eyeHolders.enumerated() {
-            e.scale = SIMD3<Float>(1, h, 1)
-            e.position = eyeRest[i] - SIMD3<Float>(0, D.eyeR * 0.35 * (1 - h), 0)
+            e.scale = eyeS * SIMD3<Float>(1, h, 1)
+            e.position = eyeRest[i] - SIMD3<Float>(0, D.eyeR * 0.35 * (1 - h) * eyeS.y, 0)
             // 고양이: 홍채·동공은 더 빨리 납작해짐 (다 감으면 검은 테 선만)
             let k: Float = max(0.02, (h - 0.14) / 0.86)
             for c in eyeInner[i] { c.scale.y = (c === eyes[i] ? 1 : D.eyeR * 0.62) * k }

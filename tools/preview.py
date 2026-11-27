@@ -93,16 +93,20 @@ for(const nm of names){ const [name,azo]=nm.split('@'); const s=new THREE.Scene(
   const m=new THREE.MeshStandardMaterial({map:fur,color:c,roughness:0.9,alphaTest:k==0?0:Math.min(0.97,0.14+0.84*t),side:THREE.FrontSide});
   grp.add(new THREE.Mesh(g,m)); }
  const em=new THREE.MeshStandardMaterial({color:J.cat?(J.age!==null&&J.age<50?0x5478a8:0x6b99bd):(J.cocker?0x1c0f08:0x0b0705),roughness:0.08});
- for(const e of J.eyes){ const op=J.open===undefined?1:Math.max(.12,J.open); const eg=new THREE.Group(); eg.position.fromArray(e); const es=J.cat?.85:1; eg.scale.set(es,op*es,es); grp.add(eg);
+ for(const e of J.eyes){ const op=J.open===undefined?1:Math.max(.12,J.open); const eg=new THREE.Group(); eg.position.fromArray(e); if(J.cat){ eg.position.z-=.0012*J.noseS; } const es=J.cat?.85:(J.cocker?1:.86); eg.scale.set(es,op*es*(J.cat?.92:1),es); grp.add(eg);
   if(J.cat){ const ir=new THREE.Mesh(new THREE.SphereGeometry(J.eyeR,24,16),em); ir.scale.set(1,1,.6); eg.add(ir);
-   const pu=new THREE.Mesh(new THREE.SphereGeometry(1,16,12),new THREE.MeshStandardMaterial({color:0x050505,roughness:.1})); pu.position.z=J.eyeR*.52; pu.scale.set(J.eyeR*.33,J.eyeR*.54,J.eyeR*.16); eg.add(pu);
+   const pu=new THREE.Mesh(new THREE.SphereGeometry(1,16,12),new THREE.MeshStandardMaterial({color:0x050505,roughness:.1})); pu.position.z=J.eyeR*.52; pu.scale.set(J.eyeR*.25,J.eyeR*.44,J.eyeR*.16); eg.add(pu);
    const rim=new THREE.Mesh(new THREE.SphereGeometry(J.eyeR*1.13,24,16),new THREE.MeshStandardMaterial({color:0x151313,roughness:.5})); rim.position.z=-J.eyeR*.32; rim.scale.set(1,1,.6); eg.add(rim); }
-  else { const m=new THREE.Mesh(new THREE.SphereGeometry(J.eyeR,24,16),em); eg.add(m); } }
- const nm2=new THREE.Mesh(new THREE.SphereGeometry(1,24,16),new THREE.MeshStandardMaterial({color:J.cat?0xc98a88:0x080808,roughness:0.25})); nm2.position.fromArray(J.nose); if(J.cat){ nm2.scale.set(.0085*J.noseS,.0040*J.noseS,.0042*J.noseS); nm2.position.y+=.0019*J.noseS; nm2.material.color.setHex(0xd98c94);
+  else { const m=new THREE.Mesh(new THREE.SphereGeometry(J.eyeR,24,16),em); eg.add(m);
+   const rim=new THREE.Mesh(new THREE.SphereGeometry(J.eyeR*1.16,24,16),new THREE.MeshStandardMaterial({color:J.cocker?0x1a0f0a:0x0e0c0c,roughness:.6})); rim.position.z=-J.eyeR*.30; rim.scale.set(1,1,.65); eg.add(rim); } }
+ const nm2=new THREE.Mesh(new THREE.SphereGeometry(1,24,16),new THREE.MeshStandardMaterial({color:J.cat?0xc98a88:0x080808,roughness:0.25})); nm2.position.fromArray(J.nose); if(J.cat){ J.noseS*=.8; nm2.scale.set(.0085*J.noseS,.0040*J.noseS,.0042*J.noseS); nm2.position.y+=.0019*J.noseS; nm2.material.color.setHex(0xd98c94);
    const lo=new THREE.Mesh(new THREE.SphereGeometry(1,20,14),nm2.material); lo.position.fromArray(J.nose); lo.position.y-=.0021*J.noseS; lo.position.z-=.0004*J.noseS; lo.scale.set(.0047*J.noseS,.0040*J.noseS,.0036*J.noseS); grp.add(lo);
    const nmat=new THREE.MeshStandardMaterial({color:0x8a4a52,roughness:.5});
    for(const sx of [1,-1]){ const ns=new THREE.Mesh(new THREE.SphereGeometry(1,12,8),nmat); ns.position.fromArray(J.nose); ns.position.x+=sx*.0034*J.noseS; ns.position.y-=.0006*J.noseS; ns.position.z+=.0030*J.noseS; ns.scale.set(.0017*J.noseS,.0011*J.noseS,.0012*J.noseS); grp.add(ns); }
-   const ph=new THREE.Mesh(new THREE.SphereGeometry(1,10,8),nmat); ph.position.fromArray(J.nose); ph.position.y-=.0068*J.noseS; ph.position.z-=.0010*J.noseS; ph.scale.set(.0007*J.noseS,.0032*J.noseS,.0010*J.noseS); grp.add(ph); } else nm2.scale.set(.0125*J.noseS,.0095*J.noseS,.0085*J.noseS); grp.add(nm2);
+   const ph=new THREE.Mesh(new THREE.SphereGeometry(1,10,8),nmat); ph.position.fromArray(J.nose); ph.position.y-=.0068*J.noseS; ph.position.z-=.0010*J.noseS; ph.scale.set(.0007*J.noseS,.0032*J.noseS,.0010*J.noseS); grp.add(ph); } else { nm2.scale.set(.0125*J.noseS,.0095*J.noseS,.0085*J.noseS); nm2.material.roughness=.48; nm2.material.color.setRGB(.06,.055,.055);
+   const hm=new THREE.MeshStandardMaterial({color:0x010101,roughness:.95}); const sx0=.0125*J.noseS, sy0=.0095*J.noseS, sz0=.0085*J.noseS;
+   for(const sx of [1,-1]){ const h=new THREE.Mesh(new THREE.SphereGeometry(1,12,8),hm); h.position.fromArray(J.nose); h.position.x+=sx*sx0*.42; h.position.y-=sy0*.12; h.position.z+=sz0*.78; h.scale.set(sx0*.24,sy0*.20,sz0*.26); h.rotation.z=sx*.5; grp.add(h); }
+   const gg=new THREE.Mesh(new THREE.SphereGeometry(1,10,8),hm); gg.position.fromArray(J.nose); gg.position.y-=sy0*.62; gg.position.z+=sz0*.62; gg.scale.set(sx0*.06,sy0*.40,sz0*.12); grp.add(gg); } grp.add(nm2);
  const fl=new THREE.Mesh(new THREE.PlaneGeometry(3,3),new THREE.MeshStandardMaterial({color:0x9a8f80,roughness:1})); fl.rotation.x=-Math.PI/2; s.add(fl);
  if(q.get('sk')){ for(const p of J.joints){const m=new THREE.Mesh(new THREE.SphereGeometry(.004),new THREE.MeshBasicMaterial({color:0xff0000,depthTest:false})); m.position.fromArray(p); m.renderOrder=9; grp.add(m);} }
  const cam=new THREE.PerspectiveCamera(30,1,0.01,10); const a=(az+parseFloat(azo||0))*Math.PI/180,e=el*Math.PI/180; const cy=parseFloat(q.get('cy')||'0.15')*J.g, dd=dist*(q.get('fit')?J.g:1);

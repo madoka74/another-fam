@@ -70,9 +70,11 @@ def sdf_ear(s):
         q = p - base
         a, w, c = q @ u, q @ b, q @ n
         loc = np.stack([w, a, c], 1)
-        d1 = sd_ell(loc, (0, .008, 0), (.0165, .013, .0048))
-        d2 = sd_ell(loc, (0, .021, -.0005), (.0085, .0105, .0040))
-        return smin(d1, d2, .006)
+        # 0.13.26: 사진처럼 끝이 둥글게 뾰족한 귀 — 예전엔 아래가 넓고 끝이 낮아, 털을 입히면 동그란 털뭉치로 보였음
+        d1 = sd_ell(loc, (0, .009, 0), (.0170, .0140, .0046))
+        d2 = sd_ell(loc, (0, .0225, -.0005), (.0078, .0125, .0038))
+        d3 = sd_ell(loc, (0, .031, -.0008), (.0035, .0060, .0030))
+        return smin(smin(d1, d2, .006), d3, .004)
     return f
 
 
@@ -119,7 +121,9 @@ def fur_fields(v, n, part):
         comb[leg] = (0, -.45, -.10)
         # 머리: 짧게(얼굴이 보이게), 볼·뒷머리는 풍성, 눈·코·입 둘레는 아주 짧게
         head = z > .100
-        hl = .026 + .010 * ss(y, .215, .250)
+        # 0.13.26: 이마·정수리 앞쪽은 짧게(사진: 얼굴과 이마는 짧은 털, 볼·뒷머리·갈기가 풍성) — 예전엔 이마 털(2.6~3.6cm)이
+        # 사방으로 서서 얼굴 윗부분이 털뭉치로 덮여 보였음
+        hl = (.014 + .016 * ss(-z, -.150, -.110)) + .006 * ss(y, .215, .250)
         cheek = head & (np.abs(x) > .028) & (y < .215)
         L = np.where(head, hl, L)
         L = np.where(cheek, .048, L)
@@ -149,8 +153,8 @@ def fur_fields(v, n, part):
         fr = np.stack([np.sign(x) * .42, np.full(N, .1), np.ones(N)], 1)
         fr /= np.linalg.norm(fr, axis=1, keepdims=True)
         inner = (n * fr).sum(1) > 0.15
-        L[:] = .010; lg[:] = .2
-        L = np.where(inner, .018, L)
+        L[:] = .006; lg[:] = .2
+        L = np.where(inner, .013, L)
         comb[:] = (0, .35, 0)
         comb[inner] = (0, .45, .25)
     return L, lg, comb
@@ -272,7 +276,7 @@ def main():
             "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE), "eyeR": EYE_R, "nose": list(NOSE),
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
-            "noseS": [.0085, .0056, .0042], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones,
+            "noseS": [.0068, .0045, .0036], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones,
             "mouth": [0, .1918, .1500], "mouthS": [.0080, .0030, .0080], "tongue": [0, .1940, .1495], "tongueS": [.0048, .0018, .0070],
             "fur": "cat_fur"}
     js = json.dumps(meta).encode()
