@@ -1640,8 +1640,12 @@ final class Dog {
         // 그 밖: 마음(want)에 따라 고름 — 곁에 머물기 / 오기 · 냄새 맡으며 돌아다니기 · 창밖 구경 · 소파 · 떨어진 곳에서 쉬기
         let near = dUser < 1.4
         let opening = (Array(s.room.windows.values) + Array(s.room.doors.values)).filter { simd_distance($0, pos) < 6 }
-        let perchNear = stage.rawValue >= Stage.adolescent.rawValue && (stage != .senior || p.has("steps"))
-            ? s.room.perches.values.min(by: { simd_distance($0.center, pos) < simd_distance($1.center, pos) }).flatMap { simd_distance($0.center, pos) < 4 ? $0 : nil } : nil
+        // 0.13.30: 어린 강아지(생후 9주~)부터, 오를 수 있는 높이의 면 중에서 (예전: 6개월부터·가장 가까운 면 하나만 — 그게 높으면 못 오름)
+        let fyy = s.room.floorY ?? pos.y
+        let perchNear = stage.rawValue >= Stage.juvenile.rawValue && (stage != .senior || p.has("steps"))
+            ? s.room.perches.values.filter { simd_distance($0.center, pos) < 4 && $0.center.y - fyy <= jumpUpMax() }.randomElement() : nil
+        // 내가 소파·의자에 앉아 있으면 곁으로 (곁에 있고 싶을수록 자주)
+        if joinSeat(0.25 + 0.5 * want) { return }
         let tired: Float = p.energy < 0.6 ? 1 : 0.35
         var opts: [(String, Float)] = [
             (near ? "stay" : "come", near ? want : want * 0.8),
@@ -1649,7 +1653,7 @@ final class Dog {
             ("rest", 0.22 * tired * (near ? 1 - want : 1)),
         ]
         if !opening.isEmpty { opts.append(("watch", 0.15)) }
-        if perchNear != nil { opts.append(("perch", 0.08)) }
+        if perchNear != nil { opts.append(("perch", 0.14)) }
         let total = opts.reduce(Float(0)) { $0 + $1.1 }
         var r = Float.random(in: 0...total)
         var pick = "stay"
@@ -1668,7 +1672,7 @@ final class Dog {
         case "watch":
             if let w = opening.randomElement(), let q = watchSpot(w) { spot = q; begin(.watch); return }
         case "perch":
-            if let pc = perchNear { onPerch = nil; perchGoal = pc; begin(.perch); return }
+            if let pc = perchNear { onPerch = nil; perchGoal = pc; perchAim = nil; begin(.perch); return }
         case "rest":
             // 그 자리에 엎드려 한동안 쉼 (잠은 아님 — 눈 뜨고 둘레를 봄)
             let dur = young ? Double.random(in: 8...20) : Double.random(in: 15...40)
@@ -2931,27 +2935,45 @@ final class Dog {
         let fy = s.room.floorY ?? pos.y
         switch phase {
         case 0:
-            // 면 가장자리 앞 바닥으로
-            let c = SIMD2<Float>(pc.center.x, pc.center.z)
-            let dir = xz - c
-            let l = max(1e-3, simd_length(dir))
-            let edge: Float = min(pc.half.x, pc.half.y) + 0.22
-            guard let cell = s.room.nav.nearest(c.x + dir.x / l * edge, c.y + dir.y / l * edge, r: 8) else { begin(.idle, for: 1); return }
+            // 면 가장자리 앞 바닥으로 — 오를 자리(내 곁)가 있으면 그 자리에서 가장 가까운 가장자리 앞
+            var want: SIMD2<Float>
+            if let a = perchAim {
+                let d = a - pc.center
+                let lx = simd_dot(d, pc.ax), lz = simd_dot(d, pc.az)
+                let ex = pc.half.x - abs(lx), ez = pc.half.y - abs(lz)
+                let out3 = ex < ez ? pc.ax * (lx < 0 ? -1 : 1) : pc.az * (lz < 0 ? -1 : 1)
+                let o = SIMD2<Float>(out3.x, out3.z) * (max(0, min(ex, ez)) + 0.22)
+                want = SIMD2<Float>(a.x, a.z) + o
+            } else {
+                let c = SIMD2<Float>(pc.center.x, pc.center.z)
+                let dir = xz - c
+                let l = max(1e-3, simd_length(dir))
+                let edge: Float = min(pc.half.x, pc.half.y) + 0.22
+                want = c + dir / l * edge
+            }
+            guard let cell = s.room.nav.nearest(want.x, want.y, r: 8) else { perchAim = nil; begin(.idle, for: 1); return }
             perchSpot = s.room.nav.center(cell)
             phase = 1
         case 1:
             let r = travel(dt, to: perchSpot, reach: 0.08, fast: 0)
-            if r == -1 { perchGoal = nil; begin(.idle, for: 1); return }
+            if r == -1 { perchGoal = nil; perchAim = nil; begin(.idle, for: 1); return }
             if r == 1 { phase = 2 }
         case 2:
-            if !face(pc.center, dt, rate: 4) { return }
-            // 오를 수 있는 높이인지 (어른 50cm, 계단이 있으면 노견도)
+            if !face(perchAim ?? pc.center, dt, rate: 4) { return }
             let h = pc.center.y - fy
-            // 고양이는 더 높이 뛰어오름 (페르시안은 몸이 무거워 다른 고양이보다는 낮게)
-            if h > (cat ? 0.95 : 0.52) * g + (mine.has("steps") ? 0.2 : 0) { perchGoal = nil; anim.overlay("look_up"); begin(.idle, for: 2); return }
+            if h > jumpUpMax() {
+                perchGoal = nil
+                if perchAim != nil && !cat {
+                    // 내 곁에 오르고 싶은데 아직 못 오르는 높이 (어린 강아지): 앉아 올려다보며 낑낑 — 안아 올려 달라고 (0.13.30)
+                    anim.setPosture("sit"); anim.overlay("look_up"); whine()
+                    perchAim = nil
+                    begin(.idle, for: Double.random(in: 4...7))
+                } else { perchAim = nil; anim.overlay("look_up"); begin(.idle, for: 2) }
+                return
+            }
             anim.play("jump_up", then: "stand")
             fromP = pos
-            let c = SIMD3<Float>(pc.center.x, pc.center.y, pc.center.z)
+            let c = perchAim ?? SIMD3<Float>(pc.center.x, pc.center.y, pc.center.z)
             let v = c - pos
             let hl = max(1e-3, simd_length(SIMD2<Float>(v.x, v.z)))
             let inset: Float = min(hl, 0.30)
@@ -2963,7 +2985,7 @@ final class Dog {
             pos = fromP + (toP - fromP) * u
             pos.y = fromP.y + (toP.y - fromP.y) * Q.ss(u) + arc
             if actT > 0.9 {
-                onPerch = pc; phase = 4; fx("thump", gain: pc.lap ? -32 : -26)
+                onPerch = pc; phase = 4; perchAim = nil; fx("thump", gain: pc.lap ? -32 : -26)
                 if pc.lap {
                     // 무릎 위: 식빵 자세나 웅크려 오래 (2~7분), 골골
                     anim.setPosture(Bool.random() ? "loaf" : "curl")
@@ -3012,13 +3034,29 @@ final class Dog {
             let u = min(1, max(0, (actT - 0.25) / 0.4))
             pos = fromP + (toP - fromP) * u
             pos.y = fromP.y + (toP.y - fromP.y) * (u * u)
-            if actT > 1.0 { fx("thump", gain: -24); perchGoal = nil; begin(.idle, for: 1) }
+            if actT > 1.0 { fx("thump", gain: -24); perchGoal = nil; perchAim = nil; begin(.idle, for: 1) }
         }
     }
     private var fromP = SIMD3<Float>(0, 0, 0), toP = SIMD3<Float>(0, 0, 0)
     private var perchSpot = SIMD2<Float>(0, 0)
     private var perchPullT: Float = 0
     private var perchWhines = 0
+    private var perchAim: SIMD3<Float>?            // 오를 면 위의 자리 (내 곁) — 없으면 면 가운데 쪽
+    private var joinNext: Double = 0
+    /// 뛰어오를 수 있는 높이 (0.13.30 다시 봄): 다 큰 말티즈·코카 약 52cm(소파 앉는 면 40~45cm 넉넉), 어린 강아지는 몸 크기만큼 낮게,
+    /// 고양이는 몸 크기의 거의 두 배까지. 계단이 있으면 20cm 더
+    private func jumpUpMax() -> Float { (cat ? 0.95 : 0.52) * g + (mine.has("steps") ? 0.2 : 0) }
+    /// 내가 소파·의자에 앉아 있으면 그 면 위 내 곁으로 (강아지·고양이 모두 — 곁에 있고 싶을 때)
+    private func joinSeat(_ chance: Float) -> Bool {
+        guard s.now > joinNext, stage.rawValue >= Stage.juvenile.rawValue, stage != .senior || mine.has("steps"),
+              simd_distance(pos, s.userPos) < 5, let seat = s.seatBeside(xz) else { return false }
+        let pc = seat.0, aim = seat.1
+        joinNext = s.now + Double.random(in: 45...120)
+        guard Float.random(in: 0...1) < chance else { return false }
+        onPerch = nil; perchGoal = pc; perchAim = aim
+        begin(.perch)
+        return true
+    }
     /// 지금 높은 곳에서 q 쪽 바닥으로 뛰어내림 (줄에 끌리거나, 너무 높아 낑낑대다 끝내 내려올 때)
     private func jumpDown(toward q: SIMD2<Float>) {
         guard let pc = onPerch else { return }
@@ -3616,10 +3654,14 @@ extension Dog {
         if r < 0.14, stage.rawValue >= Stage.social.rawValue, let sc = s.propBase("scratcher"), sc.heldBy == nil, simd_distance(sc.pos, pos) < 5 {
             target = sc; begin(.scratch); return
         }
-        // 높은 곳(소파 등): 고양이는 높은 자리를 좋아함
+        // 내가 소파·의자에 앉아 있으면 그 위 내 곁으로 (무릎은 위에서 따로)
+        if joinSeat(0.2 + 0.4 * p.bond) { return }
+        // 높은 곳(소파 등): 고양이는 높은 자리를 좋아함 — 오를 수 있는 높이의 면 중에서 (0.13.30: 예전엔 가장 가까운 면 하나만)
+        let fyc = s.room.floorY ?? pos.y
         if r < 0.32, stage.rawValue >= Stage.juvenile.rawValue, stage != .senior || p.has("steps"),
-           let pc = s.room.perches.values.min(by: { simd_distance($0.center, pos) < simd_distance($1.center, pos) }), simd_distance(pc.center, pos) < 4 {
+           let pc = s.room.perches.values.filter({ simd_distance($0.center, pos) < 4 && $0.center.y - fyc <= jumpUpMax() }).randomElement() {
             onPerch = nil
+            perchAim = nil
             perchGoal = pc
             begin(.perch)
             return

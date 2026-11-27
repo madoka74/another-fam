@@ -390,6 +390,31 @@ final class PlaySession {
         return Perch(center: SIMD3<Float>(c.x, y, c.y), ax: SIMD3<Float>(sd.x, 0, sd.y), az: SIMD3<Float>(f.x, 0, f.y), half: SIMD2<Float>(0.15, 0.12), lap: true)
     }
 
+    /// 내가 앉아 있는 소파·의자 면(스캔한 앉는 면)과 그 위 내 곁 자리 (0.13.30): 엉덩이 옆 45~60cm, 면 가장자리에서 8cm 안쪽,
+    /// 다른 팸이 이미 있는 자리는 빼고 from(팸)에 가까운 쪽. 의자처럼 곁에 자리가 없으면 nil
+    func seatBeside(_ from: SIMD2<Float>) -> (Perch, SIMD3<Float>)? {
+        guard userMode == 1, now - userModeAt > 3 else { return nil }
+        let f = SIMD2<Float>(sin(bodyYaw), cos(bodyYaw)), sd = SIMD2<Float>(f.y, -f.x)
+        for pc in room.perches.values {
+            let d = SIMD3<Float>(hipXZ.x, pc.center.y, hipXZ.y) - pc.center
+            guard abs(simd_dot(d, pc.ax)) < pc.half.x + 0.25, abs(simd_dot(d, pc.az)) < pc.half.y + 0.25 else { continue }
+            var best: SIMD3<Float>?
+            for sg: Float in [1, -1] {
+                for off: Float in [0.45, 0.60] {
+                    let c2 = hipXZ + sd * (sg * off) + f * 0.05
+                    let c = SIMD3<Float>(c2.x, pc.center.y, c2.y)
+                    let l = c - pc.center
+                    guard abs(simd_dot(l, pc.ax)) < pc.half.x - 0.08, abs(simd_dot(l, pc.az)) < pc.half.y - 0.08 else { continue }
+                    if dogs.contains(where: { simd_distance($0.pos, c) < 0.3 }) { continue }
+                    if best == nil || simd_distance(c2, from) < simd_distance(SIMD2<Float>(best!.x, best!.z), from) { best = c }
+                    break
+                }
+            }
+            if let b = best { return (pc, b) }
+        }
+        return nil
+    }
+
     /// 앉은 내 몸(다리·무릎) 윗면 높이 — 몸 어림에서: 바닥에 앉으면 뻗은 다리 허벅지 16cm → 발목 10cm, 책상다리 무릎 14cm
     /// (단면이 둥글어 가장자리는 낮게, 키에 맞춤), 의자·소파면 엉덩이 앞 5~45cm·옆 ±17cm 허벅지 위
     func bodyTop(_ p: SIMD2<Float>) -> Float? {
