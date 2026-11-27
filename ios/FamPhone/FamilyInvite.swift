@@ -10,7 +10,12 @@ enum FamilyInvite {
     static func present() async -> String? {
         let share: CKShare
         do { share = try await CloudSync.zoneShare() } catch {
-            return "초대를 만들지 못했어요. 아이클라우드 로그인과 인터넷 연결을 확인해 주세요"
+            // 0.13.38: 왜 못 만들었는지 그대로 보여 줌 (추측으로 고치지 않으려고) — 코드·애플이 준 설명
+            let ck = error as? CKError
+            var why = "\(error.localizedDescription)"
+            if let ck { why = "CKError \(ck.code.rawValue) · " + why }
+            if let ck, let inner = ck.partialErrorsByItemID?.values.first { why += " · " + inner.localizedDescription }
+            return "초대를 만들지 못했어요 — \(why)"
         }
         let c = UICloudSharingController(share: share, container: CloudSync.container)
         c.availablePermissions = [.allowPrivate, .allowReadOnly]

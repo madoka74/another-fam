@@ -209,7 +209,7 @@ struct PhoneView: View {
                             Task { inviteNote = await FamilyInvite.present() }
                         } label: { Label("가족 초대하기", systemImage: "person.badge.plus") }
                     }
-                    if let n = inviteNote ?? m.shareNote { Text(n).font(.footnote).foregroundStyle(.secondary) }
+                    if let n = inviteNote ?? m.shareNote { Text(n).font(.footnote).foregroundStyle(.secondary).textSelection(.enabled) }
                 } header: { Text("가족") } footer: {
                     if m.source == .own {
                         Text("가족의 아이폰에 어나더 팸을 설치하고 보낸 링크를 열면, 같은 팸 소식과 알림을 받아요. 가족은 보기만 해요")
