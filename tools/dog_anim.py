@@ -95,7 +95,9 @@ def solve(s, pre=0., skip={}):
             # 전엔 '내릴지 말지'가 장마다 갈려 몸이 한 장 만에 1~3cm 툭 오르내렸고(뛰어오르기 박차기·기지개),
             # 세 번째로 내린 뒤엔 다리를 다시 풀지 않아 그만큼 발이 바닥 밑으로 들어갔음
             if v[0] != 'a' and v[1] <= .021:
-                w = min(1., max(0., (.021 - v[1]) / .016)) * skip.get(leg, 1)
+                # 바닥에 누운 몸(dy −0.10 아래 — 엎드리기·옆으로·웅크리기)은 내리지 않음: 접어 둔 발에 닿으려 몸을 끝까지 내리면
+                # 웅크려 자기가 4cm 더 가라앉아 몸이 바닥에 파묻힘 (−0.095 ~ −0.10 사이 서서히). 앉은 자세(−0.088)는 그대로 내림
+                w = min(1., max(0., (.021 - v[1]) / .016)) * skip.get(leg, 1) * min(1., max(0., (s["dy"] + .10) / .005))
                 if w <= 0: continue
                 i2 = IDX[leg + "0"] + 2
                 cy = (T[i2] + R[i2] @ (PAW_FRONT if leg[0] == "F" else PAW_HIND))[1]
@@ -117,8 +119,32 @@ CLIPS = []
 LEGLEN = {l: float(np.linalg.norm(REST[IDX[l + "1"]] - REST[IDX[l + "0"]]) + np.linalg.norm(REST[IDX[l + "2"]] - REST[IDX[l + "1"]])) for l in LEGS}
 
 
+def deflip(fr, loop, fps, lim_s=20.):
+    n = len(fr); lim = lim_s / fps
+    if n < 4: return fr
+    fr = [(p, q.copy(), e) for p, q, e in fr]
+    for leg in LEGS:
+        for jj in range(3):
+            j = IDX[leg + "0"] + jj
+            for _ in range(8):
+                st = [2 * np.arccos(min(1., abs(float(np.dot(fr[f - 1][1][j], fr[f][1][j]))))) for f in range(1, n)]
+                f = int(np.argmax(st)) + 1
+                if st[f - 1] <= lim: break
+                k = 1
+                while k < 8:
+                    a, b = max(0, f - 1 - k), min(n - 1, f + k)
+                    d = 2 * np.arccos(min(1., abs(float(np.dot(fr[a][1][j], fr[b][1][j])))))
+                    if d / (b - a) <= lim or (a == 0 and b == n - 1): break
+                    k += 1
+                a, b = max(0, f - 1 - k), min(n - 1, f + k)
+                qa, qb = fr[a][1][j], fr[b][1][j]
+                for g in range(a + 1, b):
+                    fr[g][1][j] = qslerp(qa, qb, ease((g - a) / (b - a)))
+    return fr
+
+
 AIRBORNE = {"jump_down"}
-FLOOR_LIFT = {"knee": -.012, "wrist": -.01, "paw": 0.}   # 누운 몸은 팔꿈치·손목 관절이 바닥에 닿아 있음 (털 두께만큼 바닥 아래는 가려져 안 보임)
+FLOOR_LIFT = {"knee": -.03, "wrist": -.015, "paw": 0.}   # 누운 몸은 팔꿈치·손목 관절이 바닥에 눌려 있음 (바닥 아래는 가려져 안 보이고, 들어 올리는 축이 발 쪽이라 팔꿈치까지 맞추면 다리가 휙 돌았음)
 
 
 def leg_low(p, q, leg):
@@ -185,9 +211,16 @@ def floor_fix(fr, loop, fps):
     ix = (lambda f: f % n) if loop else (lambda f: min(n - 1, max(0, f)))
 
     def need(p, q, leg, axw=None):
-        if leg_low(p, q, leg) >= -.0005: return 0.
+        # 3mm 안쪽은 털·바닥에 가려 안 보임 — 그만큼을 메우려고 축이 맞지 않는 다리를 크게 돌리던 것 (엎드리기 → 웅크리기 앞발)
+        if leg_low(p, q, leg) >= -.003: return 0.
         lo, hi = 0., 1.6
-        if leg_low(p, leg_turn(p, q, leg, hi, axw)[0], leg) < -.0005: return hi
+        if leg_low(p, leg_turn(p, q, leg, hi, axw)[0], leg) < -.0005:
+            # 이 축으로는 다 못 메움 (팔꿈치가 가장 낮을 때 등) — 가장 높이 드는 각까지만, 그것도 나아지지 않으면 그대로
+            # (전엔 끝값 1.6rad 를 그대로 써 다리가 휙 돌고 오히려 더 묻혔음)
+            ths = np.linspace(0, 1.6, 17)
+            lows = [leg_low(p, leg_turn(p, q, leg, t, axw)[0], leg) for t in ths]
+            k = int(np.argmax(lows))
+            return float(ths[k]) if lows[k] > lows[0] + .002 else 0.
         for _ in range(14):
             m = (lo + hi) / 2
             if leg_low(p, leg_turn(p, q, leg, m, axw)[0], leg) >= -.0005: hi = m
@@ -228,9 +261,11 @@ def clip(name, keys, loop=False, speed=0., mod=None, events=(), mask=None, tag="
         if mod: s = mod(copy.deepcopy(s), t)
         # 다리 방식(풀기/직접)이 바뀌는 구간은 양 끝을 풀어 사원수로 섞음
         swap = [l for l in LEGS if (a[l][0] == 'a') != (b[l][0] == 'a')]
-        # 0.13.34: 바닥에서 떼어 드는 다리(풀기 ↔ 직접 꺾기로 바뀌는 다리)는 아래에서 사원수로 섞으므로 '발이 땅에 닿게 몸 내리기'에서 서서히 뺌 (구간 앞 30%)
+        # 0.13.34: 바닥에서 떼어 드는 다리(풀기 ↔ 직접 꺾기로 바뀌는 다리)는 아래에서 사원수로 섞으므로 '발이 땅에 닿게 몸 내리기'에서 서서히 뺌 (0.1초에 걸쳐)
         # — 뒷다리로 서며 몸이 서는 동안 앞발을 땅에 붙이려고 몸을 내려 골반이 바닥 밑 16cm 까지 들어갔다가 한 장 만에 튀어 올랐음
-        p, q, e = solve(s, skip={l: max(0., 1 - u / .3) for l in swap} if 0 < u < 1 else {})
+        # 0.13.36: 0.1초(구간이 짧으면 다리 방식이 바뀌는 반 전까지)에 걸쳐 서서히 — 구간의 30% 로는 짧은 구간(뛰어내리기 0.2초)에서 0.06초라 몸이 툭 튐
+        span = min(.5, .1 / max(1e-6, t1 - t0))
+        p, q, e = solve(s, skip={l: 1 - ease(min(1., u / span)) for l in swap} if 0 < u < 1 else {})
         if swap and 0 < u < 1:
             _, qa, _ = solve(mix(a, b, 0)); _, qb, _ = solve(mix(a, b, 1))
             for l in swap:
@@ -261,6 +296,10 @@ def clip(name, keys, loop=False, speed=0., mod=None, events=(), mask=None, tag="
             fr[f] = solve(s, pre=drop[f] + (sm[f] - drop[f]) * w)
     # 0.13.35: 다리 관절·발이 바닥 밑이면 그 다리만 가장 적게 들어 올림 (어깨·엉덩 앞뒤·옆, 무릎, 발목 순으로 가볍게) —
     # 옆으로 눕기 전환·구르기·갓난아기·고양이 식빵 전환에서 아래쪽 발이 바닥에 4~9cm 묻혔음. 공중 동작(뛰어내리기)은 땅 높이가 달라 뺌
+    # 0.13.36: 다리 풀기(IK)가 두 답(팔꿈치 위·아래) 사이를 한 장 만에 건너뛰면(누운 몸이 낮아 앞발이 어깨 높이일 때 — 엎드리기 ↔ 웅크리기)
+    # 그 둘레 장들에 나눠 이어 줌 (1초에 20rad 넘게 도는 관절만, 걸음은 빼고)
+    if tag != "loco":
+        fr = deflip(fr, loop, fps)
     if name not in AIRBORNE and os.environ.get('NOFLOOR') is None:
         fr = floor_fix(fr, loop, fps)
     CLIPS.append(dict(name=name, n=n, fps=fps, loop=loop, speed=speed, events=[[round(float(t), 3), e] for t, e in events], mask=mask or "", tag=tag, fr=fr))
@@ -295,8 +334,10 @@ SIDE = S(dy=-.108, roll=1.42, dx=-.02, sp=(0, 0, 0), nk=(.1, 0, -.1), hd=(.1, 0,
          FL=('a', -.45, .05, 1.0, .5), FR=('a', -.3, -.12, 1.2, .5), HL=('a', -.25, .05, .9, -.3), HR=('a', -.1, -.12, 1.0, -.3))
 # 0.10.15: 웅크려 자기 — 머리를 들어 허공에 둔 채, 꼬리는 공중에 세운 채 자서 어색했음 → 턱을 뒷다리 쪽 바닥에 내려놓고
 # 꼬리는 머리 쪽으로 몸에 붙여 바닥에 (도넛처럼 말린 모습)
-CURL = S(DOWN, dy=-.103, roll=.35, sp=(.1, .55, 0), ch=(.1, .45, 0), nk=(.8, .75, 0), hd=(.45, .5, .35), tail=(1.3, .3), tailY=-.9, lid=1, wag=0,
-         HL=(.03, .014, .12, -1.3), HR=(.0, .014, .09, -1.3))
+# 0.13.36: 엎드린 몸(roll .35)에서 등뼈를 옆으로만 휘어, 등이 솟은 채 머리만 뒤로 돌린 덩어리처럼 보였음 (실제로 그렇게 자는 동물 없음) →
+# 실제 '도넛 자세': 옆으로 누워(roll 1.3) 등을 둥글게 말아(등뼈를 배 쪽으로 굽힘) 코가 뒷다리·꼬리 쪽에 닿고, 네 다리는 배 안쪽으로 접음
+CURL = S(SIDE, roll=1.3, sp=(.75, .1, 0), ch=(.7, .1, 0), nk=(.9, .25, 0), hd=(.6, 0, .3), tail=(1.8, 1.2), lid=1, wag=0,
+         FL=('a', -1.0, .05, 1.6, .9), FR=('a', -.8, -.12, 1.8, .9), HL=('a', -1.2, .05, 1.5, -.1), HR=('a', -1.0, -.12, 1.6, -.1))
 # 배 보이기 (0.10.0): 완전히 뒤집혀 목을 세운 채 버티던 자세(0.9) → 등을 대고 한쪽으로 살짝 기운 채 몸을 C자로 휘고,
 # 머리는 옆얼굴을 바닥에 툭 내려놓고, 앞발은 가슴 위로 접고, 뒷다리는 벌려 무릎을 굽힘 (실제 강아지가 배를 내보이며 늘어진 모습)
 BELLY = S(dy=-.106, roll=2.6, sp=(0, .22, 0), ch=(0, .16, 0), nk=(-.55, .25, -.35), hd=(-.25, .2, -.7), tail=(-.6, -.4), ear=(.6, .2), jaw=.12, tongue=.3, lid=.35, wag=.3,
@@ -391,8 +432,8 @@ trans("down", "sploot", DOWN, SPLOOT, 1.0, [(.45, SPLOOT_MID)])
 trans("sploot", "down", SPLOOT, DOWN, 1.0, [(.55, SPLOOT_MID)])
 trans("down", "side", DOWN, SIDE, 1.0, [(.5, S(DOWN, roll=.7, dy=-.104, dx=-.01))], [(.75, "thump")])
 trans("side", "down", SIDE, DOWN, 1.0, [(.5, S(DOWN, roll=.7, dy=-.104, dx=-.01))])
-trans("down", "curl", DOWN, CURL, 1.2)
-trans("curl", "down", CURL, DOWN, 1.0)
+trans("down", "curl", DOWN, CURL, 1.4, [(.45, S(DOWN, roll=.7, dy=-.104, dx=-.01))])   # 0.13.36: 옆으로 눕기처럼 굴러 누운 뒤 말기
+trans("curl", "down", CURL, DOWN, 1.2, [(.55, S(DOWN, roll=.7, dy=-.104, dx=-.01))])
 trans("side", "belly", SIDE, BELLY, .9, [(.5, S(BELLY, roll=2.2))])
 trans("belly", "side", BELLY, SIDE, .8, [(.5, S(SIDE, roll=2.2))])
 trans("sit", "beg", SIT, BEG, .6)
