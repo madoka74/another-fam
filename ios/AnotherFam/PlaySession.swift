@@ -341,15 +341,14 @@ final class PlaySession {
             // → 앉아 있는 동안 머리가 가장 뒤로 간 자리(똑바로 앉으면 머리가 엉덩이 바로 위, 눈은 6cm 앞)로 엉덩이를 계속 뒤로 바로잡고,
             //   '옮겨 앉음'은 머리 높이가 앉은 눈높이 그대로(숙이면 낮아짐)인 채 45cm 넘게 움직였을 때만
             let fwd = SIMD2<Float>(sin(bodyYaw), cos(bodyYaw))
-            let ahead = simd_dot(head - hipXZ, fwd)
-            // 뒤로 바로잡기는 앉은 눈높이 그대로(똑바로 앉음)일 때만 — 숙이면 눈이 낮아짐. 소파에 기대 머리가 엉덩이보다 뒤로 가는 것까지
-            // 따라가 엉덩이를 등받이 속으로 잡지 않게, 처음 어림에서 20cm 까지만 (숙인 채 앉아 처음 어림이 앞에 있었던 것은 바로잡을 만큼)
-            if ahead < 0.06 && eye > seatEye - 0.03 {
-                let back = simd_dot(hipStart - (hipXZ + fwd * (ahead - 0.06)), fwd)
-                if back < 0.20 { hipXZ += fwd * (ahead - 0.06) }
-            }
+            // 0.13.31: 엉덩이 = 앉아 있는 동안 머리 자리의 느린 평균(5초) — 숙이고(앞) 기대고(뒤) 둘러보는 머리 움직임이 엉덩이 둘레에서
+            // 오가므로 평균은 엉덩이 바로 위에 모임. 0.13.19~0.13.30 은 '머리가 가장 뒤로 간 자리'로 엉덩이를 뒤로만 바로잡아,
+            // 바닥에 앉아 뒤로 기대거나 손을 짚으면 엉덩이를 실제보다 한참 뒤(몸 안쪽)로 잡았음 → 허벅지에 올린 팸이 떨어졌음
+            hipXZ += (head - fwd * 0.05 - hipXZ) * min(1, dt / 5)
+            // 몸 방향도 앉아 있는 동안 보는 쪽의 느린 평균(8초)으로 (앉으며 몸을 돌려도 따라옴). 내가 팸을 몸 위에 놓아 잰 자리가 있으면 아래에서 그쪽으로
+            if !bodySpots.contains(where: { $0.mode == userMode && $0.measured }) { bodyYaw += Q.adiff(hy, bodyYaw) * min(1, dt / 8) }
             if eye > seatEye { seatEye += (eye - seatEye) * min(1, 2 * dt) }
-            if simd_distance(head, hipXZ) > 0.45 && eye > seatEye - 0.06 { shiftT += dt } else { shiftT = max(0, shiftT - 2 * dt) }
+            if simd_distance(head, hipXZ) > 0.55 && eye > seatEye - 0.06 { shiftT += dt } else { shiftT = max(0, shiftT - 2 * dt) }
             if shiftT > 2 { bodyYaw = hy; hipXZ = head - SIMD2<Float>(sin(hy), cos(hy)) * 0.06; hipStart = hipXZ; shiftT = 0; seatY = nil; bodySpots.removeAll() }
             // 의자·소파 앉은 높이: 무릎 쪽(엉덩이 앞 25cm) 아래 스캔 면, 0.3~0.6m 일 때만.
             // 0.13.26: 엉덩이 바로 아래를 봐서, 소파에 기대 엉덩이 어림이 뒤로 가면 등받이 위(0.7~0.8m)를 앉은 면으로 잡았음 →
@@ -459,11 +458,15 @@ final class PlaySession {
         // 0.13.26: 몸통(엉덩이 둘레 원, 반지름 22cm)의 앞 끝에서 40cm 안(옆도 같음, 등 뒤 쪽은 빼고), 높이는 바로 아래 면(바닥·소파 방석)보다
         // 5~45cm 위면 놓은 높이 그대로. 0.13.25 는 '엉덩이에서 40cm'라 몸통 반지름만큼 좁았고, 앉은 면을 엉덩이 바로 아래 스캔으로 잡아
         // 소파에 기대면 등받이 높이가 앉은 면이 되어 소파에선 아예 머물지 못했음
+        // 0.13.31: 높이는 앉은 면 기준 — 스툴·소파 가장자리 너머로 나온 무릎 아래는 바닥이라, '아래 면에서 45cm 안'이면 스툴에 앉아
+        // 무릎에 올린 팸이 늘 떨어졌음. 앉은 면(바닥에 앉으면 바닥) 위 55cm 안, 눈보다 20cm 아래, 바로 아래 면보다 5cm 위
         let fwd = SIMD2<Float>(sin(bodyYaw), cos(bodyYaw))
         let v = SIMD2<Float>(p.x, p.z) - hipXZ
-        guard simd_length(v) < 0.22 * bodyK + 0.40, simd_dot(v, fwd) > -0.05 else { return false }
+        guard simd_length(v) < 0.22 * bodyK + 0.40 + 0.08, simd_dot(v, fwd) > -0.25 else { return false }
+        let seat = userMode == 1 ? (seatY ?? max(fy + 0.40, userPos.y - 0.80)) : fy
+        guard p.y < seat + 0.55, p.y < userPos.y - 0.20 else { return false }
         let h = p.y - (surfaceBelow(p, from: p.y + 0.06) ?? fy)
-        guard h > 0.05, h < 0.45 else { return false }
+        guard h > 0.05 else { return false }
         bodySpots.removeAll { simd_distance($0.p, p) < 0.15 }
         bodySpots.append(BodySpot(p: p, hip: hipXZ, mode: userMode, measured: measured, head: userPos))
         if bodySpots.count > 4 { bodySpots.removeFirst() }
@@ -473,7 +476,7 @@ final class PlaySession {
     /// 자세(서기·의자·바닥)와 엉덩이 자리(옮겨 앉을 때만 바뀜)가 그대로면 그대로, 머리 높이가 45cm 넘게 달라지면(일어나는 중 등) 바뀐 것.
     /// (0.13.18 은 머리가 30cm 넘게 움직이면 내려오게 해, 무릎 위 팸을 쓰다듬으려 숙이기만 해도 떨어졌음)
     nonisolated static func sameSeat(_ mode: Int, _ hip: SIMD2<Float>, _ head: SIMD3<Float>, _ b: BodySpot) -> Bool {
-        mode == b.mode && simd_distance(hip, b.hip) < 0.1 && abs(head.y - b.head.y) < 0.45
+        mode == b.mode && simd_distance(hip, b.hip) < 0.35 && abs(head.y - b.head.y) < 0.45      // 엉덩이는 옮겨 앉을 때 한 번에 55cm 넘게 바뀜
     }
     func bodyStill(_ p: SIMD3<Float>) -> Bool {
         guard let b = bodySpots.first(where: { simd_distance($0.p, p) < 0.2 }) else { return false }

@@ -163,6 +163,42 @@ struct WMesh {
         }
     }
 
+    /// 둥근 덩어리 (0.13.31: 나무 잎·덤불·풀 무더기 — 얇은 판 대신 입체). 가운데 c, 반지름 r, 겉을 조금 울퉁불퉁하게(wob, ph).
+    /// part: 1 = 위쪽 반(빛 받는 쪽)만, -1 = 아래쪽 반(그늘)만, 0 = 전부 — 빛 없는 재질이라 위·아래를 다른 밝기로 칠해 입체감
+    mutating func blob(_ c: SIMD3<Float>, _ r: SIMD3<Float>, part: Int = 0, seg: Int = 10, rings: Int = 6, wob: Float = 0.12, ph: Float = 0, tile: Float = 1) {
+        func P(_ i: Int, _ j: Int) -> (SIMD3<Float>, SIMD3<Float>) {
+            let a = 2 * Float.pi * Float(i) / Float(seg), b = Float.pi * (Float(j) / Float(rings) - 0.5)
+            let k = 1 + wob * sin(3 * a + ph) * cos(2 * b + ph * 0.7) + wob * 0.5 * sin(5 * a - ph * 1.3)
+            let n = SIMD3<Float>(cos(b) * cos(a), sin(b), cos(b) * sin(a))
+            return (c + n * r * k, n)
+        }
+        let j0 = part > 0 ? rings / 2 : 0, j1 = part < 0 ? rings / 2 : rings
+        for j in j0..<j1 {
+            for i in 0..<seg {
+                let (a, na) = P(i, j), (b2, nb) = P(i + 1, j), (c2, _) = P(i + 1, j + 1), (d, _) = P(i, j + 1)
+                let u0 = Float(i) / Float(seg) * 2 * .pi * r.x / tile, u1 = Float(i + 1) / Float(seg) * 2 * .pi * r.x / tile
+                let v0 = Float(j) / Float(rings) * .pi * r.y / tile, v1 = Float(j + 1) / Float(rings) * .pi * r.y / tile
+                quad(a, b2, c2, d, normal: simd_normalize(na + nb), uv: (SIMD2<Float>(u0, v0), SIMD2<Float>(u1, v0), SIMD2<Float>(u1, v1), SIMD2<Float>(u0, v1)))
+            }
+        }
+    }
+
+    /// 원뿔 (밑 가운데 c, 밑 반지름 r, 높이 h) — 소나무 잎 층. 옆면만 (밑면은 bottom)
+    mutating func cone(_ c: SIMD3<Float>, r: Float, h: Float, seg: Int = 10, bottom: Bool = false, ph: Float = 0, tile: Float = 1) {
+        let top = c + SIMD3<Float>(0, h, 0)
+        for k in 0..<seg {
+            let a0 = 2 * Float.pi * Float(k) / Float(seg) + ph, a1 = 2 * Float.pi * Float(k + 1) / Float(seg) + ph
+            let w0 = 1 + 0.12 * sin(a0 * 3), w1 = 1 + 0.12 * sin(a1 * 3)
+            let p0 = c + SIMD3<Float>(cos(a0), 0, sin(a0)) * r * w0, p1 = c + SIMD3<Float>(cos(a1), 0, sin(a1)) * r * w1
+            if bottom {
+                tri(c, p1, p0, normal: SIMD3<Float>(0, -1, 0), uv: (SIMD2<Float>(0.5, 0.5), SIMD2<Float>(0.5 + cos(a1) / 2, 0.5 + sin(a1) / 2), SIMD2<Float>(0.5 + cos(a0) / 2, 0.5 + sin(a0) / 2)))
+            } else {
+                let nm = simd_normalize(SIMD3<Float>(cos((a0 + a1) / 2) * h, r, sin((a0 + a1) / 2) * h))
+                tri(p0, p1, top, normal: nm, uv: (SIMD2<Float>(Float(k) * r / tile, 0), SIMD2<Float>(Float(k + 1) * r / tile, 0), SIMD2<Float>((Float(k) + 0.5) * r / tile, h / tile)))
+            }
+        }
+    }
+
     /// 두 점을 잇는 가는 관 (전선·난간)
     mutating func tube(_ a: SIMD3<Float>, _ b: SIMD3<Float>, r: Float, seg: Int = 5) {
         let d = b - a

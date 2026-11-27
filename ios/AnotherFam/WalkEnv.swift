@@ -280,28 +280,102 @@ final class WalkEnv {
         add(m, WTex.unlit(name, safe(place == .beach ? 0.95 : 1)), "inside")
     }
 
-    /// 벽 줄마다 경계 (벽 앞면에 정확히, 걸을 수 있는 쪽을 봄) — 빠지는 칸 없이. 문 자리는 비움(벽 줄에 없음)
+    /// 벽 줄마다 경계 — 0.13.31: 그림 한 장(얇은 판) 대신 입체 (어나더 스페이스 규칙 '바깥 장소 = 그 테마의 입체 울타리').
+    /// 집 앞: 낮은 벽돌 담 + 갓돌 · 공원: 나무 기둥·가로대 울타리 + 뒤 생울타리 덤불 · 바닷가: 말뚝·밧줄 + 모래 언덕 풀 무더기.
+    /// 벽 앞면(걸을 수 있는 쪽)에서 바깥으로만 세움 — 걷는 곳을 좁히지 않음. 문 자리는 비움(벽 줄에 없음)
     private func fences() {
-        let (name, hgt): (String, Float)
-        switch place {
-        case .alley: (name, hgt) = ("barrier_village", 1.35)
-        case .park: (name, hgt) = ("barrier_forest", 1.25)
-        case .beach: (name, hgt) = ("barrier_sea", 1.05)
-        case .real: return
-        }
-        var m = WMesh()
-        for w in map.walls {
+        guard place != .real else { return }
+        var wall = WMesh(), cap = WMesh(), post = WMesh(), rail = WMesh(), rope = WMesh(), leafL = WMesh(), leafD = WMesh()
+        for (wi, w) in map.walls.enumerated() {
             let a = Q(w.a, 0), b = Q(w.b, 0)
             let len = simd_distance(a, b)
             guard len > 0.01 else { continue }
             let n2 = map.ex * w.n.x + map.ez * w.n.y
-            let n = simd_normalize(V3(n2.x, 0, n2.y))
-            // 무늬는 벽 줄 위 자리로 이어지게 (조각마다 처음부터 시작하지 않게)
-            let along = simd_dot(V2(a.x, a.z), simd_normalize(V2(b.x - a.x, b.z - a.z)))
-            let u0 = along / (2 * hgt), u1 = (along + len) / (2 * hgt)
-            m.quad(a, b, b + V3(0, hgt, 0), a + V3(0, hgt, 0), normal: n, uv: (V2(u0, 0), V2(u1, 0), V2(u1, 1), V2(u0, 1)))
+            let inw = simd_normalize(V3(n2.x, 0, n2.y)), out = -inw
+            let dir = (b - a) / len
+            let mid = (a + b) / 2
+            let dz = Float(wi % 5) * 0.002                     // 모서리에서 겹치는 윗면 높이를 조금씩 달리 (깜빡임 없게)
+            switch place {
+            case .alley:
+                wall.box(mid + out * 0.12 + V3(0, 0.5, 0), V3(len / 2 + 0.12, 0.5 + dz, 0.12), ax: dir, az: out, tile: 0.8)
+                cap.box(mid + out * 0.12 + V3(0, 1.03 + dz, 0), V3(len / 2 + 0.14, 0.03, 0.15), ax: dir, az: out, tile: 0.8)
+            case .park:
+                let np = max(1, Int(ceil(len / 1.3)))
+                for k in 0...np {
+                    let q = a + dir * (len * Float(k) / Float(np)) + out * 0.06
+                    post.box(q + V3(0, 0.56 + dz, 0), V3(0.05, 0.56 + dz, 0.05), ax: dir, az: out, tile: 0.5)
+                }
+                for y: Float in [0.45, 0.88] { rail.box(mid + out * 0.06 + V3(0, y + dz, 0), V3(len / 2, 0.035, 0.022), ax: dir, az: out, tile: 0.6) }
+                let nb = max(1, Int(len / 0.9))
+                for k in 0..<nb {
+                    let q = a + dir * (len * (Float(k) + 0.5) / Float(nb)) + out * rng.f(0.45...0.6)
+                    let rr = V3(rng.f(0.5...0.7), rng.f(0.45...0.75), rng.f(0.35...0.45))
+                    let c = q + V3(0, rr.y * 0.75, 0), ph = rng.f(0...6.28)
+                    leafL.blob(c, rr, part: 1, ph: ph, tile: 1); leafD.blob(c, rr, part: -1, ph: ph, tile: 1)
+                }
+            case .beach:
+                let np = max(1, Int(ceil(len / 1.6)))
+                var tops: [SIMD3<Float>] = []
+                for k in 0...np {
+                    let q = a + dir * (len * Float(k) / Float(np)) + out * 0.06
+                    post.cylinder(q, r: 0.05, h: 0.9, seg: 7, tile: 0.5)
+                    tops.append(q)
+                }
+                for k in 0..<(tops.count - 1) {
+                    for y: Float in [0.45, 0.78] {
+                        let p0 = tops[k] + V3(0, y, 0), p1 = tops[k + 1] + V3(0, y, 0)
+                        rope.tube(p0, (p0 + p1) / 2 - V3(0, 0.05, 0), r: 0.012); rope.tube((p0 + p1) / 2 - V3(0, 0.05, 0), p1, r: 0.012)   // 밧줄은 가운데가 살짝 처짐
+                    }
+                }
+                let nb = max(1, Int(len / 1.1))
+                for k in 0..<nb {
+                    let q = a + dir * (len * (Float(k) + 0.5) / Float(nb)) + out * rng.f(0.5...0.8)
+                    let rr = V3(rng.f(0.35...0.5), rng.f(0.22...0.35), rng.f(0.3...0.4))
+                    leafL.blob(q, rr, part: 1, wob: 0.22, ph: rng.f(0...6.28), tile: 0.8)
+                }
+            case .real: break
+            }
         }
-        add(m, WTex.cutout(name, safe(1)), "fence")
+        add(wall, WTex.unlit("brick", safe(1)), "fence")
+        add(cap, WTex.unlit("concrete", safe(1.05)), "fence")
+        add(post, WTex.unlit("planks", safe(0.8)), "fence")
+        add(rail, WTex.unlit("planks", safe(1)), "fence")
+        add(rope, WTex.plain(safe(0.85) * V3(0.85, 0.75, 0.55)), "fence")
+        add(leafL, WTex.unlit(place == .beach ? "grass" : "moss", safe(place == .beach ? 0.95 : 0.9)), "fence")
+        add(leafD, WTex.unlit("moss", safe(0.6)), "fence")
+    }
+
+    /// 입체 나무 (0.13.31: 그림 두 장을 엇갈려 세운 십자 판 대신) — 활엽수: 줄기 + 잎 덩어리 4~6개(위는 밝게·아래는 그늘),
+    /// 소나무: 줄기 + 원뿔 잎 층 넷 (어나더 스페이스 '나무는 얇은 판 말고 입체')
+    struct Trees { var lit = WMesh(), dark = WMesh(), pine = WMesh(), pineDark = WMesh(), trunk = WMesh() }
+    private func tree3D(_ f: inout Trees, _ b: SIMD3<Float>, h: Float, pine: Bool) {
+        let ph = rng.f(0...6.28)
+        if pine {
+            f.trunk.cylinder(b, r: h * 0.025, h: h * 0.32, seg: 7, cap: false, tile: 0.5)
+            for k in 0..<4 {
+                let y = h * (0.2 + 0.17 * Float(k)), r = h * (0.27 - 0.05 * Float(k)), ch = h * (0.36 - 0.04 * Float(k))
+                f.pine.cone(b + V3(0, y, 0), r: r, h: ch, seg: 9, ph: ph + Float(k), tile: 1.2)
+                f.pineDark.cone(b + V3(0, y, 0), r: r, h: ch, seg: 9, bottom: true, ph: ph + Float(k))
+            }
+        } else {
+            f.trunk.cylinder(b, r: h * 0.035, h: h * 0.62, seg: 7, cap: false, tile: 0.5)
+            let n = Int(rng.f(4...6.99))
+            for k in 0..<n {
+                let a = ph + Float(k) * 2.4
+                let off = k == 0 ? V3(0, h * 0.1, 0) : V3(cos(a), 0, sin(a)) * h * rng.f(0.10...0.18)
+                let c = b + V3(0, h * rng.f(0.6...0.76), 0) + off
+                let rr = V3(1, 0.8, 1) * h * rng.f(0.16...0.24)
+                f.lit.blob(c, rr, part: 1, ph: a, tile: 1.2)
+                f.dark.blob(c, rr, part: -1, ph: a, tile: 1.2)
+            }
+        }
+    }
+    private func addTrees(_ f: Trees) {
+        add(f.lit, WTex.unlit("moss", tint(0.95)), "tree")
+        add(f.dark, WTex.unlit("moss", tint(0.55)), "tree")
+        add(f.pine, WTex.unlit("moss", tint(0.6)), "tree")
+        add(f.pineDark, WTex.unlit("moss", tint(0.35)), "tree")
+        add(f.trunk, WTex.plain(tint(1) * V3(0.33, 0.25, 0.18)), "tree")
     }
 
     /// 가구 자리 → 그 장소의 사물 (가구 기둥 그대로의 크기 — 덩어리마다 한 재질). 윗면·옆면 그늘을 나눠 입체감
@@ -537,7 +611,7 @@ final class WalkEnv {
         add(water, WTex.unlit("water", tint(0.8)))
         add(stones, WTex.unlit("rock", tint(0.9)))
         // 나무 (걸을 수 있는 곳 + 4m 밖, 오솔길·연못 피함): 십자 판 두 장
-        var trees: [String: WMesh] = [:]
+        var trees = Trees()
         var placed = 0, tries = 0
         while placed < 120 && tries < 1500 {
             tries += 1
@@ -549,14 +623,12 @@ final class WalkEnv {
             if abs(abs(t) - (LB + 9)) < pw + 1.8 && abs(s) < 62 { continue }
             let b = P(s, t, 0)
             if simd_distance(V2(b.x, b.z), V2(pc.x, pc.z)) < pr + 2.5 { continue }
-            let kind = rng.chance(0.7) ? "tree_broad" : "tree_pine"
-            let h = kind == "tree_broad" ? rng.f(6...10) : rng.f(8...13)
-            var m = trees[kind] ?? WMesh()
-            crossCard(&m, b, w: h * 0.5, h: h, rot: rng.f(0...3))
-            trees[kind] = m
+            let pine = !rng.chance(0.7)
+            let h = pine ? rng.f(8...13) : rng.f(6...10)
+            tree3D(&trees, b, h: h, pine: pine)
             placed += 1
         }
-        for (k, m) in trees { add(m, WTex.cutout(k, tint(0.95), sampler: WTex.clamp), "tree") }
+        addTrees(trees)
         // 벤치·가로등 (오솔길 가)
         var wood = WMesh(), iron = WMesh()
         for side: Float in [-1, 1] {
@@ -648,25 +720,23 @@ final class WalkEnv {
             if let e = fm.entity(WTex.cutout("surf_foam", tint(1)), "surf") { root.addChild(e); surf.append((e, Float(k) / 3)) }
         }
         // 뭍 쪽: 사구 풀 + 해송 줄
-        var grass = WMesh(), pines = WMesh()
+        // 사구 풀: 낮은 풀 무더기 (0.13.31: 그림 판 대신 입체 덩어리)
+        var grass = WMesh()
         for _ in 0..<90 {
             let s = rng.f(-90...90), t = -LB - rng.f(4...22)
             if abs(s) < LA + 2 && t > -LB - 3 { continue }
-            let b = P(s, t, 0), a = rng.f(0...3), w: Float = rng.f(1.5...2.6)
-            let d = V3(cos(a), 0, sin(a)) * (w / 2)
-            // 울타리 그림의 아래쪽 풀만 (위쪽 난간은 빼고)
-            let gh = w * 0.3
-            grass.quad(b - d, b + d, b + d + V3(0, gh, 0), b - d + V3(0, gh, 0), normal: V3(-sin(a), 0, cos(a)), uv: (V2(0, 0), V2(1, 0), V2(1, 0.36), V2(0, 0.36)))
-            grass.quad(b + d, b - d, b - d + V3(0, gh, 0), b + d + V3(0, gh, 0), normal: -V3(-sin(a), 0, cos(a)), uv: (V2(1, 0), V2(0, 0), V2(0, 0.36), V2(1, 0.36)))
+            let w: Float = rng.f(1.2...2.2)
+            grass.blob(P(s, t, 0), V3(w * 0.4, w * rng.f(0.12...0.2), w * 0.32), part: 1, wob: 0.25, ph: rng.f(0...6.28), tile: 0.8)
         }
-        add(grass, WTex.cutout("barrier_sea", tint(0.95), sampler: WTex.clamp))
+        add(grass, WTex.unlit("grass", tint(0.85)))
+        var pines = Trees()
         for _ in 0..<45 {
             let s = rng.f(-110...110), t = -LB - rng.f(18...45)
             let w = rng.f(5...7), h = rng.f(9...14)
-            crossCard(&pines, P(s, t, 0), w: w, h: h, rot: rng.f(0...3))
+            tree3D(&pines, P(s, t, 0), h: h, pine: true)
             flyCaps.append((P(s, t, 0), P(s, t, h), w * 0.3))
         }
-        add(pines, WTex.cutout("tree_pine", tint(0.92), sampler: WTex.clamp), "tree")
+        addTrees(pines)
         // 파라솔 몇 개
         var pole = WMesh()
         let colors: [SIMD3<Float>] = [V3(0.9, 0.3, 0.25), V3(0.2, 0.45, 0.85), V3(0.95, 0.8, 0.25), V3(0.25, 0.7, 0.55)]

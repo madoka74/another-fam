@@ -436,6 +436,17 @@ final class WalkBlankys {
                 let fwd = SIMD3<Float>(sin(d.yaw), 0, cos(d.yaw))
                 mv = fwd * max(0, simd_dot(fwd, to / l)); mvMax = l
             }
+        } else if walking && dist > 0.02 && simd_dot(SIMD3<Float>(sin(d.yaw), 0, cos(d.yaw)), v) > -0.02 {
+            // 0.13.31: 블랭키씨가 걷는 동안은 멈추지 않고 블랭키씨 빠르기에 맞춘 한 걸음새(걷기 또는 종종걸음)로 따라감 — 거리 차이는 그 걸음새
+            // 빠르기 안에서 ±로만 맞춤. 예전엔 거리로 빠르기를 골라, 블랭키씨 빠르기가 걷기 최고와 종종걸음 최저 사이면 걷다(뒤처짐)
+            // 종종걸음(따라잡아 멈춤)을 2초마다 되풀이해 걷다 끌리다 하는 리듬이 됐음
+            sp = d.steady(a.speed, 1 + max(-0.2, min(0.25, dist * 0.6)))
+            let turn = BK.adiff(atan2(v.x, v.z), d.yaw)
+            d.yaw += max(-3 * dt, min(3 * dt, turn))
+            if abs(turn) < 1.2 {
+                let fwd = SIMD3<Float>(sin(d.yaw), 0, cos(d.yaw))
+                mv = fwd * max(0, simd_dot(fwd, v / dist)); mvMax = dist + 0.05
+            }
         } else if dist > (d.moving ? 0.08 : 0.3) {
             // 다리 놀림과 맞는 빠르기로만 움직임 (0.13.8 — 거리에 비례해 아무 빠르기로나 끌려가 미끄러져 보였음):
             // 걷기·종종걸음 동작의 빠르기 범위 안에서 고르고, 가까워지면 멈춤(30cm 넘게 벌어져야 다시 걸음 — 찔끔찔끔 미끄러지지 않게)
@@ -504,6 +515,14 @@ final class WalkDog {
     private(set) var moving = false
     /// 지금 다리 동작이 내는 빠르기 (걸음이 빨라지고 느려지는 사이에도 발과 땅이 맞게 — 이만큼만 옮김)
     var curSpeed: Float { anim.speed }
+    /// 주인 빠르기에 맞춘 걸음새 하나(걷기 또는 종종걸음)를 정하고, 그 걸음새 빠르기 범위 안에서 k 배 (0.13.31)
+    func steady(_ owner: Float, _ k: Float) -> Float {
+        let gg = anim.growth.g
+        let w = walkSpeed * gg, t = trotSpeed * gg
+        let trot = owner > w * 1.3
+        let lo = trot ? t * 0.75 : w * 0.75, hi = trot ? t * 1.3 : w * 1.3
+        return min(hi, max(lo, max(lo, min(hi, owner)) * k))
+    }
     /// 원하는 빠르기 → 걷기/종종걸음 동작으로 낼 수 있는 빠르기 (동작 빠르기 0.75~1.3배 안)
     func gaitSpeed(_ want: Float) -> Float {
         let gg = anim.growth.g

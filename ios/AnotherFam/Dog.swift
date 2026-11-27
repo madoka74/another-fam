@@ -423,7 +423,13 @@ final class Dog {
         let d = simd_distance(xz, t)
         if d <= reach { stopMoving(); return 1 }
         if s.now < packWaitUntil { if anim.moving { anim.setGait(nil) }; return 0 }      // 다른 팸에게 길을 비켜 주는 중
-        if onPerch != nil { return -1 }
+        if let pc = onPerch {
+            // 0.13.31: 높은 곳 위에서 다른 데로 가려 하면 뛰어내려서 감 (뛰어내릴 만한 높이일 때). 예전엔 여기서 '못 감(-1)'만 돌려,
+            // 가려던 일을 다시 고르며 걸음만 되풀이해 테이블 가장자리에서 몇 분 동안 제자리걸음을 했음
+            let hi = (cat ? 1.1 : 0.62) * g + 0.25 + (mine.has("steps") ? 0.15 : 0)
+            if !pc.lap && !baby && pos.y - (s.room.floorY ?? pos.y) <= hi { jumpDown(toward: t); return 0 }
+            return -1
+        }
         if anim.posture != standName { anim.setPosture(standName); return 0 }
         if !anim.moving && anim.busy { return 0 }
         if hopMove != nil { return 0 }
@@ -1466,7 +1472,13 @@ final class Dog {
             pos.y += vy * dt
             if pos.y <= landY {
                 let hard = vy < -1.6
-                pos.y = landY
+                if landY > fy + 0.12, let q = wholeOn(SIMD3<Float>(pos.x, landY, pos.z), toward: nil) {
+                    // 0.13.31: 몸이 면 가장자리에 반쯤 걸치면 면 안쪽으로 (몸 네 귀가 다 면 위에 오게). 안쪽으로 못 들이면(면이 몸보다 좁음) 바깥으로 비켜 바닥까지
+                    if q.y < 0 {
+                        pos.x = q.x; pos.z = q.z; phase = 0; return
+                    }
+                    pos = q
+                } else { pos.y = landY }
                 fx("thump", gain: hard ? -16 : -26)
                 if landY > fy + 0.12 { landUp(landY) } else { begin(.idle, for: 1.5) }
                 if hard { anim.play(g < 0.7 ? "plop" : "startle"); say(baby ? "mewl" : "yip", gain: -10); pet.love = max(0, pet.love - 0.05) }
@@ -1536,6 +1548,13 @@ final class Dog {
         let hx = SIMD2<Float>(h.x, h.z)
         let d = simd_distance(xz, hx)
         let lim = s.leashMax - 0.08
+        // 0.13.31: 높은 곳 위에서 줄이 1.2m 넘게 풀리면(내가 멀어지며 줄이 당겨지기 시작) 미리 뛰어내려 걸어옴 — 예전엔 줄이 다 풀린 뒤에야
+        // 끌려 내려와 순간이동처럼 보였음
+        if onPerch != nil && d > 1.2 && d <= lim {
+            perchPullT += dt
+            if perchPullT > 0.5 { perchPullT = 0; jumpDown(toward: hx) }
+            return
+        }
         guard d > lim else { perchPullT = 0; return }
         if onPerch != nil {
             // 0.13.26: 높은 곳(스툴·소파) 위에서 줄이 다 풀린 채 당겨지면 끌려 내려옴 — 예전엔 그 자리 바닥이 걸을 수 없는 곳(가구)이라
@@ -2971,13 +2990,35 @@ final class Dog {
                 } else { perchAim = nil; anim.overlay("look_up"); begin(.idle, for: 2) }
                 return
             }
-            anim.play("jump_up", then: "stand")
             fromP = pos
             let c = perchAim ?? SIMD3<Float>(pc.center.x, pc.center.y, pc.center.z)
             let v = c - pos
             let hl = max(1e-3, simd_length(SIMD2<Float>(v.x, v.z)))
-            let inset: Float = min(hl, 0.30)
-            toP = SIMD3<Float>(pos.x + v.x / hl * inset, pc.center.y, pos.z + v.z / hl * inset)
+            let dir = SIMD2<Float>(v.x, v.z) / hl
+            if pc.lap {
+                let inset: Float = min(hl, 0.30)
+                toP = SIMD3<Float>(pos.x + dir.x * inset, pc.center.y, pos.z + dir.y * inset)
+            } else {
+                // 0.13.31: 면 가장자리에서 몸 길이 반 + 10cm 안쪽에 내려앉음 (예전엔 가장자리 앞 바닥에서 30cm 만 들어가, 면 경계에 반쯤 걸쳤음).
+                // 네 발이 다 면 위인지 스캔 면으로 확인해 모자라면 더 안쪽으로
+                var edgeK = hl
+                var k: Float = 0
+                while k < hl {
+                    let q = SIMD3<Float>(pos.x + dir.x * k, pc.center.y, pos.z + dir.y * k) - pc.center
+                    if abs(simd_dot(q, pc.ax)) < pc.half.x && abs(simd_dot(q, pc.az)) < pc.half.y { edgeK = k; break }
+                    k += 0.02
+                }
+                let land = min(hl, edgeK + 0.13 * g + 0.10)
+                var t = SIMD3<Float>(pos.x + dir.x * land, pc.center.y, pos.z + dir.y * land)
+                if let w = wholeOn(t, toward: SIMD2<Float>(pc.center.x, pc.center.z)), w.y >= 0 { t = w }
+                // 내 몸을 지나거나 내 몸 자리에 내려앉게 되면 오르지 않음 (0.13.31: 바닥에 앉은 내 뒤 스툴로 뛰어올라 내 몸 속 어깨 높이에 섰음)
+                let mid = (SIMD2<Float>(pos.x, pos.z) + SIMD2<Float>(t.x, t.z)) * 0.5
+                if s.userDepth(SIMD2<Float>(t.x, t.z), 0.10 * g) > -0.02 || s.userDepth(mid, 0.08 * g) > 0 {
+                    perchGoal = nil; perchAim = nil; begin(.idle, for: 2); return
+                }
+                toP = t
+            }
+            anim.play("jump_up", then: "stand")
             phase = 3; actT = 0
         case 3:
             let u = min(1, max(0, (actT - 0.3) / 0.4))
@@ -3024,7 +3065,11 @@ final class Dog {
                 until = s.now + Double.random(in: 15...30)
                 return
             }
-            if !face(SIMD3<Float>(perchSpot.x, pos.y, perchSpot.y), dt, rate: 4) { return }
+            // 뛰어내릴 쪽으로 돌기 — 2.5초 안에 못 돌면(바로 아래라 방향이 흔들리는 등) 그대로 뛰어내림 (0.13.31: 제자리걸음 무한 반복)
+            if phaseT == 0 { phaseT = s.now }
+            if !face(SIMD3<Float>(perchSpot.x, pos.y, perchSpot.y), dt, rate: 4) && s.now - phaseT < 2.5 { return }
+            phaseT = 0
+            if let pc2 = onPerch { onPerch = pc2; jumpDown(toward: perchSpot); return }
             anim.play("jump_down", then: "stand")
             fromP = pos
             toP = SIMD3<Float>(perchSpot.x, fy, perchSpot.y)
@@ -3040,6 +3085,30 @@ final class Dog {
     private var fromP = SIMD3<Float>(0, 0, 0), toP = SIMD3<Float>(0, 0, 0)
     private var perchSpot = SIMD2<Float>(0, 0)
     private var perchPullT: Float = 0
+    private var phaseT: Double = 0
+    /// 몸(앞·뒤·양옆 네 점)이 높이 y 의 면 위에 다 올라가는 자리: 그대로면 그 자리, 걸치면 받쳐진 쪽(또는 toward 쪽)으로 옮긴 자리.
+    /// 안쪽으로 30cm 옮겨도 안 되면 바깥으로 비킨 자리(y = -1: 바닥으로 마저 떨어짐). 면이 아예 없으면 nil
+    func wholeOn(_ c: SIMD3<Float>, toward: SIMD2<Float>?) -> SIMD3<Float>? {
+        let y = c.y
+        let f = SIMD2<Float>(fwd.x, fwd.z), sd = SIMD2<Float>(f.y, -f.x)
+        let offs = [f * (0.13 * g), -f * (0.13 * g), sd * (0.06 * g), -sd * (0.06 * g)]
+        func on(_ q: SIMD2<Float>) -> Bool { (s.surfaceBelow(SIMD3<Float>(q.x, y, q.y), from: y + 0.06) ?? -99) > y - 0.03 }
+        let q0 = SIMD2<Float>(c.x, c.z)
+        let ok = offs.map { on(q0 + $0) }
+        if ok.allSatisfy({ $0 }) { return c }
+        var dir = toward.map { $0 - q0 } ?? offs.enumerated().reduce(SIMD2<Float>(0, 0)) { ok[$1.offset] ? $0 + $1.element : $0 }
+        if simd_length(dir) < 1e-4 { dir = -offs.enumerated().reduce(SIMD2<Float>(0, 0)) { ok[$1.offset] ? $0 : $0 + $1.element } }
+        guard simd_length(dir) > 1e-4 else { return nil }
+        dir = simd_normalize(dir)
+        var k: Float = 0.03
+        while k <= 0.30 {
+            let q = q0 + dir * k
+            if on(q) && offs.allSatisfy({ on(q + $0) }) { return SIMD3<Float>(q.x, y, q.y) }
+            k += 0.03
+        }
+        let out = q0 - dir * (0.16 * g + 0.06)
+        return SIMD3<Float>(out.x, -1, out.y)
+    }
     private var perchWhines = 0
     private var perchAim: SIMD3<Float>?            // 오를 면 위의 자리 (내 곁) — 없으면 면 가운데 쪽
     private var joinNext: Double = 0
@@ -3063,8 +3132,17 @@ final class Dog {
         let fy = s.room.floorY ?? pos.y
         let u = q - xz
         let l = simd_length(u)
-        let want = xz + (l > 0.01 ? u / l : SIMD2<Float>(fwd.x, fwd.z)) * (min(pc.half.x, pc.half.y) + 0.25)
-        if let cell = s.room.nav.nearest(want.x, want.y, r: 8) { perchSpot = s.room.nav.center(cell) } else { perchSpot = want }
+        let dir = l > 0.01 ? u / l : SIMD2<Float>(fwd.x, fwd.z)
+        // 0.13.31: 면 밖으로 몸 길이 반 + 12cm 지난 바로 앞 바닥 (뛰어내리는 거리 70cm 까지). 예전엔 길찾기 칸을 80cm 반경에서 찾아
+        // 멀리 떨어진 칸으로 0.4초 만에 날아가 순간이동처럼 보였음
+        var k: Float = 0.05
+        while k < 0.7 {
+            let w = SIMD3<Float>(pos.x + dir.x * k, pc.center.y, pos.z + dir.y * k) - pc.center
+            if abs(simd_dot(w, pc.ax)) > pc.half.x || abs(simd_dot(w, pc.az)) > pc.half.y { break }
+            k += 0.03
+        }
+        let want = xz + dir * min(0.7, k + 0.13 * g + 0.12)
+        if let cell = s.room.nav.nearest(want.x, want.y, r: 2), simd_distance(s.room.nav.center(cell), xz) < 0.8 { perchSpot = s.room.nav.center(cell) } else { perchSpot = want }
         anim.play("jump_down", then: "stand")
         fromP = pos
         toP = SIMD3<Float>(perchSpot.x, fy, perchSpot.y)
