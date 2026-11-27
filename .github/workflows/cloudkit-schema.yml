@@ -1,0 +1,41 @@
+# 클라우드킷 스키마에 공유 기록 종류(cloudkit.share)를 넣음 (0.13.39 가족 초대용) — 손으로 한 번 돌림.
+# 필요한 비밀: CLOUDKIT_MANAGEMENT_TOKEN (CloudKit Console 에서 만든 관리 토큰), APPLE_TEAM_ID
+# 개발 환경에만 넣을 수 있음 → 끝난 뒤 CloudKit Console > 개발 > 'Deploy Schema Changes' 로 운영에 배포
+name: cloudkit-schema
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: "개발 환경에 실제로 넣기 (끄면 확인만)"
+        type: boolean
+        default: false
+jobs:
+  schema:
+    runs-on: macos-26
+    env:
+      CLOUDKIT_MANAGEMENT_TOKEN: ${{ secrets.CLOUDKIT_MANAGEMENT_TOKEN }}
+      TEAM: ${{ secrets.APPLE_TEAM_ID }}
+      C: iCloud.com.blankishworks.another-fam
+    steps:
+      - uses: actions/checkout@v4
+      - name: 지금 스키마 (개발 · 운영)
+        run: |
+          set -e
+          [ -n "$CLOUDKIT_MANAGEMENT_TOKEN" ] || { echo "::error::CLOUDKIT_MANAGEMENT_TOKEN 비밀이 없음"; exit 1; }
+          xcrun cktool export-schema --team-id "$TEAM" --container-id "$C" --environment development --output-file dev.ckdb
+          xcrun cktool export-schema --team-id "$TEAM" --container-id "$C" --environment production --output-file prod.ckdb
+          echo "===== development"; cat dev.ckdb
+          echo "===== production"; cat prod.ckdb
+      - name: 공유 기록 종류 더해 확인 (validate)
+        run: |
+          set -e
+          python3 tools/cloudkit/add_share_type.py dev.ckdb > new.ckdb
+          echo "===== new"; cat new.ckdb
+          xcrun cktool validate-schema --team-id "$TEAM" --container-id "$C" --environment development --file new.ckdb
+      - name: 개발 환경에 넣기
+        if: ${{ inputs.apply }}
+        run: |
+          set -e
+          xcrun cktool import-schema --team-id "$TEAM" --container-id "$C" --environment development --validate --file new.ckdb
+          xcrun cktool export-schema --team-id "$TEAM" --container-id "$C" --environment development --output-file after.ckdb
+          echo "===== development (after)"; cat after.ckdb
