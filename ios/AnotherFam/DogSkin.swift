@@ -22,6 +22,13 @@ struct SkinJob: Sendable {
     var gravity = SIMD3<Float>(0, -1, 0)           // 개 기준 아래 방향
     var floorN = SIMD3<Float>(0, 1, 0)             // 바닥(앉은 면) — 개 기준, 성견 단위
     var floorD: Float = 0
+    /// 바닥 면이 있는 곳 (개 기준 xz 직사각형: 가운데·가로 방향·가로/세로 반) — 반이 음수면 끝없는 바닥 (0.13.39).
+    /// 높은 곳(의자·스툴) 가장자리에 누우면 면 밖으로 나간 엉덩이·배 털까지 면 높이로 눌려 허공에 납작한 판이 생겼음
+    var floorC = SIMD2<Float>(0, 0)
+    var floorAx = SIMD2<Float>(1, 0)
+    var floorHalf = SIMD2<Float>(-1, -1)
+    /// 그 면 밖의 바닥 높이 (개 기준, 방 바닥) — 방석·침대 가장자리 밖으로 나간 몸은 방 바닥에서 눌림
+    var floorOut: Float = -9
     var sway = SIMD3<Float>(0, 0, 0)               // 움직임에 뒤따르는 털 출렁임 (개 기준)
     var shells = 18
     var eyeOpen: Float = 1                         // 나이 (갓난 강아지는 감김)
@@ -515,6 +522,7 @@ final class DogSkin {
         var out = [DogVert](repeating: DogVert(p: .zero, n: .zero, uv: .zero), count: n * ks.count)
         let cb = job.growth.coatBody, cl = job.growth.coatLong, g = max(0.2, job.growth.g)
         let fn = job.floorN, fd = job.floorD
+        let fc = job.floorC, fax = job.floorAx, faz = SIMD2<Float>(-job.floorAx.y, job.floorAx.x), fh = job.floorHalf, fo = job.floorOut
         var lo = SIMD3<Float>(repeating: 9), hi = SIMD3<Float>(repeating: -9)
         for v in 0..<n {
             var p = SIMD3<Float>(0, 0, 0), nn = SIMD3<Float>(0, 0, 0), cc = SIMD3<Float>(0, 0, 0)
@@ -537,10 +545,15 @@ final class DogSkin {
             let L: Float = D.fur[v] * (cb + (cl - cb) * lg) / g
             let droop: SIMD3<Float> = job.gravity * (0.20 + 0.12 * lg) + job.sway * (0.25 + 0.75 * lg)
             let uv = D.uv[v]
+            var onFloor = true
+            if fh.x > 0 {
+                let dv = SIMD2<Float>(p.x, p.z) - fc
+                onFloor = abs(simd_dot(dv, fax)) <= fh.x && abs(simd_dot(dv, faz)) <= fh.y
+            }
             for (i, k) in ks.enumerated() {
                 let t = Float(k) / Float(SkinK.N - 1)
                 var q: SIMD3<Float> = p + (d * t + droop * (t * t)) * L
-                let h: Float = simd_dot(q, fn) - fd - 0.0015 * t
+                let h: Float = simd_dot(q, fn) - (onFloor ? fd : fo) - 0.0015 * t
                 if h < 0 { q -= fn * h }
                 out[i * n + v] = DogVert(p: q, n: nn, uv: uv)
                 lo = simd_min(lo, q); hi = simd_max(hi, q)

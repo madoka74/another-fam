@@ -991,6 +991,18 @@ final class Prop {
     }
 
     /// 이 물건 위에 올라선 자리의 높이 (물건 밑면에서). 올라서는 물건(담요·방석·패드)이 아니거나 밖이면 nil
+    /// 올라설 수 있는 면의 크기 (물건 기준 가로·세로 반, m) — top(at:) 과 같은 크기 (0.13.39 털 눌림 범위)
+    var footHalf: SIMD2<Float>? {
+        switch item {
+        case "blanket", "cushion": return SIMD2<Float>(0.27, 0.22)
+        case "pad": return SIMD2<Float>(0.23, 0.17)
+        case "litterbox": return SIMD2<Float>(0.21, 0.16)
+        case "scratcher": return SIMD2<Float>(0.11, 0.225)
+        case "bed": return SIMD2<Float>(0.28, 0.28)
+        default: return nil
+        }
+    }
+
     func top(at w: SIMD3<Float>) -> Float? {
         let l = entity.convert(position: w, from: nil)
         switch item {

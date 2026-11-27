@@ -1160,6 +1160,15 @@ final class Dog {
         let p = pet
         anim.asleep = act == .sleep && phase >= 2
         // 코카스패니얼은 '늘 꼬리를 흔드는 개' — 기분이 보통이어도 흔듦 (0.13.6)
+        // 이름을 들은 0.5~0.9초 뒤: 고개 갸웃(늘 같지 않게) · 가끔 짧게 짖거나(강아지, 기분 좋을 때) 그냥 바라봄
+        if nameFollowAt > 0 && s.now > nameFollowAt {
+            nameFollowAt = 0
+            if act != .sleep && act != .eat && act != .drink && act != .potty && act != .held {
+                let r = Float.random(in: 0...1)
+                if r < 0.55 { anim.overlay(Bool.random() ? "tilt_l" : "tilt_r") }
+                else if !cat && r < 0.75 && pet.mood > 0.5 && !s.userSpeaking { bark() }
+            }
+        }
         anim.wagBoost = act == .sleep ? 0 : ((cocker ? 0.8 : 0.35) + 1.1 * p.mood + (touching ? 0.6 : 0) + (act == .greet ? 0.8 : 0) + (s.now - nameHeardAt < 3 ? 0.7 : 0))
         if cat { catTailMood(); purrTick() }
         // 사람 곁에 머문 시간 / 떨어져 지낸 시간 (곁에 있고 싶은 마음에 씀)
@@ -1179,6 +1188,30 @@ final class Dog {
         let dist = simd_distance(pos, s.userPos)
         job.shells = dist > 3.5 ? 9 : (dist > 2 ? 12 : SkinK.N)
         if act == .held || act == .fall { job.floorD = -9 }
+        // 0.13.39: 털을 눌러 주는 바닥은 올라선 면(높은 곳·방석·침대·담요) 안에서만 — 가장자리 밖으로 나간 엉덩이·배 털까지
+        // 그 면 높이로 눌려 허공에 납작한 판(맨살 같은 조각)이 보였음. 면 밖은 방 바닥에서 눌림
+        if act != .held && act != .fall {
+            var foot: (c: SIMD3<Float>, ax: SIMD3<Float>, az: SIMD3<Float>, half: SIMD2<Float>)?
+            if let pc = onPerch { foot = (pc.center, pc.ax, pc.az, pc.half) }
+            else if let fy = s.room.floorY, pos.y - fy > 0.003,
+                    let p = s.props.first(where: { $0.kind == .fixed && $0.heldBy == nil && $0.footHalf != nil && $0.top(at: SIMD3<Float>(pos.x, fy, pos.z)) != nil }),
+                    let h = p.footHalf {
+                let ax = p.entity.convert(direction: SIMD3<Float>(1, 0, 0), to: nil), az = p.entity.convert(direction: SIMD3<Float>(0, 0, 1), to: nil)
+                foot = (SIMD3<Float>(p.pos.x, pos.y, p.pos.z), simd_normalize(SIMD3<Float>(ax.x, 0, ax.z)), simd_normalize(SIMD3<Float>(az.x, 0, az.z)), h)
+            }
+            if let f = foot {
+                let c = entity.convert(position: f.c, from: nil)
+                let ex = entity.convert(position: f.c + f.ax * f.half.x, from: nil) - c
+                let ez = entity.convert(position: f.c + f.az * f.half.y, from: nil) - c
+                let lx = simd_length(SIMD2<Float>(ex.x, ex.z)), lz = simd_length(SIMD2<Float>(ez.x, ez.z))
+                if lx > 1e-4 && lz > 1e-4 {
+                    job.floorC = SIMD2<Float>(c.x, c.z)
+                    job.floorAx = SIMD2<Float>(ex.x, ex.z) / lx
+                    job.floorHalf = SIMD2<Float>(lx, lz)
+                    if let fy = s.room.floorY { job.floorOut = entity.convert(position: SIMD3<Float>(pos.x, fy, pos.z), from: nil).y }
+                }
+            }
+        }
         skin.update(job)
         let old = Growth.old(Float(age), kind)
         skin.setTone(clean: p.clean, thin: old, age: age)
@@ -1259,6 +1292,9 @@ final class Dog {
         if act == .hunt { return huntTip }                      // 고양이: 낚싯대 깃털을 눈으로 쫓음
         if act == .tug, let b = tugBite { return b }             // 물고 당기기: 무는 끝을 봄 (0.12.7)
         if (act == .eat || act == .drink), let b = target, phase >= 1 { return SIMD3<Float>(b.pos.x, b.pos.y + b.contentY - 0.004, b.pos.z) }
+        // 0.13.39: 이름을 들으면 2.8초는 어디서 무얼 하든(멀리서도·높은 곳에서도·장난감을 쫓다가도) 고개를 돌려 나를 봄.
+        // 전엔 3.2m 안에서 쉬거나 부르는 중일 때만 쳐다봐, 귀만 살짝 세워 들었는지 알 수 없었음
+        if !baby && s.now - nameHeardAt < 2.8 && act != .eat && act != .drink && act != .sleep && act != .potty { return s.userPos }
         if act == .social, let m = mate { return social == .ignore && !leadSocial ? nil : m.headWorld }
         if let t = s.props.first(where: { $0.heldBy != nil && ($0.base == "treat" || $0.base == "dental" || $0.kind == .toy || $0.base == "bottle") }),
            simd_distance(t.pos, pos) < 1.6, !baby { return t.pos }
@@ -2747,6 +2783,7 @@ final class Dog {
     }
     private var nameCallAt: Double = -99
     private var nameHeardAt: Double = -99
+    private var nameFollowAt: Double = 0
 
     /// 사람이 한 낱말 (0.12.1 원칙):
     /// · 이름 — 깨어 있으면 귀를 쫑긋하고 돌아봄(마음 내키면 옴). 자고 있으면 처음엔 귀만 쫑긋, 8초 안에 한 번 더 부르면 깸
@@ -2782,6 +2819,7 @@ final class Dog {
             // 마음이 내키면(유대만큼) 다가오고, 아니면 2~3초 바라보다 하던 일로. 0.12.2 까지는 귀만 살짝 세우고 가끔 와서 반응이 없어 보였음
             anim.overlay("ear_perk")
             nameHeardAt = now
+            nameFollowAt = now + Double.random(in: 0.5...0.9)
             if [.idle, .wander, .watch, .zoom, .ask, .social, .perch].contains(act) || ((act == .toy || act == .fetch) && carry == nil) {
                 if act == .perch { return .named }
                 var comeP: Float = cat ? 0.15 + 0.45 * pet.bond : 0.45 + 0.5 * pet.bond

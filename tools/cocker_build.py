@@ -84,6 +84,10 @@ def fur_fields(v, n, part):
     L = np.full(N, .030); lg = np.full(N, .25)
     comb = np.tile(np.array([0, -.55, -.40]), (N, 1)) + n * np.array([.20, 0, 0])
     if part == "body":
+        # 0.13.39: 등 꼭대기(법선이 위)에선 결을 '아래'가 아닌 '뒤'로 — 아래 성분이 등뼈 양쪽으로 갈라져 척추를 따라 가르마가 생기고,
+        # 그 틈으로 겹 사이가 점선처럼 보였음(등 털 위 무늬). 옆구리로 갈수록 원래 결
+        up = ss(n[:, 1], .5, .85)[:, None]
+        comb = comb * (1 - up) + np.array([0, -.15, -.6]) * up
         # 옆구리 아래·배·가슴: 길게 늘어지는 치마 장식털
         skirt = ss(.150 - y, 0, .04) * (1 - ss(np.abs(x), .055, .07))
         L = L + .040 * skirt; lg = np.maximum(lg, .9 * skirt)
