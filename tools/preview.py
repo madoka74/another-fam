@@ -74,7 +74,7 @@ const uv=new Float32Array(await ab('data/uv.bin')), tri=new Uint32Array(await ab
 const scenes=[];
 // 앱 DogSkin.catShell 과 같은 식 (털 끝 물듦: 구역마다 시작 높이와 빛깔)
 const TS=[2,.70,.60,.50,2], TL=.30, TC=[[0,0,0],[.86,.79,.70],[.80,.71,.60],[.72,.62,.51],[0,0,0]];
-function catColor(t,z,dk){ dk=dk||0; const w=[.80+.18*t,.76+.21*t,.71+.24*t]; if(z==4) return new THREE.Color().setRGB(.84+.12*t,.68+.16*t,.53+.17*t); if(t<TS[z]-.04*dk) return new THREE.Color().setRGB(...w);
+function catColor(t,z,dk){ dk=dk||0; const w=[.80+.18*t,.76+.21*t,.71+.24*t]; if(z==4) return new THREE.Color().setRGB(...w); if(t<TS[z]-.04*dk) return new THREE.Color().setRGB(...w);
   const u=Math.min(1,(t-TS[z]+.04*dk)/TL); const c=TC[z].map(v=>v*(1-.12*dk)); return new THREE.Color().setRGB(w[0]+(c[0]-w[0])*u,w[1]+(c[1]-w[1])*u,w[2]+(c[2]-w[2])*u); }
 for(const nm of names){ const [name,azo]=nm.split('@'); const s=new THREE.Scene(); s.background=new THREE.Color(0x8a8f96);
  s.add(new THREE.HemisphereLight(0xffffff,0x555a60,1.6)); const dl=new THREE.DirectionalLight(0xfff4e0,1.6); dl.position.set(1,2,1.5); s.add(dl);
@@ -93,7 +93,7 @@ for(const nm of names){ const [name,azo]=nm.split('@'); const s=new THREE.Scene(
   const m=new THREE.MeshStandardMaterial({map:fur,color:c,roughness:0.9,alphaTest:k==0?0:Math.min(0.97,0.14+0.84*t),side:THREE.FrontSide});
   grp.add(new THREE.Mesh(g,m)); }
  const em=new THREE.MeshStandardMaterial({color:J.cat?(J.age!==null&&J.age<50?0x5478a8:0x6b99bd):(J.cocker?0x1c0f08:0x0b0705),roughness:0.08});
- for(const e of J.eyes){ const op=J.open===undefined?1:Math.max(.12,J.open); const eg=new THREE.Group(); eg.position.fromArray(e); eg.scale.set(1,op,1); grp.add(eg);
+ for(const e of J.eyes){ const op=J.open===undefined?1:Math.max(.12,J.open); const eg=new THREE.Group(); eg.position.fromArray(e); const es=J.cat?.85:1; eg.scale.set(es,op*es,es); grp.add(eg);
   if(J.cat){ const ir=new THREE.Mesh(new THREE.SphereGeometry(J.eyeR,24,16),em); ir.scale.set(1,1,.6); eg.add(ir);
    const pu=new THREE.Mesh(new THREE.SphereGeometry(1,16,12),new THREE.MeshStandardMaterial({color:0x050505,roughness:.1})); pu.position.z=J.eyeR*.52; pu.scale.set(J.eyeR*.33,J.eyeR*.54,J.eyeR*.16); eg.add(pu);
    const rim=new THREE.Mesh(new THREE.SphereGeometry(J.eyeR*1.13,24,16),new THREE.MeshStandardMaterial({color:0x151313,roughness:.5})); rim.position.z=-J.eyeR*.32; rim.scale.set(1,1,.6); eg.add(rim); }

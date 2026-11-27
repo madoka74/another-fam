@@ -29,10 +29,10 @@ enum WalkPlace: String, CaseIterable, Identifiable, Sendable {
     }
     var note: String {
         switch self {
-        case .real: return "지금 이 집에서 그대로"
-        case .alley: return "한쪽은 집들, 건너편은 좁은 차도와 집들이 있는 골목"
-        case .park: return "나무와 잔디, 오솔길이 있는 공원"
-        case .beach: return "모래사장과 파도, 요트와 갈매기"
+        case .real: return "지금 이 집 그대로"
+        case .alley: return "집들 사이 골목길"
+        case .park: return "나무와 잔디밭"
+        case .beach: return "모래사장과 파도"
         }
     }
     /// 엠비언트 서버의 장소 이름 (없으면 차례로 비슷한 곳)

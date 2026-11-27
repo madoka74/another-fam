@@ -149,7 +149,7 @@ final class AppModel {
         var kept: [String] = []
         mutate { kept = $0.remove(id) }
         let lost = before - family.home.points
-        notice = "\(p.name)\(Josa.wa(p.name)) 헤어졌어요 · 입양 때 받은 \(lost)P와 물그릇·담요는 사라졌어요"
+        notice = "\(p.name)\(Josa.wa(p.name)) 헤어졌어요 · 입양 선물(\(lost)P·물그릇·담요)은 사라졌어요"
             + (kept.isEmpty ? "" : " · 따로 산 물건(\(kept.joined(separator: ", ")))은 '\(p.breed.name)' 몫으로 보관함에 남겨 두었어요")
         if family.pets.isEmpty { UserDefaults.standard.removeObject(forKey: "af.home"); tab = 4 }
     }

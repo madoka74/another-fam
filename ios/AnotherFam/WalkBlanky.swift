@@ -52,6 +52,8 @@ final class WalkBlankys {
         var greetNext: Float = 0                                            // 다음 인사를 할 수 있는 때 (a.t 기준)
         var greetNod = false                                                // 이번 인사: 고개 끄덕임(참) / 손 흔들기(거짓)
         var greeted = false                                                 // 이번 만남에 인사했음 (3m 넘게 멀어지면 다시)
+        var greetTurn: Float = -1
+        var handle: Entity?                                                 // 팸 줄 손잡이 (자동줄 통)                                           // 인사하려고 나를 향해 도는 중 (지난 시간), -1 = 아님
         init(_ f: BlankyFigure, inside: Bool, at p: SIMD3<Float>, yaw y: Float, speed s: Float, t t0: Float, wait w: Float) {
             fig = f; self.inside = inside; pos = p; yaw = y; speed = s; t = t0; wait = w
         }
@@ -153,6 +155,18 @@ final class WalkBlankys {
                     root.addChild(e)
                     a.rope.append(e)
                 }
+                d.setCollar(c)
+                // 자동줄 손잡이 (0.13.26): 손에 쥔 줄 통 — 우리 손잡이를 줄인 모양 (통·손잡이 막대), 블랭키씨 키에 맞춤
+                let hd = Entity()
+                let shell = UnlitMaterial(color: BKTex.color(c * 0.85 * BKTex.safe(env.light, min: 0.45)))
+                let dark = UnlitMaterial(color: BKTex.color(SIMD3<Float>(0.13, 0.13, 0.14) * BKTex.safe(env.light, min: 0.45)))
+                let reel = ModelEntity(mesh: .generateCylinder(height: 0.028, radius: 0.036), materials: [shell])
+                reel.orientation = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(0, 0, 1))      // 통 면이 옆을 봄 (손등과 같은 쪽)
+                reel.position = SIMD3<Float>(0, -0.02, 0.045)
+                let grip = ModelEntity(mesh: .generateCylinder(height: 0.09, radius: 0.012), materials: [dark])
+                hd.addChild(reel); hd.addChild(grip)
+                root.addChild(hd)
+                a.handle = hd
             }
         }
         agents.append(a)
@@ -192,7 +206,19 @@ final class WalkBlankys {
         a.t += dt
         a.fig.tick()
         var walking = false
-        if a.turnWait > 0 {
+        greetCheck(a)
+        if a.greetTurn >= 0 || a.greetT >= 0, let u = user {
+            // 0.13.26: 인사는 멈춰 서서 나를 정면에 둔 뒤에 (0.13.21 은 걸으며 고개만 돌리거나 돌기 전에 시작해, 엉뚱한 쪽을 보고 인사했음).
+            // 도는 동안·인사하는 동안 내가 움직여도 계속 나를 향함. 하던 길은 그대로 두었다가 인사가 끝나면 이어 감
+            let want = atan2(u.x - a.pos.x, u.z - a.pos.z)
+            let dd = BK.adiff(want, a.yaw)
+            a.yaw += max(-2.6 * dt, min(2.6 * dt, dd))
+            if a.greetTurn >= 0 {
+                a.greetTurn += dt
+                if abs(dd) < 0.12 && a.blend < 0.3 { a.greetTurn = -1; a.greetT = 0 }        // 정면이 되고 걸음이 멈춘 뒤 시작
+                else if a.greetTurn > 4 { a.greetTurn = -1 }                                 // 4초 안에 못 마주 보면(내가 계속 돌아감) 그만
+            }
+        } else if a.turnWait > 0 {
             // 돌아서기 전: 팸이 곁으로 올 때까지 잠깐 섬 (돌아선 블랭키씨가 뒤따르던 팸을 밟고 지나가지 않게)
             a.turnWait -= dt
             if let w = a.path.first { turn(a, atan2(w.x - a.pos.x, w.z - a.pos.z), dt) }
@@ -255,46 +281,46 @@ final class WalkBlankys {
             // 줄 쥔 오른손: 허리 앞으로 조금 내밀고 팔꿈치를 굽혀 쥠 (걸을 때 흔들지 않음)
             BlankyFigure.setArm(&p, 1, SIMD4<Float>(0.32, 0.12, 0.55, 0))
         }
-        greet(a, &p, dt)
+        greetPose(a, &p, dt)
         a.fig.apply(p)
         a.fig.root.position = a.pos
         a.fig.root.orientation = BK.ry(a.yaw)
         if let d = a.dog { dogStep(a, d, dt, walking: walking) }
     }
 
-    /// 가볍게 인사 (0.13.10 → 0.13.20): 안쪽 블랭키씨가 50cm~2m 앞에서 나를 마주 보게 되면 손 흔들기·고개 끄덕임 중 하나 (1.8초).
-    /// 자세(팔·고개)만 바꿈 — 걷기·서기·길·팸 줄은 그대로라 하던 일을 끊지 않음. 한 블랭키씨가 다시 인사하는 건 1~2분 뒤
-    private func greet(_ a: Agent, _ p: inout BlankyFigure.Pose, _ dt: Float) {
-        guard a.inside, let u = user else { a.greetT = -1; return }
+    /// 가볍게 인사: 안쪽 블랭키씨가 50cm~2m 안에서, 내가 그 블랭키씨 쪽을 볼 때(시선 ±40°) 만날 때마다 한 번.
+    /// 멈춰 서서 나를 정면으로 돌아본 뒤(step 의 greetTurn) 손 흔들기·고개 끄덕임 중 하나. 3m 넘게 멀어지면 다음 만남에 다시
+    private func greetCheck(_ a: Agent) {
+        guard a.inside, let u = user else { a.greetT = -1; a.greetTurn = -1; return }
         let v = SIMD2<Float>(u.x - a.pos.x, u.z - a.pos.z)
         let d = max(1e-3, simd_length(v))
-        if d > 3.0 { a.greeted = false }                                   // 멀어지면 다음 만남에 다시 인사
-        if a.greetT < 0 {
-            // 0.13.21: 만날 때마다 인사 (0.13.20 까지는 블랭키씨가 나를 ±53° 앞에 두고 있어야 했고 한 번 하면 1~2분 쉬어, 지나치며 마주쳐도 거의 안 했음).
-            // 50cm~2m 안에서 내가 그 블랭키씨 쪽을 볼 때(시선 ±40°) 한 번 — 블랭키씨는 인사하는 동안 나를 향함
-            guard !a.greeted, d > 0.5, d < 2.0 else { return }
-            let uf = SIMD2<Float>(userFwd.x, userFwd.z)
-            guard simd_length(uf) > 0.1, simd_dot(simd_normalize(uf), -v / d) > 0.76 else { return }
-            a.greetT = 0
-            a.greeted = true
-            a.greetNod = Bool.random(using: &g)
-        }
-        // 나를 향함: 서 있으면 몸을 돌리고, 걷는 중이면 고개(윗몸)만 돌림
-        let want = atan2(v.x, v.y)
-        if a.blend < 0.5 { a.face = want }
-        else { p.headYaw += max(-1.2, min(1.2, Q.adiff(want, a.yaw))) }
+        if d > 3.0 { a.greeted = false; a.greetTurn = -1 }
+        guard a.greetT < 0, a.greetTurn < 0, !a.greeted, d > 0.5, d < 2.0 else { return }
+        let uf = SIMD2<Float>(userFwd.x, userFwd.z)
+        guard simd_length(uf) > 0.1, simd_dot(simd_normalize(uf), -v / d) > 0.76 else { return }
+        a.greeted = true
+        a.greetTurn = 0
+        a.greetNod = Bool.random(using: &g)
+    }
+
+    private func greetPose(_ a: Agent, _ p: inout BlankyFigure.Pose, _ dt: Float) {
+        guard a.greetT >= 0 else { return }
         a.greetT += dt
-        let T: Float = 1.8
-        guard a.greetT < T else { a.greetT = -1; return }
-        let w = min(1, a.greetT / 0.3) * min(1, (T - a.greetT) / 0.3)    // 들고 내림 0.3초
         if a.greetNod {
-            // 고개 끄덕임 두 번 (눈에 띄게 — 머리가 몸과 한 덩어리라 윗몸째 앞으로 약 20도)
-            p.headPitch += 0.70 * w * max(0, sin(a.greetT * 2 * .pi / 0.8))
+            // 고개 끄덕임 한 번 (0.13.26: 0.8초에 두 번은 빠르고 어색했음) — 1.4초에 천천히 숙였다 들기. 머리가 몸과 한 덩어리라 윗몸째 약 25도
+            let T: Float = 1.4
+            guard a.greetT < T else { a.greetT = -1; return }
+            let u = a.greetT / T
+            p.headPitch += 0.45 * pow(sin(.pi * u), 1.5)
         } else {
+            let T: Float = 2.2
+            guard a.greetT < T else { a.greetT = -1; return }
+            let w = BlankyMesh.ss(a.greetT / 0.45) * BlankyMesh.ss((T - a.greetT) / 0.45)    // 들고 내림 0.45초
             let k = a.dog != nil ? 0 : 1                                   // 줄을 쥔 손(오른손)이면 왼손으로
-            // 위팔은 어깨 아래(앞으로 약 33°·옆으로 20°)에 두고 아래팔을 세워 좌우로 흔듦 — 0.13.20 은 위팔을 어깨 위로 올려 어깨 껍질이 구겨졌음
-            // (입으로 가져가는 armSip(0.55, 0.3, 2.6)과 비슷한 자리라 매끄럽게 보임)
-            let wave = SIMD4<Float>(0.58, 0.36, 2.25, 0.32 * sin(a.greetT * 11))
+            // 0.13.26: 위팔은 몸 옆에 거의 그대로(앞 0.20·옆 0.15) 두고 팔꿈치만 굽혀 손을 가슴 앞 위로, 흔들기는 팔 축 돌림(와이퍼처럼).
+            // 팔 위쪽은 어깨 비탈에 녹아 붙어 있어 위팔을 앞·옆으로 들면(0.13.21: 앞 0.58·옆 0.36) 어깨와 옆구리 껍질이 함께 끌려 늘어났음 —
+            // 팔꿈치 굽힘은 팔이 몸에서 떨어진 아래(0.13~0.23)에서만 일어나 몸 껍질을 건드리지 않음
+            let wave = SIMD4<Float>(0.20, 0.15, 2.6, 0.26 * sin((a.greetT - 0.45) * 8.5))   // 손 = 가슴 위 앞 12cm (tools 식으로 잰 자리)
             let base = SIMD4<Float>(p.arm[k].x, p.arm[k].y, p.arm[k].z, p.armTwist[k])
             BlankyFigure.mixArm(&p, k, base, wave, w)
         }
@@ -431,7 +457,14 @@ final class WalkBlankys {
         d.pos.y = env.ground
         d.place()
         // 줄: 블랭키씨 손 → 팸 목 (가까우면 늘어짐 — 짧은 현수선)
-        let hand = a.fig.hand.position(relativeTo: root)
+        var hand = a.fig.hand.position(relativeTo: root)
+        if let hd = a.handle {
+            // 손잡이 막대는 주먹 속(세로), 줄은 통 앞 주둥이에서 나옴
+            hd.position = hand
+            hd.orientation = BK.ry(a.yaw)
+            hd.scale = SIMD3<Float>(repeating: a.fig.H / 1.65)
+            hand = hd.convert(position: SIMD3<Float>(0, -0.02, 0.08), to: root)
+        }
         let neck = d.neck(relativeTo: root)
         let span = simd_distance(hand, neck)
         let sag = max(0, a.ropeLen - span) * 0.45 + 0.02
@@ -480,6 +513,9 @@ final class WalkDog {
     }
     private var rest = "stand"
     private var g: SeededRNG
+    private let collar: ModelEntity
+    /// 목걸이 띠 색 (블랭키씨 줄과 같은 색)
+    func setCollar(_ c: SIMD3<Float>) { collar.model?.materials = [Geo.fabric("weave", c)] }
 
     init?(_ br: Breed, age: Double, seed: UInt64) {
         guard let d = DogData.of(br), let sk = DogSkin(d) else { return nil }
@@ -488,9 +524,11 @@ final class WalkDog {
         g = SeededRNG(seed: seed)
         walkSpeed = max(0.1, d.clips["walk"]?.speed ?? 0.5)
         trotSpeed = max(walkSpeed * 1.3, d.clips["trot"]?.speed ?? 0.9)
+        collar = ModelEntity(mesh: Dog.collarMesh(0.050) ?? .generateBox(size: 0.01), materials: [Geo.fabric("weave", SIMD3<Float>(0.75, 0.25, 0.22))])
         anim.age = age
         anim.setPosture("stand")
         entity.addChild(sk.entity)
+        entity.addChild(collar)
         skin.setTone(clean: 1, thin: 0, age: age)
         skin.setEyeAge(0, age: age)
     }
@@ -532,6 +570,12 @@ final class WalkDog {
         var job = anim.tick(dt)
         job.shells = 9
         skin.update(job)
+        // 목걸이 (0.13.26): 우리 팸 산책 목걸이와 같은 띠·같은 자리 (Dog.collar 계산 그대로)
+        let nr = skin.R[J.neck], sn = skin.S[J.neck], coat = anim.growth.coatBody
+        let ax = Dog.neckAxis(false), up = SIMD3<Float>(0, ax.z, -ax.y), k = (0.050 + 0.010 * coat) / 0.050
+        collar.position = skin.T[J.neck] + nr * (sn * (ax * 0.008 + up * 0.005))
+        collar.orientation = simd_quatf(nr) * simd_quatf(from: SIMD3<Float>(0, 1, 0), to: ax)
+        collar.scale = SIMD3<Float>(sn.x * k, sn.z, sn.x * k)
         entity.position = pos
         entity.orientation = simd_quatf(angle: yaw, axis: SIMD3<Float>(0, 1, 0))
         entity.scale = SIMD3<Float>(repeating: gg)

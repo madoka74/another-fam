@@ -157,13 +157,13 @@ struct Breed: Identifiable {
 enum Breeds {
     static let all: [Breed] = [
         Breed(id: "maltese", name: "말티즈", kind: .dog, icon: "dog.fill", note: "희고 작은 친구 · 다 자라면 3kg",
-              about: "하얀 털이 보송한 작은 강아지예요. 사람을 좋아하고 애교가 많아 곁에 붙어 있기를 좋아해요. 갓 태어난 아기로 와서 13살까지 자라요",
+              about: "하얀 털이 보송한 작은 강아지. 애교가 많고 곁에 붙어 있기를 좋아해요. 갓 태어나 13살까지 자라요",
               lifeYears: 13),
         Breed(id: "cocker", name: "코카스패니얼", kind: .dog, icon: "dog.fill", note: "황금빛 긴 귀 · 다 자라면 12kg",
-              about: "물결진 긴 귀와 황금빛 털을 가진 중형견이에요. 늘 꼬리를 흔드는 명랑한 성격에 사람을 좋아하고, 냄새 맡기와 물어 오기 놀이를 즐겨요. 말티즈보다 크고 천천히 자라요(15달쯤 다 자람). 갓 태어난 아기로 와서 13살까지 자라요",
+              about: "물결진 긴 귀와 황금빛 털의 중형견. 명랑하고 사람을 좋아하며 냄새 맡기·물어 오기를 즐겨요. 갓 태어나 13살까지 자라요",
               lifeYears: 13),
         Breed(id: "persian_chinchilla", name: "페르시안 친칠라", kind: .cat, icon: "cat.fill", note: "은빛 끝털의 긴 털 고양이 · 다 자라면 4kg",
-              about: "하얀 긴 털 끝이 은빛으로 물든 고양이예요. 얌전하고 느긋해서 조용히 곁에 머물기를 좋아하고, 마음이 내키면 다가와 몸을 비벼요. 갓 태어난 아기로 와서 14살까지 자라요",
+              about: "하얀 긴 털 끝이 은빛으로 물든 고양이. 느긋하고 조용히 곁에 머물기를 좋아해요. 갓 태어나 14살까지 자라요",
               lifeYears: 14),
     ]
     static func of(_ id: String) -> Breed { all.first { $0.id == id } ?? all[0] }
@@ -811,7 +811,7 @@ enum Catalog {
     static let weanAge: Double = 35
     /// 공간에 꺼내 놓는 것
     static let placeable: Set<String> = ["bowl_food", "bowl_water", "blanket", "bed", "pad", "ball", "rope", "squeak", "chewbone", "blanky", "steps",
-                                         "cushion", "ball_mini", "frisbee", "squeak_ball", "rope_ring", "antler", "litterbox", "scratcher"]
+                                         "cushion", "ball_mini", "frisbee", "squeak_ball", "rope_ring", "antler", "litterbox", "scratcher", "wand"]   // 0.13.26: 낚싯대도 장난감이라 꺼내 둔 자리에 그대로
     static let toys: [String] = ["ball", "rope", "squeak", "chewbone", "blanky", "ball_mini", "frisbee", "squeak_ball", "rope_ring", "antler"]
     /// 같은 방식으로 쓰는 물건의 바탕 종류 (0.10.7 새 물건): 생김새는 저마다, 강아지와 노는 방식은 바탕 물건과 같음
     static let baseOf: [String: String] = ["jerky": "treat", "cheese": "treat", "ball_mini": "ball", "frisbee": "ball", "squeak_ball": "squeak",
@@ -912,7 +912,7 @@ enum NeedInfo {
             var a: [String] = []
             if !p.placed.contains("litterbox") { a.append(p.has("litterbox") ? "모래 화장실을 꺼내 두면 거기서 볼일을 봐요" : "모래 화장실이 없어 바닥에 실수할 수 있어요 · 상점에서 살 수 있어요") }
             else if p.litterUses > 0 { a.append("모래 화장실이 깨끗해요 (\(p.litterUses)번 더)") }
-            else { a.append(p.count("litter") > 0 ? "모래 화장실이 더러워요 · 보관함에서 모래를 꺼내 화장실 위에서 기울여 부어 주세요" : "모래 화장실이 더러워요 · 고양이 모래가 필요해요") }
+            else { a.append(p.count("litter") > 0 ? "모래 화장실이 더러워요 · 모래 봉지를 화장실 위에서 기울여 주세요" : "모래 화장실이 더러워요 · 고양이 모래가 필요해요") }
             if p.poops > 0 { a.append("치울 똥이 \(p.poops)개 있어요") }
             if p.potty < 0.3 { a.append("곧 볼일을 봐요") }
             return a.joined(separator: " · ")

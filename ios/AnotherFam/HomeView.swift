@@ -129,8 +129,8 @@ struct AdoptTab: View {
                 VStack(spacing: 6) {
                     Text("보금자리").font(.extraLargeTitle)
                     Text(model.family.pets.isEmpty ? "가족을 기다리는 팸들이에요"
-                         : (model.family.full ? "우리 집 팸 \(model.family.pets.count) · 지금은 \(Sim.maxPets)마리까지 함께 키울 수 있어요"
-                            : "우리 집 팸 \(model.family.pets.count) · 새 가족을 더 맞이할 수 있어요 (\(Sim.maxPets)마리까지)"))
+                         : (model.family.full ? "우리 집 팸 \(model.family.pets.count) · 최대 \(Sim.maxPets)마리"
+                            : "우리 집 팸 \(model.family.pets.count) · 최대 \(Sim.maxPets)마리"))
                         .font(.title3).foregroundStyle(.secondary)
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 16)], spacing: 16) {
@@ -169,7 +169,7 @@ struct AdoptTab: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .disabled(model.family.full)
-                Text("입양할 때마다 가족 지갑에 \(Sim.startPoints)P와 이 팸 이름이 붙은 물그릇·담요가 들어와요").font(.footnote).foregroundStyle(.secondary)
+                Text("입양하면 \(Sim.startPoints)P와 이름 붙은 물그릇·담요를 받아요").font(.footnote).foregroundStyle(.secondary)
             }
             .padding(36)
             .frame(maxWidth: .infinity)
@@ -267,32 +267,10 @@ struct HomeTab: View {
                                 Label("산책 끝", systemImage: "figure.walk").frame(minWidth: 110, minHeight: 40)
                             }
                             // 산책을 끝내지 않고 다른 장소로 (0.13.8)
-                            Menu {
-                                ForEach(WalkPlace.allCases.filter { $0 != model.session?.walkPlace }) { pl in
-                                    Button {
-                                        if let n = model.session?.switchWalk(to: pl) { model.notice = n }
-                                    } label: {
-                                        Label(pl.title + " — " + pl.note, systemImage: pl.icon)
-                                    }
-                                }
-                            } label: {
-                                Label("장소 바꾸기", systemImage: "arrow.triangle.2.circlepath").frame(minWidth: 110, minHeight: 34)
-                            }
+                            WalkMenu(pid: p.id, current: model.session?.walkPlace, off: false).equatable()
                         } else {
                             // 어디를 산책할지 (0.13.0): 현실 / 집 앞 / 공원 / 바닷가
-                            Menu {
-                                ForEach(WalkPlace.allCases) { pl in
-                                    Button {
-                                        guard let s = model.session else { model.notice = "먼저 '팸들과 함께하기'를 눌러 주세요"; return }
-                                        if let n = s.startWalk(p.id, place: pl) { model.notice = n }
-                                    } label: {
-                                        Label(pl.title + " — " + pl.note, systemImage: pl.icon)
-                                    }
-                                }
-                            } label: {
-                                Label("산책", systemImage: "figure.walk").frame(minWidth: 110, minHeight: 40)
-                            }
-                            .disabled(walkBlock(p) != nil)          // 못 할 땐 흐리게만 (설명 글로 줄이 길어지지 않게)
+                            WalkMenu(pid: p.id, current: nil, off: walkBlock(p) != nil).equatable()      // 못 할 땐 흐리게만
                         }
                         if walkingMe, let n = model.session?.walkNote { Text(n).font(.caption).foregroundStyle(.orange).frame(maxWidth: 220) }
                         Text("오늘 \(Int(p.walkM))m").font(.caption).foregroundStyle(.secondary)
@@ -554,25 +532,26 @@ struct TrickChips: View {
     @State private var sel: String?
 
     struct Info { let key: String; let title: String; let from: Double; let how: String }
+    // 0.13.26: 설명을 '간식을 어디로 → 팸이 무엇을 하면 → 간식'으로 짧게 (예전 글은 조건이 겹쳐 읽어도 무슨 말인지 알기 어려웠음)
     static let all: [Info] = [
-        Info(key: "sit", title: "앉아", from: 42, how: "서 있는 팸 코보다 조금 위(머리 바로 위)로 간식 → 앉아서 1초 있으면 간식"),
-        Info(key: "down", title: "엎드려", from: 42, how: "간식을 팸 코앞 바닥 가까이로 내림 → 엎드려서 1초 있으면 간식"),
-        Info(key: "roll", title: "굴러", from: 42, how: "엎드린 팸 머리 옆에서 간식을 어깨 쪽으로 → 구르면 간식 (엎드려를 25% 익힌 뒤)"),
-        Info(key: "paw", title: "손", from: 56, how: "간식은 한 손에 들고, 앉은 팸 가슴 앞에 다른 빈 손바닥을 낮게 → 앞발을 올리면 간식"),
-        Info(key: "speak", title: "짖어", from: 56, how: "간식을 팸 머리 위가 아닌 내 얼굴·어깨 앞으로 번쩍 들고 기다림 → 앉아 올려다보다 짖으면 6초 안에 내려서 간식"),
-        Info(key: "crawl", title: "기어", from: 90, how: "엎드린 팸 코앞 바닥에 간식을 대고 바닥을 따라 천천히 앞으로 끌면 → 엎드린 채 배를 끌며 따라옴, 4초 안에 간식 (엎드려를 25% 익힌 뒤)"),
-        Info(key: "spin", title: "돌아", from: 90, how: "선 팸 코 높이에서 간식으로 머리 둘레에 원을 그림(앉아서 손 닿는 만큼) → 따라 한 바퀴 돌면 간식"),
-        Info(key: "beg", title: "애교", from: 120, how: "앉은 팸 머리 위로 간식을 조금 더 높게 → 앞발을 들고 1초 있으면 간식"),
-        Info(key: "hind", title: "일어서", from: 150, how: "팸 바로 위, 머리보다 훨씬 높게 → 뒷발로 서면 간식 (노견은 안 함)"),
+        Info(key: "sit", title: "앉아", from: 42, how: "선 팸의 머리 바로 위로 간식을 들어요. 앉아서 1초 버티면 간식을 줘요."),
+        Info(key: "down", title: "엎드려", from: 42, how: "간식을 코앞 바닥까지 내려요. 엎드려서 1초 버티면 간식을 줘요."),
+        Info(key: "roll", title: "굴러", from: 42, how: "엎드린 팸의 머리 옆에서 간식을 어깨 너머로 넘겨요. 구르면 간식을 줘요. '엎드려'를 25% 익힌 뒤에 배워요."),
+        Info(key: "paw", title: "손", from: 56, how: "한 손엔 간식, 다른 손은 펼쳐서 앉은 팸 가슴 앞에 낮게 내밀어요. 앞발을 올리면 간식을 줘요."),
+        Info(key: "speak", title: "짖어", from: 56, how: "간식을 머리 바로 위가 아니라 내 얼굴 높이로 번쩍 들고 기다려요. 짖으면 6초 안에 간식을 줘요."),
+        Info(key: "crawl", title: "기어", from: 90, how: "엎드린 팸 코앞 바닥에 간식을 대고 천천히 앞으로 끌어요. 엎드린 채 따라오면 간식을 줘요. '엎드려'를 25% 익힌 뒤에 배워요."),
+        Info(key: "spin", title: "돌아", from: 90, how: "선 팸 코 높이에서 간식으로 머리 둘레를 크게 한 바퀴 그려요. 따라 돌면 간식을 줘요."),
+        Info(key: "beg", title: "애교", from: 120, how: "앉은 팸 머리 위로 '앉아'보다 조금 더 높이 간식을 들어요. 앞발을 들고 1초 버티면 간식을 줘요."),
+        Info(key: "hind", title: "일어서", from: 150, how: "간식을 머리보다 훨씬 높이 들어요. 뒷발로 서면 간식을 줘요. 노견은 하지 않아요."),
     ]
     /// 고양이가 배우는 재주 (0.12.0, 0.12.3 코 → 하이파이브): 앉아·손·하이파이브·야옹·돌아·일어서 — 엎드려·굴러·애교는 고양이에게 억지스러워 뺌
     static let cat: [Info] = [
-        Info(key: "sit", title: "앉아", from: 42, how: "서 있는 고양이 코보다 조금 위(머리 바로 위)로 간식 → 앉아서 1초 있으면 간식"),
-        Info(key: "paw", title: "손", from: 56, how: "간식은 한 손에 들고, 앉은 팸 가슴 앞에 다른 빈 손바닥을 낮게 → 앞발을 올리면 간식"),
-        Info(key: "five", title: "하이파이브", from: 56, how: "앉은 고양이 코보다 한 뼘쯤 위·코앞에 간식을 가만히 1초 → 앞발을 높이 들어 톡 치면 간식"),
-        Info(key: "speak", title: "야옹", from: 56, how: "간식을 고양이 머리 위가 아닌 내 얼굴·어깨 앞으로 번쩍 들고 기다림 → 앉아 올려다보다 야옹 하면 6초 안에 내려서 간식"),
-        Info(key: "spin", title: "돌아", from: 90, how: "선 팸 코 높이에서 간식으로 머리 둘레에 원을 그림(앉아서 손 닿는 만큼) → 따라 한 바퀴 돌면 간식"),
-        Info(key: "hind", title: "일어서", from: 150, how: "팸 바로 위, 머리보다 훨씬 높게 → 뒷발로 서면 간식 (노묘는 안 함)"),
+        Info(key: "sit", title: "앉아", from: 42, how: "선 고양이의 머리 바로 위로 간식을 들어요. 앉아서 1초 버티면 간식을 줘요."),
+        Info(key: "paw", title: "손", from: 56, how: "한 손엔 간식, 다른 손은 펼쳐서 앉은 고양이 가슴 앞에 낮게 내밀어요. 앞발을 올리면 간식을 줘요."),
+        Info(key: "five", title: "하이파이브", from: 56, how: "앉은 고양이 코앞, 한 뼘 위에 간식을 1초 가만히 들어요. 앞발로 톡 치면 간식을 줘요."),
+        Info(key: "speak", title: "야옹", from: 56, how: "간식을 머리 바로 위가 아니라 내 얼굴 높이로 번쩍 들고 기다려요. 야옹 하면 6초 안에 간식을 줘요."),
+        Info(key: "spin", title: "돌아", from: 90, how: "선 고양이 코 높이에서 간식으로 머리 둘레를 크게 한 바퀴 그려요. 따라 돌면 간식을 줘요."),
+        Info(key: "hind", title: "일어서", from: 150, how: "간식을 머리보다 훨씬 높이 들어요. 뒷발로 서면 간식을 줘요. 나이 든 고양이는 하지 않아요."),
     ]
     static func list(_ k: Kind) -> [Info] { k == .cat ? cat : all }
 
@@ -610,9 +589,12 @@ struct TrickChips: View {
             }
             if let k = sel, let t = TrickChips.list(pet.breed.kind).first(where: { $0.key == k }) {
                 let open = age >= t.from && !(t.key == "hind" && Stage.of(age, pet.breed.kind) == .senior)
-                Text((open ? "" : "\(TrickChips.ageText(t.from))부터 · ") + t.how + " · 할 때 말을 하고 15초 안에 간식을 주면 그 말도 배워요")
-                    .font(.footnote).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 4) {
+                    if !open { Text("\(TrickChips.ageText(t.from))부터 배워요").font(.footnote.weight(.semibold)) }
+                    Text(t.how).font(.footnote)
+                    Text("재주를 할 때 '\(t.title)' 하고 말한 뒤 15초 안에 간식을 주면, 그 말로도 하게 돼요.").font(.footnote).foregroundStyle(.secondary)
+                }
+                .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.vertical, 4)
@@ -652,7 +634,7 @@ struct SettingsTab: View {
                         LabeledContent("최근 들은 말", value: VoiceEar.recent.isEmpty ? "없음" : VoiceEar.recent.prefix(5).joined(separator: " · "))
                     }
                 }
-                Text("이름을 넣어 말하면 그 팸, 이름 없이 말하면 바라보는 팸(그 말을 알 때) 또는 그 말을 아는 팸 모두가 해요").font(.footnote).foregroundStyle(.secondary)
+                Text("이름을 부르면 그 팸만 해요. 이름이 없으면 바라보는 팸이 해요.").font(.footnote).foregroundStyle(.secondary)
             }
             // 팸마다 재주·배운 말 (한 화면에 모두)
             ForEach(fam.pets, id: \.id) { p in
@@ -689,7 +671,7 @@ struct SettingsTab: View {
             }
         }
         .onAppear { SoundBank.shared.master = volume }
-        .confirmationDialog(askRemove.map { "\($0.name)\(Josa.wa($0.name)) 헤어질까요? 입양 때 함께 온 \(Sim.startPoints)P와 물그릇·담요는 사라지고, 따로 산 \($0.name) 물건은 '\($0.breed.name)' 몫으로 보관함에 남아 다음에 \($0.breed.name)\(Josa.eul($0.breed.name)) 입양하면 그 팸이 물려받아요. 다른 팸들은 그대로예요." } ?? "",
+        .confirmationDialog(askRemove.map { "\($0.name)\(Josa.wa($0.name)) 헤어질까요? 입양 선물(\(Sim.startPoints)P·물그릇·담요)은 사라져요. 따로 산 물건은 보관함에 남아, 다음 \($0.breed.name)\(Josa.batchim($0.breed.name) ? "이" : "가") 물려받아요." } ?? "",
                             isPresented: Binding(get: { askRemove != nil }, set: { if !$0 { askRemove = nil } }), titleVisibility: .visible) {
             Button("헤어지기", role: .destructive) { if let p = askRemove { model.remove(p.id) }; askRemove = nil }
             Button("취소", role: .cancel) { askRemove = nil }
@@ -715,7 +697,7 @@ struct WalkSpaceSection: View {
             if let s = model.session {
                 if let sc = s.scan {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("스캔 중 — 집 안의 걸을 수 있는 곳을 천천히 걸으며 바닥과 벽을 둘러봐 주세요. 본 바닥은 초록 칸으로 보여요.").font(.callout)
+                        Text("스캔 중 · 천천히 걸으며 바닥과 벽을 둘러봐 주세요. 본 바닥은 초록 칸으로 보여요.").font(.callout)
                         LabeledContent("본 바닥", value: String(format: "%.1f m²", sc.area))
                         LabeledContent("본 벽", value: String(format: "%.0f m", sc.walls))
                         TextField("공간 이름", text: $scanName)
@@ -730,7 +712,7 @@ struct WalkSpaceSection: View {
                     Button { s.startScan() } label: { Label("공간 스캔하기", systemImage: "viewfinder") }
                 }
             } else {
-                Text("공간 스캔은 '팸들과 함께하기'를 켠 뒤에 할 수 있어요").font(.footnote).foregroundStyle(.secondary)
+                Text("'팸들과 함께하기'를 켠 뒤에 스캔할 수 있어요").font(.footnote).foregroundStyle(.secondary)
             }
             Button {
                 let r = WalkStore.sharedSpaces()
@@ -778,7 +760,7 @@ struct WalkSpaceSection: View {
         } header: {
             Text("산책 공간")
         } footer: {
-            Text("가상 산책(집 앞·공원·바닷가)은 체크한 공간의 바닥·벽·가구 자리에 맞춰 환경을 만들어요. 가구를 옮겼으면 다시 스캔해 주세요.")
+            Text("가상 산책은 체크한 공간의 바닥·벽·가구에 맞춰 만들어요. 가구를 옮겼으면 다시 스캔해 주세요.")
         }
         .confirmationDialog(askDelete.map { "'\($0.name)' 공간을 지울까요?" } ?? "", isPresented: Binding(get: { askDelete != nil }, set: { if !$0 { askDelete = nil } }), titleVisibility: .visible) {
             Button("지우기", role: .destructive) {
@@ -787,5 +769,38 @@ struct WalkSpaceSection: View {
             }
             Button("취소", role: .cancel) { askDelete = nil }
         }
+    }
+}
+
+/// 산책 장소 메뉴 (0.13.26): 따로 떼어 낸 뷰 — 입력(팸·지금 장소·흐림)이 그대로면 다시 그리지 않음.
+/// 예전엔 팸 카드 안에 있어, 게이지가 0.5초마다 바뀌어 카드가 다시 그려질 때마다 열린 메뉴도 새로 만들어져 깜빡였음
+struct WalkMenu: View, Equatable {
+    let pid: String
+    let current: WalkPlace?          // 산책 중이면 지금 장소 (장소 바꾸기), 아니면 nil (산책 시작)
+    let off: Bool
+    private var model: AppModel { AppModel.shared }
+    nonisolated static func == (a: WalkMenu, b: WalkMenu) -> Bool { a.pid == b.pid && a.current == b.current && a.off == b.off }
+
+    var body: some View {
+        Menu {
+            ForEach(WalkPlace.allCases.filter { $0 != current }) { pl in
+                Button {
+                    if current != nil {
+                        if let n = model.session?.switchWalk(to: pl) { model.notice = n }
+                    } else {
+                        guard let s = model.session else { model.notice = "먼저 '팸들과 함께하기'를 눌러 주세요"; return }
+                        if let n = s.startWalk(pid, place: pl) { model.notice = n }
+                    }
+                } label: {
+                    Text(pl.title)
+                    Text(pl.note)
+                    Image(systemName: pl.icon)
+                }
+            }
+        } label: {
+            if current != nil { Label("장소 바꾸기", systemImage: "arrow.triangle.2.circlepath").frame(minWidth: 110, minHeight: 34) }
+            else { Label("산책", systemImage: "figure.walk").frame(minWidth: 110, minHeight: 40) }
+        }
+        .disabled(off)
     }
 }

@@ -265,8 +265,8 @@ final class WalkStore {
     /// 어나더 스페이스가 공유 폴더에 써 둔 공간들 (앱 그룹이 안 켜졌거나 없으면 빈 목록과 이유)
     nonisolated static func sharedSpaces() -> (list: [ASShare.Entry], note: String?) {
         guard ASShare.root != nil else { return ([], "공유 폴더를 열 수 없어요 — 앱 그룹 설정을 확인해 주세요") }
-        guard let idx = ASShare.loadIndex() else { return ([], "어나더 스페이스에 공유된 공간이 없어요 — 어나더 스페이스(0.5.83 이상)를 한 번 켜 주세요") }
-        if idx.v > ASShare.version { return ([], "어나더 스페이스의 데이터가 더 새 형식이에요 — 어나더 팸을 업데이트해 주세요") }
+        guard let idx = ASShare.loadIndex() else { return ([], "공유된 공간이 없어요 · 어나더 스페이스를 한 번 켜 주세요") }
+        if idx.v > ASShare.version { return ([], "어나더 팸을 업데이트해 주세요 (더 새 형식)") }
         return (idx.spaces, nil)
     }
 

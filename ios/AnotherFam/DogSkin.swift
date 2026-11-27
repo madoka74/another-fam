@@ -159,7 +159,9 @@ final class DogSkin {
             base = w
             let z = max(0, min(4, zone))
             if z == 4 {
-                base = SIMD3<Float>(0.84 + 0.12 * t, 0.68 + 0.16 * t, 0.53 + 0.17 * t)           // 크림·살구빛 (0.13.6 조금 더 짙게)
+                // 0.13.26: 눈 둘레·콧등 줄·귀 끝 크림 구역도 흰 털 그대로 — 살구빛(0.12.8~)은 실제로 주황·분홍 얼룩으로 보였고
+                // 사용자가 준 친칠라 정면 사진들엔 없음 (흰 얼굴에 분홍 코, 눈가 검은 테만)
+                base = w
             } else {
                 let st = tipStart[z] - 0.04 * dark
                 if t > st {
@@ -176,7 +178,7 @@ final class DogSkin {
         m.roughness = .init(floatLiteral: 0.92)
         m.metallic = .init(floatLiteral: 0)
         if k == 0 {
-            let skin0: SIMD3<Float> = look == "cocker" ? cockerZone[max(0, min(2, zone))] * 0.82 : (kind == .cat ? (zone == 4 ? SIMD3<Float>(0.84, 0.70, 0.58) : SIMD3<Float>(0.80, 0.76, 0.71)) : SIMD3<Float>(0.90, 0.86, 0.82))
+            let skin0: SIMD3<Float> = look == "cocker" ? cockerZone[max(0, min(2, zone))] * 0.82 : (kind == .cat ? SIMD3<Float>(0.80, 0.76, 0.71) : SIMD3<Float>(0.90, 0.86, 0.82))
             m.baseColor = .init(tint: color(skin0 * mixv))
             return m
         }
@@ -316,6 +318,8 @@ final class DogSkin {
                 // 고양이 눈 (0.12.0, tools/preview.py 와 같음): 앞이 납작한 초록 홍채 + 세로로 긴 검은 동공 + 눈 둘레 검은 테(친칠라의 '아이라인').
                 // 홍채·동공은 감을 때 더 빨리 납작해져, 다 감으면 검은 테만 가는 선으로 남음
                 holder.orientation = Q.ry(s * 0.10)
+                // 0.13.26: 눈을 85% 크기로 — 사진 속 친칠라보다 눈이 얼굴에서 너무 커 보였음 (눈 자리·감기 계산은 그대로)
+                holder.scale = SIMD3<Float>(repeating: 0.85)
                 let iris = ModelEntity(mesh: .generateSphere(radius: D.eyeR), materials: [em])
                 iris.scale = SIMD3<Float>(1, 1, 0.6)
                 holder.addChild(iris)

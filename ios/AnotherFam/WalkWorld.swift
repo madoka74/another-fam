@@ -89,7 +89,7 @@ final class WalkWorld {
                 let am = k.isEmpty ? nil : ASAlign.map(m.asSpace, kind: k)
                 return (m, k, am)
             }.value
-            guard let r else { note = "산책 공간을 읽지 못했어요 — 설정 > 산책 공간에서 다시 스캔하거나 가져와 주세요"; phase = .done; return }
+            guard let r else { note = "산책 공간을 읽지 못했어요 · 설정 › 산책 공간에서 다시 스캔해 주세요"; phase = .done; return }
             map = r.0
             alignMap = r.2
             furnCache = r.0.furnMap
@@ -296,11 +296,11 @@ final class WalkWorld {
             // 무엇을 하면 되는지 숫자로 (0.13.4): 벽이 모자라면 벽을, 충분한데 못 정하면 다른 벽 쪽을 보게
             let waited = Int(now - pinWaitFrom)
             if r.1 < 150 {
-                note = "벽을 찾는 중 — 지금까지 본 벽 \(r.1)/150칸. 방의 벽들을 하나씩 천천히 바라봐 주세요"
+                note = "벽을 찾는 중 \(r.1)/150 · 벽을 하나씩 천천히 바라봐 주세요"
             } else {
-                note = "벽은 충분한데(\(r.1)칸) 저장된 공간과 아직 딱 맞는 자리를 못 찾았어요 — 다른 쪽 벽과 모서리도 바라봐 주세요"
+                note = "저장된 공간과 맞추는 중 · 다른 벽과 모서리도 바라봐 주세요"
             }
-            if waited > 40 { note! += ". 계속 안 되면 설정 > 산책 공간 > 공간 스캔하기로 어나더 팸에서 직접 스캔해 주세요" }
+            if waited > 40 { note! += " · 안 되면 설정 › 산책 공간에서 다시 스캔" }
         }
     }
 

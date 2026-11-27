@@ -1383,7 +1383,7 @@ final class Dog {
                 fx("rustle", gain: -12)
                 if pad {
                     s.tearPad(pid)
-                    PetNote.set(pid, "fun", "\(nameGa) 패드를 물어뜯었어요 — 기운이 남아돌아요. 산책을 나가 주세요")
+                    PetNote.set(pid, "fun", "\(nameGa) 패드를 물어뜯었어요 · 산책이 필요해요")
                 } else {
                     PetNote.set(pid, "fun", "\(nameGa) 잠자리를 파헤쳤어요 — 오늘 산책이 부족해요")
                 }
@@ -1536,7 +1536,14 @@ final class Dog {
         let hx = SIMD2<Float>(h.x, h.z)
         let d = simd_distance(xz, hx)
         let lim = s.leashMax - 0.08
-        guard d > lim else { return }
+        guard d > lim else { perchPullT = 0; return }
+        if onPerch != nil {
+            // 0.13.26: 높은 곳(스툴·소파) 위에서 줄이 다 풀린 채 당겨지면 끌려 내려옴 — 예전엔 그 자리 바닥이 걸을 수 없는 곳(가구)이라
+            // 끌림이 막혀 아예 안 움직였고, 줄만 한도 너머로 늘어나 보였음
+            perchPullT += dt
+            if perchPullT > 0.6 { perchPullT = 0; jumpDown(toward: hx) }
+            return
+        }
         if act != .heel && act != .perch {
             if pet.asleep { pet.asleep = false; awakeUntil = s.now + 1800 }
             begin(.heel)
@@ -2844,10 +2851,10 @@ final class Dog {
             // 배우는 만큼 바로 보여 줌 (0.9: 20%·80% 넘을 때만 알려 줘 배우는지 알 수 없었음)
             let v2 = m[k] ?? 0
             // 자세(재주)와 말을 구분해 보여 줌 — 0.10.4 까지는 자세 이름도 '엎드려'라 자세 100% 가 말을 익힌 것처럼 보였음
-            if before < 0.8 && v2 >= 0.8 { s.toast("말 '\(w)' 익힘 → 이제 '\(w)' 하면 '\(Dog.trickTitle(k, cat: cat))' 재주를 해요") }
-            else { s.toast("말 '\(w)' → '\(Dog.trickTitle(k, cat: cat))' 재주 · 배우는 중 \(Int(v2 * 100))%") }
+            if before < 0.8 && v2 >= 0.8 { s.toast("'\(w)' 하면 이제 '\(Dog.trickTitle(k, cat: cat))'을 해요") }
+            else { s.toast("'\(w)' → '\(Dog.trickTitle(k, cat: cat))' 배우는 중 \(Int(v2 * 100))%") }
         }
-        if ws.isEmpty { s.toast("'\(Dog.trickTitle(k, cat: cat))' 재주 \(Int(v * 100))% · 말은 못 들었어요") }
+        if ws.isEmpty { s.toast("'\(Dog.trickTitle(k, cat: cat))' \(Int(v * 100))% · 말은 못 들었어요") }
         // 너무 많아지면 약한 짝부터 버림
         if p.words.count > 80 {
             let keep = p.words.sorted { ($0.value.values.max() ?? 0) > ($1.value.values.max() ?? 0) }.prefix(60)
@@ -2981,8 +2988,13 @@ final class Dog {
             }
         case 5:
             if !anim.settled { return }
-            if pos.y - fy > (cat ? 1.1 : 0.62) * g + 0.25 + (mine.has("steps") ? 0.15 : 0) || baby {
+            let hi = (cat ? 1.1 : 0.62) * g + 0.25 + (mine.has("steps") ? 0.15 : 0)
+            // 0.13.26: 너무 높아도 세 번 낑낑댄 뒤(약 1분)엔, 뛰어내릴 만한 높이(한도의 1.6배 안)면 조심스럽게 내려옴 —
+            // 예전엔 안아 내려 줄 때까지 끝없이 기다려, 놓아 둔 지 오래돼도 아예 안 내려온다고 보였음
+            if pos.y - fy > hi && !baby && perchWhines >= 3 && pos.y - fy < hi * 1.6 { jumpDown(toward: perchSpot); return }
+            if pos.y - fy > hi || baby {
                 // 너무 높음: 내려다보며 낑낑, 안아 내려 주길 기다림
+                perchWhines += 1
                 anim.setPosture(baby ? "newborn" : "sit")
                 anim.overlay("look_down")
                 whine()
@@ -3005,6 +3017,25 @@ final class Dog {
     }
     private var fromP = SIMD3<Float>(0, 0, 0), toP = SIMD3<Float>(0, 0, 0)
     private var perchSpot = SIMD2<Float>(0, 0)
+    private var perchPullT: Float = 0
+    private var perchWhines = 0
+    /// 지금 높은 곳에서 q 쪽 바닥으로 뛰어내림 (줄에 끌리거나, 너무 높아 낑낑대다 끝내 내려올 때)
+    private func jumpDown(toward q: SIMD2<Float>) {
+        guard let pc = onPerch else { return }
+        let fy = s.room.floorY ?? pos.y
+        let u = q - xz
+        let l = simd_length(u)
+        let want = xz + (l > 0.01 ? u / l : SIMD2<Float>(fwd.x, fwd.z)) * (min(pc.half.x, pc.half.y) + 0.25)
+        if let cell = s.room.nav.nearest(want.x, want.y, r: 8) { perchSpot = s.room.nav.center(cell) } else { perchSpot = want }
+        anim.play("jump_down", then: "stand")
+        fromP = pos
+        toP = SIMD3<Float>(perchSpot.x, fy, perchSpot.y)
+        perchGoal = pc
+        onPerch = nil
+        begin(.perch)
+        phase = 6; actT = 0
+        perchWhines = 0
+    }
     private var lapNext: Double = 0
     private var coughAt: Double = 0
     private var landY: Float = 0
@@ -3044,6 +3075,7 @@ final class Dog {
         pc.center.y = y
         onPerch = pc
         perchGoal = pc
+        perchWhines = 0
         if let cell = s.room.nav.nearest(pos.x, pos.z, r: 10) { perchSpot = s.room.nav.center(cell) }
         else {
             let u = SIMD2<Float>(s.userPos.x, s.userPos.z) - xz

@@ -199,8 +199,11 @@ final class PlaySession {
         Task {
             guard !ended, VoiceEar.enabled else { return }
             if let why = await ear.start() {
-                if earRetry == 0 { toast(why) }
-                guard why.contains("다시 켜") , earRetry < 12, !ended else { return }
+                // 0.13.26: 다시 켜 볼 수 있는 실패(시작 직후 오디오가 아직 준비 안 됨 등 — 대개 5초 뒤 켜짐)는 알리지 않고, 허락 안 됨이거나
+                // 1분(12번) 넘게 못 켰을 때만 한 번 (함께하기를 시작하면 이 안내가 공간 안내와 연달아 떴음)
+                let retry = why.contains("다시 켜")
+                if !retry || earRetry == 11 { toast(retry ? "마이크를 켜지 못했어요 · 설정 › 목소리에서 확인" : why) }
+                guard retry, earRetry < 12, !ended else { return }
                 earRetry += 1
                 try? await Task.sleep(for: .seconds(5))
                 startEar()
@@ -287,6 +290,7 @@ final class PlaySession {
     @ObservationIgnored private var seatY: Float?
     @ObservationIgnored private var sitYaw: Float = 0
     @ObservationIgnored private var seatEye: Float = 1
+    @ObservationIgnored private var hipStart = SIMD2<Float>(0, 0)       // 앉을 때 처음 어림한 엉덩이
     /// 키에 맞춘 몸 크기 (키 170cm = 1)
     private var bodyK: Float { min(1.15, max(0.8, eyeStand / 0.935 / 1.70)) }
     private func updateBody(_ dt: Float) {
@@ -299,7 +303,11 @@ final class PlaySession {
             let r: Float = eye > eyeStand ? 0.3 : 0.02
             eyeStand += (eye - eyeStand) * min(1, r * dt)
         }
-        let raw = eye > eyeStand * 0.83 ? 0 : (eye < eyeStand * 0.64 ? 2 : 1)
+        var raw = eye > eyeStand * 0.83 ? 0 : (eye < eyeStand * 0.64 ? 2 : 1)
+        // 0.13.26: 앉은 채 숙이거나 기대는 것(머리 높이 20~35cm 변화)은 자세가 바뀐 게 아님 — 앉은 자세끼리(의자↔바닥)는
+        // 앉은 눈높이에서 45cm 넘게 내려가야 바뀜. 예전엔 의자에 앉아 바닥의 팸을 쓰다듬으려 숙이면 4초 뒤 '바닥에 앉음'이 되어
+        // 엉덩이·무릎 자리를 새로 잡고 무릎 위 팸이 떨어졌음 (일어서기는 그대로 — 선 눈높이의 83% 위)
+        if userMode != 0 && raw != 0 && raw != userMode && abs(eye - seatEye) < 0.45 { raw = userMode }
         if raw == modeCand { modeCandT += dt } else {
             if modeCand == 0 && raw != 0 { sitYaw = bodyYaw }         // 앉기 시작한 순간의 선 몸 방향
             modeCand = raw; modeCandT = 0
@@ -314,6 +322,7 @@ final class PlaySession {
             // 엉덩이(앉음)·몸 가운데(섬): 눈은 몸보다 앞이고 내려다볼수록 더 앞 — 앉은 사진에서 엉덩이 어림이 실제보다 30cm 가까이 앞에 있었음
             let down = max(0, min(1, -userLook.y))
             hipXZ = head - SIMD2<Float>(sin(bodyYaw), cos(bodyYaw)) * (0.10 + 0.14 * down)
+            hipStart = hipXZ
             shiftT = 0
             bodyInit = true
             seatY = nil
@@ -333,13 +342,22 @@ final class PlaySession {
             //   '옮겨 앉음'은 머리 높이가 앉은 눈높이 그대로(숙이면 낮아짐)인 채 45cm 넘게 움직였을 때만
             let fwd = SIMD2<Float>(sin(bodyYaw), cos(bodyYaw))
             let ahead = simd_dot(head - hipXZ, fwd)
-            if ahead < 0.06 { hipXZ += fwd * (ahead - 0.06) }
+            // 뒤로 바로잡기는 앉은 눈높이 그대로(똑바로 앉음)일 때만 — 숙이면 눈이 낮아짐. 소파에 기대 머리가 엉덩이보다 뒤로 가는 것까지
+            // 따라가 엉덩이를 등받이 속으로 잡지 않게, 처음 어림에서 20cm 까지만 (숙인 채 앉아 처음 어림이 앞에 있었던 것은 바로잡을 만큼)
+            if ahead < 0.06 && eye > seatEye - 0.03 {
+                let back = simd_dot(hipStart - (hipXZ + fwd * (ahead - 0.06)), fwd)
+                if back < 0.20 { hipXZ += fwd * (ahead - 0.06) }
+            }
             if eye > seatEye { seatEye += (eye - seatEye) * min(1, 2 * dt) }
             if simd_distance(head, hipXZ) > 0.45 && eye > seatEye - 0.06 { shiftT += dt } else { shiftT = max(0, shiftT - 2 * dt) }
-            if shiftT > 2 { bodyYaw = hy; hipXZ = head - SIMD2<Float>(sin(hy), cos(hy)) * 0.06; shiftT = 0; seatY = nil; bodySpots.removeAll() }
-            // 의자·소파 앉은 높이: 엉덩이 아래 스캔 면 (0.3~0.8m 일 때만)
-            if userMode == 1 && seatY == nil, let y = surfaceBelow(SIMD3<Float>(hipXZ.x, fy, hipXZ.y), from: userPos.y - 0.35, roomOnly: true),
-               y - fy > 0.3, y - fy < 0.8 { seatY = y }
+            if shiftT > 2 { bodyYaw = hy; hipXZ = head - SIMD2<Float>(sin(hy), cos(hy)) * 0.06; hipStart = hipXZ; shiftT = 0; seatY = nil; bodySpots.removeAll() }
+            // 의자·소파 앉은 높이: 무릎 쪽(엉덩이 앞 25cm) 아래 스캔 면, 0.3~0.6m 일 때만.
+            // 0.13.26: 엉덩이 바로 아래를 봐서, 소파에 기대 엉덩이 어림이 뒤로 가면 등받이 위(0.7~0.8m)를 앉은 면으로 잡았음 →
+            // 무릎이 소파보다 한참 높은 공중이 되어 고양이가 허공으로 뛰어오르고, 소파에 앉아 내려놓은 팸이 머물지 못했음
+            if userMode == 1 && seatY == nil {
+                let c = hipXZ + fwd * 0.25
+                if let y = surfaceBelow(SIMD3<Float>(c.x, fy, c.y), from: min(userPos.y - 0.35, fy + 0.65), roomOnly: true), y - fy > 0.3, y - fy < 0.6 { seatY = y }
+            }
             // 몸 방향 바로잡기: 내가 몸 위에 팸을 내려놓은 자리 (손으로 잰 것 — 그쪽이 다리).
             // (0.13.12 의 '무릎께에 둔 두 손'은 곁의 팸을 두 손으로 쓰다듬어도 그쪽으로 다리를 돌릴 수 있어 뺌 — 0.12.7 에 겪은 것과 같은 문제)
             if let b = bodySpots.last(where: { $0.mode == userMode && $0.measured }) {
@@ -366,7 +384,9 @@ final class PlaySession {
         guard userMode != 0, now - userModeAt > 5, let fy = room.floorY else { return nil }
         let f = SIMD2<Float>(sin(bodyYaw), cos(bodyYaw)), sd = SIMD2<Float>(f.y, -f.x)
         let c = hipXZ + f * (userMode == 2 ? 0.30 : 0.20) * bodyK
-        guard let y = bodyTop(c) else { return nil }
+        guard userMode == 2 || seatY != nil, let y = bodyTop(c) else { return nil }
+        // 무릎 아래에 실제 면(바닥·소파 방석)이 35cm 안에 있어야 — 없으면 허공이라 뛰어오르지 않음
+        guard let below = surfaceBelow(SIMD3<Float>(c.x, y, c.y), from: y - 0.03, roomOnly: true), y - below < 0.35 else { return nil }
         return Perch(center: SIMD3<Float>(c.x, y, c.y), ax: SIMD3<Float>(sd.x, 0, sd.y), az: SIMD3<Float>(f.x, 0, f.y), half: SIMD2<Float>(0.15, 0.12), lap: true)
     }
 
@@ -411,22 +431,28 @@ final class PlaySession {
         // 0.13.25: 허벅지 위만 — 엉덩이(시선·머리 높이로 어림한 자리)에서 40cm 안, 엉덩이 뒤로는 10cm 까지, 앉은 면 위 3~35cm.
         // 그 밖은 예전처럼 아래 면까지 떨어짐 (0.13.24 까지는 머리에서 90cm 안·아래 면 위 90cm 안이면 어디든 공중에 머물러,
         // 앉은 채 그냥 내려놓아도 매번 떠 있었음)
+        // 0.13.26: 몸통(엉덩이 둘레 원, 반지름 22cm)의 앞 끝에서 40cm 안(옆도 같음, 등 뒤 쪽은 빼고), 높이는 바로 아래 면(바닥·소파 방석)보다
+        // 5~45cm 위면 놓은 높이 그대로. 0.13.25 는 '엉덩이에서 40cm'라 몸통 반지름만큼 좁았고, 앉은 면을 엉덩이 바로 아래 스캔으로 잡아
+        // 소파에 기대면 등받이 높이가 앉은 면이 되어 소파에선 아예 머물지 못했음
         let fwd = SIMD2<Float>(sin(bodyYaw), cos(bodyYaw))
         let v = SIMD2<Float>(p.x, p.z) - hipXZ
-        guard simd_length(v) < 0.40, simd_dot(v, fwd) > -0.10 else { return false }
-        let seat = userMode == 1 ? (seatY ?? surfaceBelow(SIMD3<Float>(hipXZ.x, fy, hipXZ.y), from: userPos.y - 0.35, roomOnly: true) ?? fy + 0.45) : fy
-        guard p.y - seat > 0.03, p.y - seat < 0.35 else { return false }
+        guard simd_length(v) < 0.22 * bodyK + 0.40, simd_dot(v, fwd) > -0.05 else { return false }
         let h = p.y - (surfaceBelow(p, from: p.y + 0.06) ?? fy)
-        guard h > 0.05 else { return false }                            // 바로 아래 면(소파 방석 등)에 닿아 있으면 그냥 그 면에 내려앉음
+        guard h > 0.05, h < 0.45 else { return false }
         bodySpots.removeAll { simd_distance($0.p, p) < 0.15 }
         bodySpots.append(BodySpot(p: p, hip: hipXZ, mode: userMode, measured: measured, head: userPos))
         if bodySpots.count > 4 { bodySpots.removeFirst() }
         return true
     }
+    /// 놓았을 때와 같은 자세·같은 자리에 앉아 있는지. 0.13.26: 머리가 위아래·좌우로 움직이는 것(쓰다듬기·둘러보기·숙이기)으론 안 바뀜 —
+    /// 자세(서기·의자·바닥)와 엉덩이 자리(옮겨 앉을 때만 바뀜)가 그대로면 그대로, 머리 높이가 45cm 넘게 달라지면(일어나는 중 등) 바뀐 것.
+    /// (0.13.18 은 머리가 30cm 넘게 움직이면 내려오게 해, 무릎 위 팸을 쓰다듬으려 숙이기만 해도 떨어졌음)
+    nonisolated static func sameSeat(_ mode: Int, _ hip: SIMD2<Float>, _ head: SIMD3<Float>, _ b: BodySpot) -> Bool {
+        mode == b.mode && simd_distance(hip, b.hip) < 0.1 && abs(head.y - b.head.y) < 0.45
+    }
     func bodyStill(_ p: SIMD3<Float>) -> Bool {
         guard let b = bodySpots.first(where: { simd_distance($0.p, p) < 0.2 }) else { return false }
-        // 0.13.18: 머리가 놓았을 때 자리에서 30cm 넘게 움직이면(몸을 틀거나 다리를 옮기면 머리도 함께 움직임) 다리가 그대로라고 볼 수 없어 내려옴
-        return userMode == b.mode && simd_distance(hipXZ, b.hip) < 0.1 && simd_distance(userPos, b.head) < 0.30
+        return PlaySession.sameSeat(userMode, hipXZ, userPos, b)
     }
 
     /// 선분 a–b 에서 p 까지 거리와 가장 가까운 점
@@ -569,9 +595,22 @@ final class PlaySession {
         return false
     }
 
+    /// 안내 한 줄 (0.13.26): 한 번에 하나만, 읽을 수 있는 만큼(글자 수에 맞춰 3~6초) 보여 줌. 떠 있는 동안 온 다른 안내는 줄 세워 뒤에 —
+    /// 예전엔 새 안내가 떠 있던 것을 바로 덮어써, 함께하기를 시작하면 두 개가 연달아 떴다 사라져 읽을 수 없었음
+    @ObservationIgnored private var toastQ: [String] = []
+    @ObservationIgnored private var toastMain = false            // 지금 떠 있는 것이 안내(toast)인지 (아니면 잠깐 상태 note)
     func toast(_ s: String) {
+        let t = CACurrentMediaTime()
+        if toastMain && toastText != nil && t < toastUntil {
+            if toastText != s && !toastQ.contains(s) && toastQ.count < 3 { toastQ.append(s) }
+            return
+        }
+        showToast(s, t)
+    }
+    private func showToast(_ s: String, _ t: Double) {
         toastText = s
-        toastUntil = CACurrentMediaTime() + 4
+        toastMain = true
+        toastUntil = t + Double(min(6, max(3, 1.5 + 0.09 * Float(s.count))))
     }
 
     func prop(_ id: String) -> Prop? { props.first { $0.id == id } }
@@ -795,6 +834,8 @@ final class PlaySession {
     }
 
     private func note(_ s: String) {
+        if toastMain && toastText != nil && now < toastUntil { return }       // 안내가 떠 있으면 가리지 않음
+        toastMain = false
         if toastText != s { toastText = s }
         toastUntil = now + 1
     }
@@ -839,7 +880,7 @@ final class PlaySession {
         let inv = m.inverse
         let hy = atan2(m.columns.2.x, m.columns.2.z)
         var lay: [String: [Float]] = [:]
-        for p in props where p.kind == .fixed || p.kind == .toy {
+        for p in props where p.kind == .fixed || p.kind == .toy || p.item == "wand" {
             let w = p.pos
             let l = inv * SIMD4<Float>(w.x, w.y, w.z, 1)
             let f = p.entity.orientation(relativeTo: nil).act(SIMD3<Float>(0, 0, 1))
@@ -1048,7 +1089,7 @@ final class PlaySession {
         let kindProbe = Prop(key)
         // 0.13.24: 산책 테마 동안엔 집 물건(바닥 물건·장난감)을 꺼내 둘 수 없음 — 예전엔 꺼내면 가상 환경 한가운데 현실 자리에 그대로 보였음
         // (테마가 켜질 때 한 번만 숨겨서, 그 뒤에 생긴 것은 숨겨지지 않았음). 손에 드는 것(간식·봉투·건강 관리)은 산책 중에도 씀
-        if hiddenForWalk && (kindProbe.kind == .fixed || kindProbe.kind == .toy) { return "산책 중엔 꺼내 둘 수 없어요 — 산책을 마친 뒤에 꺼내 주세요" }
+        if hiddenForWalk && (kindProbe.kind == .fixed || kindProbe.kind == .toy || item == "wand") { return "산책 중엔 꺼내 둘 수 없어요 — 산책을 마친 뒤에 꺼내 주세요" }
         if key == "foodbag" {
             if let b = prop("foodbag") { if !foodId.isEmpty { b.foodId = foodId }; return nil }
             if foodId.isEmpty {
@@ -1061,7 +1102,8 @@ final class PlaySession {
             // 붓는 동안 한 포를 씀 (pourLitter)
         } else if key == "padsheet" || key == "bag" {
             guard home.use(item) else { return item == "bag" ? "배변 봉투가 없어요" : "패드가 없어요" }
-        } else if kindProbe.kind == .fixed || kindProbe.kind == .toy {
+        } else if kindProbe.kind == .fixed || kindProbe.kind == .toy || item == "wand" {
+            // 낚싯대(0.13.26): 손에 드는 것이지만 장난감 — 다른 장난감처럼 꺼내 둔 채로 남음 (예전엔 앱을 다시 켜면 보관함에 들어가 있었음)
             if home.placed.contains(id) { return "이미 꺼내 두었어요" }
             home.placed.append(id)
         } else if Catalog.isTreat(item) {
@@ -1148,7 +1190,7 @@ final class PlaySession {
         if place != .real {
             guard scan == nil else { return "공간 스캔을 먼저 마쳐 주세요" }
             guard let sid = WalkStore.shared.selected, WalkStore.shared.list.contains(where: { $0.id == sid }) else {
-                return "가상 산책에는 산책 공간이 필요해요 — 설정 > 산책 공간에서 집을 스캔하거나 어나더 스페이스에서 가져와 주세요"
+                return "산책 공간이 없어요 · 설정 › 산책 공간에서 스캔해 주세요"
             }
             walkWorld?.remove()
             let w = WalkWorld(place: place, spaceId: sid, session: self)
@@ -1174,7 +1216,7 @@ final class PlaySession {
         if pl != .real {
             guard scan == nil else { return "공간 스캔을 먼저 마쳐 주세요" }
             guard let sid = WalkStore.shared.selected, WalkStore.shared.list.contains(where: { $0.id == sid }) else {
-                return "가상 산책에는 산책 공간이 필요해요 — 설정 > 산책 공간에서 집을 스캔하거나 어나더 스페이스에서 가져와 주세요"
+                return "산책 공간이 없어요 · 설정 › 산책 공간에서 스캔해 주세요"
             }
         }
         // 가상 → 가상: 현실을 거치지 않고 곧바로 바뀜 (0.13.9)
@@ -1302,7 +1344,7 @@ final class PlaySession {
             let r = await Task.detached(priority: .userInitiated) { WalkStore.build(tris: tris, path: path, floorY: fy, name: name) }.value
             guard let r else {
                 sc.building = false
-                sc.result = "걸을 수 있는 바닥이 너무 작아요 (2m² 밑) — 바닥을 더 보며 걸어 주세요"
+                sc.result = "바닥이 너무 작아요 · 바닥을 더 보며 걸어 주세요"
                 room.onMesh = { [weak sc] a in sc?.keeper.ingest(MeshCopy(a)) }
                 return
             }
@@ -1495,7 +1537,7 @@ final class PlaySession {
         case "litterbox":
             let n = home.litterUses
             if n > 0 { toast("모래 화장실이 깨끗해요 · \(n)번 더 쓸 수 있어요") }
-            else { toast(home.count("litter") > 0 || isOut("litterbag") ? "모래가 더러워요 · 보관함에서 모래를 꺼내 화장실 위에서 기울여 부어 주세요" : "모래가 더러워요 · 고양이 모래가 필요해요") }
+            else { toast(home.count("litter") > 0 || isOut("litterbag") ? "모래가 더러워요 · 모래 봉지를 화장실 위에서 기울여 주세요" : "모래가 더러워요 · 고양이 모래가 필요해요") }
         case "poop": toast(home.count("bag") > 0 || isOut("bag") ? "배변 봉투를 들고 집어 주세요" : "배변 봉투가 필요해요")
         case "pee": toast(home.count("pad") > 0 || isOut("padsheet") ? "패드를 한 장 꺼내 들고 닦아 주세요" : "닦을 패드가 필요해요")
         default: break
@@ -1549,7 +1591,7 @@ final class PlaySession {
             for k in 0...n { bodyCircles.append((c.a + (c.b - c.a) * (Float(k) / Float(n)), c.r + 0.05)) }
         }
         // 내가 팸을 내려놓았던 내 몸 자리 (0.13.11): 자세·자리가 그대로인 동안 길찾기에서 비켜 갈 원으로 (지금 그 위에 있는 팸 자리는 빼고)
-        bodySpots.removeAll { !(userMode == $0.mode && simd_distance(hipXZ, $0.hip) < 0.1 && simd_distance(userPos, $0.head) < 0.30) }
+        bodySpots.removeAll { !PlaySession.sameSeat(userMode, hipXZ, userPos, $0) }
         let onBody = dogs.compactMap { $0.bodyPerch }
         for b in bodySpots where !onBody.contains(where: { simd_distance($0, b.p) < 0.2 }) {
             bodyCircles.append((SIMD2<Float>(b.p.x, b.p.z), 0.18))
@@ -1628,7 +1670,9 @@ final class PlaySession {
     /// 강아지가 50cm 넘게 옮겨 가거나 내가 60cm 넘게 움직였을 때만 새 자리로 부드럽게 옮김
     private func showCard() {
         if cardOn && now >= cardUntil { cardOn = false }
-        if toastText != nil && now >= toastUntil { toastText = nil }
+        if toastText != nil && now >= toastUntil {
+            if !toastQ.isEmpty { showToast(toastQ.removeFirst(), CACurrentMediaTime()) } else { toastText = nil; toastMain = false }
+        }
         if let c = card {
             if c.isEnabled != cardOn { c.isEnabled = cardOn }
             if cardOn { follow(c, goal: &cardGoal, minD: 0.6, start: nil) } else { cardGoal = nil }
