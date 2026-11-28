@@ -10,6 +10,7 @@ struct PhoneView: View {
     @State private var dragX: CGFloat = 0
     @State private var paging = false
     @State private var pageW: CGFloat = 400
+    @State private var pageEndAt: Double = 0
     private var stage: DogStage { stages[base] }
     @State private var info: (key: String, text: String)?
     @State private var settings = false
@@ -67,14 +68,16 @@ struct PhoneView: View {
             .buttonStyle(.plain)
         }
         .frame(height: 44)
-        .contentShape(Rectangle())
-        .simultaneousGesture(pageDrag)
     }
 
     // MARK: 넘겨 보기 (0.13.44)
     // 팸이 둘 이상이면 좌우로 밀어 다음·앞 팸으로 — 끝없이 돎(마지막 다음은 처음). 미는 동안 옆 팸 페이지가 함께 따라 들어옴.
-    // 미는 곳: 위 이름 줄·아래 상태 고리 칸·3D 화면 양쪽 가장자리(22pt). 3D 화면 가운데의 한 손가락 끌기는 지금처럼 팸 돌려 보기,
+    // 미는 곳: 아래 상태 고리 칸·3D 화면 양쪽 가장자리(28pt). 3D 화면 가운데의 한 손가락 끌기는 지금처럼 팸 돌려 보기,
     // 고리 누르기는 그대로 (14pt 넘게 옆으로 밀 때만 넘김)
+    // 0.13.45: ① 끌기 거리를 '같이 움직이는 페이지' 안의 좌표로 재서, 페이지가 손을 따라 움직일 때마다 거리가 줄었다 늘었다
+    //   → 천천히 밀면 화면이 떨리고 반대쪽으로 넘어가기도 했음 → 화면 전체(global) 좌표로 잼.
+    // ② 고리(버튼) 위에서 밀기 시작하면 손을 뗄 때 버튼이 눌린 것으로 쳤음 → 넘기기 끌기가 버튼보다 먼저(highPriority),
+    //   넘긴 직후 0.35초는 고리 누르기를 받지 않음. 위 이름 줄은 이름이 많으면 옆으로 밀려 움직이는 줄이라 넘기기에서 뺌
     private var multi: Bool { m.pets.count > 1 }
     /// 지금 팸 기준 k 칸 옆 팸 (−1 앞 · 0 지금 · 1 다음, 끝없이 돎)
     private func petAt(_ k: Int) -> PetState? {
@@ -114,7 +117,7 @@ struct PhoneView: View {
     }
 
     private var pageDrag: some Gesture {
-        DragGesture(minimumDistance: 14)
+        DragGesture(minimumDistance: 14, coordinateSpace: .global)
             .onChanged { v in
                 guard multi, abs(v.translation.width) > abs(v.translation.height) * 1.2 || paging else { return }
                 if !paging { paging = true; for st in stages { st.focused = true }; info = nil }
@@ -134,6 +137,7 @@ struct PhoneView: View {
                         m.sel = next.id
                     }
                     paging = false
+                    pageEndAt = Date().timeIntervalSince1970
                     refreshStages()
                 }
             }
@@ -222,9 +226,9 @@ struct PhoneView: View {
             if multi {
                 // 양쪽 가장자리: 밀어 넘기기 (가운데는 돌려 보기)
                 HStack {
-                    Color.clear.frame(width: 22).contentShape(Rectangle()).gesture(pageDrag)
+                    Color.clear.frame(width: 28).contentShape(Rectangle()).gesture(pageDrag)
                     Spacer()
-                    Color.clear.frame(width: 22).contentShape(Rectangle()).gesture(pageDrag)
+                    Color.clear.frame(width: 28).contentShape(Rectangle()).gesture(pageDrag)
                 }
             }
         }
@@ -242,6 +246,7 @@ struct PhoneView: View {
                     let k = NeedInfo.key(items[i].0)
                     Button {
                         // 고리를 누르면 그 욕구의 지금과 앞으로 (비전의 카드·메인 메뉴와 같은 글)
+                        guard !paging, Date().timeIntervalSince1970 - pageEndAt > 0.35 else { return }
                         if self.info?.key == k { self.info = nil } else { self.info = (k, NeedInfo.text(p, k)) }
                     } label: {
                         VStack(spacing: 5) {
@@ -258,7 +263,7 @@ struct PhoneView: View {
         .padding(.vertical, 16).padding(.horizontal, 12)
         .background(card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .contentShape(Rectangle())
-        .simultaneousGesture(pageDrag)
+        .highPriorityGesture(pageDrag)
         .animation(.easeOut(duration: 0.2), value: shown?.key)
     }
 

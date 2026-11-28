@@ -112,6 +112,13 @@ final class WalkWorld {
         return furnCache[SIMD2<Int32>(Int32((p.x / m.furnCell).rounded(.down)), Int32((p.y / m.furnCell).rounded(.down)))] ?? 0
     }
 
+    /// 0.13.45: 가상 공간이 다 보이는 동안(VR) 그 자리의 '디딜 면' 높이 — 저장한 가구 기둥(없으면 바닥). AR(현실이 보임)이면 nil (지금 스캔을 씀)
+    func savedSurface(_ p: SIMD3<Float>, floor fy: Float) -> Float? {
+        guard hidesReal, let f = fit, let m = map else { return nil }
+        let sp = f.toSaved(p)
+        return fy + furnTop(m.plane(SIMD2<Float>(sp.x, sp.z)))
+    }
+
     func start() {
         let id = spaceId
         note = "산책 공간을 읽는 중…"

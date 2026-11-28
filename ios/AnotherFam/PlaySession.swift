@@ -374,7 +374,8 @@ final class PlaySession {
             // 바닥에 앉아 뒤로 기대거나 손을 짚으면 엉덩이를 실제보다 한참 뒤(몸 안쪽)로 잡았음 → 허벅지에 올린 팸이 떨어졌음
             hipXZ += (head - fwd * 0.05 - hipXZ) * min(1, dt / 5)
             // 몸 방향도 앉아 있는 동안 보는 쪽의 느린 평균(8초)으로 (앉으며 몸을 돌려도 따라옴). 내가 팸을 몸 위에 놓아 잰 자리가 있으면 아래에서 그쪽으로
-            if !bodySpots.contains(where: { $0.mode == userMode && $0.measured }) { bodyYaw += Q.adiff(hy, bodyYaw) * min(1, dt / 8) }
+            // 0.13.45: 앉은 뒤엔 머리 방향을 따라 몸 방향을 돌리지 않음 — 옆의 팸을 보느라 고개를 돌리면 다리 어림이 같이 돌아가 무릎 위가 '몸 밖'이 됐음.
+            // 몸 방향은 앉을 때 정하고, 옮겨 앉기(shiftT)·놓아 본 자리(bodySpots)로만 바뀜
             if eye > seatEye { seatEye += (eye - seatEye) * min(1, 2 * dt) }
             if simd_distance(head, hipXZ) > 0.55 && eye > seatEye - 0.06 { shiftT += dt } else { shiftT = max(0, shiftT - 2 * dt) }
             if shiftT > 2 { bodyYaw = hy; hipXZ = head - SIMD2<Float>(sin(hy), cos(hy)) * 0.06; hipStart = hipXZ; shiftT = 0; seatY = nil; bodySpots.removeAll() }
@@ -421,10 +422,14 @@ final class PlaySession {
     /// 다르면 팸이 가상 사물 속(윗면 아래)에 파묻혀 보였음. 가상 선반은 늘 됨
     func perchFitsWorld(_ pc: Perch) -> Bool {
         guard !pc.shelf, !pc.lap, let w = walkWorld, w.hidesReal, let f = w.fit, let m = w.map, let fy = room.floorY else { return true }
-        let sp = f.toSaved(pc.center)
-        let p = m.plane(SIMD2<Float>(sp.x, sp.z))
-        let h = w.furnTop(p)
-        return abs(fy + h - pc.center.y) < 0.07
+        // 0.13.45: 가운데 한 점만 보던 것을 → 가운데와 네 귀(8cm 안쪽) 모두 저장한 가구 높이와 7cm 안이어야 (스캔 면이 저장 가구보다 넓으면 걸친 쪽에 묻히거나 떴음)
+        let ix = max(0, pc.half.x - 0.08), iz = max(0, pc.half.y - 0.08)
+        for (a, b) in [(Float(0), Float(0)), (1, 1), (1, -1), (-1, 1), (-1, -1)] {
+            let q = pc.center + pc.ax * (a * ix) + pc.az * (b * iz)
+            let sp = f.toSaved(q)
+            if abs(fy + w.furnTop(m.plane(SIMD2<Float>(sp.x, sp.z))) - pc.center.y) >= 0.07 { return false }
+        }
+        return true
     }
 
     /// 내가 앉아 있는 소파·의자 면(스캔한 앉는 면)과 그 위 내 곁 자리 (0.13.30): 엉덩이 옆 45~60cm, 면 가장자리에서 8cm 안쪽,
@@ -455,27 +460,23 @@ final class PlaySession {
     /// 앉은 내 몸(다리·무릎) 윗면 높이 — 몸 어림에서: 바닥에 앉으면 뻗은 다리 허벅지 16cm → 발목 10cm, 책상다리 무릎 14cm
     /// (단면이 둥글어 가장자리는 낮게, 키에 맞춤), 의자·소파면 엉덩이 앞 5~45cm·옆 ±17cm 허벅지 위
     func bodyTop(_ p: SIMD2<Float>) -> Float? {
-        guard userMode != 0, now - userModeAt > 1.5, let fy = room.floorY, !userCaps.isEmpty else { return nil }
+        // 0.13.45: 몸 어림 둘레가 좁아(바닥: 다리 줄에서 16cm·의자: 옆 ±17cm) 앉은 채 무릎께에 놓아도 자주 바닥으로 떨어졌음.
+        // 몸 방향·엉덩이 자리는 머리로 어림한 값이라 몇십 cm 틀릴 수 있음 → 사용자가 정한 대로 '허벅지 둘레 30cm 남짓'을 넉넉한 한 영역으로:
+        //   바닥에 앉음: 엉덩이에서 55cm 안(등 뒤 15cm 넘게는 빼고) — 가운데 17cm, 가장자리로 갈수록 11cm 까지 (허벅지 15~20cm, 무릎·종아리 쪽 낮게)
+        //   의자·소파: 엉덩이 앞 −5~50cm, 옆 ±30cm — 앉은 면 + 12cm (앉은 면을 못 찾으면 눈높이로 어림)
+        // 이 둘레 밖은 몸이 아님 (아래 면까지 떨어짐). 키에 맞춤 (178cm = 1)
+        guard userMode != 0, now - userModeAt > 1.5, let fy = room.floorY else { return nil }
         let k = bodyK
-        if userMode == 2 {
-            var best: Float?
-            for i in 1..<userCaps.count {
-                let c = userCaps[i]
-                let (d, q) = PlaySession.segNear(p, c.a, c.b)
-                guard d < c.r else { continue }
-                let ab = c.b - c.a
-                let u = max(0, min(1, simd_dot(q - c.a, ab) / max(1e-6, simd_dot(ab, ab))))
-                let hh: Float = (i == 1 ? 0.17 - 0.06 * u : 0.16) * k        // 0.13.44: 허벅지 윗면 17cm(무릎 쪽으로 11cm)·책상다리 16cm — 실제로 잰 바닥 앉기 허벅지 15~20cm
-                let x = d / c.r
-                let y = fy + max(0.04, hh * (0.4 + 0.6 * (1 - x * x).squareRoot()))
-                best = max(best ?? y, y)
-            }
-            return best
-        }
         let f = SIMD2<Float>(sin(bodyYaw), cos(bodyYaw)), sd = SIMD2<Float>(f.y, -f.x)
         let d = p - hipXZ
         let along = simd_dot(d, f), side = simd_dot(d, sd)
-        guard along > 0.05 * k, along < 0.45 * k, abs(side) < 0.17 * k else { return nil }
+        if userMode == 2 {
+            let r = simd_length(d)
+            guard r < 0.55 * k, along > -0.15 * k else { return nil }
+            let x = r / (0.55 * k)
+            return fy + (0.17 - 0.06 * x * x) * k
+        }
+        guard along > -0.05 * k, along < 0.50 * k, abs(side) < 0.30 * k else { return nil }
         if let s = seatY { return s + 0.12 * k }
         return fy + min(0.70, max(0.35, userPos.y - fy - 0.70 * k))
     }
@@ -653,7 +654,13 @@ final class PlaySession {
         let fy = room.floorY ?? p.y
         let a = SIMD3<Float>(p.x, top, p.z), b = SIMD3<Float>(p.x, fy - 0.05, p.z)
         var best: Float?
+        // 0.13.45: 가상 공간이 다 보이는 동안(VR)엔 보이는 가구 = 저장한 가구라, 디딜 면도 저장한 가구 기둥으로 (지금 스캔 그물은 안 씀).
+        // 전엔 지금 스캔 그물로 높이를 재, 저장 때와 조금만 달라도(맞추기 오차·옮긴 가구) 팸이 보이는 가상 가구 속에 묻히거나 허공에 떴음.
+        // AR(현실이 보임)은 그대로 지금 스캔. 방에 놓은 물건(침대·화장실 등)은 둘 다 그대로 맞음
+        let saved = walkWorld?.savedSurface(p, floor: fy)
+        if let v = saved, v <= top { best = v }
         for h in sc.raycast(from: a, to: b, query: .all, mask: .all, relativeTo: nil) {
+            if saved != nil && under(h.entity, room.root) { continue }
             if dogs.contains(where: { under(h.entity, $0.entity) }) { continue }
             if [card, toastE].contains(where: { $0 != nil && under(h.entity, $0!) }) { continue }
             // 손에 든 것은 빼고 (0.9: 패드를 들고 방석 위를 지나가면 강아지가 패드 위로 옮겨졌다 돌아왔음)
@@ -1786,10 +1793,12 @@ final class PlaySession {
 
     /// 판(카드·메뉴판)을 정한 자리로: 뜰 때 한 번 정하고 그대로, 강아지가 50cm 넘게 옮겨 가거나 내가 60cm 넘게 움직였을 때만 부드럽게 옮김
     private func follow(_ c: Entity, goal: inout (at: SIMD3<Float>, k: Float, from: SIMD3<Float>)?, minD: Float, start: SIMD3<Float>?) {
-        let want = cardSpot(c, minD: minD)
+        // 0.13.45: 팸이 움직이면 판도 따라가(50cm 넘게) 누르려는 순간 자리가 바뀌고, 팸 몸이 시선을 가렸다 말았다 하면 가까이·멀리 튀며 깜빡였음 →
+        // 판은 뜰 때 자리 그대로. 내가 60cm 넘게 걸어가 멀어졌을 때만 새 자리로 (팸이 움직이는 건 판 자리에 영향 없음)
         if let g = goal {
-            if simd_distance(g.at, want.at) > 0.5 || simd_distance(g.from, userPos) > 0.6 { goal = (want.at, want.k, userPos) }
+            if simd_distance(g.from, userPos) > 0.6 { let want = cardSpot(c, minD: minD); goal = (want.at, want.k, userPos) }
         } else {
+            let want = cardSpot(c, minD: minD)
             goal = (want.at, want.k, userPos)
             c.position = start ?? want.at                   // 메뉴판은 카드가 있던 자리에서 제자리로 부드럽게
             c.scale = SIMD3<Float>(repeating: want.k)

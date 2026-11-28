@@ -499,19 +499,29 @@ def loco(name, base, T, stride, duty, offs, **kw):
 loco("walk", S(tail=(.05, 0), wag=.35), .46, .105, .62, LAT, lift=.018, bob=.0025, rollA=.025, yawA=.03, headA=.02)
 # 제자리에서 몸 돌리기 걸음 (0.10.13): 앞으로 나가는 보폭 없이 앞발은 도는 쪽, 뒷발은 반대쪽으로 한 발씩 옮겨 디딤
 # (0.10.12 까지 제자리에서 돌 땐 '걷기' 동작을 틀어 발이 앞뒤로 미끄러지며 스케이트 타듯 돌았음)
-def pivot(name, sgn, T=.42):
+# 0.13.45: 디딘 발이 땅에 붙어 있게 — 몸이 PIVOT_W(라디안/초, 앱 Dog.pivotW 와 같은 값)로 도는 만큼 디딘 발이 몸에 대해 반대로 돌아감
+# (발 자리 STANCE 를 몸 가운데 둘레로 돌림). 0.13.44 까지는 발을 옆으로 2.2cm 만 옮겨(초당 약 0.9 라디안 몫) 앱이 초당 2.4~2.8 라디안으로 돌리면
+# 디딘 발이 3배 넘게 옆으로 미끄러졌음 (돌 때 발 미끄러짐이 가장 심했던 까닭)
+PIVOT_W = 2.0
+def pivot(name, sgn, T=.36):
+    duty = .6
+    TH = PIVOT_W * duty * T                                           # 디딘 동안 몸이 도는 각
+    def rot(v, a):                                                    # 몸 기준 (x 왼쪽, z 앞) 을 a 만큼 (앞→왼쪽이 +)
+        c, sn = np.cos(a), np.sin(a)
+        return np.array([v[0] * c + v[1] * sn, -v[0] * sn + v[1] * c])
     def m(s, t):
         for leg in LEGS:
             ph = (t / T + LAT[leg]) % 1
-            side = 1 if leg[0] == "F" else -1                         # 앞발은 도는 쪽, 뒷발은 반대쪽
-            a = .022 * sgn * side
-            if ph < .6:
-                x = a / 2 - a * ph / .6; y = 0
+            side = 1 if leg[1] == "L" else -1
+            p0 = np.array([STANCE[leg][0], STANCE[leg][2]])
+            if ph < duty:
+                th = sgn * TH * (.5 - ph / duty); y = 0                   # 디딘 발: 몸에 대해 도는 반대쪽으로 (땅에서는 그대로)
             else:
-                u = (ph - .6) / .4
-                x = -a / 2 + a * (.5 - .5 * np.cos(np.pi * u)); y = .016 * np.sin(np.pi * u) ** .8
+                u = (ph - duty) / (1 - duty)
+                th = sgn * TH * (-.5 + (.5 - .5 * np.cos(np.pi * u))); y = .016 * np.sin(np.pi * u) ** .8
+            d = rot(p0, th) - p0
             b = s[leg]
-            s[leg] = (b[0] + x * (1 if leg[1] == "L" else -1), b[1] + y, b[2], b[3])
+            s[leg] = (b[0] + d[0] * side, b[1] + y, b[2] + d[1], b[3])
         s["sp"] = (s["sp"][0], sgn * .08, s["sp"][2]); s["nk"] = (s["nk"][0], sgn * .18, s["nk"][2])
         return s
     clip(name, [(0, S(wag=.35)), (T, S(wag=.35))], loop=True, speed=0., mod=m, events=steps(T, LAT), tag="loco", lin=True)
@@ -613,8 +623,10 @@ clip("shake_sit", [(0, SIT), (1.3, SIT), (1.5, SIT)], mod=shake_mod(.18, 4.0, 1.
 seq("stretch_front", [(0, STAND), (.7, S(BOW, pitch=.5, wag=.2, nk=(-.6, 0, 0), FL=(.0, .014, .13, -1.35), FR=(.0, .014, .13, -1.35), jaw=.0)), (1.2, S(BOW, pitch=.52, wag=.2, nk=(-.7, 0, 0), jaw=.5, lid=.9, FL=(.0, .014, .135, -1.35), FR=(.0, .014, .135, -1.35))), (.6, STAND)], tag="act")
 seq("stretch_back", [(0, STAND), (.7, S(pitch=-.22, dz=.04, dy=-.004, nk=(-.3, 0, 0), HL=(0, .0, -.075, .75), HR=(0, 0, -.06, .5), tail=(-.6, -.3))), (.9, S(pitch=-.25, dz=.045, nk=(-.4, 0, 0), HL=(0, .008, -.085, .9), HR=(0, 0, -.06, .5), tail=(-.6, -.3))), (.5, STAND)], tag="act")
 clip("bow_wiggle", [(0, BOW), (1.6, BOW)], loop=True, mod=chain(osc("sp", .14, 3.2, idx=1), osc("yaw", .05, 3.2, .25), osc("hd", .12, 1.6, idx=2)), tag="act")
-seq("pounce", [(0, CROUCH), (.22, S(CROUCH, dy=-.055, pitch=.12, wag=.8)), (.16, S(dy=.05, pitch=-.3, dz=.06, FL=(0, .07, .08, -.5), FR=(0, .07, .08, -.5), HL=(0, .02, -.04, .6), HR=(0, .02, -.04, .6), ear=(.5, .4))),
-               (.16, S(dy=.01, pitch=.35, dz=.12, FL=(0, 0, .14, -.1), FR=(0, 0, .14, -.1), HL=(0, .04, .02, .5), HR=(0, .04, .02, .5))), (.18, S(BOW, dz=.12, HL=(0, 0, .12, 0), HR=(0, 0, .12, 0), FL=(.012, .014, .22, -1.3), FR=(.012, .014, .22, -1.3)))],
+# 0.13.45: 몸이 앞으로 나가는 것(옛 dz .06→.12)은 앱이 실제 자리로 옮김(Dog 덮치기 — 뛰어오르는 .38~.56초 동안). 동작 안에서 몸을 12cm 내밀었다가
+# 끝나며 선 자세로 되돌아가, 30cm 쯤 뛰는 것처럼 보이고는 몸이 뒤로 미끄러져 5cm 앞에 내려앉았음 → 동작은 제자리 기준(발 자리도 몸 기준으로 그만큼 뺌)
+seq("pounce", [(0, CROUCH), (.22, S(CROUCH, dy=-.055, pitch=.12, wag=.8)), (.16, S(dy=.05, pitch=-.3, FL=(0, .07, .02, -.5), FR=(0, .07, .02, -.5), HL=(0, .02, -.10, .6), HR=(0, .02, -.10, .6), ear=(.5, .4))),
+               (.16, S(dy=.01, pitch=.35, FL=(0, 0, .02, -.1), FR=(0, 0, .02, -.1), HL=(0, .04, -.10, .5), HR=(0, .04, -.10, .5))), (.18, S(BOW, HL=(0, 0, 0, 0), HR=(0, 0, 0, 0), FL=(.012, .014, .10, -1.3), FR=(.012, .014, .10, -1.3)))],
     events=[(.38, "step"), (.56, "thump")], speed=0, tag="act")
 seq("hop", [(0, STAND), (.14, S(CROUCH, dy=-.03)), (.14, S(dy=.05, FL=(0, .03, 0, .3), FR=(0, .03, 0, .3), HL=(0, .035, 0, .4), HR=(0, .035, 0, .4), ear=(.5, 0))), (.16, S(CROUCH, dy=-.02)), (.14, STAND)], events=[(.42, "step")], tag="act")
 seq("jump_up", [(0, STAND), (.22, S(CROUCH, dy=-.06, pitch=-.2, nk=(-.4, 0, 0))), (.2, S(dy=.09, pitch=-.75, dz=.05, FL=('a', -.9, .05, 1.2, .6), FR=('a', -.9, .05, 1.2, .6), HL=(0, .03, -.05, .8), HR=(0, .03, -.05, .8), ear=(.4, .4))),

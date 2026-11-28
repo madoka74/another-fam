@@ -69,6 +69,12 @@ final class DogAnimator {
     var current: String { cur.name }
     /// 지금 걸음의 빠르기 (m/s, 실제 크기)
     var speed: Float { gait != nil ? cur.speed * rate * growth.g * fade : 0 }
+    /// 그 걸음의 제 빠르기 (m/s, 실제 크기 — 섞는 중 아님)
+    func gaitSpeed(_ n: String) -> Float { (D.clips[n]?.speed ?? 0) * rate * growth.g }
+    /// 제자리 돌기 걸음(pivot_l·r)이 디딘 발을 땅에 붙인 채 도는 빠르기 (라디안/초) — tools/dog_anim.py PIVOT_W 와 같은 값 (0.13.45)
+    static let pivotW: Float = 2.0
+    /// 지금 제자리 돌기 걸음을 하는 중이면 그 도는 빠르기 (섞이는 동안은 그만큼만), 아니면 nil
+    var pivotRate: Float? { (gait?.hasPrefix("pivot") ?? false) ? DogAnimator.pivotW * rate * fade : nil }
 
     private func start(_ c: Clip, fade f: Float) {
         // 0.12.1: 섞기 시작점은 '몸 동작만의 자세'(머리 겹치기·바라보기·숨·꼬리 흔들기를 얹기 전).
