@@ -99,6 +99,12 @@ final class Dog {
     var tellAt2: Double = 0
     // 탐험 (0.13.40)
     var preyId = -1, preyPointed = false, preyStrikes = 0, preyStrikeAt: Double = 0, preyClip = "", wantPrey = -1
+    /// 제 빠르기 — 어릴수록 빠르고(짧게), 나이 들수록·고양이는 느긋하게, 그리고 팸마다 타고난 몫(0.8~1.25) (0.13.46)
+    private lazy var nature: Double = { Double(pid.unicodeScalars.reduce(UInt32(7)) { ($0 &* 31) &+ $1.value } % 1000) / 1000 }()
+    private var tempo: Double {
+        let st: Double = stage == .senior ? 1.3 : (stage.rawValue >= Stage.adult.rawValue ? 1.0 : 0.8)
+        return st * (cat ? 1.15 : 1.0) * (0.8 + 0.45 * nature)
+    }
     private var exFaceTo: SIMD3<Float>?, exIdleSeen = false         // 탐험 쉬는 동안 트인 쪽으로 돌기 (0.13.45)
     private var preyLaunch: Float = 0.3, preyRush = false, preyWiggle: Float = 0.5, preyAgain = false          // 이번에 덮칠 거리(앞발~벌레)·살금살금 대신 곧장 달려듦 (0.13.45)
     var gateStand = SIMD3<Float>(0, 0, 0), gateToward = SIMD3<Float>(0, 0, 0), gateTarget = SIMD3<Float>(0, 0, 0)
@@ -886,7 +892,9 @@ final class Dog {
         // 코카스패니얼(냄새로 사냥하던 조렵견)은 돌아다닐 때 대부분 코를 땅에 대고 냄새를 따라감 (0.13.6)
         sniffy = a == .wander && Float.random(in: 0...1) < (cocker ? 0.75 : 0.4)
         prancy = (a == .come || a == .greet) && pet.mood > 0.6 && Float.random(in: 0...1) < 0.5
-        until = dur > 0 ? s.now + dur : 0
+        // 0.13.46: 팸마다 제 빠르기(tempo) — 정해진 시간(조르기 6초 등)이 모두 같아 여러 팸이 같은 때 와서 같은 때 툭툭 치고 같은 때 돌아섰음.
+        // 종·나이·제 성격(아이디로 정해진 값)마다 머무는 시간이 다르고, 매번도 조금씩 다르게
+        until = dur > 0 ? s.now + dur * tempo * Double.random(in: 0.75...1.3) : 0
         stuckN = 0
         turning = false; turnGait = false
         pickTarget = nil
@@ -1958,7 +1966,9 @@ final class Dog {
             var poses = baby ? ["nb_sleep"] : (stage == .senior ? ["sleep_side", "sleep_rest"] : (age > 180 && pet.bond > 0.5 ? ["sleep_curl", "sleep_side", "sleep_rest", "sleep_belly"] : ["sleep_curl", "sleep_side", "sleep_rest"]))
             // 고양이: 동그랗게 말기·식빵 자세로 졸기가 가장 흔함, 배를 보이고 자는 건 아주 믿을 때만
             if cat && !baby { poses = stage == .senior ? ["sleep_curl", "sleep_loaf", "sleep_side"] : (pet.bond > 0.7 ? ["sleep_curl", "sleep_curl", "sleep_loaf", "sleep_side", "sleep_belly"] : ["sleep_curl", "sleep_curl", "sleep_loaf", "sleep_side"]) }
-            let name = poses.randomElement() ?? "sleep_curl"
+            // 0.13.46: 팸마다 즐겨 자는 자세가 있음 (절반은 그 자세) — 셋이 늘 같은 자세로 자던 것
+            let fav = poses[min(poses.count - 1, Int(nature * Double(poses.count)))]
+            let name = Bool.random() ? fav : (poses.randomElement() ?? "sleep_curl")
             let via = name == "sleep_side" ? "side" : (name == "sleep_curl" ? "curl" : (name == "sleep_belly" ? "belly" : (name == "sleep_loaf" ? "loaf" : "rest")))
             if baby { anim.hold("nb_sleep") } else { anim.setPosture(via); sleepPose = name }
             phase = 2
@@ -4577,7 +4587,8 @@ extension Dog {
         gateTarget = t
         gateWhy = why
         guard exBegin(.gate) else { return }
-        until = s.now + Double.random(in: 50...100)
+        // 0.13.46: 문 앞에서 기다리는 건 15~30초까지 — 그 뒤엔 다른 일을 찾음 (옆방에서 나오다 길이 막혀 내가 갈 때까지 1분 넘게 서 있었음)
+        until = s.now + Double.random(in: 15...30)
     }
 
     /// 이번에 덮칠 거리 (앞발 끝 ~ 벌레): 15cm ~ 최대 덮치기 사이 아무 데 — 가까이 붙어 짧게 / 멀리서 길게 (0.13.45)
