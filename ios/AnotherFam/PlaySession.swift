@@ -782,6 +782,16 @@ final class PlaySession {
         p.entity.setOrientation(Q.ry(PlaySession.yawOf(m)), relativeTo: nil)
         settleFixed()
         for d in on { d.shift(PlaySession.pose(p.pos, yaw: PlaySession.yawOf(m)) * before.inverse) }
+        // 이 바닥 물건을 기준으로 저장된 장난감: 켠 직후 아직 집 기준(틀릴 수 있음)으로 놓여 있으면 바닥 물건 기준 자리로
+        if now < relPendingUntil {
+            for (tid, ref) in relPending where ref == p.id {
+                relPending[tid] = nil
+                guard let t = prop(tid), t.heldBy == nil, !t.inMouth, let w = relWorld(tid) else { continue }
+                t.setVelocity(.zero)
+                t.entity.setPosition(SIMD3<Float>(w.0.x, max(w.0.y, fy) + 0.03, w.0.z), relativeTo: nil)
+                t.entity.setOrientation(Q.ry(w.1), relativeTo: nil)
+            }
+        }
     }
 
     /// 바닥 물건을 지금 자리에 고정 (꺼내거나 옮겨 놓았을 때). 예전 고정점은 지움
@@ -957,10 +967,48 @@ final class PlaySession {
         return (SIMD3<Float>(w.x, w.y, w.z), l[3] + hy)
     }
 
+    /// 장난감 자리를 '가장 가까운, 제 고정점을 찾은 바닥 물건' 기준으로도 저장 (0.13.52).
+    /// 장난감은 집 고정점 하나에만 기대 저장돼, 다시 켰을 때 그 하나가 조금만 틀어져도(돌아감은 멀수록 커짐) 다른 방까지 엉뚱한 곳에 놓였음 —
+    /// 저마다 고정점을 가진 바닥 물건(그릇·잠자리·화장실 등)은 제자리인데 장난감만 흩어졌던 까닭. 임시 집인 동안에도 이것은 저장함
+    private func relLayout() -> [String: [Float]] {
+        var out: [String: [Float]] = [:]
+        let refs = props.filter { $0.kind == .fixed && $0.heldBy == nil && (propAnchor[$0.id].flatMap { anchorM[$0] } != nil) }
+        guard !refs.isEmpty else { return out }
+        for p in props where (p.kind == .toy || p.item == "wand") && p.heldBy == nil && !p.inMouth {
+            guard let r = refs.min(by: { simd_distance($0.pos, p.pos) < simd_distance($1.pos, p.pos) }) else { continue }
+            let rm = PlaySession.pose(r.pos, yaw: PlaySession.yawOf(r.entity.transformMatrix(relativeTo: nil)))
+            let l = rm.inverse * SIMD4<Float>(p.pos.x, p.pos.y, p.pos.z, 1)
+            let f = p.entity.orientation(relativeTo: nil).act(SIMD3<Float>(0, 0, 1))
+            out["_rel:" + p.id + "|" + r.id] = [l.x, l.y, l.z, atan2(f.x, f.z) - PlaySession.yawOf(rm)]
+        }
+        return out
+    }
+    /// 저장된 '바닥 물건 기준' 장난감 자리 → 지금 세계 자리 (그 바닥 물건이 제 고정점을 찾았을 때만)
+    private func relWorld(_ id: String) -> (SIMD3<Float>, Float, String)? {
+        guard let k = home.layout.keys.first(where: { $0.hasPrefix("_rel:" + id + "|") }), let l = home.layout[k], l.count >= 4 else { return nil }
+        let ref = String(k.dropFirst(("_rel:" + id + "|").count))
+        guard let aid = propAnchor[ref], let m = anchorM[aid] else { return nil }
+        let fy = room.floorY ?? m.columns.3.y
+        let rm = PlaySession.pose(SIMD3<Float>(m.columns.3.x, fy, m.columns.3.z), yaw: PlaySession.yawOf(m))
+        let w = rm * SIMD4<Float>(l[0], l[1], l[2], 1)
+        return (SIMD3<Float>(w.x, w.y, w.z), l[3] + PlaySession.yawOf(rm), ref)
+    }
+    /// 다시 켠 뒤, 기준 바닥 물건의 고정점을 늦게 찾으면 그때 옮길 장난감 (켠 뒤 40초 안, 아무도 건드리지 않은 것만)
+    @ObservationIgnored private var relPending: [String: String] = [:]
+    @ObservationIgnored private var relPendingUntil: Double = 0
+
     private func saveLayout() {
-        // 임시 집인 동안은 저장하지 않음 (지난 집 기준 자리를 덮어쓰지 않게)
-        // 물건이 실제로 따라 놓인 기준(homeApplied)으로 셈 — 기준과 저장 기준이 다르면 어긋남이 저장에 쌓임 (0.9 까지의 원인)
-        guard let m = homeApplied ?? homeM, oldHomeId == nil, spawned else { return }
+        guard spawned else { return }
+        let rel = relLayout()
+        // 임시 집인 동안은 집 기준 자리는 저장하지 않음 (지난 집 기준 자리를 덮어쓰지 않게) — 바닥 물건 기준 장난감 자리만 갱신
+        guard let m = homeApplied ?? homeM, oldHomeId == nil else {
+            if !rel.isEmpty {
+                var lay = home.layout.filter { !$0.key.hasPrefix("_rel:") }
+                for (k, v) in rel { lay[k] = v }
+                home.layout = lay
+            }
+            return
+        }
         let inv = m.inverse
         let hy = atan2(m.columns.2.x, m.columns.2.z)
         var lay: [String: [Float]] = [:]
@@ -979,6 +1027,7 @@ final class PlaySession {
             let l = inv * SIMD4<Float>(w.x, w.y, w.z, 1)
             lay["_poop\(i)"] = [l.x, l.y, l.z, 0]
         }
+        for (k, v) in rel { lay[k] = v }
         home.layout = lay
     }
 
@@ -1002,7 +1051,13 @@ final class PlaySession {
                 // 자기 고정점을 이미 찾음: 그 자리 그대로
                 at = SIMD3<Float>(m.columns.3.x, fy, m.columns.3.z); yaw = PlaySession.yawOf(m)
                 anchorApplied[aid] = m
+            } else if p.kind == .toy || p.item == "wand", let w = relWorld(id) {
+                at = w.0; yaw = w.1
+                at.y = max(at.y, fy) + 0.03
             } else if let l = home.layout[id], let w = toWorld(l) {
+                if p.kind == .toy || p.item == "wand", let k = home.layout.keys.first(where: { $0.hasPrefix("_rel:" + id + "|") }) {
+                    relPending[id] = String(k.dropFirst(("_rel:" + id + "|").count)); relPendingUntil = now + 40
+                }
                 at = w.0; yaw = w.1
                 if p.kind == .fixed {
                     at.y = fy
