@@ -2039,6 +2039,8 @@ final class PlaySession {
             p.setVelocity(v, spin: SIMD3<Float>(Float.random(in: -3...3), Float.random(in: -3...3), Float.random(in: -3...3)) * min(1, sp))
         }
         p.thrownAt = now
+        p.releasePos = p.pos
+        p.chaseSent = sp > 1.1
         // 던지면 쫓아가고, 곁에 내려놓으면 다가와 봄 — 여러 팸이면 가장 하고 싶어 하는 한 팸만 (모두 한 곳으로 달려가 겹치지 않게)
         if p.kind == .toy, let d = chaser(for: p) { if sp > 1.1 { d.thrown(p) } else { d.noticed(p) } }
     }
@@ -2060,6 +2062,16 @@ final class PlaySession {
         // 낚싯대: 끝에 달린 깃털이 줄에 매달려 흔들림 (손에 들었든 바닥에 놓였든)
         for p in props where p.item == "wand" { p.swingWand(dt, floor: fy) }
         frisbeeFly(dt, fy)
+        // 0.13.42: '던짐'을 놓는 순간 손 빠르기(1.1m/s)로만 가려, 손을 놓을 때 손이 느려지면(손 추적 빠르기는 부드럽게 따라옴)
+        // 멀리 날아간 원반·공에도 '곁에 내려놓음'(2.5m 안만 봄)으로 쳐서 팸들이 거의 반응하지 않았음 → 놓은 뒤 2.5초 안에
+        // 실제로 90cm 넘게 날아가거나 굴러가면 그때 던진 것으로 알림
+        for p in props where p.kind == .toy && p.heldBy == nil && !p.inMouth && !p.chaseSent && now - p.thrownAt < 2.5 {
+            let d = SIMD2<Float>(p.pos.x - p.releasePos.x, p.pos.z - p.releasePos.z)
+            if simd_length(d) > 0.9 {
+                p.chaseSent = true
+                if let dg = chaser(for: p) { dg.thrown(p) }
+            }
+        }
     }
 
     /// 원반 날기 (0.13.10): 공 물리만 써서 아무리 살살 던져도 바로 바닥에 떨어졌음.

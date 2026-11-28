@@ -52,6 +52,8 @@ final class Prop {
     var grabRel = Transform()   // 쥔 순간 손목 기준 자리
     var inMouth = false
     var thrownAt: Double = 0
+    var releasePos = SIMD3<Float>(0, 0, 0)   // 놓은 자리 (0.13.42)
+    var chaseSent = false                    // 놓은 뒤 팸에게 '던졌다'를 알렸는지
     var fill: Float = 0 { didSet { if fill != oldValue { showFill() } } }
     var foodId = "" { didSet { if foodId != oldValue { paintBag() } } }
     var used = false { didSet { if used != oldValue { showUsed() } } }

@@ -542,7 +542,10 @@ final class ExploreLife {
     // MARK: 문 앞 (고양이가 못 가는 곳으로 가고 싶을 때)
     /// 저장한 공간(문·통로 포함)으로 이은 길을 따라가다 '지금 길찾기로 갈 수 있는 곳'이 끝나는 자리 — 그 앞(30cm)과 막힌 쪽.
     /// 닫힌 문·아직 스캔되지 않은 옆방 앞에서 기다리게. 저장 좌표로 받고 돌려줌
-    func gate(from a: SIMD3<Float>, to b: SIMD3<Float>, ok: (SIMD3<Float>) -> Bool) -> (stand: SIMD3<Float>, toward: SIMD3<Float>)? {
+    /// kind: 0 갈 수 있음 · 1 아직 안 보인 바닥 · 2 막힘(그물). '문 앞'은 막힌 곳이 아직 안 보인 바닥이거나, 짧게(80cm 안) 막혔다가
+    /// 그 너머가 다시 트였거나 아직 안 보인 곳(닫힌 문 같은 얇은 막)일 때만 — 방 안 가구 어긋남 같은 것은 문으로 치지 않음
+    func gate(from a: SIMD3<Float>, to b: SIMD3<Float>, kind: (SIMD3<Float>) -> Int) -> (stand: SIMD3<Float>, toward: SIMD3<Float>)? {
+        let ok: (SIMD3<Float>) -> Bool = { kind($0) == 0 }
         let m = env.map
         let W = m.W, H = m.H
         guard env.gh.inside.count == W * H, let s0 = nearWalk(m.plane(SIMD2<Float>(a.x, a.z))), let g0 = nearWalk(m.plane(SIMD2<Float>(b.x, b.z))) else { return nil }
@@ -565,6 +568,8 @@ final class ExploreLife {
         while path.last! != s0 { path.append(Int(prev[path.last!])) }
         path.reverse()
         func w(_ c: Int) -> SIMD3<Float> { let p = m.flat(env.ghCellCenter(c)); return SIMD3<Float>(p.x, m.floorY, p.y) }
+        // 내가 선 자리부터 길찾기로 못 가는 칸이면 '문 앞'이 아님 (0.13.42: 제자리에 앉아 몇 분씩 기다렸음) — 부른 쪽이 먼저 빠져나옴
+        guard ok(w(path[0])) else { return nil }
         var lastOK = 0
         var k = 0
         while k < path.count {
@@ -573,6 +578,13 @@ final class ExploreLife {
             k += 2
         }
         guard k < path.count else { return nil }                 // 끝까지 갈 수 있음 (막힌 곳 없음)
+        if kind(w(path[k])) != 1 {
+            var j = k
+            let lim = min(path.count - 1, k + Int(0.8 / m.res))
+            var reopened = false
+            while j <= lim { if kind(w(path[j])) != 2 { reopened = true; break }; j += 1 }      // 너머가 트였거나 아직 안 보임
+            guard reopened else { return nil }
+        }
         let back = max(0, lastOK - Int(0.3 / m.res))
         let ahead = min(path.count - 1, k + Int(0.4 / m.res))
         return (w(path[back]), w(path[ahead]))
