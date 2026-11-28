@@ -500,6 +500,9 @@ final class Dog {
             // 다른 팸이 누워 있는 잠자리를 그대로 겹쳐 지나갔음 — 몸 높이는 뿌리 한 점만 재서 쿠션 둘레를 뚫고 지나감)
             nav.extra += fixedRings(goal: t)
             var found = nav.ready ? nav.path(from: xz, to: t) : nil
+            // 0.13.50: 사람·다른 팸 몸이 문턱을 막아 길이 없으면, 몸은 빼고 다시 찾음 — 그 앞까지 가서 비켜 지나감(몸에 겹치지는 않음).
+            // 전엔 내가 옆방 문 앞에 서서 보고 있으면 길이 '없음'이라 고양이가 안에서 나오지 못하고 서 있었음
+            if found == nil && nav.ready && !nav.open { found = nav.path(from: xz, to: t, body: false) }
             var tail = Int.max
             if found == nil && nav.ready && !nav.open, let r = retrace(to: t) { found = r.path; tail = r.tail }
             // 0.13.42: 이미 갈 수 없는 칸 안에 서 있으면(가구 기둥·저장 공간 밖으로 잡힌 자리 등) 길찾기 시작점(48cm 안)이 없어 늘 실패했음 —
@@ -4573,7 +4576,9 @@ extension Dog {
     /// 그곳으로: 길이 있으면 걸어가고, 없으면(닫힌 문·안 보인 방) 그 앞에서 기다림
     private func goExplore(_ t: SIMD3<Float>, why: GateWhy) {
         let t2 = SIMD2<Float>(t.x, t.z)
-        if s.room.nav.path(from: xz, to: t2) != nil {
+        // 0.13.50: 몸 둘레 여유(한 칸)까지 넣은 길이 없어도, 몸 폭만으로 지나갈 길이 있으면 감 — 좁은 문턱은 들어갈 땐 지나갔는데
+        // (걸음 중엔 막힌 칸 안에서도 빠져나갈 수 있음) 나올 땐 길찾기가 '막힘'이라 해 문 앞에 서서 나를 기다렸음
+        if s.room.nav.path(from: xz, to: t2) != nil || s.room.nav.path(from: xz, to: t2, body: false) != nil {
             switch why {
             case .user: begin(.come)
             case .prey(let id): startPrey(id, pointed: preyPointed)

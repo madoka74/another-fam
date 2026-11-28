@@ -152,7 +152,7 @@ final class NavGrid {
     }
 
     /// 길 (세계 x·z 점들). 못 가면 nil
-    func path(from a: SIMD2<Float>, to b: SIMD2<Float>) -> [SIMD2<Float>]? {
+    func path(from a: SIMD2<Float>, to b: SIMD2<Float>, body useBody: Bool = true) -> [SIMD2<Float>]? {
         guard let s = nearest(a.x, a.y, r: 6), let g = nearest(b.x, b.y, r: 12) else { return nil }
         if s == g { return [center(g)] }
         if clearLine(center(s), center(g)) { return [center(g)] }
@@ -205,8 +205,8 @@ final class NavGrid {
                     let a2 = ci + di, b2 = cj + dj
                     if a2 < 0 || b2 < 0 || a2 >= N || b2 >= N { continue }
                     let nc = b2 * N + a2
-                    if !walkable(nc) { continue }
-                    if di != 0 && dj != 0 && (!walkable(cj * N + a2) || !walkable(b2 * N + ci)) { continue }
+                    if !walkable(nc, body: useBody) { continue }
+                    if di != 0 && dj != 0 && (!walkable(cj * N + a2, body: useBody) || !walkable(b2 * N + ci, body: useBody)) { continue }
                     let step: Float = (di != 0 && dj != 0) ? 1.41 : 1
                     let nv = cost[c] + step
                     if nv < cost[nc] { cost[nc] = nv; prev[nc] = Int32(c); push(nv + hcost(nc), nc) }
