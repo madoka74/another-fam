@@ -412,6 +412,21 @@ final class Dog {
         return (back, 0)
     }
 
+    /// 온 길을 되짚어 목표까지 갈 수 있나 (자국은 지우지 않음) — 탐험의 '문 앞에서 기다리기'는 이것도 안 될 때만 (0.13.53)
+    private func canRetrace(to t: SIMD2<Float>) -> Bool {
+        let nav = s.room.nav
+        var i = crumbs.count - 1
+        while i > 0 && simd_distance(crumbs[i], xz) < 0.2 { i -= 1 }
+        guard i >= 1 else { return false }
+        var j = i, checks = 0
+        while j >= 0 && checks < 8 {
+            if nav.path(from: crumbs[j], to: t) != nil { return true }
+            checks += 1
+            j -= 4
+        }
+        return false
+    }
+
     private func stopMoving() {
         if anim.moving { anim.setGait(nil) }
         path.removeAll()
@@ -4576,7 +4591,9 @@ extension Dog {
     /// 그곳으로: 길이 있으면 걸어가고, 없으면(닫힌 문·안 보인 방) 그 앞에서 기다림
     private func goExplore(_ t: SIMD3<Float>, why: GateWhy) {
         let t2 = SIMD2<Float>(t.x, t.z)
-        if s.room.nav.path(from: xz, to: t2) != nil {
+        // 0.13.53: 걸어서 들어온 방이면 온 길(발자국)을 되짚어 나올 수 있음 — 전엔 길찾기 칸만 보고(멀리 있으면 문턱 둘레 스캔이 막힘으로 잡힘)
+        // 문 앞에서 나를 기다렸고, 내가 문 바로 앞까지 와 스캔이 고쳐져야 나왔음. 걸음(travel)은 이미 되짚기를 하는데 이 판단만 안 했음
+        if s.room.nav.path(from: xz, to: t2) != nil || canRetrace(to: t2) {
             switch why {
             case .user: begin(.come)
             case .prey(let id): startPrey(id, pointed: preyPointed)
@@ -4842,7 +4859,8 @@ extension Dog {
         default:
             if now > gateCheckAt {
                 gateCheckAt = now + 1.2
-                if s.room.nav.path(from: xz, to: SIMD2<Float>(gateTarget.x, gateTarget.z)) != nil {
+                let gt = SIMD2<Float>(gateTarget.x, gateTarget.z)
+                if s.room.nav.path(from: xz, to: gt) != nil || canRetrace(to: gt) {
                     // 열렸음: 일어나 하려던 일로
                     anim.overlay("ear_perk")
                     switch gateWhy {
