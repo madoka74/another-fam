@@ -318,9 +318,14 @@ final class ExploreLife {
             // 방 안·지붕 밑·가구 위에서만 (벽·가구를 지나지 않음)
             let q2 = m.plane(SIMD2<Float>(np.x, np.z))
             let ft = furnTop(q2)
-            let ok = env.ghInside(q2) && env.ghRegion(q2) == pr.region
-            if !ok { pr.v = -pr.v * 0.6; np = pr.p; newGoal(pr, now) }
-            np.y = max(fy + max(0.12, ft + 0.08), min(fy + env.gh.roofH - 0.3, np.y))
+            // 가구 옆면도 벽처럼: 가구 윗면보다 낮게 그 칸으로 들어가면 튕기고 위로 (순간이동처럼 솟지 않게)
+            let ok = env.ghInside(q2) && env.ghRegion(q2) == pr.region && np.y >= fy + ft + 0.06
+            if !ok {
+                pr.v = SIMD3<Float>(-pr.v.x * 0.6, abs(pr.v.y) + 0.2, -pr.v.z * 0.6)
+                np = pr.p
+                newGoal(pr, now)
+            }
+            np.y = max(fy + 0.12, min(fy + env.gh.roofH - 0.3, np.y))
             pr.p = np
             if simd_length(SIMD2<Float>(pr.v.x, pr.v.z)) > 0.05 {
                 let yw = atan2(pr.v.x, pr.v.z)

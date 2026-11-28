@@ -4413,8 +4413,12 @@ extension Dog {
             phase = 4
         case 4:
             guard now > preyStrikeAt else { return }
+            // 앞발 끝: 벌레 쪽으로 동작이 닿는 만큼 (뒷발로 서서 뻗기 30cm 남짓 · 톡톡 25cm · 덮치기는 몸이 나간 뒤 22cm)
             let pawY: Float = preyClip == "swat_up" ? min(h, upMax) : 0.03
-            let paw = SIMD3<Float>(pos.x, fy + pawY, pos.z) + fwd * (preyClip == "swat_up" ? 0.12 * g : 0.2 * g)
+            let reachPaw: Float = preyClip == "swat_up" ? 0.3 * g + 0.05 : (preyClip == "bat" ? 0.25 * g + 0.05 : 0.22 * g)
+            let toward = d > 1e-3 ? (t2 - xz) / d : SIMD2<Float>(fwd.x, fwd.z)
+            let pd2 = xz + toward * min(d, reachPaw)
+            let paw = SIMD3<Float>(pd2.x, fy + pawY, pd2.y)
             let caught = life.strike(preyId, paw: exSav(paw), reach: 0.09 + 0.06 * g, skill: preySkill) { [weak self] n, q, gn in
                 guard let self, let w = self.exWorld else { return }
                 ExploreSound.play(n, in: w.root, at: q, gain: gn)
