@@ -873,7 +873,7 @@ enum NeedInfo {
 
     static func text(_ p: PetState, _ key: String) -> String {
         // 그 팸 그 고리에 알릴 것(사고 등)이 있으면 맨 앞에 (0.13.9)
-        if let n = PetNote.get(p.id, key) { return n + " · " + body(p, key) }
+        if let n = PetNote.get(p, key) { return n + " · " + body(p, key) }
         return body(p, key)
     }
     private static func body(_ p: PetState, _ key: String) -> String {
@@ -1122,12 +1122,18 @@ enum PetNote {
         guard let n = all[pid + "/" + key], n.until > Date().timeIntervalSince1970 else { return nil }
         return n.text
     }
+    /// 0.13.46: 그 고리 게이지가 이미 넉넉하면(75% 넘음) 알림은 끝난 것 — 놀이를 다 채웠는데 '놀이가 더 필요해요'가 남아 있었음
+    static func get(_ p: PetState, _ key: String) -> String? {
+        let v: Float? = ["food": p.food, "water": p.water, "energy": p.energy, "potty": p.potty, "fun": p.fun, "love": p.love, "clean": p.clean][key]
+        if let v, v >= 0.75 { all[p.id + "/" + key] = nil; return nil }
+        return get(p.id, key)
+    }
     /// 고리 점 색: 건강 — 앓으면 빨강, 챙길 때가 되면 주황 / 그 밖 — 알릴 것이 있으면 주황
     static func badge(_ p: PetState, _ key: String) -> Color? {
         if key == "health" {
             if !p.ill.isEmpty { return .red }
             if !Care.dues(p).isEmpty { return .orange }
         }
-        return get(p.id, key) != nil ? .orange : nil
+        return get(p, key) != nil ? .orange : nil
     }
 }

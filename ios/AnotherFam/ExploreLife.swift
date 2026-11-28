@@ -68,9 +68,9 @@ final class ExploreLife {
         night = env.night
         root.name = "exploreLife"
         env.root.addChild(root)
-        // 수: 집 안 넓이에 맞춰 (20m² 마다 다섯 남짓, 많아야 아홉)
+        // 수: 집 안 넓이에 맞춰 — 0.13.46: 20m² 마다 다섯(많아야 아홉)은 넓은 집에 한두 마리꼴이라 '할 게 없었음' → 20m² 마다 열둘, 10~22
         let area = Float(env.gh.inside.filter { $0 == 1 }.count) * env.map.res * env.map.res
-        let n = max(4, min(9, Int(area / 20 * 5)))
+        let n = max(10, min(22, Int(area / 20 * 12)))
         for i in 0..<n {
             let k: Kind
             if night { k = i % 5 < 2 ? .moth : .cricket }
@@ -520,7 +520,7 @@ final class ExploreLife {
         prey.removeAll { $0 === pr }
         let e = pr.e
         Task { @MainActor in try? await Task.sleep(for: .seconds(0.9)); e.removeFromParent() }
-        respawnAt.append((k, CACurrentMediaTime() + Double.random(in: 6...16, using: &rng)))
+        respawnAt.append((k, CACurrentMediaTime() + Double.random(in: 3...8, using: &rng)))
     }
 
     // MARK: 가리키기

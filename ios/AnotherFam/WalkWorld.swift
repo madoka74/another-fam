@@ -20,6 +20,16 @@ struct WalkNavMask: Sendable {
     }
     /// 0.13.44: 가운데 한 점만 '걸을 수 있는 곳·가구 아님'을 봐서, 몸(반 폭 약 15cm)이 가상 가구·벽에 반쯤 묻힌 채 지나가고 섰음
     /// (탐험 고양이가 가구 속에 파묻힘) → 걸을 수 없는 칸·가구 칸에서 r 안쪽 칸은 모두 막음 (불러올 때 한 번)
+    /// 두 점 사이에 저장한 벽(바닥이 아닌 칸)이 끼어 있나 — 뛰어내리기·뛰어오르기가 벽 너머 옆방에 내려앉지 않게 (0.13.46)
+    func crossesWall(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Bool {
+        let n = max(2, Int((simd_distance(a, b) / (map.res * 0.5)).rounded(.up)))
+        for k in 0...n {
+            let q = a + (b - a) * (Float(k) / Float(n))
+            let sp = fit.toSaved(SIMD3<Float>(q.x, 0, q.y))
+            if let c = map.cell(map.plane(SIMD2<Float>(sp.x, sp.z))), map.walk[c] == 0 { return true }
+        }
+        return false
+    }
     static func clearGrid(_ m: WalkMap, furn: [SIMD2<Int32>: Float], r: Float) -> [UInt8] {
         let W = m.W, H = m.H
         guard m.walk.count == W * H else { return [] }

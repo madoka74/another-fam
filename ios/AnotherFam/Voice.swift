@@ -169,6 +169,47 @@ final class VoiceEar {
 
     /// 아는 말(재주 말 먼저, 그다음 배운 말) 중 소리가 거의 같은 말로 바꿈 (0.13.1): 인식기가 흔한 낱말로 적은 것('기어' → '기억',
     /// '엎드려' → '업드려')을 바로잡음. 두 글자 이상, 글자 수가 같고 자모가 한 개(네 글자 이상은 두 개)만 다를 때만
+    /// 0.13.46: 이름을 소리로 견줌 — 받아쓰기가 '도카'를 'toca'·'토끼'로, '깨몽'을 '계몽'으로 적어 이름 부른 걸 몰랐음.
+    /// 한글·로마자를 같은 소리 열쇠(ㄱㄲㅋ/k·c·g→k, ㄷㄸㅌ/d·t→t, ㅐㅔㅒㅖ→e …, 받침 뺌)로 바꿔 같거나 한 소리만 다르면 그 이름
+    static func soundKey(_ w: String) -> String {
+        let ini = ["k","k","n","t","t","r","m","p","p","s","s","","c","c","c","k","t","p","h"]
+        let med = ["a","e","a","e","o","e","o","e","o","a","e","e","o","u","o","e","u","u","u","u","i"]
+        var out = ""
+        let lat = Array(w.lowercased())
+        var i = 0
+        while i < lat.count {
+            let ch = lat[i]
+            if let v = ch.unicodeScalars.first?.value, v >= 0xAC00 && v <= 0xD7A3 {
+                let x = Int(v - 0xAC00); out += ini[x / 588] + med[(x % 588) / 28]
+            } else if ch.isLetter && ch.isASCII {
+                let n2 = i + 1 < lat.count ? lat[i + 1] : " "
+                switch ch {
+                case "c": if n2 == "h" { out += "c"; i += 1 } else { out += "k" }
+                case "k", "g", "q": out += "k"
+                case "d", "t": out += "t"
+                case "b", "p", "f", "v": out += "p"
+                case "j", "z": out += "c"
+                case "l", "r": out += "r"
+                case "y", "w": break
+                default: out += String(ch)
+                }
+            }
+            i += 1
+        }
+        return out
+    }
+    static func callsName(_ w: String, _ name: String) -> Bool {
+        let a = Array(soundKey(w)), b = Array(soundKey(name))
+        guard b.count >= 3, a.count >= b.count - 1 else { return false }
+        if String(a).contains(String(b)) { return true }
+        // 같은 길이 조각에서 한 소리만 다름 (첫소리는 같아야)
+        for st in 0...max(0, a.count - b.count) where a.count >= b.count {
+            let seg = a[st..<st + b.count]
+            if seg.first == b.first && zip(seg, b).filter({ $0 != $1 }).count <= 1 { return true }
+        }
+        return a.count == b.count - 1 && a.first == b.first && a.count >= 3 && b.dropLast().elementsEqual(a)
+    }
+
     static func snap(_ w: String, _ vocab: [String]) -> String {
         guard w.count >= 2, !vocab.contains(w) else { return w }
         let a = jamo(w)

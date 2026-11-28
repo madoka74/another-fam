@@ -156,7 +156,6 @@ struct PhoneView: View {
                         HStack(spacing: 6) {
                             Image(systemName: Breeds.of(q.species).icon).font(.footnote)
                             Text(q.name).font(.subheadline.weight(.semibold))
-                            if m.togetherNow(q) { Image(systemName: "visionpro").font(.caption2) }
                         }
                         .padding(.horizontal, 14).padding(.vertical, 8)
                         .background(.white.opacity(on ? 0.22 : 0.07), in: Capsule())

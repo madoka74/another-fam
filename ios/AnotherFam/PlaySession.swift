@@ -261,14 +261,15 @@ final class PlaySession {
     private func heardWord(_ w: String, mixed: Bool) {
         // 앱 소리(짖음 등)와 섞여 들린 말은, 이름·재주 말·팸이 이미 아는 말이 아니면 버림 (0.12.7 — 짖는 소리 때문에 엉뚱한 말을 배웠음)
         if mixed {
-            let named = fam.pets.contains { p in let n = p.name.lowercased().replacingOccurrences(of: " ", with: ""); return n.count >= 2 && w.contains(n) }
+            let named = fam.pets.contains { p in let n = p.name.lowercased().replacingOccurrences(of: " ", with: ""); return n.count >= 2 && (w.contains(n) || VoiceEar.callsName(w, n)) }
             if !named && !Dog.cueWords.contains(w) && !dogs.contains(where: { $0.knows(w) }) { return }
         }
         for p in fam.pets {
             let n = p.name.lowercased().replacingOccurrences(of: " ", with: "")
-            guard n.count >= 2 && w.contains(n), let d = dog(p.id) else { continue }
+            let exact = w.contains(n)
+            guard n.count >= 2 && (exact || VoiceEar.callsName(w, n)), let d = dog(p.id) else { continue }
             lastHeard = (p.id, now)
-            d.hear(w)
+            d.hear(exact ? w : n)
             return
         }
         var to: [Dog] = []
@@ -659,6 +660,8 @@ final class PlaySession {
         // AR(현실이 보임)은 그대로 지금 스캔. 방에 놓은 물건(침대·화장실 등)은 둘 다 그대로 맞음
         let saved = walkWorld?.savedSurface(p, floor: fy)
         if let v = saved, v <= top { best = v }
+        // 0.13.46: VR 에선 방에 놓은 물건(스크래처·잠자리 등)이 안 보이므로 디딜 면도 저장한 가구뿐 (보이지 않는 스크래처 자리를 오르내렸음)
+        if saved != nil { return best }
         for h in sc.raycast(from: a, to: b, query: .all, mask: .all, relativeTo: nil) {
             if saved != nil && under(h.entity, room.root) { continue }
             if dogs.contains(where: { under(h.entity, $0.entity) }) { continue }
