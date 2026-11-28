@@ -218,6 +218,16 @@ struct HomeTab: View {
     private func walkBlock(_ p: PetState) -> String? {
         guard let s = model.session else { return "'팸들과 함께하기'를 누르면 산책할 수 있어요" }
         if let w = s.walkPid, w != p.id { return "다른 팸이 산책 중이에요" }
+        if s.explorePid != nil { return "고양이가 탐험 중이에요" }
+        if s.scan != nil { return "공간 스캔 중이에요" }
+        return nil
+    }
+
+    /// 고양이 탐험 (0.13.40)을 지금 못 하는 까닭
+    private func exploreBlock(_ p: PetState) -> String? {
+        guard let s = model.session else { return "'팸들과 함께하기'를 누르면 탐험할 수 있어요" }
+        if s.walkPid != nil { return "산책 중이에요" }
+        if let e = s.explorePid, e != p.id { return "다른 팸이 탐험 중이에요" }
         if s.scan != nil { return "공간 스캔 중이에요" }
         return nil
     }
@@ -250,12 +260,37 @@ struct HomeTab: View {
                     .buttonStyle(RingPress())
                 }
                 Spacer(minLength: 0)
-                // 산책 (0.13.8): 고양이는 산책하지 않음(따로 구상 중). '팸들과 함께하기'로 팸들이 나와 있을 때만 누를 수 있고, 다른 팸이 산책 중이면 끝난 뒤에
+                // 산책 (0.13.8): 고양이는 산책 대신 탐험(위, 0.13.40). '팸들과 함께하기'로 팸들이 나와 있을 때만 누를 수 있고, 다른 팸이 산책 중이면 끝난 뒤에
                 if p.breed.kind == .dog && p.has("leash") && age < 70 {
                     // 0.13.21: 하네스는 있는데 아직 어림 — 버튼을 아예 숨기면 왜 없는지 알 수 없어서, 흐린 버튼과 남은 날을 보여 줌
                     VStack(spacing: 4) {
                         Label("산책", systemImage: "figure.walk").frame(minWidth: 110, minHeight: 40).opacity(0.4)
                         Text("생후 70일부터 · \(max(1, Int((70 - age).rounded(.up))))일 남음").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                // 탐험 (0.13.40): 고양이는 산책 대신 온실 정원 — 오르기·사냥. 생후 8주(사냥 놀이를 하는 때)부터
+                if p.breed.kind == .cat {
+                    VStack(spacing: 4) {
+                        if age < 56 {
+                            Label("탐험", systemImage: "leaf").frame(minWidth: 110, minHeight: 40).opacity(0.4)
+                            Text("생후 8주부터 · \(max(1, Int((56 - age).rounded(.up))))일 남음").font(.caption).foregroundStyle(.secondary)
+                        } else if model.session?.explorePid == p.id {
+                            Button {
+                                model.session?.endExplore()
+                            } label: {
+                                Label("탐험 끝", systemImage: "leaf.fill").frame(minWidth: 110, minHeight: 40)
+                            }
+                            if let n = model.session?.exploreNote { Text(n).font(.caption).foregroundStyle(.orange).frame(maxWidth: 220) }
+                        } else {
+                            Button {
+                                guard let s = model.session else { model.notice = "먼저 '팸들과 함께하기'를 눌러 주세요"; return }
+                                if let n = s.startExplore(p.id) { model.notice = n }
+                            } label: {
+                                Label("탐험", systemImage: "leaf").frame(minWidth: 110, minHeight: 40)
+                            }
+                            .disabled(exploreBlock(p) != nil)
+                            Text(WalkPlace.greenhouse.title).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }
                 if p.breed.kind == .dog && p.has("leash") && age >= 70 {
@@ -753,7 +788,7 @@ struct WalkSpaceSection: View {
                     }.buttonStyle(.borderless)
                     Button(role: .destructive) { askDelete = e } label: { Image(systemName: "trash") }
                         .buttonStyle(.borderless).padding(.leading, 18)
-                        .disabled(model.session?.walkPid != nil && store.selected == e.id)
+                        .disabled((model.session?.walkPid != nil || model.session?.explorePid != nil) && store.selected == e.id)
                 }
             }
             if store.list.isEmpty { Text("저장된 산책 공간이 없어요").foregroundStyle(.secondary) }
@@ -783,7 +818,7 @@ struct WalkMenu: View, Equatable {
 
     var body: some View {
         Menu {
-            ForEach(WalkPlace.allCases.filter { $0 != current }) { pl in
+            ForEach(WalkPlace.dogPlaces.filter { $0 != current }) { pl in
                 Button {
                     if current != nil {
                         if let n = model.session?.switchWalk(to: pl) { model.notice = n }

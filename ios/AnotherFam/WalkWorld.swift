@@ -105,6 +105,8 @@ final class WalkWorld {
         case .loading, .aligning: phase = .done
         case .entering, .on:
             phase = .leaving
+            s?.room.setShelves([])
+            shelfFit = nil
             t = 0
             startFX()
             WalkWorld.sfx("scan", in: root, at: headSaved, gain: -10)
@@ -136,6 +138,8 @@ final class WalkWorld {
     private var morphT: Float = 0
 
     func remove() {
+        s?.room.setShelves([])
+        life?.remove(); life = nil
         oldEnv?.root.removeFromParent(); oldEnv = nil
         blankys = nil
         root.removeFromParent()
@@ -215,6 +219,7 @@ final class WalkWorld {
             }
             doorsTick(dt, now: now)
             ambienceTick(now)
+            exploreTick(dt, now: now)
         }
         circleTick(dt)
     }
@@ -309,12 +314,47 @@ final class WalkWorld {
         setFit(f)
         env = WalkEnv(map: m, place: place, seed: seed, time: WalkTime.at(s?.hour ?? 14, sun: WalkWeather.shared.sun), wx: wx)
         if let e = env { makeBlankys(e, m) }
+        if place == .greenhouse, let e = env { life = ExploreLife(env: e) }
         doorSt = []
         phase = .entering
         t = 0
         note = nil
         startFX()
         WalkWorld.sfx("scan", in: root, at: headSaved, gain: -8)
+    }
+
+    // MARK: 고양이 탐험 (0.13.40)
+    /// 온실의 벌레·가리키기·가상 선반
+    private(set) var life: ExploreLife?
+    private var shelfFit: ASFit?
+    private func exploreTick(_ dt: Float, now: Double) {
+        guard let s, let l = life, let f = fit, let e = env else { return }
+        if let h = head {
+            let hp = simd_make_float3(h.columns.3), fw = -simd_make_float3(h.columns.2)
+            let hs = f.toSaved(hp)
+            let ls = simd_normalize(f.toSaved(hp + fw) - hs)
+            let cat = s.explorePid.flatMap { id in s.dogs.first { $0.pid == id } }
+            let c = cat.map { (p: f.toSaved($0.pos), stalking: $0.stalking, speed: $0.moveSpeed) }
+            l.tick(dt, now: now, head: hs, look: ls, cat: c) { [weak self] n, p, g in
+                guard let self else { return }
+                ExploreSound.play(n, in: self.root, at: p, gain: g)
+            }
+            // 손가락으로 가리키기 (검지만 편 손)
+            if phase == .on, let hand = s.room.hands.first(where: { $0.seen && $0.pointing }) {
+                l.point(eye: hs, tip: f.toSaved(hand.index), dir: simd_normalize(f.toSaved(hp + hand.pointDir) - hs), now: now)
+            } else { l.point(eye: hs, tip: nil, dir: nil, now: now) }
+        }
+        // 가상 선반 → 고양이가 오르는 면 (맞춤이 바뀌면 다시)
+        if phase == .on && shelfFit != f {
+            shelfFit = f
+            let list: [Perch] = e.gh.shelves.map { sh in
+                let c = e.Q(sh.c, sh.h)
+                let a = e.Q(sh.c + sh.ax, sh.h) - c, n = e.Q(sh.c + sh.n, sh.h) - c
+                let cc = f.toCurrent(c)
+                return Perch(center: cc, ax: simd_normalize(f.toCurrent(c + a) - cc), az: simd_normalize(f.toCurrent(c + n) - cc), half: sh.half, shelf: true, window: sh.window)
+            }
+            s.room.setShelves(list)
+        }
     }
 
     // MARK: 블랭키씨 (0.13.6)
@@ -344,7 +384,7 @@ final class WalkWorld {
         }
         let area = Float(cells.count) * m.res * m.res
         var rng = SeededRNG(seed: seed &+ 77)
-        let inN = area < 5 ? 0 : (area < 12 ? 1 : Int.random(in: 1...2, using: &rng))
+        let inN = place == .greenhouse ? 0 : (area < 5 ? 0 : (area < 12 ? 1 : Int.random(in: 1...2, using: &rng)))      // 온실: 블랭키씨는 바깥 길에서만
         let outN = Int.random(in: 3...4, using: &rng)
         let fy = m.floorY
         func saved(_ p: SIMD2<Float>) -> SIMD3<Float> { let q = m.flat(p); return SIMD3<Float>(q.x, fy, q.y) }

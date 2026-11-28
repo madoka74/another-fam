@@ -38,6 +38,11 @@ final class PlaySession {
     @ObservationIgnored var leashJerkAt: Double = -9
     @ObservationIgnored var leashTip: SIMD3<Float>?
     var walking: Bool { walkPid != nil }
+    /// 탐험 중인 고양이 (0.13.40 — 온실 정원, 줄 없음)
+    var explorePid: String?
+    var exploreNote: String?
+    /// 가상 세계에 데려간 팸 (산책 또는 탐험) — 이 팸만 보이고 움직임
+    var outPid: String? { walkPid ?? explorePid }
     var loading = true
     var canRehome = false                // 지난 자리를 못 찾을 때: '여기에 새로 자리 잡기' 단추
     var holding = false                 // 안고 있는 동안: 손이 강아지를 가리지 않게
@@ -417,7 +422,7 @@ final class PlaySession {
     func seatBeside(_ from: SIMD2<Float>) -> (Perch, SIMD3<Float>)? {
         guard userMode == 1, now - userModeAt > 3 else { return nil }
         let f = SIMD2<Float>(sin(bodyYaw), cos(bodyYaw)), sd = SIMD2<Float>(f.y, -f.x)
-        for pc in room.perches.values {
+        for pc in room.perches.values where !pc.shelf {
             let d = SIMD3<Float>(hipXZ.x, pc.center.y, hipXZ.y) - pc.center
             guard abs(simd_dot(d, pc.ax)) < pc.half.x + 0.25, abs(simd_dot(d, pc.az)) < pc.half.y + 0.25 else { continue }
             var best: SIMD3<Float>?
@@ -1241,6 +1246,7 @@ final class PlaySession {
 
     /// 산책 시작 (장소 고르기). 반환: 알릴 말 (시작 못 하면)
     func startWalk(_ pid: String, place: WalkPlace) -> String? {
+        guard explorePid == nil else { return "고양이 탐험 중엔 산책할 수 없어요" }
         if place != .real {
             guard scan == nil else { return "공간 스캔을 먼저 마쳐 주세요" }
             guard let sid = WalkStore.shared.selected, WalkStore.shared.list.contains(where: { $0.id == sid }) else {
@@ -1288,6 +1294,32 @@ final class PlaySession {
         return startWalk(pid, place: pl)
     }
 
+    /// 고양이 탐험 시작 (0.13.40): 저장한 산책 공간 전체가 온실 정원 하나 — 산책 세계(WalkWorld)를 그대로 씀
+    func startExplore(_ pid: String) -> String? {
+        guard walkPid == nil else { return "산책 중엔 탐험할 수 없어요" }
+        guard explorePid == nil else { return nil }
+        guard scan == nil else { return "공간 스캔을 먼저 마쳐 주세요" }
+        guard let sid = WalkStore.shared.selected, WalkStore.shared.list.contains(where: { $0.id == sid }) else {
+            return "탐험할 공간이 없어요 · 설정 › 산책 공간에서 스캔해 주세요"
+        }
+        guard let d = dog(pid) else { return "먼저 '팸들과 함께하기'를 눌러 주세요" }
+        walkWorld?.remove()
+        let w = WalkWorld(place: .greenhouse, spaceId: sid, session: self)
+        root.addChild(w.root)
+        walkWorld = w
+        w.start()
+        explorePid = pid
+        d.exploreBegin()
+        return nil
+    }
+
+    /// 탐험 끝: 나오는 연출 뒤에 끝남 (가상 선반 위에 있으면 먼저 뛰어내림)
+    func endExplore() {
+        if let p = explorePid { dog(p)?.exploreLeaving() }
+        if let w = walkWorld, w.phase != .done { w.leave(); return }
+        finishWalk()
+    }
+
     /// 산책 끝: 가상 산책이면 나오는 연출 뒤에 끝남
     func endWalk() {
         nextPlace = nil
@@ -1301,7 +1333,9 @@ final class PlaySession {
         room.nav.mask = nil
         walkPlace = .real
         walkNote = nil
+        exploreNote = nil
         if let p = walkPid { setWalking(p, false) }
+        if let p = explorePid { explorePid = nil; dog(p)?.exploreLeaving() }
         applyWalkHide()
     }
 
@@ -1326,11 +1360,12 @@ final class PlaySession {
         if catching { tapCatcher?.position = userPos }
         guard let w = walkWorld else { return }
         // 줄을 풀었으면(다른 곳에서 산책을 끝냄) 가상도 나감
-        if walkPid == nil && w.phase != .leaving && w.phase != .done { w.leave() }
+        if let e = explorePid, dog(e) == nil { explorePid = nil }
+        if walkPid == nil && explorePid == nil && w.phase != .leaving && w.phase != .done { w.leave() }
         w.tick(dt)
         room.nav.mask = w.navMask
         let wn = w.note ?? w.wxNote
-        if walkNote != wn { walkNote = wn }
+        if explorePid != nil { if exploreNote != wn { exploreNote = wn } } else if walkNote != wn { walkNote = wn }
         if w.phase == .done {
             if let np = nextPlace, let pid = walkPid {
                 // 장소 바꾸기: 지금 세계만 걷고 산책은 이어서 새 장소로
@@ -1351,7 +1386,7 @@ final class PlaySession {
         let hide = walkWorld?.hidesReal ?? false
         guard hide != hiddenForWalk else { return }
         hiddenForWalk = hide
-        for d in dogs where d.pid != walkPid { d.entity.isEnabled = !hide }
+        for d in dogs where d.pid != outPid { d.entity.isEnabled = !hide }
         for p in props { p.entity.isEnabled = !hide; p.showExtras(!hide) }
     }
 
@@ -1359,6 +1394,7 @@ final class PlaySession {
     func startScan() {
         guard scan == nil else { return }
         if walkPid != nil { endWalk() }
+        if explorePid != nil { endExplore() }
         let sc = WalkScan()
         for a in room.meshAnchors { sc.keeper.ingest(MeshCopy(a)) }
         room.onMesh = { [weak sc] a in sc?.keeper.ingest(MeshCopy(a)) }
@@ -1694,7 +1730,7 @@ final class PlaySession {
             for i in fam.pets.indices { fam.pets[i].lastSim = t }
             Store.save(family: fam, force: true)
         }
-        for d in dogs where !(hiddenForWalk && d.pid != walkPid) { d.tick(dt) }
+        for d in dogs where !(hiddenForWalk && d.pid != outPid) { d.tick(dt) }
         pack(dt)
         let hold = dogs.contains { $0.holding }
         if hold != holding { holding = hold }

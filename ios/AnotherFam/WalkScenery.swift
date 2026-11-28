@@ -10,13 +10,18 @@ import simd
 /// 산책 장소
 enum WalkPlace: String, CaseIterable, Identifiable, Sendable {
     case real, alley, park, beach
+    /// 고양이 탐험 (0.13.40): 집 전체가 하나의 유리 온실 — 강아지 산책 장소 메뉴엔 없음
+    case greenhouse
     var id: String { rawValue }
+    /// 강아지 산책 장소 메뉴에 보이는 곳
+    static let dogPlaces: [WalkPlace] = [.real, .alley, .park, .beach]
     var title: String {
         switch self {
         case .real: return "현실"
         case .alley: return "집 앞"
         case .park: return "공원"
         case .beach: return "바닷가"
+        case .greenhouse: return "온실 정원"
         }
     }
     var icon: String {
@@ -25,6 +30,7 @@ enum WalkPlace: String, CaseIterable, Identifiable, Sendable {
         case .alley: return "building.2"
         case .park: return "tree"
         case .beach: return "water.waves"
+        case .greenhouse: return "leaf"
         }
     }
     var note: String {
@@ -33,6 +39,7 @@ enum WalkPlace: String, CaseIterable, Identifiable, Sendable {
         case .alley: return "집들 사이 골목길"
         case .park: return "나무와 잔디밭"
         case .beach: return "모래사장과 파도"
+        case .greenhouse: return "유리 지붕 아래 화초와 작은 벌레들"
         }
     }
     /// 엠비언트 서버의 장소 이름 (없으면 차례로 비슷한 곳)
@@ -42,6 +49,7 @@ enum WalkPlace: String, CaseIterable, Identifiable, Sendable {
         case .alley: return ["street", "village", "city"]
         case .park: return ["park", "village", "forest"]
         case .beach: return ["beach", "sea"]
+        case .greenhouse: return ["park", "forest", "village"]
         }
     }
 }

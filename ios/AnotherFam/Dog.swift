@@ -10,6 +10,7 @@ final class Dog {
     enum Act: Hashable {
         case idle, wander, sleep, eat, drink, potty, greet, come, ask, fetch, toy, tug, petted, held, hand, trick, nurse, perch, watch, zoom, heel, fall, social
         case hunt, scratch               // 고양이 (0.12.0): 낚싯대 깃털 사냥 · 스크래처 긁기
+        case prey, gate                  // 고양이 탐험 (0.13.40): 온실 벌레 사냥 · 갈 수 없는 곳(닫힌 문·아직 안 보인 방) 앞에서 기다리며 나를 부름
     }
 
     let entity = Entity()
@@ -96,6 +97,16 @@ final class Dog {
     var huntNext: Double = 0, huntSeenAt: Double = 0, huntTip = SIMD3<Float>(0, 0, 0)
     var stalking = false
     var tellAt2: Double = 0
+    // 탐험 (0.13.40)
+    var preyId = -1, preyPointed = false, preyStrikes = 0, preyStrikeAt: Double = 0, preyClip = "", wantPrey = -1
+    var gateStand = SIMD3<Float>(0, 0, 0), gateToward = SIMD3<Float>(0, 0, 0), gateTarget = SIMD3<Float>(0, 0, 0)
+    enum GateWhy { case prey(Int), user, spot }
+    var gateWhy: GateWhy = .spot
+    var gateLookUserUntil: Double = 0, gateNextAsk: Double = 0, gateCheckAt: Double = 0
+    var exploreVoiceAt: Double = 0
+    var watchOut: SIMD3<Float>?
+    /// 몸이 바닥에서 움직이는 빠르기 (벌레가 놀라는지에 씀)
+    var moveSpeed: Float { simd_length(SIMD2<Float>(velo.x, velo.z)) }
 
     init?(_ session: PlaySession, pid: String) {
         let br = session.fam.pet(pid)?.breed ?? Breeds.all[0]
@@ -822,6 +833,7 @@ final class Dog {
         act = a
         actT = 0
         phase = 0
+        watchOut = nil
         // 코카스패니얼(냄새로 사냥하던 조렵견)은 돌아다닐 때 대부분 코를 땅에 대고 냄새를 따라감 (0.13.6)
         sniffy = a == .wander && Float.random(in: 0...1) < (cocker ? 0.75 : 0.4)
         prancy = (a == .come || a == .greet) && pet.mood > 0.6 && Float.random(in: 0...1) < 0.5
@@ -1086,6 +1098,7 @@ final class Dog {
             fx("sneeze", gain: -16)
         }
         chatter()
+        if s.explorePid == pid { exploreTick(dt) }
         // 높이: 디딘 면에 붙음 (안겼을 때·떨어질 때 빼고)
         // 앞발·뒷발 아래 높이를 따로 봄: 방석 둘레 쿠션처럼 높이가 다른 곳에선 몸을 기울여 넘어감
         // (0.9: 가운데 한 점 높이만 봐서 쿠션을 몸 반쯤 파묻힌 채 지나가다 끝에서 갑자기 올라섰음)
@@ -1295,6 +1308,7 @@ final class Dog {
         // 0.13.39: 이름을 들으면 2.8초는 어디서 무얼 하든(멀리서도·높은 곳에서도·장난감을 쫓다가도) 고개를 돌려 나를 봄.
         // 전엔 3.2m 안에서 쉬거나 부르는 중일 때만 쳐다봐, 귀만 살짝 세워 들었는지 알 수 없었음
         if !baby && s.now - nameHeardAt < 2.8 && act != .eat && act != .drink && act != .sleep && act != .potty { return s.userPos }
+        if let t = exploreLook() { return t }
         if act == .social, let m = mate { return social == .ignore && !leadSocial ? nil : m.headWorld }
         if let t = s.props.first(where: { $0.heldBy != nil && ($0.base == "treat" || $0.base == "dental" || $0.kind == .toy || $0.base == "bottle") }),
            simd_distance(t.pos, pos) < 1.6, !baby { return t.pos }
@@ -1530,6 +1544,8 @@ final class Dog {
         case .hand: handStep(dt)
         case .social: socialStep(dt)
         case .hunt: huntStep(dt)
+        case .prey: preyStep(dt)
+        case .gate: gateStep(dt)
         case .scratch: scratchStep(dt)
         case .trick: trickStep(dt)
         case .nurse: nurseStep(dt)
@@ -3074,6 +3090,12 @@ final class Dog {
             pos.y = fromP.y + (toP.y - fromP.y) * Q.ss(u) + arc
             if actT > 0.9 {
                 onPerch = pc; phase = 4; perchAim = nil; fx("thump", gain: pc.lap ? -32 : -26)
+                if pc.shelf {
+                    // 가상 선반·창턱 (0.13.40): 좁은 선반 위에서 벽을 따라 몸을 돌린 뒤 앉음 (벽을 향해 선 채 머리가 벽에 묻히지 않게)
+                    phase = 8; actT = 0
+                    until = s.now + Double.random(in: pc.window ? 25...70 : 12...40)
+                    return
+                }
                 if pc.lap {
                     // 무릎 위: 식빵 자세나 웅크려 오래 (2~7분), 골골
                     anim.setPosture(Bool.random() ? "loaf" : "curl")
@@ -3094,6 +3116,8 @@ final class Dog {
                 if cat { purrUntil = max(purrUntil, s.now + 1.5) }
             }
             if s.now > until || pet.potty < 0.25 || (pet.food < 0.3 && s.own("bowl_food", pid)?.fill ?? 0 > 0.05) {
+                // 탐험 온실 선반 (0.13.40): 내려가기 전, 곁에 더 높은 선반이 있으면 마음 내키는 만큼 이어 뛰어오름
+                if s.explorePid == pid, pc.shelf, s.now > until, Float.random(in: 0...1) < 0.55, let up = higherShelf(pc) { hopShelf(up); return }
                 anim.setPosture("stand"); phase = 5
             }
         case 5:
@@ -3122,6 +3146,17 @@ final class Dog {
             toP = SIMD3<Float>(perchSpot.x, fy, perchSpot.y)
             onPerch = nil
             phase = 6; actT = 0
+        case 8:
+            // 선반 위: 벽을 따라 (지금 바라보는 쪽에 가까운 방향으로) 돌고 앉음 — 창턱이면 바깥을 보며 식빵·앉기
+            let sg: Float = simd_dot(fwd, pc.ax) >= 0 ? 1 : -1
+            if !face(pos + pc.ax * (sg * 0.5), dt, rate: 3) && actT < 3 { return }
+            anim.setPosture(pc.window ? (Bool.random() ? "loaf" : "sit") : (["loaf", "sit", "curl", "down"].randomElement() ?? "loaf"))
+            phase = 4
+        case 9:
+            // 선반 → 더 높은 선반 (0.13.40): 오를 쪽을 보고 뛰어오름
+            if !face(toP, dt, rate: 4) && actT < 2.5 { return }
+            anim.play("jump_up", then: "stand")
+            phase = 3; actT = 0
         case 7:
             // 면 위를 걸어 가장자리 안쪽까지 (걸음 빠르기만큼 — 미끄러지지 않게), 3초 넘으면 그 자리에서
             let e2 = SIMD2<Float>(edgeP.x, edgeP.z), d = simd_distance(xz, e2)
@@ -3737,16 +3772,20 @@ extension Dog {
     func watchCatStep(_ dt: Float) {
         let now = s.now
         let r = travel(dt, to: spot, reach: 0.25, fast: 0)
+        if r == 1 && phase == 0, let o = watchOut, !face(o, dt, rate: 4) && actT < 20 { return }      // 탐험: 유리 너머 바깥을 보고 앉음
         if r == 1 && phase == 0 { phase = 1; anim.setPosture(Bool.random() ? "sit" : "loaf"); until = now + Double.random(in: 15...40) }
         if r == -1 || (phase == 1 && now > until) { begin(.idle, for: 1); return }
         if phase == 1 && now > nextVoice {
-            nextVoice = now + Double.random(in: 6...14)
-            if Float.random(in: 0...1) < 0.35 { anim.overlay("chatter"); say("chirp", gain: -16) } else { anim.overlay(Bool.random() ? "look_l" : "look_r") }
+            // 탐험 온실 창가(0.13.40): 바깥 참새·나무를 보며 채터링이 잦음
+            let ex = s.explorePid == pid
+            nextVoice = now + (ex ? Double.random(in: 3...8) : Double.random(in: 6...14))
+            if Float.random(in: 0...1) < (ex ? 0.6 : 0.35) { anim.overlay("chatter"); say("chirp", gain: -16) } else { anim.overlay(Bool.random() ? "look_l" : "look_r") }
         }
     }
 
     /// 무엇을 할지 (고양이): 배·목마름·볼일·잠이 먼저, 그 밖엔 혼자만의 시간(식빵·그루밍·높은 곳·창밖)을 즐기고 가끔 놀거나 다가옴
     func thinkCat() {
+        if s.explorePid == pid && thinkExplore() { return }
         var p = pet
         let now = s.now
         let sleepy = (PetState.sleepy(hour: s.hour, stage: stage, energy: p.energy) || (p.ill == "infect" && p.energy < 0.6)) && (s.now > awakeUntil || p.energy < 0.1)      // 이름 불러 깨운 뒤 한동안은 깨어 있음 (0.12.8). 전염병을 앓으면 축 처져 자꾸 잠 (0.13.8)
@@ -4109,5 +4148,376 @@ extension Dog {
             return
         }
         pet = p
+    }
+}
+
+// MARK: - 고양이 탐험 (0.13.40): 온실 정원
+// 고양이가 스스로 움직이고 나는 따라다니며 구경 — 벌레 사냥(나는 것은 뒷발로 서서 낚아채기), 창턱·선반 오르기(높은 선반으로 이어 뛰기),
+// 창가 채터링. 이름을 부르고(나를 보면) 손가락으로 벌레를 가리키면 마음이 내키는 만큼 그 벌레를 노림.
+// 집 전체가 한 세계라 다른 방에도 가고 싶어 하지만, 지금 길찾기로 갈 수 없는 곳(닫힌 문·아직 안 보인 방) 앞에서는 앉아 기다리며
+// 나를 돌아보고 야옹 — 내가 가서 문을 열어 그쪽이 보이면(길이 생기면) 그때 들어감. 정해진 반응 없이 모두 확률·상태로 (기준 13)
+extension Dog {
+    private var exWorld: WalkWorld? { s.walkWorld.flatMap { $0.phase == .on ? $0 : nil } }
+    private var exLife: ExploreLife? { exWorld?.life }
+    private func exCur(_ p: SIMD3<Float>) -> SIMD3<Float> { exWorld?.fit?.toCurrent(p) ?? p }
+    private func exSav(_ p: SIMD3<Float>) -> SIMD3<Float> { exWorld?.fit?.toSaved(p) ?? p }
+    private var preySkill: Float {
+        let k: Float
+        switch stage {
+        case .social: k = 0.35
+        case .juvenile: k = 0.6
+        case .adolescent: k = 0.85
+        case .senior: k = 0.55
+        default: k = 1
+        }
+        return k * (0.6 + 0.4 * pet.energy)
+    }
+
+    /// 탐험 중 무엇을 할지. false 면 보통 고양이 생각으로 (몹시 졸릴 때)
+    func thinkExplore() -> Bool {
+        guard let life = exLife else { begin(.idle, for: 1.5); return true }
+        let now = s.now
+        let p = pet
+        if baby || stage.rawValue < Stage.social.rawValue { return false }
+        // 가리킨 벌레를 쫓으려고 내려온 참
+        if wantPrey >= 0 {
+            let id = wantPrey
+            wantPrey = -1
+            if life.alive(id) != nil { startPrey(id, pointed: true); return true }
+        }
+        if let pc = onPerch {
+            // 수직으로: 곁의 더 높은 선반으로 이어 뜀 (내려올 수 있는 높이까지만)
+            if pc.shelf, Float.random(in: 0...1) < 0.55, let up = higherShelf(pc) {
+                hopShelf(up)
+                return true
+            }
+            perchGoal = pc
+            begin(.perch)
+            phase = 4
+            until = now + Double.random(in: pc.window ? 20...50 : 8...25)
+            return true
+        }
+        let sleepy = PetState.sleepy(hour: s.hour, stage: stage, energy: p.energy) && p.energy < 0.15
+        if sleepy { return false }
+        let fy = s.room.floorY ?? pos.y
+        let r = Float.random(in: 0...1)
+        // 둘레 벌레 (4.5m 안) — 가까울수록 더 끌림
+        let near = life.prey.filter { $0.state != .caught && simd_distance(exCur($0.p), pos) < 4.5 }
+        let lively: Float = stage == .senior ? 0.45 : (stage == .adult || stage == .mature ? 0.7 : 0.9)
+        if p.energy > 0.15, !near.isEmpty, r < 0.55 * lively + 0.1 {
+            let pick = near.min { simd_distance(exCur($0.p), pos) * Float.random(in: 0.6...1.4) < simd_distance(exCur($1.p), pos) * Float.random(in: 0.6...1.4) }!
+            startPrey(pick.id, pointed: false)
+            return true
+        }
+        // 창가: 창턱 의자에 오르거나 유리 앞 바닥에 앉아 바깥 구경
+        if r < 0.72 {
+            if let sill = s.room.perches.values.filter({ $0.window && simd_distance($0.center, pos) < 6 && $0.center.y - fy <= jumpUpMax() }).randomElement(),
+               s.room.nav.path(from: xz, to: SIMD2<Float>(sill.center.x, sill.center.z)) != nil, Float.random(in: 0...1) < 0.6 {
+                onPerch = nil; perchAim = nil; perchGoal = sill
+                begin(.perch)
+                return true
+            }
+            if let w = exWorld, let f = w.fit, let env = w.env,
+               let spot0 = env.gh.windowSpots.map({ (p: env.Q($0.p, 0), o: $0.out) }).filter({ simd_distance(f.toCurrent($0.p), pos) < 7 }).randomElement() {
+                let c = f.toCurrent(spot0.p)
+                let out2 = env.map.ex * spot0.o.x + env.map.ez * spot0.o.y
+                let o = f.toCurrent(spot0.p + SIMD3<Float>(out2.x, 0, out2.y) * 3 + SIMD3<Float>(0, 0.3, 0))
+                if s.room.nav.path(from: xz, to: SIMD2<Float>(c.x, c.z)) != nil {
+                    spot = SIMD2<Float>(c.x, c.z)
+                    begin(.watch)
+                    watchOut = o
+                    return true
+                }
+                goExplore(c, why: .spot)
+                return true
+            }
+        }
+        // 선반 오르기 (낮은 것부터 — 높은 것은 선반 위에서 이어 뜀)
+        if r < 0.84, stage.rawValue >= Stage.juvenile.rawValue,
+           let sh = s.room.perches.values.filter({ $0.shelf && !$0.window && simd_distance($0.center, pos) < 6 && $0.center.y - fy <= jumpUpMax() }).randomElement(),
+           s.room.nav.path(from: xz, to: SIMD2<Float>(sh.center.x, sh.center.z)) != nil {
+            onPerch = nil; perchAim = nil; perchGoal = sh
+            begin(.perch)
+            return true
+        }
+        // 내가 멀리 가 있으면 (다른 방 등) 따라옴 — 친할수록
+        let dUser = simd_distance(xz, SIMD2<Float>(s.userPos.x, s.userPos.z))
+        if dUser > 3.2 && Float.random(in: 0...1) < 0.3 + 0.5 * p.bond {
+            goExplore(SIMD3<Float>(s.userPos.x, fy, s.userPos.z), why: .user)
+            return true
+        }
+        // 다른 곳(다른 방일 수도) 둘러보기
+        if r < 0.93, let q = life.randomFloor(awayFrom: exSav(pos), min: 2.5) {
+            goExplore(exCur(q), why: .spot)
+            return true
+        }
+        begin(.idle, for: Double.random(in: 3...8))
+        fidgetCat()
+        return true
+    }
+
+    /// 그곳으로: 길이 있으면 걸어가고, 없으면(닫힌 문·안 보인 방) 그 앞에서 기다림
+    private func goExplore(_ t: SIMD3<Float>, why: GateWhy) {
+        let t2 = SIMD2<Float>(t.x, t.z)
+        if s.room.nav.path(from: xz, to: t2) != nil {
+            switch why {
+            case .user: begin(.come)
+            case .prey(let id): startPrey(id, pointed: preyPointed)
+            case .spot: spot = t2; begin(.wander)
+            }
+            return
+        }
+        guard let life = exLife,
+              let g0 = life.gate(from: exSav(pos), to: exSav(t), ok: { [weak self] q in
+                  guard let self else { return false }
+                  let c = self.exCur(q)
+                  return self.s.room.nav.walkable(c.x, c.z, body: false)
+              }) else { begin(.idle, for: Double.random(in: 2...5)); fidgetCat(); return }
+        gateStand = exCur(g0.stand)
+        gateToward = exCur(g0.toward)
+        gateTarget = t
+        gateWhy = why
+        begin(.gate)
+        until = s.now + Double.random(in: 50...100)
+    }
+
+    private func startPrey(_ id: Int, pointed: Bool) {
+        preyId = id
+        preyPointed = pointed
+        preyStrikes = 0
+        begin(.prey)
+        until = s.now + Double.random(in: 40...80)
+        anim.overlay("ear_perk")
+    }
+
+    /// 곁(90cm 안)의 더 높은 가상 선반 — 한 번에 뛸 높이(50cm 남짓)·내려올 수 있는 높이까지만
+    private func higherShelf(_ pc: Perch) -> Perch? {
+        let fy = s.room.floorY ?? pos.y
+        let hi = 1.1 * g + 0.25
+        return s.room.perches.values.filter({ $0.shelf && $0.center.y > pc.center.y + 0.15 && $0.center.y - pc.center.y < 0.5 * g + 0.1 &&
+                                              $0.center.y - fy < hi && simd_distance(SIMD2<Float>($0.center.x, $0.center.z), xz) < 0.9 }).randomElement()
+    }
+
+    /// 선반 위에서 더 높은 선반으로
+    private func hopShelf(_ to: Perch) {
+        let d = pos - to.center
+        let m = max(0, to.half.x - 0.13 * g)
+        let lx = max(-m, min(m, simd_dot(d, to.ax)))
+        fromP = pos
+        toP = to.center + to.ax * lx
+        onPerch = nil
+        perchAim = nil
+        perchGoal = to
+        begin(.perch)
+        phase = 9
+        actT = 0
+    }
+
+    /// 매 화면 (탐험하는 고양이): 가리키기 받기 · 창턱 채터링
+    func exploreTick(_ dt: Float) {
+        guard let life = exLife else { return }
+        let now = s.now
+        // 가리킨 벌레: 이름을 듣고(나를 본 뒤) 8초 안이거나 곁(1.8m)에 있을 때만 알아챔
+        if let pt = life.pointed, now - pt.at < 0.4, life.alive(pt.id) != nil,
+           now - nameHeardAt < 8 || simd_distance(pos, s.userPos) < 1.8,
+           ([.idle, .wander, .watch, .ask, .gate, .come, .perch, .prey] as [Act]).contains(act), !(act == .perch && phase != 4 && phase != 8) {
+            life.clearPointed()
+            let keen = 0.55 + 0.35 * pet.bond
+            if pet.energy > 0.1 && Float.random(in: 0...1) < keen && !(act == .prey && preyId == pt.id) {
+                if onPerch != nil {
+                    wantPrey = pt.id
+                    if let pr = life.alive(pt.id) { let c = exCur(pr.p); jumpDown(toward: SIMD2<Float>(c.x, c.z)) }
+                } else { startPrey(pt.id, pointed: true) }
+            } else {
+                // 쳐다보기만 하고 하던 일로
+                anim.overlay(Bool.random() ? "look_l" : "blink_slow")
+            }
+        }
+        // 창턱 위: 바깥 참새·나무를 보며 채터링
+        if act == .perch && phase == 4, let pc = onPerch, pc.window, now > exploreVoiceAt {
+            exploreVoiceAt = now + Double.random(in: 4...10)
+            if Float.random(in: 0...1) < 0.55 { anim.overlay("chatter"); say("chirp", gain: -16) }
+            else { anim.overlay(Bool.random() ? "look_l" : "look_r") }
+        }
+    }
+
+    /// 탐험 중 바라볼 곳
+    func exploreLook() -> SIMD3<Float>? {
+        guard s.explorePid == pid else { return nil }
+        if act == .prey, let pr = exLife?.alive(preyId) { return exCur(pr.p) }
+        if act == .gate { return s.now < gateLookUserUntil ? s.userPos : gateToward + SIMD3<Float>(0, 0.3, 0) }
+        if act == .watch, phase == 1, let o = watchOut { return birdNear(o) ?? o }
+        if act == .perch, let pc = onPerch, pc.window {
+            let out = pos - pc.az * 3 + SIMD3<Float>(0, 0.3, 0)       // 창턱 az = 벽에서 안쪽 → 반대가 바깥
+            return birdNear(out) ?? out
+        }
+        return nil
+    }
+    private func birdNear(_ o: SIMD3<Float>) -> SIMD3<Float>? {
+        guard let w = exWorld, let f = w.fit, let env = w.env else { return nil }
+        return env.gh.birds.map { f.toCurrent($0.p) + SIMD3<Float>(0, 0.05, 0) }.filter { simd_distance($0, o) < 3.5 && simd_distance($0, pos) < 7 }.min { simd_distance($0, pos) < simd_distance($1, pos) }
+    }
+
+    /// 사냥: 다가감(가까우면 살금살금) → 몸을 낮추고 엉덩이 씰룩 → 덮치기·톡톡·뒷발로 서서 낚아채기. 높이 날면 아래에서 올려다보며 기다림.
+    /// 앞발이 닿으면 잡힐 수도(솜씨·벌레 상태만큼), 놓치면 벌레가 달아나고 다시 노림. 여러 번 놓치면 그만둠
+    func preyStep(_ dt: Float) {
+        let now = s.now
+        guard let life = exLife, let pr = life.alive(preyId), now < until, pet.energy > 0.06 else {
+            stalking = false; anim.stop(); begin(.idle, for: Double.random(in: 1.5...4)); return
+        }
+        let fy = s.room.floorY ?? pos.y
+        let tp = exCur(pr.p)
+        let t2 = SIMD2<Float>(tp.x, tp.z)
+        let d = simd_distance(xz, t2)
+        let h = tp.y - fy
+        let reach: Float = 0.16 + 0.12 * g
+        let upMax = 0.62 * g + 0.15                   // 뒷발로 서서 닿는 높이
+        let canSwatUp = stage.rawValue >= Stage.juvenile.rawValue && stage != .senior
+        switch phase {
+        case 0:
+            stalking = d < 1.2 && (pr.state == .rest || !pr.kind.flies)
+            if d < reach + 0.12 {
+                stopMoving()
+                if h > (canSwatUp ? upMax : 0.22 * g + 0.1) { phase = 3; actT = 0 } else { phase = 1; actT = 0 }
+                return
+            }
+            var to = t2 - simd_normalize(t2 - xz + SIMD2<Float>(1e-4, 0)) * reach
+            if !s.room.nav.walkable(to.x, to.y), let c = s.room.nav.nearest(to.x, to.y, r: 5) { to = s.room.nav.center(c) }
+            let fast = pr.kind.flies && pr.state == .fly && d > 0.9 ? 1 : 0
+            if travel(dt, to: to, reach: 0.08, fast: fast) == -1 {
+                stalking = false
+                if s.room.nav.path(from: xz, to: to) == nil { goExplore(SIMD3<Float>(tp.x, fy, tp.z), why: .prey(preyId)) }
+                else { begin(.idle, for: 1.5) }
+            }
+            // 너무 가까이 가기 전에 멈춰 노림 (살금살금일 땐 조금 더 다가감)
+            if stalking && d < reach + 0.3 && pr.state == .rest && Float.random(in: 0...1) < dt * 1.5 { stopMoving(); phase = 1; actT = 0 }
+        case 1:
+            stalking = false
+            if d > reach + 0.4 { phase = 0; anim.stop(); return }
+            if h > (canSwatUp ? upMax : 0.22 * g + 0.1) { anim.stop(); phase = 3; actT = 0; return }
+            if !face(tp, dt, rate: 4) { return }
+            if anim.current != "bow_wiggle" && !anim.busy { anim.hold("bow_wiggle") }
+            if actT > Float.random(in: 0.5...1.5) { phase = 2 }
+        case 2:
+            anim.stop()
+            if h > 0.24 * g + 0.08 && canSwatUp { preyClip = "swat_up" }
+            else if d < reach && h < 0.2 { preyClip = "bat" }
+            else {
+                preyClip = "pounce"
+                let step = min(max(0, d - 0.1 * g) * 0.9, 0.16 * g)
+                lunge = (simd_normalize(t2 - xz + SIMD2<Float>(1e-4, 0)), step, step / 0.3)
+            }
+            anim.play(preyClip, then: standName)
+            preyStrikeAt = now + (preyClip == "pounce" ? 0.38 : 0.28)
+            pet.energy = max(0, pet.energy - 0.01)
+            phase = 4
+        case 4:
+            guard now > preyStrikeAt else { return }
+            let pawY: Float = preyClip == "swat_up" ? min(h, upMax) : 0.03
+            let paw = SIMD3<Float>(pos.x, fy + pawY, pos.z) + fwd * (preyClip == "swat_up" ? 0.12 * g : 0.2 * g)
+            let caught = life.strike(preyId, paw: exSav(paw), reach: 0.09 + 0.06 * g, skill: preySkill) { [weak self] n, q, gn in
+                guard let self, let w = self.exWorld else { return }
+                ExploreSound.play(n, in: w.root, at: q, gain: gn)
+            }
+            if caught {
+                var p = pet
+                p.fun = min(1, p.fun + 0.15)
+                p.energy = max(0, p.energy - 0.02)
+                if preyPointed { p.bond = min(1, p.bond + 0.03); p.love = min(1, p.love + 0.04) }
+                pet = p
+                stalking = false
+                begin(.idle, for: Double.random(in: 2.5...5))
+                // 잡은 뒤: 앉아 앞발을 핥거나 꼬리를 세우고 나를 돌아봄 (늘 같지 않게)
+                switch Int.random(in: 0..<3) {
+                case 0: if anim.posture == "sit" { anim.play("groom_face", then: "sit") } else { anim.setPosture("sit") }
+                case 1: if anim.posture == "stand" { anim.play("look_back", then: "stand") } else { anim.overlay("look_l") }
+                default: say("trill", gain: -16, head: "meow")
+                }
+                return
+            }
+            preyStrikes += 1
+            if preyStrikes >= Int.random(in: 3...6) { stalking = false; begin(.idle, for: 2); if Bool.random() { fidgetCat() }; return }
+            phase = 5; actT = 0
+        case 5:
+            // 놓침: 잠깐 두리번 → 다시 노림
+            if actT > Float.random(in: 0.5...1.2) && !anim.busy { phase = 0 }
+        default:
+            // 높이 있음: 아래에서 올려다보며 꼬리 휘휘, 가끔 채터링 — 내려오면 낚아챔, 멀어지면 따라감
+            stalking = false
+            if d > reach + 0.6 { phase = 0; return }
+            if h <= (canSwatUp ? upMax : 0.22 * g + 0.1) && d < reach + 0.2 { phase = 1; actT = 0; return }
+            if !face(tp, dt, rate: 3) { return }
+            if anim.posture != "sit" && !anim.busy && actT > 0.6 { anim.setPosture("sit") }
+            if now > exploreVoiceAt { exploreVoiceAt = now + Double.random(in: 3...7); if Float.random(in: 0...1) < 0.5 { anim.overlay("chatter"); say("chirp", gain: -18) } }
+            if actT > Float.random(in: 8...16) { begin(.idle, for: 2) }
+        }
+    }
+
+    /// 문 앞 기다리기: 갈 수 없는 곳 앞(30cm)에 앉아 그쪽을 보고, 몇 초마다 나를 돌아보며 야옹(와서 열어 달라는 듯).
+    /// 1.2초마다 길을 다시 찾아 길이 생기면(문이 열려 그쪽이 보임) 하려던 일로. 오래 안 열리면 그만둠
+    func gateStep(_ dt: Float) {
+        let now = s.now
+        if now > until { begin(.idle, for: 2); return }
+        switch phase {
+        case 0:
+            let r = travel(dt, to: SIMD2<Float>(gateStand.x, gateStand.z), reach: 0.15, fast: 0)
+            if r == -1 { begin(.idle, for: 2); return }
+            if r == 1 { phase = 1; actT = 0; gateNextAsk = now + Double.random(in: 1.0...2.5) }
+        case 1:
+            if !face(gateToward, dt, rate: 3) && actT < 3 { return }
+            anim.setPosture("sit")
+            phase = 2
+        default:
+            if now > gateCheckAt {
+                gateCheckAt = now + 1.2
+                if s.room.nav.path(from: xz, to: SIMD2<Float>(gateTarget.x, gateTarget.z)) != nil {
+                    // 열렸음: 일어나 하려던 일로
+                    anim.overlay("ear_perk")
+                    switch gateWhy {
+                    case .prey(let id): if exLife?.alive(id) != nil { startPrey(id, pointed: preyPointed) } else { spot = SIMD2<Float>(gateTarget.x, gateTarget.z); begin(.wander) }
+                    case .user: begin(.come)
+                    case .spot: spot = SIMD2<Float>(gateTarget.x, gateTarget.z); begin(.wander)
+                    }
+                    return
+                }
+            }
+            let dUser = simd_distance(SIMD2<Float>(s.userPos.x, s.userPos.z), xz)
+            if now > gateNextAsk {
+                // 나를 돌아보며 부름 (곁에 와 있으면 문 쪽을 보며 짧게)
+                gateNextAsk = now + Double.random(in: 4.5...9)
+                if dUser > 1.2 {
+                    gateLookUserUntil = now + Double.random(in: 1.8...2.8)
+                    if Float.random(in: 0...1) < 0.75 { say(Float.random(in: 0...1) < 0.5 ? "meow" : "trill", gain: -15, head: "meow") }
+                } else if Float.random(in: 0...1) < 0.4 { say("trill", gain: -18, head: "meow") }
+            }
+        }
+    }
+
+    /// 탐험 시작: 자고 있으면 깨어 하품, 하던 일은 마치고 둘러보기
+    func exploreBegin() {
+        if pet.asleep || act == .sleep {
+            pet.asleep = false
+            awakeUntil = s.now + 1800
+            anim.overlay("yawn")
+            begin(.idle, for: 2)
+        }
+        greeted = true
+    }
+
+    /// 탐험이 끝날 때 (나오는 연출이 시작될 때): 가상 선반 위면 내려오고, 사냥·문 앞 기다리기는 그만
+    func exploreLeaving() {
+        if let pc = onPerch, pc.shelf {
+            let u = SIMD2<Float>(s.userPos.x, s.userPos.z)
+            jumpDown(toward: u)
+            return
+        }
+        if act == .perch, let pc = perchGoal, pc.shelf, onPerch == nil {
+            // 오르는 중·선반 사이를 뛰는 중: 바닥으로
+            vy = 0
+            begin(.fall)
+            anim.setPosture(standName)
+            return
+        }
+        if act == .prey || act == .gate || act == .watch { stalking = false; anim.stop(); begin(.idle, for: 1) }
     }
 }

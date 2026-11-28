@@ -16,7 +16,7 @@ rm -rf "$OUT"; mkdir -p "$OUT/tex" "$OUT/sky" "$OUT/sfx"
 for n in sidewalk city_ground asphalt concrete brick house_stucco house_plaster house_stone house_wood roof_tile townhouse moss grass dirt planks rock water sand sand_wet; do
   for e in jpg png; do [ -f "$R/tex/$n.$e" ] && cp "$R/tex/$n.$e" "$OUT/tex/"; done
 done
-for n in scan_grid barrier_village barrier_forest barrier_sea tree_broad tree_pine water_swell surf_foam far_city near_broad pano_hills far_islands; do
+for n in scan_grid barrier_village barrier_forest barrier_sea tree_broad tree_pine water_swell surf_foam far_city near_broad pano_hills far_islands mid_village mid_village_night; do
   for f in "$n" "${n}_a"; do for e in png jpg; do [ -f "$R/tex/$f.$e" ] && cp "$R/tex/$f.$e" "$OUT/tex/"; done; done
 done
 # 흐르는 구름(0.13.10, 어나더 스페이스와 같은 구름 여섯 가지)·달 모양 일곱 가지

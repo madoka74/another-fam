@@ -13,6 +13,9 @@ struct HandState {
     var fingers = SIMD3<Float>(0, 0, -1)            // 손목 → 손가락 방향
     var vel = SIMD3<Float>(0, 0, 0)
     var pinch = false, fist = false
+    /// 가리키는 손 (0.13.40): 검지만 곧게 펴고 가운데·약지·새끼손가락은 접음 — 검지 방향
+    var pointing = false
+    var pointDir = SIMD3<Float>(0, 0, -1)
     var lastT: Double = 0
     /// 집은 자리 (엄지·검지 사이)
     var grip: SIMD3<Float> { (index + thumb) * 0.5 }
@@ -27,6 +30,8 @@ struct Perch {
     var half: SIMD2<Float>
     var lap = false                                   // 앉아 있는 내 무릎 (0.13.6 고양이)
     var body = false                                  // 내가 직접 내 몸(다리·무릎) 위에 내려놓은 자리 (0.13.11 — 높이·자리는 내려놓은 손으로 잰 값)
+    var shelf = false                                 // 탐험 온실의 가상 선반·창턱 (0.13.40): ax = 벽을 따라, az = 벽에서 안쪽 — 올라서면 벽을 따라 몸을 돌림
+    var window = false                                //   창가 (창밖 구경)
 }
 
 /// 바닥 길찾기 격자 (8cm 칸). 스캔 그물에서 '바닥이 보인 칸'과 '개 키 높이 안에 물건이 있는 칸'을 모음
@@ -279,6 +284,12 @@ final class Room {
     private var floorPlanes: [UUID: (y: Float, area: Float)] = [:]
     let nav = NavGrid()
     private(set) var perches: [UUID: Perch] = [:]
+    /// 탐험 온실의 가상 선반 (0.13.40) — perches 에 함께 넣고 탐험이 끝나면 뺌
+    private var shelfIds: [UUID] = []
+    func setShelves(_ list: [Perch]) {
+        while shelfIds.count < list.count { shelfIds.append(UUID()) }
+        for (i, id) in shelfIds.enumerated() { perches[id] = i < list.count ? list[i] : nil }
+    }
     private(set) var windows: [UUID: SIMD3<Float>] = [:]
     private(set) var doors: [UUID: SIMD3<Float>] = [:]
     var hands = [HandState(), HandState()]
@@ -582,7 +593,7 @@ final class Room {
 
     private func update(_ i: Int, _ a: HandAnchor?, _ now: Double, _ dt: Float) {
         guard let a, a.isTracked, let sk = a.handSkeleton else {
-            if now - hands[i].lastT > 0.3 { hands[i].seen = false; hands[i].pinch = false; hands[i].fist = false }
+            if now - hands[i].lastT > 0.3 { hands[i].seen = false; hands[i].pinch = false; hands[i].fist = false; hands[i].pointing = false }
             return
         }
         let m = a.originFromAnchorTransform
@@ -606,6 +617,13 @@ final class Room {
         if pd < 0.02 { h.pinch = true } else if pd > 0.04 { h.pinch = false }
         let curl: Float = (simd_distance(h.index, palm) + simd_distance(h.middle, palm) + simd_distance(p(.ringFingerTip), palm) + simd_distance(p(.littleFingerTip), palm)) / 4
         if curl < 0.055 { h.fist = true } else if curl > 0.075 { h.fist = false }
+        let ib = p(.indexFingerIntermediateBase)
+        let seg1 = ib - ik, seg2 = h.index - ib
+        let straight = simd_length(seg1) > 1e-4 && simd_length(seg2) > 1e-4 && simd_dot(simd_normalize(seg1), simd_normalize(seg2)) > 0.8
+        let others = [h.middle, p(.ringFingerTip), p(.littleFingerTip)].map { simd_distance($0, palm) }.max() ?? 1
+        let ext = simd_distance(h.index, palm)
+        h.pointing = h.pointing ? (straight && ext > 0.075 && others < 0.08 && pd > 0.03) : (straight && ext > 0.085 && others < 0.07 && pd > 0.035)
+        if simd_length(h.index - ik) > 1e-4 { h.pointDir = simd_normalize(h.index - ik) }
         h.seen = true
         h.lastT = now
         hands[i] = h

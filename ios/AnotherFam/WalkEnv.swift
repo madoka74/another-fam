@@ -37,6 +37,8 @@ final class WalkEnv {
     /// 장면 '가로 거리' (B 쪽): 차도·물가
     var roadT: (Float, Float) = (0, 0)
     var shoreT: Float = 0
+    /// 온실 (0.13.40): 창가·고양이 선반·꽃 자리·참새 (WalkGreenhouse.swift)
+    var gh = Greenhouse()
 
     struct Car { let e: Entity; var s: Float; let dir: Float; let lane: Float; let v: Float; let snd: Entity? }
 
@@ -100,6 +102,7 @@ final class WalkEnv {
         case .alley: alley()
         case .park: park()
         case .beach: beach()
+        case .greenhouse: greenhouse()
         case .real: break
         }
     }
@@ -263,7 +266,7 @@ final class WalkEnv {
             for r in runs where open[r] == nil { open[r] = (j, j) }
         }
         var m = WMesh()
-        let tile: Float = place == .beach ? 2.4 : 2.0
+        let tile: Float = place == .beach ? 2.4 : (place == .greenhouse ? 1.1 : 2.0)
         for (i0, i1, j0, j1) in rects {
             let u0 = map.u0 + Float(i0) * map.res, u1 = map.u0 + Float(i1) * map.res
             let v0 = map.v0 + Float(j0) * map.res, v1 = map.v0 + Float(j1) * map.res
@@ -275,16 +278,17 @@ final class WalkEnv {
         case .alley: name = "sidewalk"
         case .park: name = "dirt"
         case .beach: name = "planks"
+        case .greenhouse: name = "brick"            // 온실 바닥: 벽돌 포장
         case .real: name = "sidewalk"
         }
-        add(m, WTex.unlit(name, safe(place == .beach ? 0.95 : 1)), "inside")
+        add(m, WTex.unlit(name, safe(place == .beach ? 0.95 : (place == .greenhouse ? 0.8 : 1))), "inside")
     }
 
     /// 벽 줄마다 경계 — 0.13.31: 그림 한 장(얇은 판) 대신 입체 (어나더 스페이스 규칙 '바깥 장소 = 그 테마의 입체 울타리').
     /// 집 앞: 낮은 벽돌 담 + 갓돌 · 공원: 나무 기둥·가로대 울타리 + 뒤 생울타리 덤불 · 바닷가: 말뚝·밧줄 + 모래 언덕 풀 무더기.
     /// 벽 앞면(걸을 수 있는 쪽)에서 바깥으로만 세움 — 걷는 곳을 좁히지 않음. 문 자리는 비움(벽 줄에 없음)
     private func fences() {
-        guard place != .real else { return }
+        guard place != .real, place != .greenhouse else { return }          // 온실은 벽마다 유리벽·벽돌벽 (greenhouseWalls)
         var wall = WMesh(), cap = WMesh(), post = WMesh(), rail = WMesh(), rope = WMesh(), leafL = WMesh(), leafD = WMesh()
         for (wi, w) in map.walls.enumerated() {
             let a = Q(w.a, 0), b = Q(w.b, 0)
@@ -333,7 +337,7 @@ final class WalkEnv {
                     let rr = V3(rng.f(0.35...0.5), rng.f(0.22...0.35), rng.f(0.3...0.4))
                     leafL.blob(q, rr, part: 1, wob: 0.22, ph: rng.f(0...6.28), tile: 0.8)
                 }
-            case .real: break
+            case .real, .greenhouse: break
             }
         }
         add(wall, WTex.unlit("brick", safe(1)), "fence")
@@ -348,7 +352,7 @@ final class WalkEnv {
     /// 입체 나무 (0.13.31: 그림 두 장을 엇갈려 세운 십자 판 대신) — 활엽수: 줄기 + 잎 덩어리 4~6개(위는 밝게·아래는 그늘),
     /// 소나무: 줄기 + 원뿔 잎 층 넷 (어나더 스페이스 '나무는 얇은 판 말고 입체')
     struct Trees { var lit = WMesh(), dark = WMesh(), pine = WMesh(), pineDark = WMesh(), trunk = WMesh() }
-    private func tree3D(_ f: inout Trees, _ b: SIMD3<Float>, h: Float, pine: Bool) {
+    func tree3D(_ f: inout Trees, _ b: SIMD3<Float>, h: Float, pine: Bool) {
         let ph = rng.f(0...6.28)
         if pine {
             f.trunk.cylinder(b, r: h * 0.025, h: h * 0.32, seg: 7, cap: false, tile: 0.5)
@@ -370,7 +374,7 @@ final class WalkEnv {
             }
         }
     }
-    private func addTrees(_ f: Trees) {
+    func addTrees(_ f: Trees) {
         add(f.lit, WTex.unlit("moss", tint(0.95)), "tree")
         add(f.dark, WTex.unlit("moss", tint(0.55)), "tree")
         add(f.pine, WTex.unlit("moss", tint(0.6)), "tree")
@@ -430,6 +434,7 @@ final class WalkEnv {
         case .park: return h < 1.3 ? ("moss", "grass", 0.82, 0.62) : ("moss", "moss", 0.8, 0.6)                 // 다듬은 생울타리·덤불
         case .beach: return h < 0.75 ? ("rock", "rock", 1.0, 0.78) : ("house_wood", "house_wood", 0.95, 0.75)    // 바위 / 나무 판잣집·보관함
         case .alley: return h < 0.8 ? ("moss", "brick", 0.85, 0.78) : ("concrete", "house_stone", 0.95, 0.78)    // 꽃밭 화단 / 돌담·전기함
+        case .greenhouse: return h < 0.55 ? ("moss", "brick", 0.8, 0.72) : (h < 1.3 ? ("planks", "house_wood", 0.9, 0.7) : ("house_wood", "house_wood", 0.85, 0.65))   // 낮은 화단 / 분갈이 작업대 / 화분 선반
         case .real: return ("concrete", "concrete", 1, 0.8)
         }
     }
@@ -514,7 +519,7 @@ final class WalkEnv {
     }
 
     /// A 방향 띠 바닥 (s0…s1, t0…t1)
-    private func groundStrip(_ name: String, _ s0: Float, _ s1: Float, _ t0: Float, _ t1: Float, y: Float, tile: Float, k: Float) {
+    func groundStrip(_ name: String, _ s0: Float, _ s1: Float, _ t0: Float, _ t1: Float, y: Float, tile: Float, k: Float) {
         var m = WMesh()
         let a = P(s0, t0, y), b = P(s1, t0, y), c = P(s1, t1, y), d = P(s0, t1, y)
         m.quad(a, b, c, d, normal: V3(0, 1, 0), uv: (V2(a.x / tile, a.z / tile), V2(b.x / tile, b.z / tile), V2(c.x / tile, c.z / tile), V2(d.x / tile, d.z / tile)))
@@ -674,7 +679,7 @@ final class WalkEnv {
 
     /// 둥근 띠 (먼 풍경): 반지름 r, 높이 h, 각 범위(평면 B 쪽 기준 아님 — 저장 좌표 방위)
     /// once: 그림을 호 전체에 한 번만 펼침 (되풀이하지 않음 — 바닷가 섬)
-    private func ring(_ name: String, r: Float, h: Float, y: Float, arcs: [ClosedRange<Float>], k: Float, once: Bool = false) {
+    func ring(_ name: String, r: Float, h: Float, y: Float, arcs: [ClosedRange<Float>], k: Float, once: Bool = false) {
         guard WTex.get(name) != nil else { return }
         var m = WMesh()
         let c = P(0, 0, y)
@@ -849,8 +854,8 @@ final class WalkEnv {
             root.addChild(e)
             return e
         }
-        // 안쪽 1m 칸
-        var u = inLo.x
+        // 안쪽 1m 칸 (온실: 유리 지붕이 덮어 안쪽엔 내리지 않음 — 바깥 네 상자만)
+        var u = place == .greenhouse ? inHi.x : inLo.x
         while u < inHi.x {
             var v = inLo.y
             while v < inHi.y {
@@ -930,6 +935,7 @@ final class WalkEnv {
                 gf.tick(dt)
                 gf.call = nil
             }
+        case .greenhouse: greenhouseTick(dt, now: now, sound: sound)
         default: break
         }
     }
