@@ -8,12 +8,40 @@ struct WalkNavMask: Sendable {
     let map: WalkMap
     let furn: [SIMD2<Int32>: Float]
     let fit: ASFit
+    /// 몸 둘레 여유를 둔 갈 수 있는 칸 (map 칸마다 1) — 없으면 가운데 한 점만 봄
+    var clear: [UInt8] = []
     func ok(_ x: Float, _ z: Float) -> Bool {
         let sp = fit.toSaved(SIMD3<Float>(x, 0, z))
         let p = map.plane(SIMD2<Float>(sp.x, sp.z))
+        if clear.count == map.W * map.H, let c = map.cell(p) { return clear[c] != 0 }
         guard map.walkable(p) else { return false }
         let k = SIMD2<Int32>(Int32((p.x / map.furnCell).rounded(.down)), Int32((p.y / map.furnCell).rounded(.down)))
         return (furn[k] ?? 0) < 0.04
+    }
+    /// 0.13.44: 가운데 한 점만 '걸을 수 있는 곳·가구 아님'을 봐서, 몸(반 폭 약 15cm)이 가상 가구·벽에 반쯤 묻힌 채 지나가고 섰음
+    /// (탐험 고양이가 가구 속에 파묻힘) → 걸을 수 없는 칸·가구 칸에서 r 안쪽 칸은 모두 막음 (불러올 때 한 번)
+    static func clearGrid(_ m: WalkMap, furn: [SIMD2<Int32>: Float], r: Float) -> [UInt8] {
+        let W = m.W, H = m.H
+        guard m.walk.count == W * H else { return [] }
+        var bad = [Bool](repeating: false, count: W * H)
+        for j in 0..<H { for i in 0..<W {
+            let c = j * W + i
+            if m.walk[c] == 0 { bad[c] = true; continue }
+            let p = SIMD2<Float>(m.u0 + (Float(i) + 0.5) * m.res, m.v0 + (Float(j) + 0.5) * m.res)
+            let k = SIMD2<Int32>(Int32((p.x / m.furnCell).rounded(.down)), Int32((p.y / m.furnCell).rounded(.down)))
+            if (furn[k] ?? 0) >= 0.04 { bad[c] = true }
+        } }
+        let n = max(1, Int((r / m.res).rounded(.up)))
+        var offs: [(Int, Int)] = []
+        for dj in -n...n { for di in -n...n where Float(di * di + dj * dj) * m.res * m.res <= r * r { offs.append((di, dj)) } }
+        var out = [UInt8](repeating: 1, count: W * H)
+        for j in 0..<H { for i in 0..<W where bad[j * W + i] {
+            for (di, dj) in offs {
+                let a = i + di, b = j + dj
+                if a >= 0, b >= 0, a < W, b < H { out[b * W + a] = 0 }
+            }
+        } }
+        return out
     }
 }
 
@@ -74,25 +102,33 @@ final class WalkWorld {
     var hidesReal: Bool { phase == .on || ((phase == .entering || phase == .leaving) && envOpacity > 0.5) }
     var navMask: WalkNavMask? {
         guard let m = map, let f = fit, phase == .entering || phase == .on else { return nil }
-        return WalkNavMask(map: m, furn: furnCache, fit: f)
+        return WalkNavMask(map: m, furn: furnCache, fit: f, clear: clearCache)
     }
     private var furnCache: [SIMD2<Int32>: Float] = [:]
+    private var clearCache: [UInt8] = []
+    /// 저장한 가구 기둥 높이 (평면 점) — 없으면 0
+    func furnTop(_ p: SIMD2<Float>) -> Float {
+        guard let m = map else { return 0 }
+        return furnCache[SIMD2<Int32>(Int32((p.x / m.furnCell).rounded(.down)), Int32((p.y / m.furnCell).rounded(.down)))] ?? 0
+    }
 
     func start() {
         let id = spaceId
         note = "산책 공간을 읽는 중…"
         Task { let r = await WalkWeather.shared.now(); wx = r.0; wxNote = r.1; wxReady = true; pinWaitFrom = CACurrentMediaTime() }
         Task {
-            let r = await Task.detached(priority: .utility) { () -> (WalkMap, [UInt8], ASAlign.Map?)? in
+            let r = await Task.detached(priority: .utility) { () -> (WalkMap, [UInt8], ASAlign.Map?, [UInt8])? in
                 guard let r = WalkStore.load(id) else { return nil }
                 let m = r.0, k = r.1
                 let am = k.isEmpty ? nil : ASAlign.map(m.asSpace, kind: k)
-                return (m, k, am)
+                // 몸 반 폭 15cm 여유 (고양이 설 자리 반경보다 작게 — 좁은 통로·문은 그대로 지나감)
+                return (m, k, am, WalkNavMask.clearGrid(m, furn: m.furnMap, r: 0.15))
             }.value
             guard let r else { note = "산책 공간을 읽지 못했어요 · 설정 › 산책 공간에서 다시 스캔해 주세요"; phase = .done; return }
             map = r.0
             alignMap = r.2
             furnCache = r.0.furnMap
+            clearCache = r.3
             phase = .aligning
             pinWaitFrom = CACurrentMediaTime()
             note = "공간을 맞추는 중…"

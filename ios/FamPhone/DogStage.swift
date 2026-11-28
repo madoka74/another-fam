@@ -233,8 +233,18 @@ final class DogStage {
         }
     }
 
+    /// 화면 가운데 페이지인지 (0.13.44 넘겨 보기): 옆 페이지는 넘기는 동안만 보이므로 평소엔 10번에 한 번 꼴로만 움직임 (전화기 힘 아낌)
+    var focused = true
+    private var idleAcc: Float = 0
+
     func tick(_ dt0: Float) {
         guard let a = anim, let sk = skin else { return }
+        var dt0 = dt0
+        if !focused {
+            idleAcc += dt0
+            if idleAcc < 0.15 { return }
+            dt0 = idleAcc; idleAcc = 0
+        }
         let dt = min(0.1, dt0)
         t += dt
         a.age = pet.age()

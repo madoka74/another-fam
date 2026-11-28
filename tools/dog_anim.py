@@ -708,10 +708,15 @@ def scratch(name, sgn):
     base = S(SIT, roll=sgn * .1, sp=(.1, sgn * .2, 0), nk=(.3, sgn * .5, 0), hd=(.3, sgn * .3, sgn * .5), lid=.6, ear=(.3, 0), wag=0)
     # 0.13.39: 다리를 앞으로만 크게 들어(−1.9) 옆으로 덜 벌려(.55) 발이 배·가슴 속 3~4cm 를 지나며 긁었음 → 다리를 옆으로 활짝 벌려(1.4)
     # 몸 바깥을 따라 올려 어깨·목 옆을 긁음 (긁는 내내 몸통 살갗 안으로 들어가는 깊이 0 — 도구로 잼)
-    base[leg] = ('a', -1.2, 1.4, -.2, .4)
+    # 0.13.44: 무릎을 거의 편 채(−.2) 옆으로 80° 벌려(1.4) 엉덩이 관절째 앞뒤로 휘둘러, 다리가 막대처럼 위로 빙글 도는 로봇 같았음 (사용자) →
+    # 실제 고양이처럼 무릎·발목을 접어(−1.0, 1.4) 발이 목 옆(6cm)에 오고 옆 벌림은 57°(1.0). 긁기는 엉덩이가 아니라 무릎·발목으로 빠르게 (엉덩이는 ±.05)
+    # (강아지는 다리 비율이 달라 이 자세면 무릎이 배 속으로 들어가 0.13.39 자세 그대로)
+    base[leg] = ('a', -1.3, 1.0, -1.0, 1.4) if CAT else ('a', -1.2, 1.4, -.2, .4)
     def m(s, t):
         k = min(1, (t - .4) / .15, (2.1 - t) / .15)
-        s[leg] = ('a', -1.2 + .2 * k * np.sin(2 * np.pi * (t - .4) / .25), 1.4, -.2, .4 + .3 * k * np.sin(2 * np.pi * (t - .4) / .25))
+        w = np.sin(2 * np.pi * (t - .4) / .25)
+        if CAT: s[leg] = ('a', -1.3 + .05 * k * w, 1.0, -1.0 + .22 * k * w, 1.4 - .3 * k * w)
+        else: s[leg] = ('a', -1.2 + .2 * k * w, 1.4, -.2, .4 + .3 * k * w)
         s["hd"] = (s["hd"][0], s["hd"][1], s["hd"][2] + .05 * k * np.sin(2 * np.pi * (t - .4) / .25))
         return s
     seq(name, [(0, SIT), (.4, base), (1.7, base), (.4, SIT)], mod=lambda s, t: m(s, t) if .4 < t < 2.1 else s, events=[(.46 + i * .25, "scratch") for i in range(7)], tag="act")
@@ -838,9 +843,10 @@ if CAT:
          mod=lambda s, t: dict(s, FL=(0, .016 * max(0, np.sin(2 * np.pi * t / .8)), .012 * np.sin(2 * np.pi * t / .8), -.5 * max(0, np.sin(2 * np.pi * t / .8))),
                                FR=(0, .016 * max(0, np.sin(2 * np.pi * t / .8 + np.pi)), .012 * np.sin(2 * np.pi * t / .8 + np.pi), -.5 * max(0, np.sin(2 * np.pi * t / .8 + np.pi)))), tag="act")
     # 스크래처 긁기: 앞으로 쭉 늘인 자세에서 앞발을 번갈아 뒤로 당겨 긁음 (초당 2.5번)
-    SCR = S(BOW, raw=1, pitch=.38, nk=(-.4, 0, 0), hd=(.1, 0, 0), tail=(.4, .3), wag=.2, FL=(.0, .02, .12, -1.2), FR=(.0, .02, .12, -1.2))
-    hold("scratch_pad", SCR, 1.6, mod=lambda s, t: dict(s, FL=(0, .02 + .006 * max(0, np.sin(2 * np.pi * t / .4)), .095 + .022 * np.cos(2 * np.pi * t / .4), -1.2),
-                                                          FR=(0, .02 + .006 * max(0, np.sin(2 * np.pi * t / .4 + np.pi)), .095 + .022 * np.cos(2 * np.pi * t / .4 + np.pi), -1.2)),
+    # 0.13.44: 앞발을 몸 쪽으로 7.3cm 까지 당겨 팔꿈치가 1.9cm 까지 내려가 판을 끌었음 → 가슴을 조금 들고(.38→.30) 당기는 끝을 9.4cm 로: 팔꿈치 4.4cm 위
+    SCR = S(BOW, raw=1, pitch=.30, nk=(-.4, 0, 0), hd=(.1, 0, 0), tail=(.4, .3), wag=.2, FL=(.0, .02, .12, -1.2), FR=(.0, .02, .12, -1.2))
+    hold("scratch_pad", SCR, 1.6, mod=lambda s, t: dict(s, FL=(0, .02 + .006 * max(0, np.sin(2 * np.pi * t / .4)), .11 + .016 * np.cos(2 * np.pi * t / .4), -1.2),
+                                                          FR=(0, .02 + .006 * max(0, np.sin(2 * np.pi * t / .4 + np.pi)), .11 + .016 * np.cos(2 * np.pi * t / .4 + np.pi), -1.2)),
          events=[(i * .2, "scratch") for i in range(8)], tag="act")
     # 등 세우기(놀람·다툼): 등을 둥글게 솟구치고 다리를 곧게, 꼬리를 세움, 귀는 납작
     ARCH = S(raw=1, dy=.018, pitch=-.32, sp=(.42, 0, 0), ch=(.38, 0, 0), nk=(-.35, 0, 0), hd=(.25, 0, 0), ear=(1.0, .55), tail=(1.7, -.4), wag=0, lid=0,

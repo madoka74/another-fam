@@ -368,7 +368,7 @@ extension WalkEnv {
     /// 고양이가 오르는 낮은 면(55cm 밑)은 비워 둠
     private func greenhouseBenchPlants() {
         let fm = gh.furn, fc = map.furnCell
-        var pot = WMesh(), soil = WMesh(), leafL = WMesh(), leafD = WMesh(), fern = WMesh()
+        var pot = WMesh(), soil = WMesh(), leafL = WMesh(), leafD = WMesh(), fern = WMesh(), stem = WMesh()
         var petals: [WMesh] = [WMesh(), WMesh(), WMesh(), WMesh()]
         var used = Set<SIMD2<Int32>>()
         for (k, h) in fm.sorted(by: { $0.key.x == $1.key.x ? $0.key.y < $1.key.y : $0.key.x < $1.key.x }) where h >= 0.55 && h <= 1.35 {
@@ -379,15 +379,16 @@ extension WalkEnv {
             let c = Q(V2((Float(k.x) + 0.5) * fc, (Float(k.y) + 0.5) * fc), h)
             let r = rng.f(0.06...0.11), ph = rng.f(0.1...0.17)
             pot.cylinder(c, r: r, h: ph, seg: 12, cap: false, tile: 0.4)
+            pot.cylinder(c + V3(0, ph - 0.022, 0), r: r * 1.08, h: 0.022, seg: 12, cap: false, tile: 0.4)      // 토분 테두리
             soil.cylinder(c + V3(0, ph - 0.012, 0), r: r * 0.92, h: 0.01, seg: 12, tile: 0.3)
             let top = c + V3(0, ph, 0)
             switch Int(rng.f(0...2.99)) {
             case 0:
-                // 고사리: 늘어지는 잎 여러 장 (가는 잎 덩어리)
-                for i in 0..<7 {
-                    let a = Float(i) * 0.9 + rng.f(0...0.4)
+                // 고사리: 흙 한가운데에서 가는 잎줄기(잎이 양옆으로 달린 긴 잎) 여러 장이 비스듬히 솟아 바깥으로 휘어 늘어짐 (0.13.44: 잎만 공중에 떠 있었음)
+                for i in 0..<9 {
+                    let a = Float(i) * 0.7 + rng.f(0...0.4)
                     let d = V3(cos(a), 0, sin(a))
-                    fern.blob(top + d * r * 0.9 + V3(0, 0.05, 0), V3(r * 1.1, 0.03, r * 0.45), part: 0, seg: 8, rings: 4, wob: 0.2, ph: a, tile: 0.3)
+                    WalkEnv.leaf(&fern, top + d * 0.01 + V3(0, 0.003, 0), d, len: rng.f(0.18...0.28), wid: rng.f(0.035...0.05), lift: rng.f(0.7...1.1), droop: rng.f(0.6...0.9))
                 }
             case 1:
                 // 꽃 화분: 잎 덩어리 + 꽃송이
@@ -402,23 +403,48 @@ extension WalkEnv {
                 }
                 gh.flowers.append(lc + V3(0, lr.y + 0.01, 0))
             default:
-                // 넓은 잎 (몬스테라 같은): 잎 몇 장이 비스듬히
+                // 넓은 잎 (몬스테라 같은): 흙에서 잎자루가 비스듬히 올라가 그 끝에 넓은 잎이 바깥으로 기울어 달림 (0.13.44: 잎자루 없이 떠 있었음)
+                var hi: Float = 0
                 for i in 0..<5 {
                     let a = Float(i) * 1.26 + rng.f(0...0.3)
                     let d = V3(cos(a), 0, sin(a))
-                    let lc = top + d * r * 1.1 + V3(0, rng.f(0.1...0.22), 0)
-                    leafL.blob(lc, V3(r * 1.0, 0.012, r * 0.8), part: 0, seg: 8, rings: 4, wob: 0.25, ph: a, tile: 0.3)
+                    let sh = rng.f(0.12...0.28)
+                    let st = top + d * rng.f(0.03...0.07) + V3(0, sh, 0)
+                    stem.tube(top + d * 0.008, st, r: 0.0045, seg: 5)
+                    WalkEnv.leaf(&leafL, st, d, len: rng.f(0.13...0.19), wid: rng.f(0.09...0.12), lift: rng.f(0.15...0.45), droop: rng.f(0.15...0.3))
+                    hi = max(hi, sh)
                 }
-                gh.flowers.append(top + V3(0, 0.25, 0))
+                gh.flowers.append(top + V3(0, hi + 0.04, 0))
             }
         }
-        add(pot, WTex.plain(safe(0.85) * V3(0.72, 0.38, 0.24)), "ghPot")
+        add(pot, WTex.plain(safe(0.8) * V3(0.66, 0.4, 0.3)), "ghPot")              // 토분 (덜 붉게)
         add(soil, WTex.unlit("dirt", safe(0.5)), "ghPot")
-        add(leafL, WTex.unlit("moss", safe(0.9) * V3(0.85, 1.05, 0.8)), "ghLeaf")
+        add(stem, WTex.plain(safe(0.7) * V3(0.32, 0.46, 0.22)), "ghLeaf")
+        add(leafL, WTex.plain(safe(0.75) * V3(0.2, 0.46, 0.18)), "ghLeaf")
         add(leafD, WTex.unlit("moss", safe(0.55)), "ghLeaf")
-        add(fern, WTex.unlit("grass", safe(0.85)), "ghLeaf")
+        add(fern, WTex.plain(safe(0.8) * V3(0.34, 0.58, 0.24)), "ghLeaf")
         let pc: [SIMD3<Float>] = [V3(0.95, 0.32, 0.38), V3(1, 0.85, 0.3), V3(0.72, 0.5, 0.95), V3(1, 0.97, 0.95)]
         for i in 0..<4 { add(petals[i], WTex.plain(safe(1) * pc[i]), "ghFlower") }
+    }
+
+    /// 잎 한 장: base 에서 수평 방향 dir 로 len 만큼, 들림 각 lift 로 올라갔다가 끝으로 갈수록 droop 만큼 처짐. 너비는 가운데가 가장 넓음 (두 면)
+    static func leaf(_ m: inout WMesh, _ base: SIMD3<Float>, _ dir: SIMD3<Float>, len: Float, wid: Float, lift: Float, droop: Float) {
+        let up = V3(0, 1, 0)
+        let side = simd_normalize(simd_cross(dir, up))
+        let n = 7
+        var pts: [(SIMD3<Float>, Float)] = []
+        for k in 0...n {
+            let t = Float(k) / Float(n)
+            let c = base + dir * (len * t * cos(lift)) + up * (len * t * sin(lift) - droop * len * t * t)
+            let w = max(wid * 0.03, wid * 0.5 * pow(max(0, sin(Float.pi * min(1, t * 1.05))), 0.7))      // 끝이 완전히 0 이면 사각형이 그려지지 않음
+            pts.append((c, w))
+        }
+        for k in 0..<n {
+            let (c0, w0) = pts[k], (c1, w1) = pts[k + 1]
+            let a = c0 - side * w0, b = c0 + side * w0, c = c1 + side * w1, d = c1 - side * w1
+            m.quad(a, b, c, d, normal: up)
+            m.quad(b, a, d, c, normal: -up)
+        }
     }
 
     /// 매단 화분: 벽 곁(안쪽 40cm) 2.2m 마다, 바닥 2.05m 위 — 머리에 닿지 않는 높이. 줄 셋 + 바구니 + 늘어진 잎·꽃
@@ -694,7 +720,16 @@ extension WalkEnv {
                 b.e.position = b.p
             } else if now > b.next {
                 let r = Float.random(in: 0...1)
-                if r < 0.08, let q2 = gh.birdArea.randomElement() {
+                // 0.13.44: 다른 잔디 자리로 곧게 날아가며 온실(집) 위·안을 가로질렀음 → 가는 길 전체가 집에서 1.2m 넘게 떨어진 자리만
+                let from2 = map.plane(V2(b.p.x, b.p.z))
+                let pick = { () -> SIMD2<Float>? in
+                    self.gh.birdArea.shuffled().prefix(10).first { q in
+                        let L = simd_distance(from2, q)
+                        let n = max(1, Int(L / 0.3))
+                        return (0...n).allSatisfy { !self.ghNearInside(from2 + (q - from2) * (Float($0) / Float(n)), 1.2) }
+                    }
+                }
+                if r < 0.08, let q2 = pick() {
                     let to = Q(q2, 0)
                     let d = to - b.p
                     b.yaw = atan2(d.x, d.z)

@@ -61,6 +61,7 @@ final class ExploreLife {
     /// 오늘 잡은 수 (이번 탐험)
     private(set) var caught = 0
     private var head = SIMD3<Float>(0, 1.6, 0), look = SIMD3<Float>(0, 0, -1)
+    private var lastCat: SIMD3<Float>?
 
     init(env: WalkEnv) {
         self.env = env
@@ -84,7 +85,7 @@ final class ExploreLife {
         // 자리: 날벌레는 집 안(가구 위 포함) 0.4~1.8m, 바닥 벌레는 걸을 수 있는 바닥. 다시 나타날 땐 내 시야 밖에서
         let m = env.map
         let fy = m.floorY
-        for _ in 0..<80 {
+        for tries in 0..<120 {
             let i = Int.random(in: 0..<m.W, using: &rng), j = Int.random(in: 0..<m.H, using: &rng)
             let c = j * m.W + i
             guard env.gh.inside.count > c, env.gh.inside[c] != 0 else { continue }
@@ -98,6 +99,11 @@ final class ExploreLife {
             if hidden && seen(p) { continue }
             let r = env.ghRegion(p2)
             guard r >= 0 else { continue }
+            // 0.13.44: 다시 나타날 땐 대개 고양이 둘레(1.5~5m, 같은 방)에 — 집 저편에만 나타나 고양이가 할 일이 없었음
+            if hidden, let c = lastCat, tries < 60 {
+                let d = simd_distance(SIMD2<Float>(p.x, p.z), SIMD2<Float>(c.x, c.z))
+                if d < 1.5 || d > 5 || env.ghRegion(m.plane(SIMD2<Float>(c.x, c.z))) != r { continue }
+            }
             let pr = Prey(id: nextId, kind: k, p: p, region: r)
             nextId += 1
             build(pr)
@@ -233,6 +239,7 @@ final class ExploreLife {
     /// cat: 탐험하는 고양이 (저장 좌표 자리, 살금살금 노리는 중인지, 빠르기)
     func tick(_ dt: Float, now: Double, head h: SIMD3<Float>, look l: SIMD3<Float>, cat: (p: SIMD3<Float>, stalking: Bool, speed: Float)?, sound: (String, SIMD3<Float>, Double) -> Void) {
         head = h; look = l
+        lastCat = cat?.p
         for pr in prey where pr.state != .caught {
             pr.t += dt
             // 고양이가 가까우면 놀람 (살금살금이면 덜)
@@ -513,7 +520,7 @@ final class ExploreLife {
         prey.removeAll { $0 === pr }
         let e = pr.e
         Task { @MainActor in try? await Task.sleep(for: .seconds(0.9)); e.removeFromParent() }
-        respawnAt.append((k, CACurrentMediaTime() + Double.random(in: 10...28, using: &rng)))
+        respawnAt.append((k, CACurrentMediaTime() + Double.random(in: 6...16, using: &rng)))
     }
 
     // MARK: 가리키기

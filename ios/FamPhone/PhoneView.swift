@@ -4,7 +4,13 @@ import RealityKit
 /// 아이폰 화면: 지금의 팸(손가락으로 돌려 보는 3D) + 하고 있는 일 + 상태 + 다음 알림. 보기만 하는 화면
 struct PhoneView: View {
     private var m: PhoneModel { PhoneModel.shared }
-    @State private var stage = DogStage()
+    /// 넘겨 보기 (0.13.44): 무대 셋을 돌려 씀 — 가운데(지금 팸)·왼쪽(앞 팸)·오른쪽(다음 팸). 넘기면 이미 그려 둔 옆 무대가 가운데가 됨
+    @State private var stages = [DogStage(), DogStage(), DogStage()]
+    @State private var base = 0
+    @State private var dragX: CGFloat = 0
+    @State private var paging = false
+    @State private var pageW: CGFloat = 400
+    private var stage: DogStage { stages[base] }
     @State private var info: (key: String, text: String)?
     @State private var settings = false
     @State private var inviteNote: String?
@@ -19,9 +25,8 @@ struct PhoneView: View {
             ground.ignoresSafeArea()
             VStack(spacing: 12) {
                 topBar
-                if let p = m.pet {
-                    stageCard(p)
-                    needsCard(p)
+                if m.pet != nil {
+                    pager
                 } else {
                     emptyCard
                     Spacer(minLength: 0)
@@ -47,9 +52,8 @@ struct PhoneView: View {
                 m.clock = Date().timeIntervalSince1970
             }
         }
-        .onChange(of: m.pet) { _, p in
-            if let p { stage.show(p, m.doing) }
-        }
+        .onChange(of: m.pet) { _, _ in refreshStages() }
+        .onChange(of: m.pets.map(\.id)) { _, _ in refreshStages() }
     }
 
     // MARK: 위 줄: 팸 이름들(둘 이상일 때) + 오른쪽 설정
@@ -63,6 +67,76 @@ struct PhoneView: View {
             .buttonStyle(.plain)
         }
         .frame(height: 44)
+        .contentShape(Rectangle())
+        .simultaneousGesture(pageDrag)
+    }
+
+    // MARK: 넘겨 보기 (0.13.44)
+    // 팸이 둘 이상이면 좌우로 밀어 다음·앞 팸으로 — 끝없이 돎(마지막 다음은 처음). 미는 동안 옆 팸 페이지가 함께 따라 들어옴.
+    // 미는 곳: 위 이름 줄·아래 상태 고리 칸·3D 화면 양쪽 가장자리(22pt). 3D 화면 가운데의 한 손가락 끌기는 지금처럼 팸 돌려 보기,
+    // 고리 누르기는 그대로 (14pt 넘게 옆으로 밀 때만 넘김)
+    private var multi: Bool { m.pets.count > 1 }
+    /// 지금 팸 기준 k 칸 옆 팸 (−1 앞 · 0 지금 · 1 다음, 끝없이 돎)
+    private func petAt(_ k: Int) -> PetState? {
+        guard let cur = m.pet, let i = m.pets.firstIndex(where: { $0.id == cur.id }) else { return m.pet }
+        let n = m.pets.count
+        return m.pets[((i + k) % n + n) % n]
+    }
+    /// 무대 si 가 지금 몇 칸 옆을 맡는지 (−1·0·1)
+    private func slot(_ si: Int) -> Int { let k = ((si - base) % 3 + 3) % 3; return k == 2 ? -1 : k }
+    private func refreshStages() {
+        for si in 0..<3 {
+            let k = slot(si)
+            if let p = petAt(k) { stages[si].show(p, m.doing(of: p)) }
+            stages[si].focused = k == 0 || paging
+        }
+    }
+
+    private var pager: some View {
+        GeometryReader { geo in
+            let W = geo.size.width + 16
+            ZStack {
+                ForEach(0..<3, id: \.self) { si in
+                    let k = slot(si)
+                    if let p = petAt(k), multi || k == 0 {
+                        VStack(spacing: 12) {
+                            stageCard(p, stages[si], current: k == 0)
+                            needsCard(p, current: k == 0)
+                        }
+                        .offset(x: CGFloat(k) * W + dragX)
+                        .allowsHitTesting(k == 0)
+                    }
+                }
+            }
+            .onAppear { pageW = W; refreshStages() }
+            .onChange(of: geo.size.width) { _, w in pageW = w + 16 }
+        }
+    }
+
+    private var pageDrag: some Gesture {
+        DragGesture(minimumDistance: 14)
+            .onChanged { v in
+                guard multi, abs(v.translation.width) > abs(v.translation.height) * 1.2 || paging else { return }
+                if !paging { paging = true; for st in stages { st.focused = true }; info = nil }
+                dragX = v.translation.width
+            }
+            .onEnded { v in
+                guard paging else { return }
+                let W = pageW
+                let goal = v.predictedEndTranslation.width
+                let dir = (dragX < -W * 0.22 || goal < -W * 0.5) ? 1 : ((dragX > W * 0.22 || goal > W * 0.5) ? -1 : 0)
+                withAnimation(.easeOut(duration: 0.26)) {
+                    dragX = dir == 0 ? 0 : (dir > 0 ? -W : W)
+                } completion: {
+                    if dir != 0, let next = petAt(dir) {
+                        base = ((base + dir) % 3 + 3) % 3
+                        dragX = 0
+                        m.sel = next.id
+                    }
+                    paging = false
+                    refreshStages()
+                }
+            }
     }
 
     // MARK: 우리 집 팸들 (0.10.15): 둘 이상이면 위에 이름 줄 — 누르면 그 팸을 봄 (알림은 모든 팸 것)
@@ -93,15 +167,16 @@ struct PhoneView: View {
     }
 
     // MARK: 지금 모습
-    private func stageCard(_ p: PetState) -> some View {
-        let doing = m.doing
+    private func stageCard(_ p: PetState, _ stage: DogStage, current: Bool) -> some View {
+        let doing = m.doing(of: p)
+        let info = current ? self.info : nil
         return ZStack {
             RealityView { content in
                 content.camera = .virtual                       // 카메라 화면(AR)이 아니라 화면 안의 무대
                 stage.setup()
                 content.add(stage.root)
                 stage.sub = content.subscribe(to: SceneEvents.Update.self) { e in stage.tick(Float(e.deltaTime)) }
-                if let now = PhoneModel.shared.pet { stage.show(now, PhoneModel.shared.doing) }
+                stage.show(p, PhoneModel.shared.doing(of: p))
             }
             .background(LinearGradient(colors: [Color(red: 0.30, green: 0.27, blue: 0.25), Color(red: 0.16, green: 0.15, blue: 0.15)],
                                        startPoint: .top, endPoint: .bottom))
@@ -144,26 +219,35 @@ struct PhoneView: View {
             }
             .padding(18)
             .allowsHitTesting(false)
+            if multi {
+                // 양쪽 가장자리: 밀어 넘기기 (가운데는 돌려 보기)
+                HStack {
+                    Color.clear.frame(width: 22).contentShape(Rectangle()).gesture(pageDrag)
+                    Spacer()
+                    Color.clear.frame(width: 22).contentShape(Rectangle()).gesture(pageDrag)
+                }
+            }
         }
         .frame(maxHeight: .infinity)
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
     }
 
     // MARK: 상태
-    private func needsCard(_ p: PetState) -> some View {
+    private func needsCard(_ p: PetState, current: Bool) -> some View {
         let items = needs(p)
+        let shown = current ? self.info : nil
         return VStack(spacing: 14) {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 14) {
                 ForEach(0..<items.count, id: \.self) { i in
                     let k = NeedInfo.key(items[i].0)
                     Button {
                         // 고리를 누르면 그 욕구의 지금과 앞으로 (비전의 카드·메인 메뉴와 같은 글)
-                        if info?.key == k { info = nil } else { info = (k, NeedInfo.text(p, k)) }
+                        if self.info?.key == k { self.info = nil } else { self.info = (k, NeedInfo.text(p, k)) }
                     } label: {
                         VStack(spacing: 5) {
                             // 건강 고리: 앓거나 챙길 때가 되면 점 표시 (빨강 = 앓음, 주황 = 챙길 때) — 누르면 무엇인지 나옴
                             Ring(icon: items[i].1, value: items[i].2, badge: PetNote.badge(p, k))
-                                .overlay(Circle().stroke(.white.opacity(info?.key == k ? 0.5 : 0), lineWidth: 2).padding(-4))
+                                .overlay(Circle().stroke(.white.opacity(shown?.key == k ? 0.5 : 0), lineWidth: 2).padding(-4))
                             Text(items[i].0).font(.caption2).foregroundStyle(.secondary)
                         }
                     }
@@ -173,7 +257,9 @@ struct PhoneView: View {
         }
         .padding(.vertical, 16).padding(.horizontal, 12)
         .background(card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .animation(.easeOut(duration: 0.2), value: info?.key)
+        .contentShape(Rectangle())
+        .simultaneousGesture(pageDrag)
+        .animation(.easeOut(duration: 0.2), value: shown?.key)
     }
 
     private func needs(_ p: PetState) -> [(String, String, Float)] {

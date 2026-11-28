@@ -116,10 +116,11 @@ final class PhoneModel {
     var clock: Double = Date().timeIntervalSince1970
 
     /// 지금 하고 있는 일 (비전 앱이 켜져 있지 않은 동안은 흘러간 시간으로 미루어 봄)
-    var doing: Doing {
+    var doing: Doing { pet.map { doing(of: $0) } ?? .calm }
+    /// 그 팸이 지금 하고 있는 일 (0.13.44 넘겨 보기: 옆 페이지 팸도)
+    func doing(of p: PetState) -> Doing {
         _ = clock
-        guard let p = pet else { return .calm }
-        if together { return .together }
+        if togetherNow(p) { return .together }
         if p.asleep { return .sleeping }
         let grown = p.age() >= 21
         if p.food < 0.25 { return .hungry }

@@ -417,12 +417,22 @@ final class PlaySession {
         return Perch(center: SIMD3<Float>(c.x, y, c.y), ax: SIMD3<Float>(sd.x, 0, sd.y), az: SIMD3<Float>(f.x, 0, f.y), half: SIMD2<Float>(0.15, 0.12), lap: true)
     }
 
+    /// 산책·탐험 세계가 보이는 동안: 현실 면(소파·스툴)이 그 자리 가상 사물의 윗면 높이와 맞을 때만 (0.13.44) — 저장한 가구 높이와
+    /// 다르면 팸이 가상 사물 속(윗면 아래)에 파묻혀 보였음. 가상 선반은 늘 됨
+    func perchFitsWorld(_ pc: Perch) -> Bool {
+        guard !pc.shelf, !pc.lap, let w = walkWorld, w.hidesReal, let f = w.fit, let m = w.map, let fy = room.floorY else { return true }
+        let sp = f.toSaved(pc.center)
+        let p = m.plane(SIMD2<Float>(sp.x, sp.z))
+        let h = w.furnTop(p)
+        return abs(fy + h - pc.center.y) < 0.07
+    }
+
     /// 내가 앉아 있는 소파·의자 면(스캔한 앉는 면)과 그 위 내 곁 자리 (0.13.30): 엉덩이 옆 45~60cm, 면 가장자리에서 8cm 안쪽,
     /// 다른 팸이 이미 있는 자리는 빼고 from(팸)에 가까운 쪽. 의자처럼 곁에 자리가 없으면 nil
     func seatBeside(_ from: SIMD2<Float>) -> (Perch, SIMD3<Float>)? {
         guard userMode == 1, now - userModeAt > 3 else { return nil }
         let f = SIMD2<Float>(sin(bodyYaw), cos(bodyYaw)), sd = SIMD2<Float>(f.y, -f.x)
-        for pc in room.perches.values where !pc.shelf {
+        for pc in room.perches.values where !pc.shelf && perchFitsWorld(pc) {
             let d = SIMD3<Float>(hipXZ.x, pc.center.y, hipXZ.y) - pc.center
             guard abs(simd_dot(d, pc.ax)) < pc.half.x + 0.25, abs(simd_dot(d, pc.az)) < pc.half.y + 0.25 else { continue }
             var best: SIMD3<Float>?
@@ -455,7 +465,7 @@ final class PlaySession {
                 guard d < c.r else { continue }
                 let ab = c.b - c.a
                 let u = max(0, min(1, simd_dot(q - c.a, ab) / max(1e-6, simd_dot(ab, ab))))
-                let hh: Float = (i == 1 ? 0.16 - 0.06 * u : 0.14) * k
+                let hh: Float = (i == 1 ? 0.17 - 0.06 * u : 0.16) * k        // 0.13.44: 허벅지 윗면 17cm(무릎 쪽으로 11cm)·책상다리 16cm — 실제로 잰 바닥 앉기 허벅지 15~20cm
                 let x = d / c.r
                 let y = fy + max(0.04, hh * (0.4 + 0.6 * (1 - x * x).squareRoot()))
                 best = max(best ?? y, y)
@@ -492,11 +502,16 @@ final class PlaySession {
         let v = SIMD2<Float>(p.x, p.z) - hipXZ
         // 몸통 반지름 13cm·허벅지(몸통 앞에서 무릎까지) 33cm — 키 178cm 기준, 키에 비례 (0.13.33: 잰 허벅지 약 30cm. 예전 62~70cm 는 너무 멀리까지)
         let k = eyeStand / 1.58
-        guard simd_length(v) < (0.13 + 0.33) * k + 0.05, simd_dot(v, fwd) > -0.25 else { return false }
-        let seat = userMode == 1 ? (seatY ?? max(fy + 0.40, userPos.y - 0.80)) : fy
-        guard p.y < seat + 0.55, p.y < userPos.y - 0.20 else { return false }
-        let h = p.y - (surfaceBelow(p, from: p.y + 0.06) ?? fy)
-        guard h > 0.05 else { return false }
+        // 0.13.44: 떨어지다 허벅지(bodyTop)에 닿은 자리(measured=false)는 bodyTop 이 이미 몸 모양으로 정한 자리라 그대로 씀
+        if measured {
+            guard simd_length(v) < (0.13 + 0.33) * k + 0.05, simd_dot(v, fwd) > -0.25 else { return false }
+            let seat = userMode == 1 ? (seatY ?? max(fy + 0.40, userPos.y - 0.80)) : fy
+            guard p.y < seat + 0.55, p.y < userPos.y - 0.20 else { return false }
+            let h = p.y - (surfaceBelow(p, from: p.y + 0.06) ?? fy)
+            guard h > 0.05 else { return false }
+        } else {
+            guard let bt = bodyTop(SIMD2<Float>(p.x, p.z)), abs(bt - p.y) < 0.05 else { return false }
+        }
         bodySpots.removeAll { simd_distance($0.p, p) < 0.15 }
         bodySpots.append(BodySpot(p: p, hip: hipXZ, mode: userMode, measured: measured, head: userPos))
         if bodySpots.count > 4 { bodySpots.removeFirst() }
@@ -1174,12 +1189,11 @@ final class PlaySession {
         } else if props.contains(where: { $0.id == key }) { return "이미 꺼내 두었어요" }
         // 손에 쥘 것은 오른손 앞 아래에 (0.5.0: 바로 앞 가슴 높이라 강아지 위 카드와 겹쳐 보였음)
         // 손이 보이면 그 손 바로 위에 띄워 잡기 쉽게 (0.9: 작은 간식을 공중에서 잡기 어려웠음)
-        var at = userPos + f * 0.42 + SIMD3<Float>(-f.z, 0, f.x) * 0.2
-        at.y = max(fy + 0.1, userPos.y - 0.5)
-        if kindProbe.kind == .tool, let h = room.hands.first(where: { $0.seen && $0.right }) ?? room.hands.first(where: { $0.seen }),
-           simd_distance(h.palm, userPos) < 0.75 {
-            at = h.palm + SIMD3<Float>(0, 0.07, 0) + f * 0.03
-        }
+        // 0.13.44: 손이 보이면 손바닥 바로 위에 띄웠는데, 꺼내기 버튼을 누른 손은 보관함 판 앞(눈높이·가까이)에 있어 패드처럼 큰 것이
+        // 얼굴 앞 높이·코앞에 나왔음 → 늘 '팔을 편하게 뻗어 집는 자리'에: 눈 아래 55cm(배~가슴 높이), 앞 45cm + 물건 크기만큼, 오른쪽 18cm
+        let rt = SIMD3<Float>(-f.z, 0, f.x)
+        var at = userPos + f * (0.45 + kindProbe.radius) + rt * 0.18
+        at.y = max(fy + 0.3, userPos.y - 0.55)
         if kindProbe.kind == .fixed {
             let want = SIMD2<Float>(userPos.x + f.x * 0.8, userPos.z + f.z * 0.8)
             var q = clearSpot(near: want, half: 0.22, within: 1.0) ?? want
