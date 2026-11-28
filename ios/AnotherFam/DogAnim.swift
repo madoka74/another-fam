@@ -17,7 +17,7 @@ final class DogAnimator {
     private var fade: Float = 1, fadeDur: Float = 0.25
     private var queue: [String] = []
     private(set) var posture = "stand"            // 지금(또는 가고 있는) 자세
-    private var gait: String?
+    private(set) var gait: String?
     private var oneShot = false
     private var after: String?                    // 한 번 하는 동작이 끝난 뒤의 자세
     var rate: Float = 1

@@ -535,7 +535,9 @@ final class Dog {
         // ③ 몸은 늘 그 걸음의 제 빠르기로 (전엔 틀어진 만큼·가까운 만큼 몸만 느리게 해 발이 몸보다 빨리 뒤로 쓸렸음) — 가까운 점엔 느린 걸음을 고름
         // 갓난·기는 팸(제자리 돌기 걸음 없음)은 기면서 천천히 돎
         let crawler = baby || stage.rawValue < Stage.social.rawValue
-        if !crawler && (abs(dy) > 0.95 || (pivoting && abs(dy) > 0.3)) {
+        // 0.13.48: 제자리 돌기는 크게(80° 넘게) 틀어졌을 때만, 50° 안으로 들어오면 걸으며 작게 휘어 돎 — 내려오거나 일어나 뒤로 갈 때마다
+        // 제자리에서 끝까지 한 바퀴 도는 모습이 늘 같아 어색했음 (실제 강아지·고양이는 반쯤 돌고 나머지는 걸으며 휨)
+        if !crawler && (abs(dy) > 1.4 || (pivoting && abs(dy) > 0.9)) {
             pivoting = true
             anim.setGait(dy > 0 ? "pivot_l" : "pivot_r")
             let r = (anim.pivotRate ?? 0) * dt
@@ -545,9 +547,14 @@ final class Dog {
         pivoting = false
         // 가까운 목표·좁은 곳(길 점이 가까움)에선 걷기
         let level = dw < 0.25 && path.count > 1 ? 0 : (d > 2.0 ? fast : (d > 0.8 ? min(fast, 1) : 0))
-        anim.setGait(gaitName(level))
+        // 0.13.48: 걸음 바꾸기는 0.7초에 한 번까지 — 거리·살금살금 경계(1.2m 등)에서 걸음이 매 화면 바뀌면 섞는 중인 다리는 거의 안 움직이는데
+        // 몸은 빠르기대로 나가 미끄러지듯 보였음 (탐험 사냥에서 벌레가 움직일 때 특히)
+        let gn = gaitName(level)
+        if gn != anim.gait {
+            if anim.gait == nil || anim.gait!.hasPrefix("pivot") || s.now - gaitSwitchAt > 0.7 { anim.setGait(gn); gaitSwitchAt = s.now }
+        }
         let v = anim.speed
-        let omega: Float = crawler ? 1.2 : min(4.5, max(0.5, v / (0.25 * g)))
+        let omega: Float = crawler ? 1.2 : min(4.5, max(0.5, v / (0.2 * g)))
         yaw += max(-omega * dt, min(omega * dt, dy))
         let step: Float = min(dw, v * dt)
         let dir = SIMD2<Float>(sin(yaw), cos(yaw))
@@ -616,6 +623,7 @@ final class Dog {
     }
     private var turning = false, turnGait = false
     private var pullV: Float = 0
+    private var gaitSwitchAt: Double = 0
     private var pivoting = false                     // 길 가다 크게 틀어져 제자리에서 도는 중 (0.13.45)
 
     private func supportY(_ x: Float, _ z: Float) -> Float {
