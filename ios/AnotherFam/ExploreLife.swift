@@ -545,7 +545,6 @@ final class ExploreLife {
     /// kind: 0 갈 수 있음 · 1 아직 안 보인 바닥 · 2 막힘(그물). '문 앞'은 막힌 곳이 아직 안 보인 바닥이거나, 짧게(80cm 안) 막혔다가
     /// 그 너머가 다시 트였거나 아직 안 보인 곳(닫힌 문 같은 얇은 막)일 때만 — 방 안 가구 어긋남 같은 것은 문으로 치지 않음
     func gate(from a: SIMD3<Float>, to b: SIMD3<Float>, kind: (SIMD3<Float>) -> Int) -> (stand: SIMD3<Float>, toward: SIMD3<Float>)? {
-        let ok: (SIMD3<Float>) -> Bool = { kind($0) == 0 }
         let m = env.map
         let W = m.W, H = m.H
         guard env.gh.inside.count == W * H, let s0 = nearWalk(m.plane(SIMD2<Float>(a.x, a.z))), let g0 = nearWalk(m.plane(SIMD2<Float>(b.x, b.z))) else { return nil }
@@ -569,11 +568,11 @@ final class ExploreLife {
         path.reverse()
         func w(_ c: Int) -> SIMD3<Float> { let p = m.flat(env.ghCellCenter(c)); return SIMD3<Float>(p.x, m.floorY, p.y) }
         // 내가 선 자리부터 길찾기로 못 가는 칸이면 '문 앞'이 아님 (0.13.42: 제자리에 앉아 몇 분씩 기다렸음) — 부른 쪽이 먼저 빠져나옴
-        guard ok(w(path[0])) else { return nil }
+        guard (kind(w(path[0])) == 0) else { return nil }
         var lastOK = 0
         var k = 0
         while k < path.count {
-            if !ok(w(path[k])) { break }
+            if !(kind(w(path[k])) == 0) { break }
             lastOK = k
             k += 2
         }
