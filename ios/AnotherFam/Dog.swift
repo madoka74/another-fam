@@ -1777,7 +1777,8 @@ final class Dog {
             if p.food < 0.3 && now > nextVoice { nextVoice = now + 25; target = b; begin(.eat); return }       // 빈 그릇 앞에서 조름
         }
         if p.water < 0.5, let b = s.own("bowl_water", pid), b.fill > 0.05, age >= 21 { target = b; begin(.drink); return }
-        if (p.food < 0.25 || (p.water < 0.25 && age >= 21) || p.love < 0.3) && simd_distance(pos, s.userPos) > 0.9 { begin(.come); return }
+        // 0.13.50: 사랑이 모자라 오는 문턱을 팸마다 다르게 (0.22~0.38) — 게이지가 같은 빠르기로 줄어 여럿이 같은 때 몰려왔음
+        if (p.food < 0.25 || (p.water < 0.25 && age >= 21) || p.love < 0.22 + 0.16 * Float(nature)) && simd_distance(pos, s.userPos) > 0.9 { begin(.come); return }
         // ── 곁에 있고 싶은 마음 (0.12.3) ──────────────────────────────────────────────
         // 0.12.2 까지: 사람이 옮기면 85% 따라오고, 혼자 할 일 대부분이 '곁에서 1.5~4초 서성이기'였고, 떨어지면 24% 로 바로 돌아와
         // 깨어 있는 시간 대부분(사용자 관찰 90% 넘게)을 사람 곁에서 보냄. 실제 강아지는(사람을 좋아하는 말티즈도) 사람이 있어도
@@ -1790,7 +1791,9 @@ final class Dog {
         // 코카(0.13.8 자료): 사람을 좋아하고 관심받기를 무척 좋아함 — 곁에 오려는 마음이 더 큼
         let want = max(0.05, min(0.9, 0.32 + (cocker ? 0.12 : 0) + (ageNear[stage] ?? 0) + 0.5 * (1 - p.love) + 0.15 * p.bond
                                       + min(0.35, awayT / 150) - min(0.45, nearT / 100)))
-        if now - userMovedAt < 4 && dUser > 1.1 && p.energy > 0.2 && Float.random(in: 0...1) < want * (0.4 + 0.4 * p.bond) { begin(.come); return }
+        // 내가 움직이면 따라옴 — 알아채는 때를 팸마다 다르게 (0.3~2.8초 뒤부터 4초 동안) (0.13.50: 다 같이 동시에 왔음)
+        let noticeAt = 0.3 + 2.5 * nature
+        if now - userMovedAt > noticeAt && now - userMovedAt < noticeAt + 4 && dUser > 1.1 && p.energy > 0.2 && Float.random(in: 0...1) < want * (0.4 + 0.4 * p.bond) { begin(.come); return }
         // 놀이: 말티즈는 깨어 있으면 장난이 많음 — 나이마다 다르게 (어린 강아지·청소년기가 가장, 노견은 덜)
         // 코카스패니얼(0.13.6): 운동량이 많은 사냥개라 다 자라서도 잘 놀고(성견 1.0·중년 0.8), 물어 오기를 무척 좋아함
         let livelyMap: [Stage: Float] = cocker ? [.social: 1.0, .juvenile: 1.2, .adolescent: 1.2, .adult: 1.0, .mature: 0.8, .senior: 0.45]
@@ -4080,11 +4083,11 @@ extension Dog {
         }
         if p.water < 0.5, let b = s.own("bowl_water", pid), b.fill > 0.05, age >= 21 { target = b; begin(.drink); return }
         let dUser = simd_distance(pos, s.userPos)
-        if (p.food < 0.25 || (p.water < 0.25 && age >= 21) || p.love < 0.3) && dUser > 0.9 { begin(.come); return }
+        if (p.food < 0.25 || (p.water < 0.25 && age >= 21) || p.love < 0.22 + 0.16 * Float(nature)) && dUser > 0.9 { begin(.come); return }
         // 사람이 자리를 옮기면 가끔 따라감 (강아지보다 덜)
         let me = SIMD2<Float>(s.userPos.x, s.userPos.z)
         if simd_distance(me, userAnchor) > 0.6 { userAnchor = me; userMovedAt = now }
-        if now - userMovedAt < 4 && dUser > 1.3 && p.energy > 0.3 && Float.random(in: 0...1) < 0.1 + 0.4 * p.bond { begin(.come); return }
+        if now - userMovedAt > 0.5 + 3 * nature && now - userMovedAt < 4.5 + 3 * nature && dUser > 1.3 && p.energy > 0.3 && Float.random(in: 0...1) < 0.1 + 0.4 * p.bond { begin(.come); return }
         // 놀이: 아기·어린 고양이는 장난꾸러기, 다 자란 페르시안은 느긋함
         let livelyMap: [Stage: Float] = [.social: 1.1, .juvenile: 1.15, .adolescent: 0.9, .adult: 0.55, .mature: 0.4, .senior: 0.2]
         let lively: Float = livelyMap[stage] ?? 0.5
