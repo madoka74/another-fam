@@ -46,7 +46,7 @@ final class NavGrid {
     var open = false
     /// 바닥에 놓인 물건(그릇·계단) — 그 둘레로는 지나가지 않음
     var extra: [(c: SIMD2<Float>, r: Float)] = []
-    var ready: Bool { open || seenCount > 40 }
+    var ready: Bool { open || seenCount > 40 || (savedOnly && mask != nil) }
     private(set) var seenCount = 0
 
     func reset(x: Float, z: Float) {
@@ -86,7 +86,7 @@ final class NavGrid {
             let dx: Float = p.x - ox, dz: Float = p.y - oz
             return dx * dx + dz * dz < 6.25
         }
-        guard seen[c] == 1 && block[c] == 0 else { return false }
+        guard savedOnly || (seen[c] == 1 && block[c] == 0) else { return false }
         if !extra.isEmpty {
             let p = center(c)
             for e in extra where simd_distance(p, e.c) < e.r { return false }
@@ -100,12 +100,16 @@ final class NavGrid {
 
     /// 가상 산책 중: 저장한 공간의 '걸을 수 있는 곳'(가구·경계 밖은 못 감) — 0.13.0
     var mask: WalkNavMask?
+    /// 가상 공간이 다 보이는 동안(VR 탐험·산책): 걸을 수 있는 곳은 저장한 공간(mask)만으로 정함 — 지금 스캔(본 칸·막힌 칸)은 안 봄 (0.13.55).
+    /// 전엔 지금 스캔과 저장 공간을 둘 다 봐서, 오늘 아직 둘러보지 않은(내가 멀리 있는) 곳은 모두 '못 감'이라 탐험 고양이가 가려는 곳마다
+    /// 문·벽 앞에서 나를 기다리며 앉아 있었음(거의 안 움직이고 벽에서 쉬는 것처럼 보인 까닭). 보이는 세계 = 저장한 공간이니 그것만 따름
+    var savedOnly = false
 
     /// 몸이 지나갈 수 있는 칸 (둘레 한 칸까지 빔)
     func walkable(_ c: Int, body useBody: Bool = true) -> Bool {
         guard free(c, body: useBody) else { return false }
         if let m = mask { let p = center(c); if !m.ok(p.x, p.y) { return false } }
-        if open { return true }
+        if open || (savedOnly && mask != nil) { return true }
         let i = c % NavGrid.n, j = c / NavGrid.n
         for dj in -1...1 {
             for di in -1...1 {

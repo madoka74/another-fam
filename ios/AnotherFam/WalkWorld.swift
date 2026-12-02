@@ -69,6 +69,7 @@ final class WalkWorld {
     private(set) var map: WalkMap?
     private var alignMap: ASAlign.Map?
     private(set) var fit: ASFit?
+    private var fitGoal: ASFit?
     private(set) var env: WalkEnv?
     private(set) var note: String?
     private var t: Float = 0
@@ -139,7 +140,7 @@ final class WalkWorld {
                 let m = r.0, k = r.1
                 let am = k.isEmpty ? nil : ASAlign.map(m.asSpace, kind: k)
                 // 몸 반 폭 15cm 여유 (고양이 설 자리 반경보다 작게 — 좁은 통로·문은 그대로 지나감)
-                return (m, k, am, WalkNavMask.clearGrid(m, furn: m.furnMap, r: 0.15))
+                return (m, k, am, WalkNavMask.clearGrid(m, furn: m.furnMap, r: 0.2))   // 0.13.55: 15→20cm (몸 앞뒤가 가상 가구·선반에 묻혔음)
             }.value
             guard let r else { note = "산책 공간을 읽지 못했어요 · 설정 › 산책 공간에서 다시 스캔해 주세요"; phase = .done; return }
             map = r.0
@@ -244,9 +245,26 @@ final class WalkWorld {
                 fx?.root.removeFromParent(); fx = nil
             }
         }
-        // 바닥 높이는 늘 지금 바닥에 맞춤
-        if var f = fit, let m = map, let fy = s.room.floorY, abs(f.y - (fy - m.floorY)) > 0.003 {
-            f.y = fy - m.floorY
+        // 바닥 높이는 늘 지금 바닥에 맞춤 — 0.13.55: 바로 옮기지 않고 목표로만 (아래에서 천천히)
+        if let f = fit, let m = map, let fy = s.room.floorY, abs((fitGoal ?? f).y - (fy - m.floorY)) > 0.003 {
+            var g = fitGoal ?? f
+            g.y = fy - m.floorY
+            fitGoal = g
+        }
+        // 0.13.55 어지러움: 가상 세계 전체를 맞춤 고침(10초마다 30%씩 한 번에, 바닥 높이 바뀔 때마다 한 번에)으로 순간 옮겨,
+        // 가상 모드에서 세계가 드문드문 툭툭 흔들렸음 → 고칠 자리는 목표로만 두고, 느끼기 힘든 빠르기(초당 1.5cm·0.5°·위아래 0.8cm)로 다가감
+        if let g = fitGoal, var f = fit {
+            let lim = Float(dt)
+            let dT = g.t - f.t, dl = simd_length(dT)
+            if dl > 1e-5 { f.t += dT * min(1, (0.015 * lim) / dl) }
+            let a0 = atan2(f.s, f.c), a1 = atan2(g.s, g.c)
+            var da = a1 - a0
+            while da > .pi { da -= 2 * .pi }
+            while da < -.pi { da += 2 * .pi }
+            let a = a0 + max(-0.0087 * lim, min(0.0087 * lim, da))
+            f.c = cos(a); f.s = sin(a)
+            f.y += max(-0.008 * lim, min(0.008 * lim, g.y - f.y))
+            if dl < 1e-4 && abs(da) < 1e-4 && abs(g.y - f.y) < 1e-4 { f = g; fitGoal = nil }
             setFit(f)
         }
         if phase == .on || phase == .entering || phase == .leaving {
@@ -364,6 +382,7 @@ final class WalkWorld {
 
     private func accept(_ f: ASFit) {
         guard let m = map else { return }
+        fitGoal = nil
         setFit(f)
         env = WalkEnv(map: m, place: place, seed: seed, time: WalkTime.at(s?.hour ?? 14, sun: WalkWeather.shared.sun), wx: wx)
         if let e = env { makeBlankys(e, m) }
@@ -496,7 +515,8 @@ final class WalkWorld {
             let a = a0 + d * 0.3
             g.c = cos(a); g.s = sin(a)
             g.t = cur.t + (f.t - cur.t) * 0.3
-            setFit(g)
+            g.y = (fitGoal ?? cur).y
+            fitGoal = g                                       // 0.13.55: 한 번에 옮기지 않고 천천히 (위에서)
         }
     }
 

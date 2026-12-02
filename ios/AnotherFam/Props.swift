@@ -52,6 +52,7 @@ final class Prop {
     var grabRel = Transform()   // 쥔 순간 손목 기준 자리
     var inMouth = false
     var thrownAt: Double = 0
+    var kickAt: Double = 0                          // 팸 몸에 마지막으로 밀린 때 (0.13.55)
     var releasePos = SIMD3<Float>(0, 0, 0)   // 놓은 자리 (0.13.42)
     var chaseSent = false                    // 놓은 뒤 팸에게 '던졌다'를 알렸는지
     var fill: Float = 0 { didSet { if fill != oldValue { showFill() } } }
@@ -110,6 +111,10 @@ final class Prop {
     private var drops: [ModelEntity] = []
     private var dropPh: Float = 0
     var restAt: Double = 0
+    /// 0.13.55: 바닥에 멈춰 있는 장난감은 물리를 재워 둠 — 스캔 그물이 고쳐질 때마다 부딪힘 면이 바뀌어 팸이 다 자는데도
+    /// 장난감들이 혼자 슬금슬금 움직였음. 누가 건드리면(팸·손·던짐) 바로 깸
+    var resting = false
+    var stillT: Float = 0
 
     /// 따로 쓰는 물건에 주인 이름을 붙임 (0.11.0): 그릇은 바깥 앞쪽 벽, 잠자리는 앞 가장자리, 젖병은 옆
     private var nameE: ModelEntity?
@@ -1087,6 +1092,7 @@ final class Prop {
     }
 
     func setVelocity(_ v: SIMD3<Float>, spin: SIMD3<Float> = .zero) {
+        if resting { resting = false; stillT = 0; setMode(.dynamic) }
         entity.components.set(PhysicsMotionComponent(linearVelocity: v, angularVelocity: spin))
     }
 

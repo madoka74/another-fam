@@ -752,7 +752,9 @@ final class PlaySession {
         guard let m = homeM else { return }
         guard let a = homeApplied else { homeApplied = m; return }
         let d = m * a.inverse
-        guard PlaySession.moved(d) else { return }
+        // 0.13.55: 1.5cm·0.7° 안의 고침은 무시 — 고개를 빨리 돌릴 때 고정점이 mm 단위로 왔다 갔다 하는 것을 그대로 따라 옮겨,
+        // 쿠션·장난감·팸이 좌우로 흔들려 울렁거렸음 (실제로 어긋난 것은 그보다 크므로 그때만 옮김)
+        guard PlaySession.moved(d, 0.015) else { return }
         homeApplied = m
         let dy = PlaySession.yawOf(d)
         let fy = room.floorY
@@ -772,7 +774,7 @@ final class PlaySession {
     /// 바닥 물건 하나를 자기 고정점 자리로 (강아지가 그 위에 있었으면 같이)
     private func followAnchor(_ p: Prop, _ id: UUID) {
         guard p.heldBy == nil, let m = anchorM[id] else { return }
-        if let ap = anchorApplied[id], !PlaySession.moved(m * ap.inverse) { return }
+        if let ap = anchorApplied[id], !PlaySession.moved(m * ap.inverse, 0.015) { return }      // 0.13.55: 작은 떨림은 무시 (위와 같음)
         anchorApplied[id] = m
         let fy = room.floorY ?? m.columns.3.y
         let before = PlaySession.pose(p.pos, yaw: PlaySession.yawOf(p.entity.transformMatrix(relativeTo: nil)))
@@ -1150,6 +1152,32 @@ final class PlaySession {
         return want
     }
 
+    /// 휴지통(반지름 약 10cm)을 둘 빈 바닥: 놓은 자리에서 15cm 씩 넓혀 가며 (0.13.55)
+    private func binSpot(near c: SIMD2<Float>) -> SIMD2<Float> {
+        func ok(_ q: SIMD2<Float>) -> Bool {
+            if !room.nav.open && room.nav.ready && !room.nav.walkable(q.x, q.y) { return false }
+            for p in props where p.heldBy == nil {
+                let r: Float = p.kind == .fixed ? 0.30 : 0.15
+                if simd_distance(SIMD2<Float>(p.pos.x, p.pos.z), q) < r { return false }
+            }
+            for d in dogs where d.entity.isEnabled {
+                if simd_distance(SIMD2<Float>(d.pos.x, d.pos.z), q) < 0.14 + 0.2 * d.size { return false }
+            }
+            for u in userCaps { if PlaySession.segNear(q, u.a, u.b).0 < u.r + 0.12 { return false } }
+            return true
+        }
+        if ok(c) { return c }
+        for ring in 1...6 {
+            let r = Float(ring) * 0.15
+            for k in 0..<12 {
+                let a = Float(k) / 12 * 2 * .pi
+                let q = c + SIMD2<Float>(cos(a), sin(a)) * r
+                if ok(q) { return q }
+            }
+        }
+        return c
+    }
+
     private func occupied(_ q: SIMD2<Float>, r: Float) -> Bool {
         props.contains { $0.kind == .fixed && simd_distance(SIMD2<Float>($0.pos.x, $0.pos.z), q) < r }
     }
@@ -1409,7 +1437,7 @@ final class PlaySession {
     private func finishWalk() {
         walkWorld?.remove()
         walkWorld = nil
-        room.nav.mask = nil
+        room.nav.mask = nil; room.nav.savedOnly = false
         walkPlace = .real
         walkNote = nil
         exploreNote = nil
@@ -1443,6 +1471,7 @@ final class PlaySession {
         if walkPid == nil && explorePid == nil && w.phase != .leaving && w.phase != .done { w.leave() }
         w.tick(dt)
         room.nav.mask = w.navMask
+        room.nav.savedOnly = w.hidesReal && w.navMask != nil
         let wn = w.note ?? w.wxNote
         if explorePid != nil { if exploreNote != wn { exploreNote = wn } } else if walkNote != wn { walkNote = wn }
         if w.phase == .done {
@@ -1451,7 +1480,7 @@ final class PlaySession {
                 nextPlace = nil
                 walkWorld?.remove()
                 walkWorld = nil
-                room.nav.mask = nil
+                room.nav.mask = nil; room.nav.savedOnly = false
                 walkNote = nil
                 walkPlace = .real
                 if np != .real { _ = startWalk(pid, place: np) }
@@ -2146,6 +2175,18 @@ final class PlaySession {
         // 0.13.42: '던짐'을 놓는 순간 손 빠르기(1.1m/s)로만 가려, 손을 놓을 때 손이 느려지면(손 추적 빠르기는 부드럽게 따라옴)
         // 멀리 날아간 원반·공에도 '곁에 내려놓음'(2.5m 안만 봄)으로 쳐서 팸들이 거의 반응하지 않았음 → 놓은 뒤 2.5초 안에
         // 실제로 90cm 넘게 날아가거나 굴러가면 그때 던진 것으로 알림
+        // 0.13.55: 멈춘 장난감 재우기 (Prop.resting) — 0.8초 넘게 거의 안 움직이면 물리를 멈추고, 손에 들거나 팸이 건드리면 깸
+        if let fy = room.floorY {
+            for p in props where p.kind == .toy && p.item != "wand" {
+                if p.heldBy != nil || p.inMouth { p.resting = false; p.stillT = 0; continue }
+                if p.resting { continue }
+                let v = p.velocity
+                if simd_length(v) < 0.03 && p.pos.y < fy + 0.6 && now - p.thrownAt > 1.5 {
+                    p.stillT += dt
+                    if p.stillT > 0.8 { p.setVelocity(.zero); p.setMode(.kinematic); p.resting = true }
+                } else { p.stillT = 0 }
+            }
+        }
         for p in props where p.kind == .toy && p.heldBy == nil && !p.inMouth && !p.chaseSent && now - p.thrownAt < 2.5 {
             let d = SIMD2<Float>(p.pos.x - p.releasePos.x, p.pos.z - p.releasePos.z)
             if simd_length(d) > 0.9 {
@@ -2487,6 +2528,9 @@ final class PlaySession {
         let toMe = SIMD2<Float>(userPos.x, userPos.z) - at
         if simd_length(toMe) < 0.25 { at -= simd_normalize(toMe + SIMD2<Float>(1e-4, 0)) * (0.25 - simd_length(toMe)) }
         at = outsideUser(at, 0.10, side: at - SIMD2<Float>(userFwd.x, userFwd.z) * 0.01)
+        // 0.13.55: 휴지통 자리는 다른 물건·팸·내 몸과 겹치지 않는 빈 바닥으로 (놓은 자리에서 가까운 곳부터 둘레를 찾음) —
+        // 전엔 놓은 자리 그대로라 잠자리·그릇·팸 몸 속에 휴지통이 생기곤 했음
+        at = binSpot(near: at)
         let (bin, lid) = PlaySession.makeBin()
         bin.position = SIMD3<Float>(at.x, fy, at.y)
         bin.orientation = simd_quatf(angle: atan2(userPos.x - at.x, userPos.z - at.y), axis: SIMD3<Float>(0, 1, 0))     // 페달이 나를 보게

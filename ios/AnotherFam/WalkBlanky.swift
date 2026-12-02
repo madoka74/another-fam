@@ -337,7 +337,7 @@ final class WalkBlankys {
     private func plan(_ a: Agent) {
         if a.inside {
             for _ in 0..<12 {
-                guard let q = env.inRandom(), env.inFree(q, 0.3) else { continue }
+                guard let q = env.inRandom(), env.inFree(q, 0.38) else { continue }
                 if simd_distance(q, a.pos) < 1 { continue }
                 if let u = user, simd_distance(SIMD2<Float>(u.x, u.z), SIMD2<Float>(q.x, q.z)) < 1.5 { continue }
                 if agents.contains(where: { $0 !== a && simd_distance($0.pos, q) < 1.5 }) { continue }
@@ -349,7 +349,7 @@ final class WalkBlankys {
                     let n = max(1, Int(simd_distance(prev, w) / 0.1))
                     for i in 1...n {
                         let x = prev + (w - prev) * (Float(i) / Float(n))
-                        if !env.inFree(x, 0.22) { ok = false; break }
+                        if !env.inFree(x, 0.3) { ok = false; break }      // 0.13.55: 22→30cm (팔·몸이 벽 담·가구 기둥에 겹쳤음)
                         if let u = user, simd_distance(SIMD2<Float>(u.x, u.z), SIMD2<Float>(x.x, x.z)) < 1 { ok = false; break }
                     }
                     if !ok { break }
