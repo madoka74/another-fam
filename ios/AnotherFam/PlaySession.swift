@@ -307,6 +307,8 @@ final class PlaySession {
         return best
     }
     @ObservationIgnored private var seatY: Float?
+    @ObservationIgnored private var seatProbeAt: Double = 0
+    @ObservationIgnored private var seatProbe = false
     @ObservationIgnored private var sitYaw: Float = 0
     @ObservationIgnored private var seatEye: Float = 1
     @ObservationIgnored private var hipStart = SIMD2<Float>(0, 0)       // 앉을 때 처음 어림한 엉덩이
@@ -336,6 +338,12 @@ final class PlaySession {
         case 0: raw = eye > standLine - 0.03 ? 0 : (eye < floorLine ? 2 : 1)
         case 1: raw = eye > standLine + 0.03 ? 0 : (eye < S + 0.02 ? 2 : 1)              // 의자에서 숙여도 바닥이 되지 않게
         default: raw = eye > standLine + 0.03 ? 0 : (eye > S + 0.26 ? 1 : 2)            // 바닥에서 몸을 세워도 의자가 되지 않게
+        }
+        // 0.13.55: 눈높이로 '바닥'이어도 엉덩이 밑에 앉는 면(28~85cm)이 보이면 의자 — 스툴에 앉아 팸을 집으려 숙이거나 낮게 앉으면
+        // 눈높이만으론 바닥 앉기로 바뀌어, 무릎에 올린 팸이 '바닥에 앉은 무릎 높이'(17cm)에 자리 잡았음 (0.5초마다 확인)
+        if raw == 2 {
+            if now > seatProbeAt { seatProbeAt = now + 0.5; seatProbe = seatUnder(head, hy, fy, eye: eye, sitEye: S) != nil }
+            if seatProbe { raw = 1 }
         }
         if raw == modeCand { modeCandT += dt } else {
             if modeCand == 0 && raw != 0 { sitYaw = bodyYaw }         // 앉기 시작한 순간의 선 몸 방향
@@ -438,7 +446,7 @@ final class PlaySession {
     func seatBeside(_ from: SIMD2<Float>) -> (Perch, SIMD3<Float>)? {
         guard userMode == 1, now - userModeAt > 3 else { return nil }
         let f = SIMD2<Float>(sin(bodyYaw), cos(bodyYaw)), sd = SIMD2<Float>(f.y, -f.x)
-        for pc in room.perches.values where !pc.shelf && perchFitsWorld(pc) {
+        for pc in room.perches.values where !pc.shelf && perchFitsWorld(pc) && pc.center.y - (room.floorY ?? 0) < 0.62 {      // 앉는 높이의 면만 (0.13.55: 높은 면도 오를 곳이 됨)
             let d = SIMD3<Float>(hipXZ.x, pc.center.y, hipXZ.y) - pc.center
             guard abs(simd_dot(d, pc.ax)) < pc.half.x + 0.25, abs(simd_dot(d, pc.az)) < pc.half.y + 0.25 else { continue }
             var best: SIMD3<Float>?
@@ -802,6 +810,9 @@ final class PlaySession {
         let m = PlaySession.pose(SIMD3<Float>(p.pos.x, room.floorY ?? p.pos.y, p.pos.z), yaw: PlaySession.yawOf(p.entity.transformMatrix(relativeTo: nil)))
         let key = p.id
         let old = propAnchor[key]
+        // 0.13.55: 예전 고정점은 바로 떼어 냄 — 새 고정점이 만들어지는 동안(비동기) 예전 고정점 소식이 오면 물건을 예전 자리로 끌어가,
+        // 패드를 놓으면 놓은 곳이 아니라 '정해진 자리'처럼 옛 자리 근처로 옮겨지곤 했음
+        if let o = old { propAnchor[key] = nil; anchorM[o] = nil; anchorApplied[o] = nil }
         adding += 1
         Task {
             let id = await room.addAnchor(m)
@@ -1101,6 +1112,9 @@ final class PlaySession {
             let q = clearSpot(near: want, half: 0.06, within: 0.8) ?? want
             addMessProp("poop", at: SIMD3<Float>(q.x, fy, q.y))
         }
+        // 똥마다 누구 것인지 (0.13.55): 생긴 차례대로
+        let poopProps = props.filter { $0.id == "poop" }
+        for (i, q) in poopProps.enumerated() where i < home.poopBy.count { q.owner = home.poopBy[i] }
         // 팸들: 저마다 자기 잠자리에서 (잠자리가 없으면 지난 자리, 그것도 없으면 집 자리 둘레에 몸이 겹치지 않게)
         for (n, d) in dogs.enumerated() {
             let pk = petKey(d.pid)
@@ -1125,7 +1139,7 @@ final class PlaySession {
     private func fillFromState(_ p: Prop) {
         if p.base == "bowl_food", let o = ownerPet(p) { p.fill = o.foodBowl }
         if p.base == "bowl_water", let o = ownerPet(p) { p.fill = o.waterBowl }
-        if p.base == "pad" { p.fill = 1 - Float(min(3, home.padUses)) / 3 }
+        if p.base == "pad" { p.fill = 1 - Float(min(3, home.padUses)) / 3; p.setTears(home.padTears) }
         if p.base == "litterbox" { p.fill = Float(min(PlaySession.litterPer, home.litterUses)) / Float(PlaySession.litterPer) }
     }
 
@@ -1373,7 +1387,9 @@ final class PlaySession {
     /// 코카가 패드를 물어뜯음 (0.13.8): 깔린 패드는 못 쓰게 됨(가득 찬 것처럼) — 새 패드로 갈아야 함
     func tearPad(_ pid: String) {
         home.padUses = 0
-        for p in props where p.base == "pad" { p.fill = 1 }
+        home.padTears += 1                                 // 0.13.55: 물어뜯은 자국이 갈 때까지 쌓임
+        for p in props where p.base == "pad" { p.fill = 1; p.setTears(home.padTears) }
+        saveLayout()
     }
 
     /// 산책 중 장소 바꾸기 (0.13.8): 산책은 그대로(줄도 맨 채) — 가상이면 나오는 연출 뒤에 새 장소로 들어가는 연출
@@ -1581,9 +1597,16 @@ final class PlaySession {
     }
 
     // MARK: 치울 것
-    func addMess(_ id: String, at: SIMD3<Float>) {
-        if id == "poop" { home.poops = min(6, home.poops + 1) }
+    func addMess(_ id: String, at: SIMD3<Float>, by pid: String = "") {
+        if id == "poop" {
+            var h = home
+            h.poops = min(6, h.poops + 1)
+            if !pid.isEmpty { h.poopBy.append(pid) }
+            if h.poopBy.count > h.poops { h.poopBy.removeFirst(h.poopBy.count - h.poops) }
+            home = h
+        }
         addMessProp(id, at: at)
+        if id == "poop", let q = props.last(where: { $0.id == "poop" }) { q.owner = pid }
         if id == "poop" { saveLayout() }
     }
 
@@ -2007,7 +2030,9 @@ final class PlaySession {
         }
         // 포인트: 함께한 시간 6초에 1P × 팸 수 (1마리 1분 10P, 3마리 1분 30P)
         home.usedSec += Double(dt)
-        home.pointFrac += Double(dt) / Sim.secPerPoint * Double(max(1, fam.pets.count))
+        // 0.13.55: 포인트 배율 — 팸 수 그대로 곱하던 것을 한 마리 1 · 두 마리 1.3 · 세 마리 이상 1.5 로
+        let mult: Double = fam.pets.count >= 3 ? 1.5 : (fam.pets.count == 2 ? 1.3 : 1)
+        home.pointFrac += Double(dt) / Sim.secPerPoint * mult
         if home.pointFrac >= 1 { let n = Int(home.pointFrac); home.points += n; home.pointFrac -= Double(n) }
     }
 
@@ -2304,8 +2329,14 @@ final class PlaySession {
             if tools.credit <= 0.0001 {
                 let age = oi.map { fam.pets[$0].age() } ?? 365
                 let kd = oi.map { fam.pets[$0].breed.kind } ?? .dog
-                // 봉지 사료가 그 그릇 주인 종류에 맞지 않으면(강아지 사료를 고양이 그릇에) 그 팸에게 맞는 사료로
-                let fits = !p.foodId.isEmpty && home.count(p.foodId) > 0 && (Catalog.item(p.foodId)?.kinds?.contains(kd) ?? true)
+                // 0.13.55: 봉지 사료가 그 그릇 주인 종류에 맞지 않으면(강아지 사료를 고양이 그릇에) 붓지 않음 — 그 팸 사료 봉지를 따로 꺼내야 함.
+                // (전엔 맞는 사료로 몰래 바꿔 부어, 한 봉지로 강아지·고양이 그릇을 다 채울 수 있었음. 같은 종끼리는 같은 사료라 그대로)
+                if !p.foodId.isEmpty, let kinds = Catalog.item(p.foodId)?.kinds, !kinds.contains(kd) {
+                    p.showStream(nil, nil, water: false)
+                    if !tools.fullTold { tools.fullTold = true; tell(kd == .cat ? "강아지 사료예요 · 고양이 사료를 꺼내 주세요" : "고양이 사료예요 · 강아지 사료를 꺼내 주세요") }
+                    return
+                }
+                let fits = !p.foodId.isEmpty && home.count(p.foodId) > 0
                 let fid = fits ? p.foodId : (Catalog.foodFor(age, kd).first(where: { !Catalog.isFormula($0) && home.count($0) > 0 }) ?? "")
                 guard !fid.isEmpty, home.use(fid) else { p.showStream(nil, nil, water: false); tell("사료가 다 떨어졌어요"); return }
                 if let i = oi { fam.pets[i].foodKind = fid }
@@ -2349,7 +2380,7 @@ final class PlaySession {
             tools.wipeT = 0
             removeProp(pee)
             p.used = true
-            for i in fam.pets.indices { fam.pets[i].clean = min(1, fam.pets[i].clean + 0.02) }
+            // 0.13.55: 바닥 똥을 치워도 팸 몸이 깨끗해지지는 않음 (예전: 모든 팸 청결 +2%)
             tell("깨끗이 닦았어요")
             publish()
         }
@@ -2362,8 +2393,12 @@ final class PlaySession {
         // 봉투 아래쪽(손이 쥔 위가 아니라 똥에 닿는 쪽)이 똥에 닿으면
         let low = p.entity.convert(position: SIMD3<Float>(0, -0.07, 0), to: nil)
         guard let poop = props.first(where: { q in q.id == "poop" && min(q.grabDist(low), q.grabDist(p.pos)) < 0.055 && !scoops.contains(where: { $0.poop === q }) }) else { return }
-        home.poops = max(0, home.poops - 1)
-        for i in fam.pets.indices { fam.pets[i].clean = min(1, fam.pets[i].clean + 0.02) }
+        var h = home
+        h.poops = max(0, h.poops - 1)
+        if let k = h.poopBy.firstIndex(of: poop.owner) { h.poopBy.remove(at: k) } else if !h.poopBy.isEmpty { h.poopBy.removeFirst() }
+        if h.poopBy.count > h.poops { h.poopBy.removeFirst(h.poopBy.count - h.poops) }
+        home = h
+        // 0.13.55: 바닥 똥을 치워도 팸 몸이 깨끗해지지는 않음 (예전: 모든 팸 청결 +2%)
         scoops.append((poop, p, 0, poop.pos))
         SoundBank.shared.play("rustle", on: p.entity, gain: -12)
     }
@@ -2397,25 +2432,31 @@ final class PlaySession {
         tools.careT = 0
         p.used = true
         d.cared(p.item)
-        healFX(d)
+        careFX(d, kind: p.item == "wipes" ? 2 : (p.item == "toothpaste" ? 1 : 0))
         if mouth && !rub { removeProp(p) }                 // 약은 받아먹음
         publish()
     }
 
     /// 건강이 좋아짐: 팸 등 위로 작은 초록 십자 여럿이 피어올라 사라짐 (1.4초) + 맑은 소리
     @ObservationIgnored private var heals: [(e: Entity, t: Float)] = []
-    private func healFX(_ d: Dog) {
+    private func healFX(_ d: Dog) { careFX(d) }
+    /// 물건을 쓴 보람이 보이게 (0.13.55): 건강 = 초록 십자(등 위), 이·입 = 흰 반짝임(머리 둘레), 청결 = 하늘색 거품 방울(등 위)
+    func careFX(_ d: Dog, kind: Int = 0) {
         let k = d.entity.scale.x
-        let c = d.entity.convert(position: d.skin.T[J.spine], to: nil) + SIMD3<Float>(0, 0.05 * k, 0)
+        let c = (kind == 1 ? d.headWorld : d.entity.convert(position: d.skin.T[J.spine], to: nil)) + SIMD3<Float>(0, 0.05 * k, 0)
         let g = Entity()
         g.position = c
-        let m = UnlitMaterial(color: UIColor(red: 0.35, green: 0.92, blue: 0.55, alpha: 1))
+        let m = UnlitMaterial(color: kind == 1 ? UIColor(white: 1, alpha: 1) : (kind == 2 ? UIColor(red: 0.6, green: 0.85, blue: 1, alpha: 1) : UIColor(red: 0.35, green: 0.92, blue: 0.55, alpha: 1)))
         for i in 0..<6 {
             let a = Float(i) / 6 * 2 * .pi + Float.random(in: -0.3...0.3)
             let x = Entity()
             x.position = SIMD3<Float>(cos(a) * 0.09 * k, Float.random(in: 0...0.04), sin(a) * 0.09 * k)
-            x.addChild(ModelEntity(mesh: .generateBox(width: 0.016, height: 0.005, depth: 0.005), materials: [m]))
-            x.addChild(ModelEntity(mesh: .generateBox(width: 0.005, height: 0.016, depth: 0.005), materials: [m]))
+            if kind == 2 { x.addChild(ModelEntity(mesh: .generateSphere(radius: 0.007), materials: [m])) }
+            else {
+                x.addChild(ModelEntity(mesh: .generateBox(width: 0.016, height: 0.005, depth: 0.005), materials: [m]))
+                x.addChild(ModelEntity(mesh: .generateBox(width: 0.005, height: 0.016, depth: 0.005), materials: [m]))
+                if kind == 1 { x.orientation = simd_quatf(angle: .pi / 4, axis: SIMD3<Float>(0, 0, 1)) }
+            }
             x.components.set(BillboardComponent())
             g.addChild(x)
         }
@@ -2462,7 +2503,7 @@ final class PlaySession {
 
     // MARK: 줍고 버리는 모습 (0.12.8)
     @ObservationIgnored private var scoops: [(poop: Prop, bag: Prop, t: Float, from: SIMD3<Float>)] = []
-    @ObservationIgnored private var bins: [(bin: Entity, lid: Entity, item: Entity, from: SIMD3<Float>, rot: simd_quatf, t: Float, thud: Bool)] = []
+    @ObservationIgnored private var bins: [(bin: Entity, lid: Entity, item: Entity, from: SIMD3<Float>, rot: simd_quatf, t: Float, thud: Bool, k: Float)] = []
 
     private func animateChores(_ dt: Float) {
         for k in scoops.indices.reversed() {
@@ -2496,12 +2537,14 @@ final class PlaySession {
             let inside = b.bin.position(relativeTo: nil) + SIMD3<Float>(0, 0.07, 0)
             if t < 0.40 {
                 let u = Q.ss(max(0, (t - 0.04) / 0.36))
+                // 0.13.55: 휴지통보다 큰 것(다 쓴 패드)은 올라가며 접히듯 작아져 들어감 (전엔 새 패드와 겹친 채 그냥 바뀌었음)
+                if b.k < 0.999 { b.item.setScale(SIMD3<Float>(repeating: 1 - (1 - b.k) * u), relativeTo: nil) }
                 b.item.setPosition(b.from + (top - b.from) * u, relativeTo: nil)
                 b.item.setOrientation(simd_slerp(b.rot, simd_quatf(angle: 0, axis: SIMD3<Float>(0, 1, 0)), u), relativeTo: nil)
             } else if t < 0.62 {
                 let u = (t - 0.40) / 0.22
                 b.item.setPosition(top + (inside - top) * (u * u), relativeTo: nil)
-                b.item.setScale(SIMD3<Float>(repeating: 1 - 0.3 * u), relativeTo: nil)
+                b.item.setScale(SIMD3<Float>(repeating: b.k * (1 - 0.3 * u)), relativeTo: nil)
             } else if b.item.isEnabled { b.item.isEnabled = false; SoundBank.shared.play("rustle", on: b.bin, gain: -18) }
             if t > 0.92 && !b.thud { b.thud = true; SoundBank.shared.play("thump", on: b.bin, gain: -20) }      // 뚜껑 닫힘
             if t > 1.5 {
@@ -2515,8 +2558,11 @@ final class PlaySession {
     /// 쓴 봉투·패드를 버림: 놓은 자리 아래 바닥(내 몸 밖)에 작은 페달 휴지통이 생겨 뚜껑이 열리고, 물건이 그 안으로 들어간 뒤 닫히고 사라짐
     private func discard(_ p: Prop) {
         let from = p.pos, rot = p.entity.orientation(relativeTo: nil)
-        let fy = room.floorY ?? from.y - 0.5
         removeProp(p)
+        discardEntity(p, from: from, rot: rot)
+    }
+    private func discardEntity(_ p: Prop, from: SIMD3<Float>, rot: simd_quatf) {
+        let fy = room.floorY ?? from.y - 0.5
         let e = p.entity
         e.components.remove(PhysicsBodyComponent.self)
         e.components.remove(PhysicsMotionComponent.self)
@@ -2536,7 +2582,9 @@ final class PlaySession {
         bin.orientation = simd_quatf(angle: atan2(userPos.x - at.x, userPos.z - at.y), axis: SIMD3<Float>(0, 1, 0))     // 페달이 나를 보게
         bin.scale = SIMD3<Float>(repeating: 0.001)
         root.addChild(bin)
-        bins.append((bin, lid, e, from, rot, 0, false))
+        let ext = e.visualBounds(relativeTo: e).extents
+        let big = max(ext.x, ext.z)
+        bins.append((bin, lid, e, from, rot, 0, false, big > 0.16 ? 0.16 / big : 1))
         SoundBank.shared.play("rustle", on: e, gain: -14)
     }
 
@@ -2571,11 +2619,16 @@ final class PlaySession {
         let at = SIMD3<Float>(sheet.pos.x, fy, sheet.pos.z)
         let yaw = PlaySession.yawOf(sheet.entity.transformMatrix(relativeTo: nil))
         removeProp(sheet)
-        if let old = prop("pad") { removeProp(old) } else { home.placed.append("pad") }
+        let old = prop("pad")
+        let oldAt = old?.pos ?? at, oldRot = old?.entity.orientation(relativeTo: nil) ?? simd_quatf(angle: 0, axis: SIMD3<Float>(0, 1, 0))
+        if old == nil { home.placed.append("pad") } else { removeProp(old!) }
         let pad = Prop("pad")
         add(pad, at: at, yaw: yaw)
+        // 0.13.55: 다 쓴 패드는 접히듯 작아지며 휴지통에 버려짐 (새 패드를 놓은 뒤라 휴지통은 새 패드를 비켜 생김)
+        if let o = old { discardEntity(o, from: oldAt, rot: oldRot) }
         pad.fill = 0
         home.padUses = 3
+        home.padTears = 0
         settleFixed()
         pinProp(pad)
         SoundBank.shared.play("rustle", on: pad.entity, gain: -12)

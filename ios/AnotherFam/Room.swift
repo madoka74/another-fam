@@ -449,8 +449,11 @@ final class Room {
                     refreshFloor()
                 } else if let fy = floorY {
                     let h = c.y - fy
-                    let seat = a.classification == .seat || (a.classification == .table && h < 0.5)
-                    if seat && h > 0.2 && h < 0.52 && ext.width > 0.4 && ext.height > 0.4 {
+                    // 0.13.55: 높은 면도 오를 곳으로 — 앉는 면(0.2~0.6m)뿐 아니라 탁자·선반·창턱 등 수평 면 1.4m 까지 (고양이용 — 강아지는
+                    // 뛸 수 있는 높이(jumpUpMax)에서 걸러짐). 전엔 0.52m 아래만이라 고양이도 소파·낮은 탁자밖에 오를 곳이 없었음
+                    let seat = a.classification == .seat || a.classification == .table
+                    let highOK = h >= 0.52 && h < 1.4 && ext.width > 0.3 && ext.height > 0.3 && a.classification != .ceiling
+                    if (seat && h > 0.2 && h < 0.6 && ext.width > 0.4 && ext.height > 0.4) || highOK {
                         var ax = simd_make_float3(em.columns.0), az = simd_make_float3(em.columns.1)
                         ax.y = 0; az.y = 0
                         if simd_length(ax) > 0.1 && simd_length(az) > 0.1 {

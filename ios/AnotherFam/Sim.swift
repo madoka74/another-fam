@@ -189,6 +189,8 @@ struct Household: Codable, Equatable {
     var placed: [String] = []
     var layout: [String: [Float]] = [:]
     var poops = 0
+    var poopBy: [String] = []                                        // 0.13.55: 치울 똥마다 누구 것인지 (팸 id, 생긴 차례) — 문구는 그 팸에만
+    var padTears = 0                                                 // 0.13.55: 지금 깔린 패드를 물어뜯은 자국 수
     var padUses = 0
     var litterUses = 0                                               // 모래 화장실에 남은 쓸 수 있는 번 (0.12.0 고양이)
 
@@ -199,6 +201,8 @@ struct Household: Codable, Equatable {
         points = g(.points, 0); pointFrac = g(.pointFrac, 0); usedSec = g(.usedSec, 0)
         inv = g(.inv, [:]); placed = g(.placed, []); layout = g(.layout, [:]); poops = g(.poops, 0); padUses = g(.padUses, 0)
         litterUses = g(.litterUses, 0)
+        poopBy = g(.poopBy, [])
+        padTears = g(.padTears, 0)
     }
 
     func has(_ k: String) -> Bool { (inv[k] ?? 0) > 0 }
@@ -243,6 +247,7 @@ struct PetState: Codable, Equatable {
     var foodBowl: Float = 0, waterBowl: Float = 0
     var foodKind = ""
     var poops = 0
+    var myPoops = 0                                                  // 그중 이 팸이 싼 것 (0.13.55, with(home) 으로 비춤)
     var padUses = 0
     var litterUses = 0                                               // 가족 살림의 모래 화장실 (with(home) 으로 비춤)
     var vaccines = 0
@@ -283,6 +288,7 @@ struct PetState: Codable, Equatable {
         }
         p.points = h.points
         p.poops = h.poops
+        p.myPoops = h.poopBy.isEmpty ? 0 : h.poopBy.filter { $0 == p.id }.count
         p.padUses = h.padUses
         p.litterUses = h.litterUses
         return p
@@ -386,7 +392,9 @@ struct PetState: Codable, Equatable {
                 fun = PetState.clamp(fun - d.fun * h)
                 love = PetState.clamp(love - d.love * h)
             }
-            clean = PetState.clamp(clean - 0.004 * h)
+            // 0.13.55 게이지가 뜻을 갖게: 청결은 저절로 줄어듦 (강아지 하루 30%, 스스로 그루밍하는 고양이 하루 15%) — 빗질·샴푸·물티슈로만 채움.
+            // 전엔 하루 10% 남짓이라 아무것도 안 해도 거의 가득했음. 꼬질꼬질하면(30% 아래) 건강 회복이 더디고 기분이 처짐
+            clean = PetState.clamp(clean - (kd == .cat ? 0.006 : 0.0125) * h)
             // 그릇에 남은 밥·물: 배고프거나 목마르면 자다가도(밤에도) 일어나 먹고 마심. 필요한 만큼만 먹고 남김 (젖먹이는 혼자 못 먹음)
             // (0.9: 자는 동안엔 먹지 않아, 밤새 그릇이 가득한데 배고프다는 알림이 왔음 / 한 번 먹으면 그릇을 통째로 비웠음)
             if st.rawValue >= Stage.social.rawValue {
@@ -410,7 +418,7 @@ struct PetState: Codable, Equatable {
             }
             if food < 0.08 || (water < 0.08 && d.water > 0) { health = max(0.25, health - 0.02 * h) }
             else if fx.healthLoss > 0 { health = max(fx.floor, health - fx.healthLoss * h) }
-            else { health = min(1, health + 0.012 * h * fx.recover) }
+            else { health = min(1, health + 0.012 * h * fx.recover * (clean < 0.3 ? 0.4 : 1) * (love < 0.2 ? 0.7 : 1)) }
             if fx.messy > 0 { clean = PetState.clamp(clean - fx.messy * h) }
             if love < 0.15 { bond = max(0, bond - 0.004 * h) }
             left -= dt
@@ -438,7 +446,17 @@ struct PetState: Codable, Equatable {
 struct Family: Codable, Equatable {
     var pets: [PetState] = []
     var active = ""
-    var home = Household()
+    /// 0.13.55: 집 살림(패드·똥·모래)이 바뀌면 팸마다 들고 있는 사본도 바로 같게 — 전엔 다음 '시간 따라잡기' 때까지 옛 값이라,
+    /// 패드를 새로 갈아도 상태 고리·문구·폰은 '가득 찼어요'(갈기 전 값)를 보였음 (탐험·산책 다녀온 뒤에도 그대로 남아 보였던 까닭)
+    var home = Household() {
+        didSet {
+            guard home.padUses != oldValue.padUses || home.poops != oldValue.poops || home.litterUses != oldValue.litterUses || home.poopBy != oldValue.poopBy else { return }
+            for i in pets.indices {
+                pets[i].padUses = home.padUses; pets[i].poops = home.poops; pets[i].litterUses = home.litterUses
+                pets[i].myPoops = home.poopBy.filter { $0 == pets[i].id }.count
+            }
+        }
+    }
     var rel: [String: Float] = [:]          // 팸 둘 사이 사이 좋음 (−1 앙숙 ~ 1 단짝). 열쇠 = 두 팸 열쇠를 정렬해 '|'
     var v = 2                               // 2 = 가족 살림 (0.11.0)
 
@@ -472,10 +490,14 @@ struct Family: Codable, Equatable {
     mutating func catchUp(_ now: Double = Date().timeIntervalSince1970, except: Set<String> = []) {
         for i in pets.indices where !except.contains(pets[i].id) {
             var v = pets[i].with(home)
+            let before = home.poops
             v.catchUp(now)
             home.padUses = v.padUses
             home.litterUses = v.litterUses
+            if v.poops > before { home.poopBy += Array(repeating: v.id, count: v.poops - before) }
             home.poops = v.poops
+            if home.poopBy.count > home.poops { home.poopBy.removeFirst(home.poopBy.count - home.poops) }
+            v.myPoops = home.poopBy.filter { $0 == v.id }.count
             home.inv["pad"] = v.inv["pad"]
             pets[i] = v
         }
@@ -881,61 +903,43 @@ enum NeedInfo {
         let cat = p.breed.kind == .cat
         let st = Stage.of(age, p.breed.kind)
         let grown = st.rawValue >= Stage.social.rawValue
+        // 0.13.55 문구 정리 (사용자: 늘 같은 말·'내일 몇 시쯤'·훈련 %·'곧 볼일' 같은 할 일 없는 말은 빼고, 보고 무언가 할 말만):
+        // 고리마다 '지금 상태' 한마디 + 내가 해 줄 것이 있을 때만 그 일. 시간 예고·늘 붙던 안내는 뺌
         switch key {
         case "food":
-            if age < 21 {
-                if p.food < 0.3 { return "젖을 찾아요 · 젖병을 입에 대 주세요" }
-                if let t = first(p, { $0.food < 0.3 }) { return "배불러요 · \(later(t)) 다시 젖을 찾아요" }
-                return "배불러요"
-            }
+            if age < 21 { return p.food < 0.3 ? "젖을 찾아요 · 젖병을 입에 대 주세요" : "배불러요" }
             let bowl = p.foodBowl
-            let b = bowl > 0.7 ? "그릇에 사료가 넉넉해요" : (bowl > 0.05 ? "그릇에 사료가 조금 남았어요" : "밥그릇이 비었어요")
-            if p.food < 0.25 { return bowl > 0.05 ? "배고파요 · 그릇에 사료가 있어 곧 먹을 거예요" : "배고파요 · 밥그릇에 사료를 부어 주세요" }
-            if let t = first(p, { $0.food < 0.25 }) { return "\(b) · \(later(t)) 배고파해요" }
-            return bowl > 0.05 ? "\(b) · 배고프면 알아서 먹어요" : "\(b) · 하루 안엔 괜찮아요"
+            if bowl <= 0.05 { return p.food < 0.4 ? "배고파요 · 밥그릇에 사료를 부어 주세요" : "밥그릇이 비었어요 · 사료를 부어 두세요" }
+            return p.food < 0.25 ? "배고파요" : "배불러요"
         case "water":
             if !grown || age < 21 { return "아직 젖만 먹어요" }
-            let bowl = p.waterBowl
-            let b = bowl > 0.6 ? "물그릇에 물이 넉넉해요" : (bowl > 0.05 ? "물이 조금 남았어요" : "물그릇이 비었어요")
-            if p.water < 0.25 { return bowl > 0.05 ? "목말라요 · 곧 마실 거예요" : "목말라요 · 물그릇에 물을 부어 주세요" }
-            if let t = first(p, { $0.water < 0.25 }) { return "\(b) · \(later(t)) 목말라해요" }
-            return "\(b) · 목마르면 알아서 마셔요"
+            if p.waterBowl <= 0.05 { return p.water < 0.4 ? "목말라요 · 물그릇에 물을 부어 주세요" : "물그릇이 비었어요 · 물을 부어 두세요" }
+            return p.water < 0.25 ? "목말라요" : "괜찮아요"
         case "energy":
-            if p.asleep {
-                if let t = first(p, { !$0.asleep }) { return "자는 중이에요 · \(later(t)) 깨요" }
-                return "자는 중이에요"
-            }
-            if let t = first(p, { $0.asleep }) { return "기운이 \(p.energy > 0.6 ? "넘쳐요" : "조금 빠졌어요") · \(later(t)) 자요" }
-            return "깨어 있어요"
+            return p.asleep ? "자고 있어요" : (p.energy > 0.6 ? "기운이 넘쳐요" : (p.energy > 0.3 ? "깨어 있어요" : "졸려 해요"))
         case "potty" where cat:
-            // 고양이 (0.12.0): 모래 화장실에서 봄 — 모래를 부으면 8번, 더러우면 바닥에 실수
             var a: [String] = []
-            if !p.placed.contains("litterbox") { a.append(p.has("litterbox") ? "모래 화장실을 꺼내 두면 거기서 볼일을 봐요" : "모래 화장실이 없어 바닥에 실수할 수 있어요 · 상점에서 살 수 있어요") }
-            else if p.litterUses > 0 { a.append("모래 화장실이 깨끗해요 (\(p.litterUses)번 더)") }
-            else { a.append(p.count("litter") > 0 ? "모래 화장실이 더러워요 · 모래 봉지를 화장실 위에서 기울여 주세요" : "모래 화장실이 더러워요 · 고양이 모래가 필요해요") }
-            if p.poops > 0 { a.append("치울 똥이 \(p.poops)개 있어요") }
-            if p.potty < 0.3 { a.append("곧 볼일을 봐요") }
-            return a.joined(separator: " · ")
+            if !p.placed.contains("litterbox") { a.append(p.has("litterbox") ? "모래 화장실을 꺼내 두세요" : "모래 화장실이 없어요 · 상점에서 살 수 있어요") }
+            else if p.litterUses <= 0 { a.append(p.count("litter") > 0 ? "모래 화장실이 더러워요 · 모래를 갈아 주세요" : "모래 화장실이 더러워요 · 고양이 모래가 필요해요") }
+            if p.myPoops > 0 { a.append("바닥에 실수했어요 · 치워 주세요") }
+            return a.isEmpty ? "괜찮아요" : a.joined(separator: " · ")
         case "potty":
             var a: [String] = []
-            if p.placed.contains("pad") { a.append(p.padUses > 0 ? "패드가 깔려 있어요 (\(p.padUses)번 더)" : "패드가 가득 찼어요 · 새 패드로 갈아 주세요") }
-            else { a.append("패드가 없어 바닥에 실수할 수 있어요") }
-            if p.poops > 0 { a.append("치울 똥이 \(p.poops)개 있어요") }
-            if p.potty < 0.3 { a.append("곧 볼일을 봐요") }
-            a.append("패드에서 볼 때마다 배변 훈련 \(Int(p.train * 100))%")
-            return a.joined(separator: " · ")
+            if !p.placed.contains("pad") { a.append(p.count("pad") > 0 ? "패드를 깔아 주세요" : "패드가 없어요 · 상점에서 살 수 있어요") }
+            else if p.padUses <= 0 { a.append("패드가 가득 찼어요 · 새 패드로 갈아 주세요") }
+            if p.myPoops > 0 { a.append("바닥에 실수했어요 · 치워 주세요") }
+            return a.isEmpty ? "괜찮아요" : a.joined(separator: " · ")
         case "fun":
             if !grown { return "아직 놀기엔 어려요" }
-            if p.fun < 0.25 { return cat ? "심심해해요 · 낚싯대를 흔들거나 장난감을 굴려 주세요" : "심심해해요 · 장난감을 던지거나 놀아 주세요" }
-            if let t = first(p, { $0.fun < 0.25 }) { return "신나요 · \(later(t)) 심심해해요" }
-            return "신나요"
+            if p.fun < 0.3 { return cat ? "심심해해요 · 낚싯대로 놀아 주세요" : "심심해해요 · 장난감으로 놀아 주세요" }
+            return p.fun > 0.7 ? "신나요" : "괜찮아요"
         case "love":
-            if p.love < 0.25 { return "보고 싶어 해요 · 쓰다듬거나 안아 주세요" }
-            if let t = first(p, { $0.love < 0.25 }) { return "사랑받고 있어요 · \(later(t)) 보고 싶어 해요" }
-            return "사랑받고 있어요"
+            if p.love < 0.3 { return "보고 싶어 해요 · 쓰다듬거나 안아 주세요" }
+            return p.love > 0.7 ? "사랑받고 있어요" : "괜찮아요"
         case "clean":
-            let lv = p.clean > 0.7 ? "깨끗해요" : (p.clean > 0.4 ? "조금 꼬질꼬질해요" : "많이 더러워요")
-            return age < 56 ? lv : "\(lv) · 빗질·거품 샴푸로 깨끗해져요"
+            if p.clean > 0.7 { return "깨끗해요" }
+            if age < 56 { return "꼬질꼬질해요 · 물티슈로 닦아 주세요" }
+            return p.clean > 0.4 ? "꼬질꼬질해요 · 빗질해 주세요" : "많이 더러워요 · 거품 샴푸로 씻겨 주세요"
         default:
             // 0.13.8: 앓는 병·챙길 때가 된 것(늦은 것 먼저)을 모두 — 건강 고리를 누르지 않아도 알림·표시로 먼저 알려 줌
             var a: [String] = []
@@ -943,8 +947,7 @@ enum NeedInfo {
             else { a.append(p.health > 0.7 ? "건강해요" : (p.health > 0.4 ? "기운이 없어요" : "아파요 · 밥·물을 챙겨 주세요")) }
             for d in Care.dues(p) { a.append(d.late ? d.text + " (늦었어요)" : d.text) }
             if age >= 35 && !Care.dues(p).contains(where: { $0.id == "vaccine" }) {
-                let due = Care.vaccineAt(p.vaccines)
-                a.append("다음 접종 \(PetState.ageText(due)) · \(later((due - age) / p.breed.rate * 86400))")
+                a.append("다음 접종 \(PetState.ageText(Care.vaccineAt(p.vaccines)))")
             }
             return a.joined(separator: " · ")
         }

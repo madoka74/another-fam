@@ -345,7 +345,7 @@ final class DogSkin {
             } else {
                 let e = ModelEntity(mesh: .generateSphere(radius: D.eyeR), materials: [em])
                 holder.addChild(e)
-                if D.look != "cocker" { eyeS = SIMD3<Float>(repeating: 0.86) }      // 말티즈 눈은 코보다 작게 (사진 비율: 눈 지름 ≈ 코 너비의 2/3)
+                eyeS = SIMD3<Float>(repeating: D.look == "cocker" ? 0.74 : 0.86)      // 말티즈 눈은 코보다 작게 (사진 비율: 눈 지름 ≈ 코 너비의 2/3). 0.13.55: 코카도 작게 (너무 커서 만화 같았음)
                 // 0.13.26: 눈가 검은 테(말티즈·코카의 눈 둘레 검은 피부) — 눈이 털 위에 붙은 구슬처럼 보이지 않고 눈두덩에 박혀 보이게
                 let rim = ModelEntity(mesh: .generateSphere(radius: D.eyeR * 1.16), materials: [DogSkin.plain(D.look == "cocker" ? SIMD3<Float>(0.10, 0.06, 0.04) : SIMD3<Float>(0.05, 0.045, 0.045), rough: 0.6)])
                 rim.position = SIMD3<Float>(0, 0, -D.eyeR * 0.30)

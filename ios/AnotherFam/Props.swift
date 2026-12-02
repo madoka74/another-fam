@@ -53,6 +53,34 @@ final class Prop {
     var inMouth = false
     var thrownAt: Double = 0
     var kickAt: Double = 0                          // 팸 몸에 마지막으로 밀린 때 (0.13.55)
+    var owner = ""                                 // 똥: 누가 싼 것인지 (0.13.55)
+    /// 물어뜯은 자국 (0.13.55): 패드를 물어뜯을 때마다 한 군데씩 — 찢긴 구멍(속 솜이 보이는 짙은 자리) + 둘레에 흩어진 조각. 새 패드로 갈면 없어짐
+    private var tearE: [Entity] = []
+    func setTears(_ n: Int) {
+        for e in tearE { e.removeFromParent() }
+        tearE = []
+        guard base == "pad", n > 0 else { return }
+        var h: UInt64 = 1469598103934665603
+        for b in id.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+        func r(_ a: Float, _ b: Float) -> Float { h = h &* 6364136223846793005 &+ 1442695040888963407; return a + (b - a) * Float(h >> 40) / Float(1 << 24) }
+        let hole = UnlitMaterial(color: UIColor(red: 0.62, green: 0.58, blue: 0.50, alpha: 1))
+        let fluff = UnlitMaterial(color: UIColor(red: 0.97, green: 0.97, blue: 0.95, alpha: 1))
+        for _ in 0..<min(n, 8) {
+            let g = Entity()
+            g.position = SIMD3<Float>(r(-0.17, 0.17), 0.0045, r(-0.12, 0.12))
+            g.orientation = simd_quatf(angle: r(0, 6.28), axis: SIMD3<Float>(0, 1, 0))
+            let w = r(0.035, 0.06), d = r(0.025, 0.045)
+            g.addChild(ModelEntity(mesh: .generatePlane(width: w, depth: d, cornerRadius: min(w, d) * 0.45), materials: [hole]))
+            for _ in 0..<4 {
+                let piece = ModelEntity(mesh: .generateBox(width: r(0.012, 0.024), height: 0.0015, depth: r(0.006, 0.012)), materials: [fluff])
+                piece.position = SIMD3<Float>(r(-0.06, 0.06), 0.001, r(-0.05, 0.05))
+                piece.orientation = simd_quatf(angle: r(0, 6.28), axis: SIMD3<Float>(0, 1, 0))
+                g.addChild(piece)
+            }
+            entity.addChild(g)
+            tearE.append(g)
+        }
+    }
     var releasePos = SIMD3<Float>(0, 0, 0)   // 놓은 자리 (0.13.42)
     var chaseSent = false                    // 놓은 뒤 팸에게 '던졌다'를 알렸는지
     var fill: Float = 0 { didSet { if fill != oldValue { showFill() } } }
