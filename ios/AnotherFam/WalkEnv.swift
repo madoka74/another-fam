@@ -496,7 +496,7 @@ final class WalkEnv {
         // 차도 가장자리 흰 실선
         var line = WMesh()
         for t in [road0 + 0.25, road1 - 0.25] {
-            line.quad(P(-far, t - 0.06, 0.008), P(far, t - 0.06, 0.008), P(far, t + 0.06, 0.008), P(-far, t + 0.06, 0.008), normal: V3(0, 1, 0))
+            line.quad(P(-far, t - 0.06, 0.014), P(far, t - 0.06, 0.014), P(far, t + 0.06, 0.014), P(-far, t + 0.06, 0.014), normal: V3(0, 1, 0))
         }
         add(line, WTex.plain(tint(0.92)))
         // 집 줄: 우리 쪽(뒤)과 건너편 — 담장 + 2~3층 집 + 지붕
@@ -625,6 +625,7 @@ final class WalkEnv {
     private func park() {
         let far: Float = 150
         groundStrip("grass", -far, far, -far, far, y: 0, tile: 3, k: 0.95)
+        // 0.13.58: 겹치는 바닥 띠 높이 차를 1~5mm → 8mm 넘게 (멀리서 풀밭·오솔길·차선이 번갈아 깜빡였음)
         // 오솔길: 걸을 수 있는 곳 양 끝에서 A 쪽으로 이어지고, 바깥에서 고리처럼 돎
         let pw: Float = 1.3
         // 블랭키씨 길: 가운데 오솔길 양쪽(걸을 수 있는 곳 끝에서 2m 밖부터) · 바깥 고리 오솔길 둘
@@ -632,10 +633,10 @@ final class WalkEnv {
                  WalkBlankys.Lane(a: P(-48, 0, 0), b: P(-LA - 2, 0, 0), half: 0.55),
                  WalkBlankys.Lane(a: P(-48, LB + 9, 0), b: P(48, LB + 9, 0), half: 0.55),
                  WalkBlankys.Lane(a: P(-48, -LB - 9, 0), b: P(48, -LB - 9, 0), half: 0.55)]
-        groundStrip("dirt", LA + 0.5, 60, -pw, pw, y: 0.004, tile: 2, k: 1)
-        groundStrip("dirt", -60, -LA - 0.5, -pw, pw, y: 0.004, tile: 2, k: 1)
-        groundStrip("dirt", -60, 60, LB + 9 - pw, LB + 9 + pw, y: 0.005, tile: 2, k: 1)
-        groundStrip("dirt", -60, 60, -LB - 9 - pw, -LB - 9 + pw, y: 0.005, tile: 2, k: 1)
+        groundStrip("dirt", LA + 0.5, 60, -pw, pw, y: 0.01, tile: 2, k: 1)
+        groundStrip("dirt", -60, -LA - 0.5, -pw, pw, y: 0.01, tile: 2, k: 1)
+        groundStrip("dirt", -60, 60, LB + 9 - pw, LB + 9 + pw, y: 0.018, tile: 2, k: 1)
+        groundStrip("dirt", -60, 60, -LB - 9 - pw, -LB - 9 + pw, y: 0.018, tile: 2, k: 1)
         // 연못 (B 쪽 바깥, 둥근 물 + 돌 테두리)
         let pc = P(rng.f(-12...12), LB + 20, 0)
         var water = WMesh(), stones = WMesh()

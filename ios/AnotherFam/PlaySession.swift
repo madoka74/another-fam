@@ -1232,6 +1232,9 @@ final class PlaySession {
 
     private func add(_ p: Prop, at: SIMD3<Float>, yaw: Float) {
         if let o = ownerPet(p) { p.setName(o.name) }
+        var at = at
+        // 0.13.58: 바닥에 놓는 물건은 그 자리 바닥 면 높이에 (방마다 다른 1~3cm — 뜨거나 묻히면 고개를 움직일 때 미끄러져 보임)
+        if let fy = room.floorY, abs(at.y - fy) < 0.03, let fl = room.floorAt(at.x, at.z) { at.y += fl - fy }
         p.entity.position = at
         p.entity.orientation = Q.ry(yaw)
         root.addChild(p.entity)
@@ -1832,7 +1835,9 @@ final class PlaySession {
                     if vn < -0.05 {
                         let out = SIMD2<Float>(v.x, v.z) - n * (1.35 * vn)
                         p.setVelocity(SIMD3<Float>(out.x, v.y, out.y))
-                    } else if vn < 0.25 && dd < c.r {
+                    } else if vn < 0.25 && dd < c.r && userMode != 0 && !p.resting {
+                        // 0.13.58: 서 있을 땐 멈춘 장난감을 밀지 않음 — 선 몸 둘레는 머리 위치로 어림해, 몸을 숙여 보거나 곁을 지나기만 해도
+                        // 바닥 장난감이 혼자 밀려났음(장난감이 제멋대로 움직임). 앉아 있을 때 다리 위에 놓인 것만 굴러 내려옴
                         // 내 몸(앉은 다리 등) 자리에 멈춰 있는 장난감은 다리에서 굴러 떨어지듯 바깥으로 (0.12.9: 다리 둘레에 놓인 장난감을
                         // 팸이 줍지 못하고 다가가기만 끝없이 되풀이했음 — 실제로도 다리 위에 놓인 장난감은 굴러 내려옴)
                         p.setVelocity(SIMD3<Float>(n.x * 0.35, v.y, n.y * 0.35))

@@ -1120,7 +1120,11 @@ final class Prop {
     }
 
     func setVelocity(_ v: SIMD3<Float>, spin: SIMD3<Float> = .zero) {
-        if resting { resting = false; stillT = 0; setMode(.dynamic) }
+        // 0.13.58: '멈춰라'(속도 0)는 재운 장난감을 깨우지 않음 — 고정점 맞춤(followHome)이 모든 장난감에 속도 0 을 넣을 때마다
+        // 깨워 물리로 되돌려, 재워 둔 장난감이 다시 슬금슬금 움직였음
+        if simd_length(v) < 1e-4 && simd_length(spin) < 1e-4 {
+            if resting { return }
+        } else if resting { resting = false; stillT = 0; setMode(.dynamic) }
         entity.components.set(PhysicsMotionComponent(linearVelocity: v, angularVelocity: spin))
     }
 

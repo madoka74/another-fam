@@ -118,6 +118,7 @@ enum WTex {
 
 /// 도형 모으기 (한 재질 = 한 그물). 면은 n 쪽에서 볼 때 반시계로 감기게 자동으로 맞춤
 struct WMesh {
+    nonisolated(unsafe) static var boxN = 0
     var p: [SIMD3<Float>] = [], n: [SIMD3<Float>] = [], t: [SIMD2<Float>] = [], i: [UInt32] = []
     var isEmpty: Bool { i.isEmpty }
 
@@ -147,6 +148,11 @@ struct WMesh {
     mutating func box(_ c: SIMD3<Float>, _ h: SIMD3<Float>, ax: SIMD3<Float> = SIMD3<Float>(1, 0, 0), az: SIMD3<Float> = SIMD3<Float>(0, 0, 1),
                       tile: Float = 1, top: Bool = true, bottom: Bool = false, sides: Bool = true) {
         let ay = SIMD3<Float>(0, 1, 0)
+        // 0.13.58 깜빡임: 담·칸막이·벽 조각·덮개처럼 이어 붙인 상자들은 겉면이 같은 평면에 겹쳐(모서리·이음매) 어느 면을 그릴지 화면마다 바뀌어
+        // 깜빡였음 (어나더 스페이스에서 고친 것과 같은 증상). 상자마다 0~2.4mm 씩 다르게 부풀려 겹치는 면이 같은 평면에 놓이지 않게
+        WMesh.boxN &+= 1
+        let e = Float(WMesh.boxN % 7) * 0.0004 * (1 + simd_length(h) * 0.5)
+        let h = h + SIMD3<Float>(repeating: e)
         func P(_ x: Float, _ y: Float, _ z: Float) -> SIMD3<Float> { c + ax * (x * h.x) + ay * (y * h.y) + az * (z * h.z) }
         let wx = 2 * h.x / tile, wy = 2 * h.y / tile, wz = 2 * h.z / tile
         if top { quad(P(-1, 1, -1), P(1, 1, -1), P(1, 1, 1), P(-1, 1, 1), normal: ay, uv: (V2(0, 0), V2(wx, 0), V2(wx, wz), V2(0, wz))) }

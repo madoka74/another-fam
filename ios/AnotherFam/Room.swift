@@ -286,6 +286,21 @@ final class Room {
     private(set) var floorY: Float?
     private(set) var floorFromPlane = false
     private var floorPlanes: [UUID: (y: Float, area: Float)] = [:]
+    /// 바닥 면마다 자리·넓이 (0.13.58) — 방마다 바닥 높이가 1~3cm 씩 다를 수 있어, 한 높이(가장 넓은 면)만 쓰면 다른 방·다른 자리의
+    /// 팸·물건이 실제 바닥보다 조금 뜨거나 묻혀, 고개를 좌우로 움직일 때 바닥에서 미끄러지듯 따라 움직여 보였음(깊이가 어긋난 시차)
+    private var floorRects: [UUID: (c: SIMD3<Float>, ax: SIMD3<Float>, az: SIMD3<Float>, half: SIMD2<Float>, area: Float)] = [:]
+    /// 그 자리 바닥 높이: 그 자리를 덮는 바닥 면(가장자리 15cm 여유) 중 가장 넓은 것의 높이, 없으면 전체 바닥 높이
+    func floorAt(_ x: Float, _ z: Float) -> Float? {
+        guard let fy = floorY else { return nil }
+        var best: (y: Float, a: Float)?
+        for r in floorRects.values {
+            let d = SIMD3<Float>(x, r.c.y, z) - r.c
+            guard abs(simd_dot(d, r.ax)) < r.half.x + 0.15, abs(simd_dot(d, r.az)) < r.half.y + 0.15 else { continue }
+            if best == nil || r.area > best!.a { best = (r.c.y, r.area) }
+        }
+        guard let b = best, abs(b.y - fy) < 0.06 else { return fy }
+        return b.y
+    }
     let nav = NavGrid()
     private(set) var perches: [UUID: Perch] = [:]
     /// 탐험 온실의 가상 선반 (0.13.40) — perches 에 함께 넣고 탐험이 끝나면 뺌
@@ -440,12 +455,17 @@ final class Room {
             let em = m * ext.anchorFromExtentTransform
             let c = simd_make_float3(em.columns.3)
             if removed {
-                floorPlanes[a.id] = nil; perches[a.id] = nil; windows[a.id] = nil; doors[a.id] = nil
+                floorPlanes[a.id] = nil; floorRects[a.id] = nil; perches[a.id] = nil; windows[a.id] = nil; doors[a.id] = nil
                 continue
             }
             if a.alignment == .horizontal {
                 if a.classification == .floor {
                     floorPlanes[a.id] = (c.y, ext.width * ext.height)
+                    var ax = simd_make_float3(em.columns.0), az = simd_make_float3(em.columns.1)
+                    ax.y = 0; az.y = 0
+                    if simd_length(ax) > 0.1 && simd_length(az) > 0.1 {
+                        floorRects[a.id] = (c, simd_normalize(ax), simd_normalize(az), SIMD2<Float>(ext.width / 2, ext.height / 2), ext.width * ext.height)
+                    }
                     refreshFloor()
                 } else if let fy = floorY {
                     let h = c.y - fy
@@ -478,7 +498,7 @@ final class Room {
         if let f = floorY, abs(f - y) < 0.02, floorFromPlane || !plane { return }
         floorY = y
         floorFromPlane = plane
-        floorSlab.position = SIMD3<Float>(nav.ox, y - 0.1, nav.oz)
+        floorSlab.position = SIMD3<Float>(nav.ox, y - 0.115, nav.oz)     // 0.13.58: 1.5cm 낮춤 — 장난감은 실제 바닥 그물 위에 놓이게 (이 판은 그물이 없는 곳의 받침)
         floorSlab.isEnabled = true
         let cx = nav.ox, cz = nav.oz
         nav.reset(x: cx, z: cz)

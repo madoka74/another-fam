@@ -42,6 +42,9 @@ final class DogAnimator {
     private var voice: [Float] = []
     private var voiceT: Float = -1, voiceRate: Float = 1
     private var earV = SIMD2<Float>(0, 0), earX = SIMD2<Float>(0, 0)
+    private var earA: [Float] = [0, 0], earW: [Float] = [0, 0]        // 코카 귀마다 따로 흔들림 (0.13.58)
+    /// 몸이 도는 빠르기 (라디안/초, + 가 왼쪽) — Dog 가 매 화면 넣음
+    var turnRate: Float = 0
     private var lift: Float = 0
     /// 이번 화면에 지나간 동작 속 사건 (발 디딤·핥기 등)
     private(set) var events: [String] = []
@@ -49,7 +52,10 @@ final class DogAnimator {
     /// 몸 동작만 섞은 자세 (겹치기·바라보기 얹기 전) — 다음 동작으로 섞는 시작점
     private var bodyPose = Pose()
     /// 같은 화면 안에서 걸음을 멈췄다가 바로 같은 걸음을 다시 시키면(멈춤 ↔ 제자리 돌기 번갈아) 처음부터 다시 틀지 않고 이어 감
-    private var gaitStash: (gait: String, clip: Clip, t: Float, from: Pose?, fade: Float, fadeDur: Float)?
+    /// 0.13.58: 화면 하나가 아니라 0.4초 동안 남김 (걸음이 섞이는 동안에도 다리 동작은 제 박자로 흘러감) — 멈춤·제자리 돌기·걷기가
+    /// 몇 화면 사이에 번갈아 바뀌면 바뀔 때마다 섞기가 처음(0)부터 다시 시작돼, 다리가 섞기 시작 자세에 붙은 채 한 발을 아주 느리게 드는
+    /// '랙 걸린 듯한' 걸음이 몇 걸음 이어졌음 (쿠션으로 돌아서 갈 때 등)
+    private var gaitStash: (gait: String, clip: Clip, t: Float, from: Pose?, fade: Float, fadeDur: Float, age: Float)?
 
     init(_ d: DogData) {
         D = d
@@ -136,13 +142,16 @@ final class DogAnimator {
     func setGait(_ g: String?) {
         if g == gait { return }
         if let g, let st = gaitStash, st.gait == g, queue.isEmpty, !oneShot {
-            // 이번 화면에 멈춘 걸음을 다시 — 멈추기 전 그대로 이어 감 (다리가 첫 장에 얼어붙은 채 몸만 돌던 것)
-            gait = g; cur = st.clip; curT = st.t; from = st.from; fade = st.fade; fadeDur = st.fadeDur
+            // 조금 전(0.4초 안)에 멈추거나 바꾼 걸음을 다시 — 멈추기 전 걸음을 그 박자 그대로 이어 감 (다리가 첫 장에 얼어붙은 채 몸만 돌던 것)
+            // 같은 화면이면 그대로, 시간이 조금 지났으면 지금 자세에서 짧게(0.1초) 섞어 들어감
+            gait = g; cur = st.clip; curT = st.t
+            if st.age <= 0 { from = st.from; fade = st.fade; fadeDur = st.fadeDur }
+            else { from = bodyPose; fade = max(0, min(st.fade, 1) - 0.15); fadeDur = 0.1 }
             gaitStash = nil
             return
         }
-        if g == nil, let old = gait, cur.tag == "loco" || cur.name == old {
-            gaitStash = (old, cur, curT, from, fade, fadeDur)
+        if let old = gait, cur.tag == "loco" || cur.name == old {
+            gaitStash = (old, cur, curT, from, fade, fadeDur, 0)
         } else { gaitStash = nil }
         gait = g
         oneShot = false
@@ -216,8 +225,12 @@ final class DogAnimator {
 
     func tick(_ dt: Float) -> SkinJob {
         events.removeAll(keepingCapacity: true)
-        gaitStash = nil
         let d = dt * rate
+        if var st = gaitStash {
+            st.age += dt; st.t += d
+            if st.t >= st.clip.dur { st.t -= st.clip.dur }
+            gaitStash = st.age > 0.4 ? nil : st
+        }
         // 몸
         let t0 = curT
         curT += d
@@ -443,14 +456,35 @@ final class DogAnimator {
         let push: SIMD2<Float> = acc * (-0.02) - earV * 9
         earV += push * dt
         earV = simd_clamp(earV, SIMD2<Float>(repeating: -0.5), SIMD2<Float>(repeating: 0.5))
-        // 고양이 귀는 서 있어 출렁이지 않음 — 아주 조금만
-        let ek: Float = cat ? 0.12 : 1
-        let flap: Float = abs(earV.y) * 0.4 * ek
-        let outL: Float = (max(0, earV.x) * 0.8) * ek + flap
-        let outR: Float = (min(0, earV.x) * 0.8) * ek - flap
-        let back: Float = earV.x * 0.3 * ek
-        p.q[J.earL] = p.q[J.earL] * Q.rz(outL) * Q.rx(back)
-        p.q[J.earR] = p.q[J.earR] * Q.rz(outR) * Q.rx(-back)
+        if D.look == "cocker" {
+            // 0.13.58 코카 귀 (크고 무거운 늘어진 귀): 동작이 정한 귀 돌림은 40% 만 (귀가 길이 따라 휘게 바꾼 뒤로 같은 돌림이 훨씬 크게 보여
+            // 양쪽이 늘 바깥으로 90° 가깝게 휘었음) + 귀마다 따로 흔들리는 무게추(왼·오른 고유 진동이 달라 같이도·따로도 움직임).
+            // 고개를 돌리면 도는 쪽 귀는 안쪽으로·반대쪽은 바깥으로 처지고, 위아래로 흔들면 둘 다 살짝 펄럭 — 바깥으로는 25°, 안으로는 15° 까지
+            for j in [J.earL, J.earR] { p.q[j] = simd_slerp(simd_quatf(angle: 0, axis: SIMD3<Float>(0, 1, 0)), p.q[j], 0.4) }
+            let yawRate = acc.x, nod = acc.y
+            for k in 0..<2 {
+                let side: Float = k == 0 ? 1 : -1
+                let w0: Float = k == 0 ? 7.2 : 8.6                                   // 귀마다 다른 고유 진동 (라디안/초)
+                // 몸을 돌리거나 고개를 돌리면 원심력으로 바깥 귀는 벌어지고 안쪽 귀는 몸에 붙음, 걸음마다 아래위로 출렁(빠를수록 크게)
+                let turn = max(-3, min(3, turnRate)) * 0.1 + yawRate * 0.012
+                let stepB: Float = gait == nil ? 0 : min(1, speed / max(0.05, growth.g)) * 0.09 * abs(sin(curT / max(0.05, cur.dur) * 2 * .pi + Float(k) * 0.9))
+                let drive = -turn * side + abs(nod) * 0.006 + stepB + 0.03 * sin(noisePh * (k == 0 ? 0.53 : 0.71) + Float(k) * 2)
+                earA[k] += earW[k] * dt
+                earW[k] += (drive * w0 * w0 - earA[k] * w0 * w0 - earW[k] * 2 * 0.35 * w0) * dt
+                earA[k] = max(-0.26, min(0.44, earA[k]))
+                let j = k == 0 ? J.earL : J.earR
+                p.q[j] = p.q[j] * Q.rz(side * earA[k]) * Q.rx(earA[k] * 0.25 * side)
+            }
+        } else {
+            // 고양이 귀는 서 있어 출렁이지 않음 — 아주 조금만
+            let ek: Float = cat ? 0.12 : 1
+            let flap: Float = abs(earV.y) * 0.4 * ek
+            let outL: Float = (max(0, earV.x) * 0.8) * ek + flap
+            let outR: Float = (min(0, earV.x) * 0.8) * ek - flap
+            let back: Float = earV.x * 0.3 * ek
+            p.q[J.earL] = p.q[J.earL] * Q.rz(outL) * Q.rx(back)
+            p.q[J.earR] = p.q[J.earR] * Q.rz(outR) * Q.rx(-back)
+        }
         // 소리에 맞춘 입
         if voiceT >= 0 {
             let i = Int(voiceT * 60 * voiceRate)

@@ -669,6 +669,7 @@ final class Dog {
     private var turning = false, turnGait = false
     private var pullV: Float = 0
     private var gaitSwitchAt: Double = 0
+    private var earYawPrev: Float = 0
     private var pivoting = false                     // 길 가다 크게 틀어져 제자리에서 도는 중 (0.13.45)
 
     private func supportY(_ x: Float, _ z: Float) -> Float {
@@ -678,7 +679,9 @@ final class Dog {
         // (0.13.46 에서 '디딜 면 찾기'만 고쳐, 걸음마다 쓰는 이 높이는 그대로 스크래처·담요 높이를 따라 허공으로 올라갔다 내려왔음)
         if s.walkWorld?.hidesReal == true { return fy }
         // 담요·방석·패드 위에서는 그 높이만큼 올라섬 (0.1.x 는 바닥 높이만 봐서 묻혔음)
-        var y = fy
+        // 0.13.58: 바닥은 그 자리 바닥 면 높이로 (방·자리마다 1~3cm 다른 것을 맞춤)
+        let fyl = s.room.floorAt(x, z) ?? fy
+        var y = fyl
         let w = SIMD3<Float>(x, fy, z)
         for p in s.props where p.kind == .fixed && p.heldBy == nil {
             if let t = p.top(at: w) { y = max(y, p.pos.y + t) }
@@ -1386,6 +1389,8 @@ final class Dog {
         anim.look = look
         // 먹고 마실 때는 그릇 속을 내려다봄 (입이 사료·물에 닿게)
         anim.lookOn = (act == .eat || act == .drink) ? (phase == 2 ? 0.8 : 1) : ((act == .sleep || act == .potty) ? 0 : 1)
+        anim.turnRate = dt > 1e-4 ? Q.adiff(yaw, earYawPrev) / dt : 0          // 몸 도는 빠르기 (코카 귀 흔들림)
+        earYawPrev = yaw
         var job = anim.tick(dt)
         let lv: SIMD3<Float> = simd_quatf(angle: -yaw, axis: SIMD3<Float>(0, 1, 0)).act(velo)
         job.sway = simd_clamp(lv * (-0.22), SIMD3<Float>(repeating: -0.5), SIMD3<Float>(repeating: 0.5))
