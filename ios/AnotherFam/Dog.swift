@@ -4639,7 +4639,8 @@ extension Dog {
         // 0.13.45: 할 일 고르기를 '앞에서부터 차례로 확률'에서 → 한 번에 무게로 고르기. 전엔 벌레가 둘레에 있으면 거의 늘 사냥(70%)이고
         // 나머지는 창가가 먼저 가져가, 고양이다운 '높은 곳 오르기'는 4% 남짓이라 거의 없었음. 고양이 탐험의 두 줄기 = 사냥 · 오르기
         let fy = s.room.floorY ?? pos.y
-        let near = life.prey.filter { $0.state != .caught && simd_distance(exCur($0.p), pos) < 4.5 }
+        // 0.13.55: 사냥할 벌레는 앞발이 닿는 높이(바닥 위 70cm 안)만 — 전엔 벽 높이 앉은 벌레도 골라, 그 밑에 앉아 8~16초씩 벽을 올려다봤음
+        let near = life.prey.filter { $0.state != .caught && simd_distance(exCur($0.p), pos) < 4.5 && exCur($0.p).y - (s.room.floorY ?? pos.y) < 0.7 }
         let lively: Float = stage == .senior ? 0.55 : (stage == .adult || stage == .mature ? 0.8 : 0.95)
         let dUser = simd_distance(xz, SIMD2<Float>(s.userPos.x, s.userPos.z))
         // 오를 곳: 온실 선반(낮은 계단부터 — 높은 칸은 선반 위에서 이어 뜀)·가구 위(VR 은 저장한 가구와 맞는 면만). 한 번에 뛸 수 있는 높이, 6m 안
@@ -4998,7 +4999,7 @@ extension Dog {
             if !face(tp, dt, rate: 3) { return }
             if anim.posture != "sit" && !anim.busy && actT > 0.6 { anim.setPosture("sit") }
             if now > exploreVoiceAt { exploreVoiceAt = now + Double.random(in: 3...7); if Float.random(in: 0...1) < 0.5 { anim.overlay("chatter"); say("chirp", gain: -18) } }
-            if actT > Float.random(in: 8...16) { begin(.idle, for: 2) }
+            if actT > 3.5 { begin(.idle, for: 0.8) }                              // 0.13.55: 높은 벌레는 잠깐만 올려다봄 (전엔 8~16초)
         }
     }
 

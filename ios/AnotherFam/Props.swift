@@ -53,7 +53,7 @@ final class Prop {
     var inMouth = false
     var thrownAt: Double = 0
     var kickAt: Double = 0                          // 팸 몸에 마지막으로 밀린 때 (0.13.55)
-    var owner = ""                                 // 똥: 누가 싼 것인지 (0.13.55)
+    var messBy = ""                                // 똥: 누가 싼 것인지 (0.13.55)
     /// 물어뜯은 자국 (0.13.55): 패드를 물어뜯을 때마다 한 군데씩 — 찢긴 구멍(속 솜이 보이는 짙은 자리) + 둘레에 흩어진 조각. 새 패드로 갈면 없어짐
     private var tearE: [Entity] = []
     func setTears(_ n: Int) {

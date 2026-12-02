@@ -307,8 +307,8 @@ final class PlaySession {
         return best
     }
     @ObservationIgnored private var seatY: Float?
-    @ObservationIgnored private var seatProbeAt: Double = 0
-    @ObservationIgnored private var seatProbe = false
+    @ObservationIgnored private var seatSeenAt: Double = 0
+    @ObservationIgnored private var seatSeen = false
     @ObservationIgnored private var sitYaw: Float = 0
     @ObservationIgnored private var seatEye: Float = 1
     @ObservationIgnored private var hipStart = SIMD2<Float>(0, 0)       // 앉을 때 처음 어림한 엉덩이
@@ -342,8 +342,8 @@ final class PlaySession {
         // 0.13.55: 눈높이로 '바닥'이어도 엉덩이 밑에 앉는 면(28~85cm)이 보이면 의자 — 스툴에 앉아 팸을 집으려 숙이거나 낮게 앉으면
         // 눈높이만으론 바닥 앉기로 바뀌어, 무릎에 올린 팸이 '바닥에 앉은 무릎 높이'(17cm)에 자리 잡았음 (0.5초마다 확인)
         if raw == 2 {
-            if now > seatProbeAt { seatProbeAt = now + 0.5; seatProbe = seatUnder(head, hy, fy, eye: eye, sitEye: S) != nil }
-            if seatProbe { raw = 1 }
+            if now > seatSeenAt { seatSeenAt = now + 0.5; seatSeen = seatUnder(head, hy, fy, eye: eye, sitEye: S) != nil }
+            if seatSeen { raw = 1 }
         }
         if raw == modeCand { modeCandT += dt } else {
             if modeCand == 0 && raw != 0 { sitYaw = bodyYaw }         // 앉기 시작한 순간의 선 몸 방향
@@ -1114,7 +1114,7 @@ final class PlaySession {
         }
         // 똥마다 누구 것인지 (0.13.55): 생긴 차례대로
         let poopProps = props.filter { $0.id == "poop" }
-        for (i, q) in poopProps.enumerated() where i < home.poopBy.count { q.owner = home.poopBy[i] }
+        for (i, q) in poopProps.enumerated() where i < home.poopBy.count { q.messBy = home.poopBy[i] }
         // 팸들: 저마다 자기 잠자리에서 (잠자리가 없으면 지난 자리, 그것도 없으면 집 자리 둘레에 몸이 겹치지 않게)
         for (n, d) in dogs.enumerated() {
             let pk = petKey(d.pid)
@@ -1606,7 +1606,7 @@ final class PlaySession {
             home = h
         }
         addMessProp(id, at: at)
-        if id == "poop", let q = props.last(where: { $0.id == "poop" }) { q.owner = pid }
+        if id == "poop", let q = props.last(where: { $0.id == "poop" }) { q.messBy = pid }
         if id == "poop" { saveLayout() }
     }
 
@@ -2395,7 +2395,7 @@ final class PlaySession {
         guard let poop = props.first(where: { q in q.id == "poop" && min(q.grabDist(low), q.grabDist(p.pos)) < 0.055 && !scoops.contains(where: { $0.poop === q }) }) else { return }
         var h = home
         h.poops = max(0, h.poops - 1)
-        if let k = h.poopBy.firstIndex(of: poop.owner) { h.poopBy.remove(at: k) } else if !h.poopBy.isEmpty { h.poopBy.removeFirst() }
+        if let k = h.poopBy.firstIndex(of: poop.messBy) { h.poopBy.remove(at: k) } else if !h.poopBy.isEmpty { h.poopBy.removeFirst() }
         if h.poopBy.count > h.poops { h.poopBy.removeFirst(h.poopBy.count - h.poops) }
         home = h
         // 0.13.55: 바닥 똥을 치워도 팸 몸이 깨끗해지지는 않음 (예전: 모든 팸 청결 +2%)
