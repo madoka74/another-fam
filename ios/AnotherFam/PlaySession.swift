@@ -83,7 +83,12 @@ final class PlaySession {
     @ObservationIgnored let ear = VoiceEar()                    // 사람 목소리 (말로 부르기·시키기)
     @ObservationIgnored private var homeLost = false             // 저장된 집 고정점이 기기에 없음 → 기다리지 않고 새로 만들어 확정
     @ObservationIgnored private var oldHomeId: UUID?           // 지난 집을 제때 못 찾아 임시 집을 만든 동안: 늦게라도 찾으면 원래 자리로
-    @ObservationIgnored private var spawned = false
+    @ObservationIgnored private var spawned = false { didSet { if spawned && !oldValue { spawnedAt = CACurrentMediaTime() } } }
+    @ObservationIgnored private var spawnedAt: Double = 0
+    /// 0.13.59: 고정점 고침을 따라 옮기는 문턱 — 켠 뒤 25초(방을 알아보며 큰 고침이 오는 동안)는 1.5cm, 그 뒤엔 5cm·2.3°.
+    /// 그 뒤의 작은 고침은 고개를 돌리거나 물건을 놓을(새 고정점) 때 추적이 고정점 어림을 2~4cm 씩 다시 알려 주는 것이라 실제 세계 자리는 그대로인데,
+    /// 그만큼 장난감·쿠션·팸을 옮겨 고개를 좌우로 돌리면 물건이 살짝 따라오는 듯 보였고(어지러움), 무언가 놓을 때 닿지도 않은 장난감이 갑자기 움직였음
+    private var followLim: Float { CACurrentMediaTime() - spawnedAt < 25 ? 0.015 : 0.05 }
     @ObservationIgnored private var makingHome = false
     @ObservationIgnored private var held: [Prop?] = [nil, nil]
     @ObservationIgnored private var wasGrab = [false, false]
@@ -762,7 +767,7 @@ final class PlaySession {
         let d = m * a.inverse
         // 0.13.55: 1.5cm·0.7° 안의 고침은 무시 — 고개를 빨리 돌릴 때 고정점이 mm 단위로 왔다 갔다 하는 것을 그대로 따라 옮겨,
         // 쿠션·장난감·팸이 좌우로 흔들려 울렁거렸음 (실제로 어긋난 것은 그보다 크므로 그때만 옮김)
-        guard PlaySession.moved(d, 0.015) else { return }
+        guard PlaySession.moved(d, followLim) else { return }
         homeApplied = m
         let dy = PlaySession.yawOf(d)
         let fy = room.floorY
@@ -782,7 +787,7 @@ final class PlaySession {
     /// 바닥 물건 하나를 자기 고정점 자리로 (강아지가 그 위에 있었으면 같이)
     private func followAnchor(_ p: Prop, _ id: UUID) {
         guard p.heldBy == nil, let m = anchorM[id] else { return }
-        if let ap = anchorApplied[id], !PlaySession.moved(m * ap.inverse, 0.015) { return }      // 0.13.55: 작은 떨림은 무시 (위와 같음)
+        if let ap = anchorApplied[id], !PlaySession.moved(m * ap.inverse, followLim) { return }      // 0.13.55: 작은 떨림은 무시 (위와 같음)
         anchorApplied[id] = m
         let fy = room.floorY ?? m.columns.3.y
         let before = PlaySession.pose(p.pos, yaw: PlaySession.yawOf(p.entity.transformMatrix(relativeTo: nil)))

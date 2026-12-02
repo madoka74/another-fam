@@ -573,9 +573,10 @@ final class Dog {
         // 제자리에서 끝까지 한 바퀴 도는 모습이 늘 같아 어색했음 (실제 강아지·고양이는 반쯤 돌고 나머지는 걸으며 휨)
         if !crawler && (abs(dy) > 1.4 || (pivoting && abs(dy) > 0.9)) {
             pivoting = true
-            anim.setGait(dy > 0 ? "pivot_l" : "pivot_r")
+            let side = pivotSide(dy)
+            anim.setGait(side > 0 ? "pivot_l" : "pivot_r")
             let r = (anim.pivotRate ?? 0) * dt
-            yaw += max(-r, min(r, dy))
+            yaw += (side > 0) == (dy > 0) ? max(-r, min(r, dy)) : side * r
             return 0
         }
         pivoting = false
@@ -588,7 +589,7 @@ final class Dog {
             if anim.gait == nil || anim.gait!.hasPrefix("pivot") || s.now - gaitSwitchAt > 0.7 { anim.setGait(gn); gaitSwitchAt = s.now }
         }
         let v = anim.speed
-        let omega: Float = crawler ? 1.2 : min(4.5, max(0.5, v / (0.2 * g)))
+        let omega: Float = crawler ? 1.2 : min(4.5, max(0.5, v / (0.2 * g), anim.pivotCarry))
         yaw += max(-omega * dt, min(omega * dt, dy))
         let step: Float = min(dw, v * dt)
         let dir = SIMD2<Float>(sin(yaw), cos(yaw))
@@ -654,11 +655,12 @@ final class Dog {
         // 0.13.45: 제자리 돌기 걸음 중엔 그 걸음이 디딘 발을 붙인 채 도는 빠르기로만 (전엔 초당 2.8 라디안으로 돌려 발이 옆으로 미끄러졌음)
         // 0.13.55: 걸음이 아직 섞여 들어오는 중이어도 초당 0.9 라디안은 돎 (자세를 바꾸는 중이라 걸음이 늦게 붙으면 발만 구르고 안 돌았음)
         let r = anim.pivotRate.map { max($0, 0.9) } ?? min(rate, baby ? 1.2 : (stage == .senior ? 1.8 : 2.8))
-        yaw += max(-r * dt, min(r * dt, dy))
+        let side = pivotSide(dy)
+        yaw += (side > 0) == (dy > 0) ? max(-r * dt, min(r * dt, dy)) : side * r * dt
         let young = baby || stage.rawValue < Stage.social.rawValue
         if !anim.busy && path.isEmpty {
             // 제자리에서 돌 땐 '걷기' 대신 제자리 돌기 걸음(앞발은 도는 쪽, 뒷발은 반대쪽으로 옮겨 디딤) — 0.10.13. 도는 쪽이 바뀌면 걸음도 바꿈
-            let want = young ? gaitName(0) : (dy > 0 ? "pivot_l" : "pivot_r")
+            let want = young ? gaitName(0) : (side > 0 ? "pivot_l" : "pivot_r")
             if !anim.moving || (turnGait && anim.gait != want) { anim.setGait(want); turnGait = true }
         } else if turnGait && !turning {
             turnGait = false
@@ -666,10 +668,21 @@ final class Dog {
         }
         return abs(dy) < 0.25
     }
+    /// 제자리 돌기 방향 (+1 왼쪽): 이미 한쪽으로 도는 중이면 거의 뒤(150° 넘게)를 볼 때까진 그 방향 그대로 (0.13.59) — 바로 뒤를 볼 땐
+    /// 목표가 조금만 움직이거나 길 점이 바뀌어도 왼쪽↔오른쪽이 번갈아 바뀌어, 바뀔 때마다 걸음이 처음부터 섞여 돌다가 갑자기 느려졌음
+    private func pivotSide(_ dy: Float) -> Float {
+        let s0: Float = dy > 0 ? 1 : -1
+        if let gn = anim.gait, gn.hasPrefix("pivot") {
+            let cur: Float = gn == "pivot_l" ? 1 : -1
+            if cur != s0 && abs(dy) > 2.6 { return cur }
+        }
+        return s0
+    }
     private var turning = false, turnGait = false
     private var pullV: Float = 0
     private var gaitSwitchAt: Double = 0
     private var earYawPrev: Float = 0
+    private var moveRate: Float = 0, moveXZPrev = SIMD2<Float>(0, 0)
     private var pivoting = false                     // 길 가다 크게 틀어져 제자리에서 도는 중 (0.13.45)
 
     private func supportY(_ x: Float, _ z: Float) -> Float {
@@ -727,8 +740,11 @@ final class Dog {
     /// 지금 물고 갈·놀 장난감(target)과 입에 문 것은 빼고, 가만히 누워 있을 땐 밀지 않음
     private func kickToys() {
         guard act != .held, act != .fall, onPerch == nil, s.walkWorld?.hidesReal != true, let fy = s.room.floorY else { return }
-        let mv = anim.speed
-        let turningNow = turning || pivoting
+        // 0.13.59: 도는 중인지는 실제로 몸이 도는 빠르기로 — '돌기' 표시(turning)는 다른 일로 바뀐 뒤에도 남아 있을 수 있어, 가만 서 있는
+        // 팸 곁의 장난감이 0.25초마다 밀려 슬금슬금 미끄러졌음. 미는 세기도 움직임만큼 (가만 돌 땐 살짝)
+        let mv = moveRate
+        let tr = abs(anim.turnRate)
+        let turningNow = (turning || pivoting) && tr > 0.4
         guard mv > 0.04 || turningNow else { return }
         let f = SIMD2<Float>(fwd.x, fwd.z)
         let a = xz - f * 0.12 * g, b = xz + f * 0.17 * g
@@ -739,7 +755,7 @@ final class Dog {
             let near = a + ab * u, dv = q - near, dd = simd_length(dv)
             guard dd < 0.07 * g + t.radius else { continue }
             let n = dd > 1e-3 ? dv / dd : SIMD2<Float>(-f.y, f.x)
-            let push = n * (0.25 + mv * 0.9) + f * mv * 0.5
+            let push = n * (min(0.25, 0.06 + mv * 0.5 + (turningNow ? tr * 0.05 : 0)) + mv * 0.6) + f * mv * 0.5
             t.kickAt = s.now
             t.setVelocity(SIMD3<Float>(push.x, 0.04, push.y), spin: SIMD3<Float>(push.y, 0, -push.x) * 8)
         }
@@ -1391,6 +1407,8 @@ final class Dog {
         anim.lookOn = (act == .eat || act == .drink) ? (phase == 2 ? 0.8 : 1) : ((act == .sleep || act == .potty) ? 0 : 1)
         anim.turnRate = dt > 1e-4 ? Q.adiff(yaw, earYawPrev) / dt : 0          // 몸 도는 빠르기 (코카 귀 흔들림)
         earYawPrev = yaw
+        moveRate = dt > 1e-4 ? min(2, simd_distance(xz, moveXZPrev) / dt) : 0          // 실제로 옮겨 간 빠르기 (장난감 밀기)
+        moveXZPrev = xz
         var job = anim.tick(dt)
         let lv: SIMD3<Float> = simd_quatf(angle: -yaw, axis: SIMD3<Float>(0, 1, 0)).act(velo)
         job.sway = simd_clamp(lv * (-0.22), SIMD3<Float>(repeating: -0.5), SIMD3<Float>(repeating: 0.5))
@@ -4059,6 +4077,8 @@ extension Dog {
         guard s.now < purrUntil, s.now > nextPurr, !baby || age > 10 else { return }
         // 0.13.18: 골골 한 토막 = 숨 한 번(들숨·날숨, 2.3초 안팎 — 숨이 바뀌는 조용한 때에서 자름)이라, 토막 길이에 맞춰 바로 이어 냄
         // (0.13.15 는 2초씩 아무 데서나 자른 토막을 1.9초마다 겹쳐 내 숨 도중에 끊기고 크기가 튀었음)
+        // 0.13.59: 소리 바꿈 — 예전 녹음(449926)은 100~200Hz 낮은 울림뿐이라 경계하며 그르렁대는 소리처럼 들렸음 → 650575(숨 들고 나는 게 또렷한
+        //  부드러운 골골, 100~400Hz)에서 숨 한 번씩(2.7~3.2초) 6토막, 70Hz 아래 웅웅거림은 덜어 냄 (tools 없이 직접 자름)
         let n = SoundBank.shared.play("cat/purr", on: mouth, gain: -19)    // 골골은 입을 벌리지 않음 (say 는 입을 맞춰 벌림)
         nextPurr = s.now + Double(max(1.2, (n.map { SoundBank.shared.duration($0) } ?? 1.94) - 0.04))
     }

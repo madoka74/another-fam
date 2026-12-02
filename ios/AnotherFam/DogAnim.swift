@@ -74,13 +74,18 @@ final class DogAnimator {
     var inTransition: Bool { !queue.isEmpty || (cur.tag == "trans" && curT < cur.dur) }
     var current: String { cur.name }
     /// 지금 걸음의 빠르기 (m/s, 실제 크기)
-    var speed: Float { gait != nil ? cur.speed * rate * growth.g * fade : 0 }
+    /// 0.13.59: 섞는 동안 빠르기는 '바꾸기 전 빠르기 → 새 걸음 빠르기'로 이어짐. 전엔 0 → 새 걸음 빠르기라 걸음을 바꿀 때마다(걷기↔빠른 걸음,
+    /// 왼쪽↔오른쪽 제자리 돌기) 몸이 0.2초 남짓 거의 멈췄다가 다시 나가, 돌다가·걷다가 갑자기 아주 느려지는 '랙 걸린 듯한' 움직임이 자주 나왔음
+    private var fromSpeed: Float = 0, fromPivot: Float = 0
+    var speed: Float { gait != nil ? fromSpeed + (cur.speed * rate * growth.g - fromSpeed) * min(1, fade) : 0 }
     /// 그 걸음의 제 빠르기 (m/s, 실제 크기 — 섞는 중 아님)
     func gaitSpeed(_ n: String) -> Float { (D.clips[n]?.speed ?? 0) * rate * growth.g }
     /// 제자리 돌기 걸음(pivot_l·r)이 디딘 발을 땅에 붙인 채 도는 빠르기 (라디안/초) — tools/dog_anim.py PIVOT_W 와 같은 값 (0.13.45)
     static let pivotW: Float = 2.0
     /// 지금 제자리 돌기 걸음을 하는 중이면 그 도는 빠르기 (섞이는 동안은 그만큼만), 아니면 nil
-    var pivotRate: Float? { (gait?.hasPrefix("pivot") ?? false) ? DogAnimator.pivotW * rate * fade : nil }
+    /// 제자리 돌기에서 걷기로 막 바꾼 동안 남은 도는 빠르기 (섞는 동안 줄어듦) — 걸으며 마저 돌 때 갑자기 느려지지 않게
+    var pivotCarry: Float { gait != nil && !(gait!.hasPrefix("pivot")) ? fromPivot * (1 - min(1, fade)) : 0 }
+    var pivotRate: Float? { (gait?.hasPrefix("pivot") ?? false) ? fromPivot + (DogAnimator.pivotW * rate - fromPivot) * min(1, fade) : nil }
 
     private func start(_ c: Clip, fade f: Float) {
         // 0.12.1: 섞기 시작점은 '몸 동작만의 자세'(머리 겹치기·바라보기·숨·꼬리 흔들기를 얹기 전).
@@ -91,6 +96,7 @@ final class DogAnimator {
         fadeDur = max(0.01, f)
         cur = c
         curT = 0
+        fromSpeed = 0; fromPivot = 0
     }
 
     /// 자세 바꾸기. 이음 동작 길을 찾아 차례로
@@ -141,12 +147,14 @@ final class DogAnimator {
     /// 걷기·뛰기 (nil 이면 멈춤). 서 있는 자세(갓난 강아지는 엎드린 자세)에서만
     func setGait(_ g: String?) {
         if g == gait { return }
+        let sp0 = speed, pv0 = pivotRate ?? 0
         if let g, let st = gaitStash, st.gait == g, queue.isEmpty, !oneShot {
             // 조금 전(0.4초 안)에 멈추거나 바꾼 걸음을 다시 — 멈추기 전 걸음을 그 박자 그대로 이어 감 (다리가 첫 장에 얼어붙은 채 몸만 돌던 것)
             // 같은 화면이면 그대로, 시간이 조금 지났으면 지금 자세에서 짧게(0.1초) 섞어 들어감
             gait = g; cur = st.clip; curT = st.t
             if st.age <= 0 { from = st.from; fade = st.fade; fadeDur = st.fadeDur }
             else { from = bodyPose; fade = max(0, min(st.fade, 1) - 0.15); fadeDur = 0.1 }
+            fromSpeed = sp0; fromPivot = pv0
             gaitStash = nil
             return
         }
@@ -160,6 +168,7 @@ final class DogAnimator {
             let ph = cur.tag == "loco" ? curT / max(0.01, cur.dur) : 0
             start(c, fade: 0.22)
             curT = ph * c.dur
+            fromSpeed = sp0; fromPivot = pv0
         } else if let c = D.clips[posture] {
             start(c, fade: 0.25)
         }
