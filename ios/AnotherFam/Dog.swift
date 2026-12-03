@@ -581,15 +581,30 @@ final class Dog {
         }
         pivoting = false
         // 가까운 목표·좁은 곳(길 점이 가까움)에선 걷기
-        let level = dw < 0.25 && path.count > 1 ? 0 : (d > 2.0 ? fast : (d > 0.8 ? min(fast, 1) : 0))
+        var level = dw < 0.25 && path.count > 1 ? 0 : (d > 2.0 ? fast : (d > 0.8 ? min(fast, 1) : 0))
+        // 0.13.63: 꺾을 땐 속도를 줄임 — 뛰는 채 초당 4.5 라디안으로 꺾어 디딘 발이 옆으로 쓸려 미끄러지듯(스케이트) 보였음.
+        // 지금 30° 넘게 틀어져 있거나, 1m 안 다음 길 점에서 35° 넘게 꺾이면 한 단계(50°·60° 넘으면 걷기까지) — 줄일 땐 0.7초 기다리지 않음
+        var turnCap = 2
+        if abs(dy) > 0.5 { turnCap = abs(dy) > 0.9 ? 0 : 1 }
+        if path.count > 1, dw < 1.0 {
+            let a1 = path[1] - wp
+            if simd_length(a1) > 0.05 {
+                let tturn = abs(Q.adiff(atan2(a1.x, a1.y), want))
+                if tturn > 0.6 { turnCap = min(turnCap, tturn > 1.05 ? 0 : 1) }
+            }
+        }
+        let slowForTurn = level > turnCap
+        level = min(level, turnCap)
         // 0.13.48: 걸음 바꾸기는 0.7초에 한 번까지 — 거리·살금살금 경계(1.2m 등)에서 걸음이 매 화면 바뀌면 섞는 중인 다리는 거의 안 움직이는데
         // 몸은 빠르기대로 나가 미끄러지듯 보였음 (탐험 사냥에서 벌레가 움직일 때 특히)
         let gn = gaitName(level)
         if gn != anim.gait {
-            if anim.gait == nil || anim.gait!.hasPrefix("pivot") || s.now - gaitSwitchAt > 0.7 { anim.setGait(gn); gaitSwitchAt = s.now }
+            if anim.gait == nil || anim.gait!.hasPrefix("pivot") || s.now - gaitSwitchAt > 0.7 || slowForTurn { anim.setGait(gn); gaitSwitchAt = s.now }
         }
         let v = anim.speed
-        let omega: Float = crawler ? 1.2 : min(4.5, max(0.5, v / (0.2 * g), anim.pivotCarry))
+        // 도는 반경: 걷기 몸 길이(20cm × 크기), 빠를수록 넓게(뛰기 35cm) — 디딘 발이 옆으로 쓸리지 않는 만큼 (0.13.63)
+        let rad: Float = (0.2 + 0.1 * min(1.5, max(0, v / max(0.3, g) - 0.5))) * g
+        let omega: Float = crawler ? 1.2 : min(4.5, max(0.5, v / rad, anim.pivotCarry))
         yaw += max(-omega * dt, min(omega * dt, dy))
         let step: Float = min(dw, v * dt)
         let dir = SIMD2<Float>(sin(yaw), cos(yaw))
@@ -654,14 +669,19 @@ final class Dog {
             if turnGait { turnGait = false; if path.isEmpty { anim.setGait(nil) } }
             return true
         }
-        // 0.13.55: 거의 다 돌았으면(17° 안) 발을 구르지 않고 몸만 살짝 — 전엔 6° 까지 제자리 돌기 걸음을 이어, 보는 대상(나·장난감)이
-        // 조금씩 움직이면 제자리에서 발을 계속 동동 굴렀음(높은 곳에서 일어날 때·바닥에서 멈춘 채 나를 볼 때)
-        if abs(dy) < 0.3 {
+        // 0.13.63 제자리 발 구르기(종종종) 정리: 한 번 돌기 시작하면 거의 끝까지(6° 안) 돌고 멈춤, 멈춘 뒤 1초는 50° 안이면 새로 돌지 않고
+        // 고개·몸을 천천히(발 없이 무게 옮기듯) 맞춤. 전엔 30° 에서 멈췄다 45° 에서 다시 돌아, 보는 대상(나·쿠션·벌레)이 조금씩 움직이면
+        // 한 발 디디고 멈추고를 되풀이했음 (걸음이 붙는 데 0.2초라 한 번에 한 발씩만 디딤)
+        if !turning && s.now < turnRestAt && abs(dy) < 0.9 {
+            yaw += max(-0.5 * dt, min(0.5 * dt, dy))
+            return abs(dy) < 0.45
+        }
+        if turning && abs(dy) < 0.1 {
             if turnGait { turnGait = false; if path.isEmpty { anim.setGait(nil) } }
             turning = false
-            // 0.13.61: 발을 안 옮기는 작은 맞춤은 초당 0.5 라디안(무게 옮기듯)만 — 1.2 는 발이 선 채 몸이 눈에 띄게 돌았음
+            turnRestAt = s.now + 1
             yaw += max(-0.5 * dt, min(0.5 * dt, dy))
-            return abs(dy) < 0.25
+            return true
         }
         // 0.13.61: 다른 동작(냄새 맡기·짖기 등)을 하는 중이라 발을 디딜 수 없으면 몸을 돌리지 않고 기다림 — 전엔 동작을 하며 발은 그대로 둔 채
         // 몸만 초당 2.8 라디안으로 빙글 돌았음 ('발 안 움직이면서 회전'). 걸어가는 중(길이 있고 걷는 걸음)이면 걸음이 돌림
@@ -703,6 +723,28 @@ final class Dog {
     private var pullV: Float = 0
     private var gaitSwitchAt: Double = 0
     private var earYawPrev: Float = 0
+    private var turnRestAt: Double = 0
+    /// 뛰기 전·자리 잡기 전에 그쪽으로 몸을 돌림 (0.13.63): 제자리 돌기 걸음으로 발을 디디며, 다 돌 때까지 (시간 다 됐다고 옆·뒤를 본 채 뛰지 않게).
+    /// 다른 동작 중이면 기다림(붙들어 둔 동작은 멈춤). 8초가 지나도 못 돌면 마지막으로 그쪽을 보게 맞춤 — 옆·뒤로 뛰는 일은 없게
+    @discardableResult
+    private func turnTo(_ t: SIMD3<Float>, _ dt: Float, tol: Float = 0.3, giveUp: Bool = false) -> Bool {
+        let want = atan2(t.x - pos.x, t.z - pos.z)
+        let dy = Q.adiff(want, yaw)
+        if abs(dy) < tol || giveUp {
+            if giveUp { yaw = want }
+            if turnGait { turnGait = false; anim.setGait(nil) }
+            return true
+        }
+        if anim.busy && !anim.moving { if anim.holding { anim.stop() }; return false }
+        if anim.posture != standName && !anim.moving { if !anim.inTransition { anim.setPosture(standName) }; return false }
+        let young = baby || stage.rawValue < Stage.social.rawValue
+        let g0 = young ? gaitName(0) : (dy > 0 ? "pivot_l" : "pivot_r")
+        if anim.gait != g0 { anim.setGait(g0) }
+        turnGait = true
+        let r = max(0.6, anim.pivotRate ?? 1.0) * dt
+        yaw += max(-r, min(r, dy))
+        return false
+    }
     private var moveRate: Float = 0, moveXZPrev = SIMD2<Float>(0, 0)
     private var pivoting = false                     // 길 가다 크게 틀어져 제자리에서 도는 중 (0.13.45)
 
@@ -2967,10 +3009,17 @@ final class Dog {
         if spinFollow && s.now > spunAt && !anim.busy {
             if anim.posture == "sit" { anim.setPosture(standName); lureT = 0; return }
             if anim.posture == "stand" && l > 0.05 {
+                // 0.13.63: 간식이 도는 쪽으로만 돎 — 간식이 등 뒤쪽(180° 언저리)에 있으면 왼쪽·오른쪽 판단이 매 화면 바뀌어 걸음이 번갈아
+                // 바뀌며 '뭐에 걸린 듯' 못 돌았음 (간식을 빨리 돌려 팸이 뒤처지는 방향에서). 앞질렀으면(반대쪽 30° 안) 멈춰 기다림
                 let dyS = Q.adiff(atan2(d.x, d.y), yaw)
-                anim.setGait(dyS > 0 ? "pivot_l" : "pivot_r"); turnGait = true
-                let r = max(1.2, anim.pivotRate ?? 0) * dt
-                yaw += max(-r, min(r, dyS))
+                let dirS: Float = spinAcc > 0 ? 1 : -1
+                var turn = dyS
+                if dyS * dirS < 0 { turn = abs(dyS) > 0.5 ? dirS * (2 * .pi - abs(dyS)) : 0 }
+                if abs(turn) > 0.04 {
+                    anim.setGait(dirS > 0 ? "pivot_l" : "pivot_r"); turnGait = true
+                    let r = max(1.2, anim.pivotRate ?? 0) * dt
+                    yaw += max(-r, min(r, turn))
+                }
             }
         } else if wasFollow && !spinFollow && turnGait && (anim.gait?.hasPrefix("pivot") ?? false) {
             turnGait = false; anim.setGait(nil)                 // 따라 돌기를 멈춤 — 걸음을 내림 (한 번만)
@@ -3470,13 +3519,22 @@ final class Dog {
                 }
                 toP = t
             }
+            // 0.13.63: 디딜 자리(가운데에서 비켜 났을 수 있음)를 바라본 뒤 뜀 — 옆으로 뛰어오르지 않게
+            phase = 10; actT = 0
+        case 10:
+            if !turnTo(toP, dt, tol: 0.25, giveUp: actT > 6) { return }
             anim.play("jump_up", then: "stand")
             phase = 3; actT = 0
         case 3:
             let u = min(1, max(0, (actT - 0.3) / 0.4))
-            let arc: Float = 0.08 * sin(.pi * u)
+            // 0.13.63 뛰는 길: 오를 땐 먼저 높이 오르고(빨리 올라 늦게 멈춤) 면 높이보다 조금(높이의 12% + 5cm) 더 떴다가 내려앉음 —
+            // 전엔 높이를 고르게(smoothstep) 올려, 가로로 면 가장자리를 지날 때 아직 면 높이보다 낮아 가장자리를 뚫고 지나갔음.
+            // 내려갈 땐 거꾸로 위에서 머물다 나중에 떨어짐 (위 면 가장자리를 뚫지 않게)
+            let dh = toP.y - fromP.y
+            let e: Float = dh >= 0 ? 1 - (1 - u) * (1 - u) * (1 - u) : u * u * u
+            let arc: Float = (dh >= 0 ? 0.05 + 0.12 * dh : 0.04) * sin(.pi * u)
             pos = fromP + (toP - fromP) * u
-            pos.y = fromP.y + (toP.y - fromP.y) * Q.ss(u) + arc
+            pos.y = fromP.y + dh * e + arc
             if actT > 0.9 {
                 onPerch = pc; phase = 4; perchAim = nil; fx("thump", gain: pc.lap ? -32 : -26)
                 perchVisits.removeAll { s.now - $0.at > 300 }; perchVisits.append((pc.center, s.now))
@@ -3493,7 +3551,11 @@ final class Dog {
                 } else {
                     if s.explorePid == pid {
                         // 탐험 중 가구 위 (0.13.45): 오래 눕지 않고 앉아 둘러봄 4~12초 — 그다음 이어 뛰거나 내려옴 (전엔 1~3분 누워 있었음)
-                        anim.setPosture(Bool.random() ? "sit" : "loaf"); until = s.now + Double.random(in: 4...12)
+                        // 0.13.63: 앉기 전에 트인 쪽(방 안쪽·벌레 쪽)으로 돌아섬 — 내려앉은 방향 그대로 벽을 보고 멍하니 앉아 있었음
+                        until = s.now + Double.random(in: 4...12)
+                        perchLook = openDir(onPerch: true)
+                        if perchLook != nil { phase = 11; actT = 0; return }
+                        anim.setPosture(Bool.random() ? "sit" : "loaf")
                     } else {
                         anim.setPosture((cat ? ["loaf", "curl", "sit", "down"] : ["rest", "curl", "sit", "sploot"]).randomElement() ?? "rest"); until = s.now + Double.random(in: cat ? 60...200 : 30...120)
                     }
@@ -3518,7 +3580,7 @@ final class Dog {
                     let fy0 = s.room.floorY ?? pos.y
                     let ex = s.explorePid == pid
                     let hops = perchHops(pc)
-                    let upP: Float = ex ? 0.55 : (cat ? 0.3 : 0.08)
+                    let upP: Float = ex ? 0.75 : (cat ? 0.3 : 0.08)        // 탐험: 곁에 더 높은 면이 있으면 대개 이어 오름 (0.13.63)
                     if Float.random(in: 0...1) < upP, let up = pickHop(hops.up), hopShelf(up) { return }
                     let tooHigh = pos.y - fy0 > jumpDownMax()
                     if tooHigh || Float.random(in: 0...1) < (cat ? 0.6 : 0.4), let dn = pickHop(hops.down), hopShelf(dn) { return }
@@ -3554,16 +3616,22 @@ final class Dog {
             toP = SIMD3<Float>(perchSpot.x, fy, perchSpot.y)
             onPerch = nil
             phase = 6; actT = 0
+        case 11:
+            // 가구 위에서 트인 쪽으로 돌아선 뒤 앉음 (0.13.63)
+            if let t = perchLook, !turnTo(t, dt, giveUp: actT > 4) { return }
+            perchLook = nil
+            anim.setPosture(Bool.random() ? "sit" : "loaf")
+            phase = 4
         case 8:
             // 선반 위: 벽을 따라 (지금 바라보는 쪽에 가까운 방향으로) 돌고 앉음 — 창턱이면 바깥을 보며 식빵·앉기
             let sg: Float = simd_dot(fwd, pc.ax) >= 0 ? 1 : -1
-            if !face(pos + pc.ax * (sg * 0.5), dt, rate: 3) && actT < 3 { return }
+            if !turnTo(pos + pc.ax * (sg * 0.5), dt, giveUp: actT > 5) { return }
             // 탐험 중엔 웅크려 자는 듯한 자세(curl·down) 없이 앉거나 식빵으로 둘러봄 (0.13.60: 선반에 올라 자는 것처럼 보였음)
             anim.setPosture(pc.window || s.explorePid == pid ? (Bool.random() ? "loaf" : "sit") : (["loaf", "sit", "curl", "down"].randomElement() ?? "loaf"))
             phase = 4
         case 9:
             // 선반 → 더 높은 선반 (0.13.40): 오를 쪽을 보고 뛰어오름
-            if !face(toP, dt, rate: 4) && actT < 2.5 { return }
+            if !turnTo(toP, dt, giveUp: actT > 8) { return }
             anim.play(toP.y < pos.y - 0.05 ? "jump_down" : "jump_up", then: "stand")     // 한 칸 아래 선반으로는 뛰어내리는 동작 (0.13.45)
             phase = 3; actT = 0
         case 7:
@@ -3578,7 +3646,8 @@ final class Dog {
             }
             if anim.moving { anim.setGait(nil) }
             // 내려다보고 뛰어내릴 쪽으로
-            if !face(SIMD3<Float>(perchSpot.x, pos.y, perchSpot.y), dt, rate: 4) && actT < 4.5 { return }
+            // 0.13.63: 다 돌 때까지 (전엔 4.5초가 지나면 보던 쪽 그대로 — 옆·뒤로 뛰어내렸음)
+            if !turnTo(SIMD3<Float>(perchSpot.x, pos.y, perchSpot.y), dt, tol: 0.25, giveUp: actT > 10) { return }
             fromP = pos
             toP = SIMD3<Float>(perchSpot.x, toP.y, perchSpot.y)
             onPerch = nil
@@ -3597,6 +3666,7 @@ final class Dog {
         }
     }
     private var fromP = SIMD3<Float>(0, 0, 0), toP = SIMD3<Float>(0, 0, 0)
+    private var perchLook: SIMD3<Float>?
     private var perchSpot = SIMD2<Float>(0, 0)
     private var perchPullT: Float = 0
     private var perchStayUntil: Double = 0
@@ -4768,7 +4838,7 @@ extension Dog {
         let e = min(1, p.energy * 3)
         var opts: [(w: Float, k: Int)] = [
             (near.isEmpty ? 0 : 0.42 * lively + 0.08 * e, 0),          // 사냥
-            (climbs.isEmpty ? 0 : (0.30 + 0.12 * lively) * (0.4 + 0.6 * e), 1),   // 오르기
+            (climbs.isEmpty ? 0 : (0.5 + 0.2 * lively) * (0.5 + 0.5 * e), 1),     // 오르기 (0.13.63: 더 자주 — 바닥에서만 돌아다녔음)
             (0.10, 2),                                                   // 창가 구경
             (dUser > 3.2 ? 0.15 + 0.3 * p.bond : 0, 3),                  // 멀리 간 나를 따라옴
             (near.isEmpty ? 0.3 : 0, 4),                                 // 먼 벌레 쪽으로 (다른 방이면 문 앞에서 기다림)
@@ -4840,15 +4910,25 @@ extension Dog {
     /// 탐험 중 쉴 때 벽·가구 코앞(50cm 안이 막힘)을 보고 서 있지 않게 — 가장 트인 쪽(여덟 방향 중 2m 안에서 가장 멀리 갈 수 있는 쪽)으로 몸을 돌림 (0.13.45)
     private func exFaceOpen() {
         guard onPerch == nil else { return }
+        exFaceTo = openDir(onPerch: false)
+    }
+    /// 트인 쪽 (0.13.63 — 바닥·가구 위 모두): 지금 보는 쪽이 50cm 안에서 막혀 있으면 8방향 중 가장 멀리 트인 쪽. 가구 위면 가장자리 너머
+    /// (70cm 안의 걸을 수 없는 칸은 건너뜀) 바닥이 트인 쪽. 곁(3m 안)에 움직이는 벌레가 있으면 그쪽
+    private func openDir(onPerch up: Bool) -> SIMD3<Float>? {
         let nav = s.room.nav
-        guard nav.ready, !nav.open else { return }
+        guard nav.ready, !nav.open else { return nil }
+        if up, let l = exLife, let pr = l.prey.filter({ $0.state != .caught && $0.state != .rest && simd_distance(exCur($0.p), pos) < 3 }).first {
+            let p = exCur(pr.p); return SIMD3<Float>(p.x, pos.y, p.z)
+        }
         func free(_ d: SIMD2<Float>) -> Float {
             var k: Float = 0.1
-            while k < 2.0 { let q = xz + d * k; if !nav.walkable(q.x, q.y) { break }; k += 0.1 }
-            return k
+            if up { while k < 0.7 { let q = xz + d * k; if nav.walkable(q.x, q.y) { break }; k += 0.1 } }
+            let k0 = k
+            while k < 3.0 { let q = xz + d * k; if !nav.walkable(q.x, q.y) { break }; k += 0.1 }
+            return k - k0
         }
         let f = SIMD2<Float>(fwd.x, fwd.z)
-        guard simd_length(f) > 0.1, free(simd_normalize(f)) < 0.5 else { return }
+        guard simd_length(f) > 0.1, free(simd_normalize(f)) < (up ? 1.0 : 0.5) else { return nil }
         var best: (d: SIMD2<Float>, k: Float)?
         for i in 0..<8 {
             let a = Float(i) * .pi / 4
@@ -4856,7 +4936,8 @@ extension Dog {
             let k = free(d)
             if best == nil || k > best!.k { best = (d, k) }
         }
-        if let b = best, b.k > 0.6 { exFaceTo = SIMD3<Float>(pos.x + b.d.x, pos.y, pos.z + b.d.y) }
+        if let b = best, b.k > 0.6 { return SIMD3<Float>(pos.x + b.d.x, pos.y, pos.z + b.d.y) }
+        return nil
     }
 
     /// 탐험 중 이동 빠르기: 1.5m 넘게 멀면 종종걸음 (기운 20% 밑이면 걸음). 탐험이 아니면 늘 걸음
@@ -5030,6 +5111,14 @@ extension Dog {
             if !exIdleSeen { exIdleSeen = true; exFaceOpen() }
             if let t = exFaceTo, !anim.busy, face(t, dt, rate: 3) { exFaceTo = nil }
         } else { exIdleSeen = false; exFaceTo = nil }
+        // 0.13.63 채터링: 바닥이든 가구 위든, 쉬거나 둘러보는 중 곁(2.5m)에서 벌레가 날거나 뛰는데 앞발이 닿지 않는(높거나 멀리 있는) 동안
+        // 이빨을 딱딱거리며 짹짹 (실제 고양이가 창밖 새·날벌레를 볼 때). 전엔 창턱·높은 벌레 사냥 때만 해서 거의 들을 수 없었음
+        if (act == .idle || act == .watch || (act == .perch && (phase == 4 || phase == 8))), now > exploreVoiceAt, !anim.busy,
+           let pr = life.prey.first(where: { $0.state == .fly || $0.state == .hop }),
+           simd_distance(exCur(pr.p), pos) < 2.5 {
+            exploreVoiceAt = now + Double.random(in: 4...9)
+            if Float.random(in: 0...1) < 0.55 { anim.overlay("chatter"); say("chirp", gain: -16) }
+        }
         // 창턱 위: 바깥 참새·나무를 보며 채터링
         if act == .perch && phase == 4, let pc = onPerch, pc.window, now > exploreVoiceAt {
             exploreVoiceAt = now + Double.random(in: 4...10)

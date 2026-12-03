@@ -53,7 +53,7 @@ final class NavGrid {
         ox = x; oz = z
         for i in 0..<seen.count { seen[i] = 0; block[i] = 0 }
         byAnchor.removeAll()
-        tallH.removeAll(); tallFirst.removeAll(); tallN.removeAll(); liveBlock.removeAll()
+        tallBy.removeAll(); tallFirst.removeAll(); tallN.removeAll(); liveBlock.removeAll()
         seenCount = 0
     }
 
@@ -72,19 +72,27 @@ final class NavGrid {
     /// 한 그물 조각의 표본으로 갱신 (그 조각이 전에 막았던 칸은 풀고 새로 막음)
     /// 지금 스캔에 보인 바닥 아닌 것 (0.13.61, 가상 세계에서 저장 공간에 없는 현실 사물 채우기): 칸마다 가장 높은 곳·처음 본 때·본 횟수.
     /// 한 번 굳으면(2번 넘게 2초 넘게 보임) 그 동안 지우지 않음 — 어나더 스페이스처럼 나타났다 사라졌다 하지 않게
-    private(set) var tallH: [Int32: Float] = [:]
+    /// 0.13.63: 그물 조각(앵커)마다 마지막으로 온 것만 — 전엔 본 적 있는 높이를 계속 쌓아, 바닥에 앉아 있던 내 다리·무릎(사람 몸이 잠깐
+    /// 그물에 잡힘)이 내가 떠난 뒤에도 '사물'로 남아 팸이 내 곁(간식 주던 자리)에 오지 못했음. 지금 그물에 없는 칸은 세기도 처음부터
+    private var tallBy: [UUID: [Int32: Float]] = [:]
     private var tallFirst: [Int32: Double] = [:], tallN: [Int32: Int] = [:]
-    func updateTall(_ cells: [Int32], _ hs: [Float], now: Double) {
+    func updateTall(_ id: UUID, _ cells: [Int32], _ hs: [Float], now: Double) {
+        var m: [Int32: Float] = [:]
         for (k, c) in cells.enumerated() {
-            tallH[c] = max(tallH[c] ?? 0, hs[k])
+            m[c] = max(m[c] ?? 0, hs[k])
             if tallFirst[c] == nil { tallFirst[c] = now }
             tallN[c, default: 0] += 1
         }
+        tallBy[id] = m
     }
-    /// 굳은 칸 (칸 → 높이)
+    func removeTall(_ id: UUID) { tallBy[id] = nil }
+    /// 굳은 칸 (칸 → 높이): 지금 그물에 있고 4초 넘게·3번 넘게 보인 것
     func tallConfirmed(now: Double) -> [Int32: Float] {
+        var u: [Int32: Float] = [:]
+        for (_, m) in tallBy { for (c, h) in m { u[c] = max(u[c] ?? 0, h) } }
+        for c in Array(tallFirst.keys) where u[c] == nil { tallFirst[c] = nil; tallN[c] = nil }
         var out: [Int32: Float] = [:]
-        for (c, h) in tallH where (tallN[c] ?? 0) >= 3 && now - (tallFirst[c] ?? now) >= 4 { out[c] = h }
+        for (c, h) in u where (tallN[c] ?? 0) >= 3 && now - (tallFirst[c] ?? now) >= 4 { out[c] = h }
         return out
     }
     /// 가상 세계에서 저장 공간에 없는 현실 사물이 있는 칸 (몸 여유 포함) — 길찾기가 피함
@@ -560,7 +568,7 @@ final class Room {
         guard !ended else { return }
         if ep != epoch { enqueue(id); return }
         nav.update(id, floorCells: r.floor, blockCells: r.block)
-        nav.updateTall(r.tall, r.tallH, now: CACurrentMediaTime())
+        nav.updateTall(id, r.tall, r.tallH, now: CACurrentMediaTime())
         // 가림 그물은 1.5초에 한 번만 새로 (그물 만들기는 메인에서 해야 함) — 처음 스캔된 조각은 바로
         let now = CACurrentMediaTime()
         guard occluders[id] == nil || now - (occAt[id] ?? 0) > 1.5 else {

@@ -132,6 +132,7 @@ final class WalkWorld {
     /// 곁에서 문틀이 비어 있음을 보면 열림, 다시 닫히면 닫힘 (현실 원 띄우기와 같은 판정 doorSt). 전엔 0.13.55 부터 저장 공간만 보고 길을 찾아
     /// 닫힌 문도 그냥 지나 옆방으로 들어갔음
     private var closedDoors: [(a: SIMD2<Float>, dir: SIMD2<Float>, nrm: SIMD2<Float>, len: Float)] = []
+    private var doorBeyondSeen = Set<Int>()
     private var furnCache: [SIMD2<Int32>: Float] = [:]
     private var clearCache: [UInt8] = []
     /// 저장한 가구 기둥 높이 (평면 점) — 없으면 0
@@ -630,7 +631,8 @@ final class WalkWorld {
         var cand: [Int32: Float] = [:]
         for (c, h) in conf where liveShown[c] == nil {
             let p = nav.center(Int(c))
-            if let b = body, simd_distance(SIMD2<Float>(b.x, b.z), p) < 0.5 { continue }
+            // 내 몸 둘레 1m (앉으면 다리·무릎이 앞으로 나와 그물에 잠깐 잡힘) — 0.13.63: 0.5m 는 앉아서 간식을 줄 때 내 다리가 사물이 되어 팸이 못 왔음
+            if let b = body, simd_distance(SIMD2<Float>(b.x, b.z), p) < 1.0 { continue }
             let sp = f.toSaved(SIMD3<Float>(p.x, 0, p.y))
             let pl = m.plane(SIMD2<Float>(sp.x, sp.z))
             guard m.walkable(pl) else { continue }
@@ -833,7 +835,21 @@ final class WalkWorld {
             }
             if d.glass && !standing { st.closed = true }       // 유리문·통창: 늘 닫힘
             doorSt[i] = st
-            if st.closed { cd.append((SIMD2<Float>(a.x, a.z), dir, nrm, len)) }
+            // 팸이 지나가려면 (0.13.63): 문이 열림 + 문 양쪽 바닥(문에서 35·60·85cm)이 지금 스캔으로 보였어야 — 조금 열린 문을 '열림'으로 알아도
+            // 너머를 본 적이 없으면(스캔 안 된 방) 지나가지 않음. 한 번 보이면 그대로
+            var petOpen = !st.closed
+            if petOpen && !doorBeyondSeen.contains(i) {
+                let nav = s.room.nav
+                let c2 = SIMD2<Float>(a.x, a.z) + dir * (len / 2)
+                var ok = true
+                for sg: Float in [-1, 1] {
+                    var n = 0
+                    for k: Float in [0.35, 0.6, 0.85] { let q = c2 + nrm * (sg * k); if let ix = nav.index(q.x, q.y), nav.seen[ix] == 1 { n += 1 } }
+                    if n < 2 { ok = false }
+                }
+                if ok { doorBeyondSeen.insert(i) } else { petOpen = false }
+            }
+            if !petOpen { cd.append((SIMD2<Float>(a.x, a.z), dir, nrm, len)) }
             // 바라봄: 시선(3D)이 문 자리 상자(양옆 35cm·앞뒤 15cm 여유)에 닿는 곳의 높이가 바닥 5cm~2.3m
             guard st.closed && st.near else { continue }
             if let hitY = gazeHitsDoor(eye: eye, look: look, a: a, dir: dir, nrm: nrm, len: len, fy: fy), hitY > 0.05, hitY < 2.3 {
