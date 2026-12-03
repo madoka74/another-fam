@@ -328,13 +328,19 @@ final class ExploreLife {
             // 가구 옆면도 벽처럼: 가구 윗면보다 낮게 그 칸으로 들어가면 튕기고 위로 (순간이동처럼 솟지 않게)
             // 0.13.60: 몸 가운데 한 점만 보던 것을 날개 끝(앞·옆 8cm)까지 — 가운데만 비켜 가면 날개·몸 반이 기둥·가구·벽을 뚫고 지나갔음.
             // 가구 윗면 위로는 10cm 넉넉히
-            var ok = env.ghInside(q2) && env.ghRegion(q2) == pr.region && np.y >= fy + ft + 0.1
-            if ok {
+            func clear(_ p: SIMD3<Float>) -> Bool {
+                let c2 = m.plane(SIMD2<Float>(p.x, p.z))
+                guard env.ghInside(c2), env.ghRegion(c2) == pr.region, p.y >= fy + furnTop(c2) + 0.1 else { return false }
                 for o in [SIMD2<Float>(0.08, 0), SIMD2<Float>(-0.08, 0), SIMD2<Float>(0, 0.08), SIMD2<Float>(0, -0.08)] {
-                    let qq = q2 + o
-                    if !env.ghInside(qq) || env.ghRegion(qq) != pr.region || np.y < fy + furnTop(qq) + 0.06 { ok = false; break }
+                    let qq = c2 + o
+                    if !env.ghInside(qq) || env.ghRegion(qq) != pr.region || p.y < fy + furnTop(qq) + 0.06 { return false }
                 }
+                return true
             }
+            _ = ft
+            // 0.13.61: 지금 자리부터 벽·가구 곁(여유 안)이면 그 자리에 붙들지 않고 그대로 날아 나오게 — 0.13.60 에 날개 끝 여유를 넣자
+            // 벽 곁 꽃·내려앉은 자리에서 날아오른 나비가 '갈 수 없는 곳'으로만 판정돼 벽에 반쯤 묻힌 채 멈춰 있었음
+            let ok = clear(np) || !clear(pr.p)
             if !ok {
                 pr.v = SIMD3<Float>(-pr.v.x * 0.6, abs(pr.v.y) + 0.2, -pr.v.z * 0.6)
                 np = pr.p

@@ -179,12 +179,16 @@ struct WMesh {
 
     /// 둥근 덩어리 (0.13.31: 나무 잎·덤불·풀 무더기 — 얇은 판 대신 입체). 가운데 c, 반지름 r, 겉을 조금 울퉁불퉁하게(wob, ph).
     /// part: 1 = 위쪽 반(빛 받는 쪽)만, -1 = 아래쪽 반(그늘)만, 0 = 전부 — 빛 없는 재질이라 위·아래를 다른 밝기로 칠해 입체감
-    mutating func blob(_ c: SIMD3<Float>, _ r: SIMD3<Float>, part: Int = 0, seg: Int = 10, rings: Int = 6, wob: Float = 0.12, ph: Float = 0, tile: Float = 1) {
+    /// ax·az: 덩어리의 가로(r.x)·앞뒤(r.z) 방향 (0.13.61 — 벽을 따라 납작하게 붙일 때). 없으면 세계 x·z
+    mutating func blob(_ c: SIMD3<Float>, _ r: SIMD3<Float>, part: Int = 0, seg: Int = 10, rings: Int = 6, wob: Float = 0.12, ph: Float = 0, tile: Float = 1,
+                       ax: SIMD3<Float>? = nil, az: SIMD3<Float>? = nil) {
+        let X = ax ?? SIMD3<Float>(1, 0, 0), Z = az ?? SIMD3<Float>(0, 0, 1), Y = SIMD3<Float>(0, 1, 0)
         func P(_ i: Int, _ j: Int) -> (SIMD3<Float>, SIMD3<Float>) {
             let a = 2 * Float.pi * Float(i) / Float(seg), b = Float.pi * (Float(j) / Float(rings) - 0.5)
             let k = 1 + wob * sin(3 * a + ph) * cos(2 * b + ph * 0.7) + wob * 0.5 * sin(5 * a - ph * 1.3)
             let n = SIMD3<Float>(cos(b) * cos(a), sin(b), cos(b) * sin(a))
-            return (c + n * r * k, n)
+            let l = n * r * k
+            return (c + X * l.x + Y * l.y + Z * l.z, X * n.x + Y * n.y + Z * n.z)
         }
         let j0 = part > 0 ? rings / 2 : 0, j1 = part < 0 ? rings / 2 : rings
         for j in j0..<j1 {

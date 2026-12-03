@@ -53,6 +53,7 @@ final class NavGrid {
         ox = x; oz = z
         for i in 0..<seen.count { seen[i] = 0; block[i] = 0 }
         byAnchor.removeAll()
+        tallH.removeAll(); tallFirst.removeAll(); tallN.removeAll(); liveBlock.removeAll()
         seenCount = 0
     }
 
@@ -69,6 +70,26 @@ final class NavGrid {
     }
 
     /// 한 그물 조각의 표본으로 갱신 (그 조각이 전에 막았던 칸은 풀고 새로 막음)
+    /// 지금 스캔에 보인 바닥 아닌 것 (0.13.61, 가상 세계에서 저장 공간에 없는 현실 사물 채우기): 칸마다 가장 높은 곳·처음 본 때·본 횟수.
+    /// 한 번 굳으면(2번 넘게 2초 넘게 보임) 그 동안 지우지 않음 — 어나더 스페이스처럼 나타났다 사라졌다 하지 않게
+    private(set) var tallH: [Int32: Float] = [:]
+    private var tallFirst: [Int32: Double] = [:], tallN: [Int32: Int] = [:]
+    func updateTall(_ cells: [Int32], _ hs: [Float], now: Double) {
+        for (k, c) in cells.enumerated() {
+            tallH[c] = max(tallH[c] ?? 0, hs[k])
+            if tallFirst[c] == nil { tallFirst[c] = now }
+            tallN[c, default: 0] += 1
+        }
+    }
+    /// 굳은 칸 (칸 → 높이)
+    func tallConfirmed(now: Double) -> [Int32: Float] {
+        var out: [Int32: Float] = [:]
+        for (c, h) in tallH where (tallN[c] ?? 0) >= 2 && now - (tallFirst[c] ?? now) >= 2 { out[c] = h }
+        return out
+    }
+    /// 가상 세계에서 저장 공간에 없는 현실 사물이 있는 칸 (몸 여유 포함) — 길찾기가 피함
+    var liveBlock = Set<Int>()
+
     func update(_ id: UUID, floorCells: [Int32], blockCells: [Int32]) {
         if let old = byAnchor[id] { for c in old where block[Int(c)] > 0 { block[Int(c)] -= 1 } }
         var uniq = Set<Int32>()
@@ -87,6 +108,7 @@ final class NavGrid {
             return dx * dx + dz * dz < 6.25
         }
         guard savedOnly || (seen[c] == 1 && block[c] == 0) else { return false }
+        if savedOnly && liveBlock.contains(c) { return false }
         if !extra.isEmpty {
             let p = center(c)
             for e in extra where simd_distance(p, e.c) < e.r { return false }
@@ -538,6 +560,7 @@ final class Room {
         guard !ended else { return }
         if ep != epoch { enqueue(id); return }
         nav.update(id, floorCells: r.floor, blockCells: r.block)
+        nav.updateTall(r.tall, r.tallH, now: CACurrentMediaTime())
         // 가림 그물은 1.5초에 한 번만 새로 (그물 만들기는 메인에서 해야 함) — 처음 스캔된 조각은 바로
         let now = CACurrentMediaTime()
         guard occluders[id] == nil || now - (occAt[id] ?? 0) > 1.5 else {
@@ -660,6 +683,7 @@ final class Room {
 /// 그물 조각 하나를 길찾기 칸·가림 그물로 바꾸는 일 (메인에서 그물 값만 복사해 두고 계산은 밖에서)
 struct RasterOut: Sendable {
     var floor: [Int32] = [], block: [Int32] = []
+    var tall: [Int32] = [], tallH: [Float] = []           // 바닥 아닌 그물이 있는 칸과 그 칸의 가장 높은 곳 (바닥 위 6cm~2m) — 0.13.61
     var occPos: [SIMD3<Float>] = [], occIdx: [UInt32] = []
 }
 
@@ -706,6 +730,7 @@ struct RasterJob: Sendable {
 
     func run() -> RasterOut {
         var out = RasterOut()
+        var tallD: [Int32: Float] = [:]
         var t = 0
         while t + 2 < idx.count {
             let i0 = Int(idx[t]), i1 = Int(idx[t + 1]), i2 = Int(idx[t + 2])
@@ -730,9 +755,11 @@ struct RasterJob: Sendable {
                     let h = p.y - fy
                     if isFloor { out.floor.append(Int32(c)) }
                     else if h > 0.06 && h < 0.40 { out.block.append(Int32(c)) }
+                    if !isFloor && h > 0.06 && h < 2.0 { tallD[Int32(c)] = max(tallD[Int32(c)] ?? 0, h) }
                 }
             }
         }
+        for (c, h) in tallD { out.tall.append(c); out.tallH.append(h) }
         // 가림: 현실 가구 뒤의 개·물건을 가림. 바닥은 뺌.
         // 위를 향한 면(소파 앉는 면 등, 강아지가 딛는 곳)만 2.5cm 물려 발·털이 잘리지 않게 하고, 옆·아래를 향한 면은 0.8cm 만 물림
         // (0.10.3 까지: 모든 면을 2.5cm 물려 가구 둘레 2.5cm 띠로 뒤의 것이 비쳐 보였음)

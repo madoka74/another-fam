@@ -68,6 +68,8 @@ final class DogAnimator {
     var settled: Bool { queue.isEmpty && !oneShot && gait == nil && cur.name == posture && fade >= 1 }
     var dip: Float = 0                                // 고개를 더 숙이는 양 (라디안, + 가 아래)
     var busy: Bool { oneShot || inTransition }
+    /// 붙들어 둔 되풀이 동작(hold) 중 — 언제든 멈춰도 되는 것
+    var holding: Bool { oneShot && cur.loop && !inTransition }
     /// 자세를 바꾸는 이음 동작(앉았다 일어서기 등)이 아직 끝나지 않음.
     /// 0.10.6 까지: 마지막 이음 동작은 대기열에서 빠진 채 재생돼 '바쁘지 않음'으로 보였음 → 다리가 굽은 채 걸음·제자리 돌기·다른 동작이
     /// 그 위에 끼어들어, 다리를 구부린 채 빙글빙글 돌거나 누운 자세에서 걸음으로 몸이 휙 뒤집혔음
@@ -77,7 +79,12 @@ final class DogAnimator {
     /// 0.13.59: 섞는 동안 빠르기는 '바꾸기 전 빠르기 → 새 걸음 빠르기'로 이어짐. 전엔 0 → 새 걸음 빠르기라 걸음을 바꿀 때마다(걷기↔빠른 걸음,
     /// 왼쪽↔오른쪽 제자리 돌기) 몸이 0.2초 남짓 거의 멈췄다가 다시 나가, 돌다가·걷다가 갑자기 아주 느려지는 '랙 걸린 듯한' 움직임이 자주 나왔음
     private var fromSpeed: Float = 0, fromPivot: Float = 0
-    var speed: Float { gait != nil ? fromSpeed + (cur.speed * rate * growth.g - fromSpeed) * min(1, fade) : 0 }
+    /// 0.13.61: 다리 길이 비율(legY)까지 곱함 — 디딘 발이 한 걸음에 쓸고 가는 길은 다리 길이에 비례하는데(어린 팸은 몸에 비해 다리가 짧음 0.5~0.97),
+    /// 몸 크기(g)만 곱해 어린 팸일수록 몸이 발보다 빨리 나가 미끄러졌음(빠를수록 눈에 띔)
+    var speed: Float { gait != nil ? fromSpeed + (cur.speed * rate * growth.g * growth.legY - fromSpeed) * min(1, fade) : 0 }
+    /// 실제로 몸이 바닥을 나간 빠르기 (Dog 가 매 화면 넣음) — 걸음 동작 박자를 여기에 맞춤
+    var groundSpeed: Float = -1
+    private var stepK: Float = 1
     /// 그 걸음의 제 빠르기 (m/s, 실제 크기 — 섞는 중 아님)
     func gaitSpeed(_ n: String) -> Float { (D.clips[n]?.speed ?? 0) * rate * growth.g }
     /// 제자리 돌기 걸음(pivot_l·r)이 디딘 발을 땅에 붙인 채 도는 빠르기 (라디안/초) — tools/dog_anim.py PIVOT_W 와 같은 값 (0.13.45)
@@ -241,8 +248,17 @@ final class DogAnimator {
             gaitStash = st.age > 0.4 ? nil : st
         }
         // 몸
+        // 0.13.61: 걸음 동작 박자를 실제로 나간 빠르기에 맞춤 (0.5~1.5배) — 막히거나 목표 바로 앞이라 몸이 덜 나가면 발도 천천히(제자리 헛걸음·
+        // 발보다 몸이 느린 것 없앰), 다른 까닭(비켜 감·밀림)으로 더 나가면 발도 빨리(스케이트 없앰)
+        var dc = d
+        if gait != nil, cur.tag == "loco", abs(cur.speed) > 0.01, groundSpeed >= 0 {
+            let exp = abs(speed)                         // 지금 내야 할 빠르기 (섞는 중이면 섞인 만큼)
+            let k = exp < 0.03 ? 1 : max(0.5, min(1.5, groundSpeed / exp))
+            stepK += (k - stepK) * min(1, dt * 8)
+            dc = d * stepK
+        } else { stepK = 1 }
         let t0 = curT
-        curT += d
+        curT += dc
         fire(cur, t0, curT)
         if cur.loop && !(once && oneShot) { if curT >= cur.dur { curT -= cur.dur } }
         else if curT >= cur.dur {

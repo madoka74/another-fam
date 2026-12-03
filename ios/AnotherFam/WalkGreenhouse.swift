@@ -214,7 +214,7 @@ extension WalkEnv {
                             let r = V3(rng.f(0.1...0.2), rng.f(0.08...0.14), 0.035)
                             let c = base + d3 * x + V3(0, y + r.y * 0.6, 0) - o3 * 0.0
                             let ph = rng.f(0...6.28)
-                            ivyL.blob(c, r, part: 1, ph: ph, tile: 0.5); ivyD.blob(c, r, part: -1, ph: ph, tile: 0.5)
+                            ivyL.blob(c, r, part: 1, ph: ph, tile: 0.5, ax: d3, az: o3); ivyD.blob(c, r, part: -1, ph: ph, tile: 0.5, ax: d3, az: o3)   // 0.13.61: 벽을 따라 납작하게 (세계 축이라 벽에 따라 10~20cm 방 쪽으로 튀어나와 바위 기둥처럼 보였고 고양이가 묻혔음)
                             y += r.y * rng.f(1.1...1.6)
                             x += rng.f(-0.08...0.08)
                         }

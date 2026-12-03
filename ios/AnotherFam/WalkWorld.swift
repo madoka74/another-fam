@@ -10,7 +10,19 @@ struct WalkNavMask: Sendable {
     let fit: ASFit
     /// 몸 둘레 여유를 둔 갈 수 있는 칸 (map 칸마다 1) — 없으면 가운데 한 점만 봄
     var clear: [UInt8] = []
+    /// 닫힌(또는 아직 열린 것을 확인하지 못한) 실제 문 자리 — 지금 좌표 (0.13.61). 문 줄 앞뒤 22cm 는 못 지나감
+    var closedDoors: [(a: SIMD2<Float>, dir: SIMD2<Float>, nrm: SIMD2<Float>, len: Float)] = []
+    func inClosedDoor(_ x: Float, _ z: Float) -> Bool {
+        let q = SIMD2<Float>(x, z)
+        for d in closedDoors {
+            let r = q - d.a
+            let al = simd_dot(r, d.dir), of = simd_dot(r, d.nrm)
+            if al > -0.05 && al < d.len + 0.05 && abs(of) < 0.22 { return true }
+        }
+        return false
+    }
     func ok(_ x: Float, _ z: Float) -> Bool {
+        if inClosedDoor(x, z) { return false }
         let sp = fit.toSaved(SIMD3<Float>(x, 0, z))
         let p = map.plane(SIMD2<Float>(sp.x, sp.z))
         if clear.count == map.W * map.H, let c = map.cell(p) { return clear[c] != 0 }
@@ -25,6 +37,7 @@ struct WalkNavMask: Sendable {
         let n = max(2, Int((simd_distance(a, b) / (map.res * 0.5)).rounded(.up)))
         for k in 0...n {
             let q = a + (b - a) * (Float(k) / Float(n))
+            if inClosedDoor(q.x, q.y) { return true }
             let sp = fit.toSaved(SIMD3<Float>(q.x, 0, q.y))
             if let c = map.cell(map.plane(SIMD2<Float>(sp.x, sp.z))), map.walk[c] == 0 { return true }
         }
@@ -113,8 +126,12 @@ final class WalkWorld {
     var hidesReal: Bool { phase == .on || ((phase == .entering || phase == .leaving) && envOpacity > 0.5) }
     var navMask: WalkNavMask? {
         guard let m = map, let f = fit, phase == .entering || phase == .on else { return nil }
-        return WalkNavMask(map: m, furn: furnCache, fit: f, clear: clearCache)
+        return WalkNavMask(map: m, furn: furnCache, fit: f, clear: clearCache, closedDoors: closedDoors)
     }
+    /// 0.13.61 문 시나리오: 실제 문 자리는 내가 가서 열린 것을 확인한 문만 팸이 지나감 — 처음엔 모두 '닫힘'(모름), 문 자리에 서거나
+    /// 곁에서 문틀이 비어 있음을 보면 열림, 다시 닫히면 닫힘 (현실 원 띄우기와 같은 판정 doorSt). 전엔 0.13.55 부터 저장 공간만 보고 길을 찾아
+    /// 닫힌 문도 그냥 지나 옆방으로 들어갔음
+    private var closedDoors: [(a: SIMD2<Float>, dir: SIMD2<Float>, nrm: SIMD2<Float>, len: Float)] = []
     private var furnCache: [SIMD2<Int32>: Float] = [:]
     private var clearCache: [UInt8] = []
     /// 저장한 가구 기둥 높이 (평면 점) — 없으면 0
@@ -289,6 +306,7 @@ final class WalkWorld {
                 WalkWorld.sfx(name, in: self.root, at: p, gain: g)
             }
             doorsTick(dt, now: now)
+            liveTick(now)
             ambienceTick(now)
             exploreTick(dt, now: now)
         }
@@ -425,8 +443,40 @@ final class WalkWorld {
                 let cc = f.toCurrent(c)
                 return Perch(center: cc, ax: simd_normalize(f.toCurrent(c + a) - cc), az: simd_normalize(f.toCurrent(c + n) - cc), half: sh.half, shelf: true, window: sh.window)
             }
-            s.room.setShelves(list)
+            s.room.setShelves(list + furnPerches(e, f))
         }
+    }
+
+    /// 0.13.61: 저장한 가구 기둥 윗면 → 오를 수 있는 면 (VR 에서 보이는 가구 = 오를 수 있는 가구).
+    /// 전엔 가상 선반과 '지금 스캔한 평면 중 저장 가구와 맞는 것'만 오를 면이라, 평면이 잡히지 않은 가구(대부분의 기둥)는 보여도 오르지 못했음.
+    /// 같은 높이 칸을 욕심껏 큰 사각형으로 묶음(가로·세로 25cm 넘는 것, 바닥 위 20cm~1.8m)
+    private func furnPerches(_ e: WalkEnv, _ f: ASFit) -> [Perch] {
+        let m = e.map
+        let fc = m.furnCell
+        let furn = furnCache
+        var used = Set<SIMD2<Int32>>()
+        var out: [Perch] = []
+        for k in furn.keys.sorted(by: { $0.y != $1.y ? $0.y < $1.y : $0.x < $1.x }) where !used.contains(k) {
+            guard let h = furn[k], h >= 0.2, h <= 1.8 else { continue }
+            func same(_ q: SIMD2<Int32>) -> Bool { !used.contains(q) && abs((furn[q] ?? -9) - h) < 0.01 }
+            var w: Int32 = 1
+            while same(SIMD2<Int32>(k.x + w, k.y)) && w < 40 { w += 1 }
+            var d: Int32 = 1
+            rows: while d < 40 {
+                for i in 0..<w where !same(SIMD2<Int32>(k.x + i, k.y + d)) { break rows }
+                d += 1
+            }
+            for j in 0..<d { for i in 0..<w { used.insert(SIMD2<Int32>(k.x + i, k.y + j)) } }
+            let sx = Float(w) * fc, sz = Float(d) * fc
+            guard sx >= 0.25, sz >= 0.25, out.count < 160 else { continue }
+            let c2 = SIMD2<Float>(Float(k.x) * fc + sx / 2, Float(k.y) * fc + sz / 2)
+            let c = e.Q(c2, h)
+            let a = e.Q(c2 + SIMD2<Float>(1, 0), h) - c, n = e.Q(c2 + SIMD2<Float>(0, 1), h) - c
+            let cc = f.toCurrent(c)
+            out.append(Perch(center: cc, ax: simd_normalize(f.toCurrent(c + a) - cc), az: simd_normalize(f.toCurrent(c + n) - cc),
+                             half: SIMD2<Float>(sx / 2 - 0.02, sz / 2 - 0.02)))
+        }
+        return out
     }
 
     // MARK: 블랭키씨 (0.13.6)
@@ -548,6 +598,104 @@ final class WalkWorld {
     private var autoDoor: Int?
     private var freePeek = false              // 더블탭으로 연 현실 원
 
+    // MARK: 지금 스캔으로 찾은 현실 사물 (0.13.61)
+    // 저장 공간(어나더 스페이스 가구)에 없는 현실 사물 — 새로 들인 가구·옮긴 의자·바닥에 둔 짐 — 이 가상 세계에서 보이지 않아 부딪혔음(위험).
+    // 어나더 스페이스처럼: 지금 스캔 그물에서 바닥 아닌 것이 2번 넘게·2초 넘게 보인 칸(8cm)을 굳히고, 저장 가구보다 12cm 넘게 높으면
+    // 그 높이 기둥을 장소 사물 무늬로 덮어 보여 줌. 한 번 보이면 이번에 끝날 때까지 그대로(나타났다 사라졌다 하지 않게), 높아지기만 함.
+    // 이웃 8칸 중 2칸 넘게 함께 있어야(허공 점·먼지 거름), 문 자리·내 몸 둘레는 뺌. 팸 길찾기도 이 칸(+몸 여유 한 칸)을 피함
+    private var liveAt: Double = 0
+    private var liveShown: [Int32: Float] = [:]
+    private var liveEnt: Entity?
+    private var liveOrigin = SIMD2<Float>(.nan, .nan)
+    private(set) var liveBlock = Set<Int>()
+    private func liveTick(_ now: Double) {
+        guard now > liveAt, let s, let m = map, let f = fit, let e = env else { return }
+        liveAt = now + 1
+        let nav = s.room.nav
+        if liveOrigin != SIMD2<Float>(nav.ox, nav.oz) {               // 길찾기 격자가 새로 잡히면 칸 번호가 달라짐 → 처음부터
+            liveOrigin = SIMD2<Float>(nav.ox, nav.oz)
+            liveShown.removeAll(); liveBlock.removeAll(); liveEnt?.removeFromParent(); liveEnt = nil
+        }
+        let conf = nav.tallConfirmed(now: now)
+        guard !conf.isEmpty else { return }
+        let body = head.map { bodyPoint($0) }
+        var changed = !liveShown.isEmpty && liveEnt?.parent !== e.root      // 장소를 바꿔 세계가 새로 지어졌으면 다시 그림
+        for (c, h) in conf {
+            if let old = liveShown[c] { if h > old + 0.05 { liveShown[c] = h; changed = true }; continue }
+            guard h >= 0.1 else { continue }
+            let ci = Int(c)
+            let p = nav.center(ci)
+            // 이웃 8칸 중 2칸 넘게
+            var nb = 0
+            for dj in -1...1 { for di in -1...1 where di != 0 || dj != 0 {
+                let n = Int32(ci + dj * NavGrid.n + di)
+                if conf[n] != nil { nb += 1 }
+            } }
+            guard nb >= 2 else { continue }
+            if let b = body, simd_distance(SIMD2<Float>(b.x, b.z), p) < 0.45 { continue }
+            let sp = f.toSaved(SIMD3<Float>(p.x, 0, p.y))
+            let pl = m.plane(SIMD2<Float>(sp.x, sp.z))
+            guard m.walkable(pl) else { continue }                     // 벽·집 밖은 이미 벽
+            // 벽 곁 20cm 는 뺌 — 맞춤이 몇 cm 어긋나면 벽 그물이 방 안쪽 칸에 들어와 벽마다 가는 기둥 줄이 생김
+            if [SIMD2<Float>(0.2, 0), SIMD2<Float>(-0.2, 0), SIMD2<Float>(0, 0.2), SIMD2<Float>(0, -0.2)].contains(where: { !m.walkable(pl + $0) }) { continue }
+            if furnTop(pl) > h - 0.12 { continue }                     // 저장 가구가 이미 덮음
+            var nearDoor = false
+            for d in m.doors {
+                let pa = m.flat(d.a), pb = m.flat(d.b)
+                let ab = SIMD2<Float>(pb.x - pa.x, pb.y - pa.y), L = simd_length(ab)
+                guard L > 0.1 else { continue }
+                let r = SIMD2<Float>(sp.x - pa.x, sp.z - pa.y), dir = ab / L
+                let al = simd_dot(r, dir), of = abs(simd_dot(r, SIMD2<Float>(-dir.y, dir.x)))
+                if al > -0.15 && al < L + 0.15 && of < 0.35 { nearDoor = true; break }
+            }
+            if nearDoor { continue }
+            liveShown[c] = h
+            changed = true
+        }
+        guard changed else { return }
+        // 팸 길찾기: 사물 칸 + 둘레 한 칸
+        var lb = Set<Int>()
+        for (c, _) in liveShown { let ci = Int(c); for dj in -1...1 { for di in -1...1 { lb.insert(ci + dj * NavGrid.n + di) } } }
+        liveBlock = lb
+        // 그리기 (저장 좌표, 높이 무리마다 무늬)
+        liveEnt?.removeFromParent()
+        let holder = Entity()
+        let cs = NavGrid.cell / 2
+        var tops = [WMesh(), WMesh(), WMesh()], sides = [WMesh(), WMesh(), WMesh()]
+        func bucket(_ h: Float) -> Int { h < 0.6 ? 0 : (h < 1.3 ? 1 : 2) }
+        for (c, h) in liveShown {
+            let p = nav.center(Int(c))
+            let k = bucket(h)
+            let corners = [SIMD2<Float>(-cs, -cs), SIMD2<Float>(cs, -cs), SIMD2<Float>(cs, cs), SIMD2<Float>(-cs, cs)].map { o -> SIMD3<Float> in
+                let w = f.toSaved(SIMD3<Float>(p.x + o.x, 0, p.y + o.y)); return SIMD3<Float>(w.x, m.floorY, w.z)
+            }
+            let up = SIMD3<Float>(0, h, 0)
+            tops[k].quad(corners[0] + up, corners[1] + up, corners[2] + up, corners[3] + up, normal: SIMD3<Float>(0, 1, 0),
+                         uv: (SIMD2<Float>(corners[0].x, corners[0].z) / 0.8, SIMD2<Float>(corners[1].x, corners[1].z) / 0.8,
+                              SIMD2<Float>(corners[2].x, corners[2].z) / 0.8, SIMD2<Float>(corners[3].x, corners[3].z) / 0.8))
+            let ci = Int(c)
+            let nbs = [ci - NavGrid.n, ci + 1, ci + NavGrid.n, ci - 1]
+            let ctr = (corners[0] + corners[2]) / 2
+            for (q, (i0, i1)) in zip(nbs, [(0, 1), (1, 2), (2, 3), (3, 0)]) {
+                let nh = liveShown[Int32(q)] ?? 0
+                guard nh < h - 0.001 else { continue }
+                let a = corners[i0], b = corners[i1]
+                let out = simd_normalize((a + b) / 2 - ctr)
+                let along = (a.x + a.z) / 0.8
+                sides[k].quad(a + SIMD3<Float>(0, nh, 0), b + SIMD3<Float>(0, nh, 0), b + up, a + up, normal: out,
+                              uv: (SIMD2<Float>(along, nh / 0.8), SIMD2<Float>(along + NavGrid.cell / 0.8, nh / 0.8),
+                                   SIMD2<Float>(along + NavGrid.cell / 0.8, h / 0.8), SIMD2<Float>(along, h / 0.8)))
+            }
+        }
+        for k in 0..<3 {
+            let (tm, sm) = e.liveMats([0.4, 1.0, 1.6][k])
+            if let t = tops[k].entity(tm, "live") { holder.addChild(t) }
+            if let sd = sides[k].entity(sm, "live") { holder.addChild(sd) }
+        }
+        e.root.addChild(holder)
+        liveEnt = holder
+    }
+
     /// 몸 자리 (눈이 아니라 목 뒤: 눈에서 9cm 뒤·7cm 아래) — 고개만 숙이거나 돌려도 '문 자리 안'으로 잘못 알지 않게
     private func bodyPoint(_ h: simd_float4x4) -> SIMD3<Float> {
         var f = -simd_make_float3(h.columns.2); f.y = 0
@@ -565,6 +713,8 @@ final class WalkWorld {
         let check = now > doorAt
         if check { doorAt = now + 0.25 }
         var best: (Int, Float)?
+        var cd: [(a: SIMD2<Float>, dir: SIMD2<Float>, nrm: SIMD2<Float>, len: Float)] = []
+        defer { closedDoors = cd }
         var meshTris: [(SIMD3<Float>, SIMD3<Float>, SIMD3<Float>, UInt8, Double)]?     // 마지막 값 = 그 그물 조각이 새로 온 때
         for (i, d) in m.doors.enumerated() {
             let pa = m.flat(d.a), pb = m.flat(d.b)
@@ -645,6 +795,7 @@ final class WalkWorld {
             }
             if d.glass && !standing { st.closed = true }       // 유리문·통창: 늘 닫힘
             doorSt[i] = st
+            if st.closed { cd.append((SIMD2<Float>(a.x, a.z), dir, nrm, len)) }
             // 바라봄: 시선(3D)이 문 자리 상자(양옆 35cm·앞뒤 15cm 여유)에 닿는 곳의 높이가 바닥 5cm~2.3m
             guard st.closed && st.near else { continue }
             if let hitY = gazeHitsDoor(eye: eye, look: look, a: a, dir: dir, nrm: nrm, len: len, fy: fy), hitY > 0.05, hitY < 2.3 {

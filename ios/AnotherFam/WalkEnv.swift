@@ -462,6 +462,12 @@ final class WalkEnv {
         }
     }
 
+    /// 저장 공간에 없는 현실 사물(지금 스캔으로 찾은 것)을 덮을 무늬 — 저장 가구와 같은 장소·높이 규칙 (윗면, 옆면) — 0.13.61
+    func liveMats(_ h: Float) -> (RealityKit.Material, RealityKit.Material) {
+        let (t, sd, tk, sk) = propLook(h)
+        return (WTex.unlit(t, safe(tk)), WTex.unlit(sd, safe(sk)))
+    }
+
     /// 장소·높이에 맞는 사물 무늬 (윗면, 옆면, 밝기)
     private func propLook(_ h: Float) -> (String, String, Float, Float) {
         switch place {
@@ -1010,15 +1016,35 @@ final class WalkEnv {
         let L = rng.f(3.9...4.6), Wd: Float = 1.75
         let body = ModelEntity(mesh: .generateBox(size: V3(L, 0.62, Wd), cornerRadius: 0.14), materials: [paint])
         body.position = V3(0, 0.6, 0)
-        let cab = ModelEntity(mesh: .generateBox(size: V3(L * 0.52, 0.5, Wd * 0.9), cornerRadius: 0.16), materials: [paint])
-        cab.position = V3(-0.15, 1.08, 0)
         var glass = PhysicallyBasedMaterial()
         glass.baseColor = .init(tint: WTex.color(V3(0.08, 0.1, 0.12)))
         glass.roughness = .init(floatLiteral: 0.05)
         glass.metallic = .init(floatLiteral: 0.6)
-        let win = ModelEntity(mesh: .generateBox(size: V3(L * 0.5, 0.36, Wd * 0.92), cornerRadius: 0.12), materials: [glass])
-        win.position = V3(-0.15, 1.1, 0)
-        e.addChild(body); e.addChild(cab); e.addChild(win)
+        // 0.13.61: 지붕 칸을 상자 두 개(칠·유리)로 만들어 유리가 옆에만 보이고 앞·뒤 유리가 없었음 →
+        // 아래가 넓고 위가 좁은 실제 차 지붕 칸: 앞 유리·뒤 유리는 비스듬히, 옆 창은 앞·가운데·뒤 기둥(칠)으로 나뉨, 창 아래 띠는 칠
+        let y0: Float = 0.9, y1: Float = 1.36
+        let xf0 = -0.1 + L * 0.27, xr0 = -0.1 - L * 0.28, xf1 = -0.25 + L * 0.16, xr1 = -0.25 - L * 0.17
+        let wb = Wd * 0.46, wt = Wd * 0.39
+        var cabP = WMesh(), cabG = WMesh()
+        cabP.quad(V3(xf1, y1, -wt), V3(xf1, y1, wt), V3(xr1, y1, wt), V3(xr1, y1, -wt), normal: V3(0, 1, 0))                       // 지붕
+        let fN = simd_normalize(V3(y1 - y0, xf0 - xf1, 0)), rN = simd_normalize(V3(-(y1 - y0), xr1 - xr0, 0))
+        cabG.quad(V3(xf0, y0, -wb), V3(xf0, y0, wb), V3(xf1, y1, wt), V3(xf1, y1, -wt), normal: fN)                               // 앞 유리
+        cabG.quad(V3(xr0, y0, -wb), V3(xr0, y0, wb), V3(xr1, y1, wt), V3(xr1, y1, -wt), normal: rN)                               // 뒤 유리
+        for sd: Float in [1, -1] {
+            let BF = V3(xf0, y0, wb * sd), BR = V3(xr0, y0, wb * sd), TF = V3(xf1, y1, wt * sd), TR = V3(xr1, y1, wt * sd)
+            let nm = simd_normalize(V3(0, wb - wt, (y1 - y0) * sd))
+            func pt(_ u: Float, _ v: Float) -> SIMD3<Float> { let b = BF + (BR - BF) * u, t = TF + (TR - TF) * u; return b + (t - b) * v }
+            let belt: Float = 0.14
+            cabP.quad(pt(0, 0), pt(1, 0), pt(1, belt), pt(0, belt), normal: nm)                                                  // 창 아래 띠
+            let parts: [(Float, Float, Bool)] = [(0, 0.07, false), (0.07, 0.46, true), (0.46, 0.53, false), (0.53, 0.86, true), (0.86, 1, false)]
+            for (u0, u1, isGlass) in parts {
+                if isGlass { cabG.quad(pt(u0, belt), pt(u1, belt), pt(u1, 1), pt(u0, 1), normal: nm) }
+                else { cabP.quad(pt(u0, belt), pt(u1, belt), pt(u1, 1), pt(u0, 1), normal: nm) }
+            }
+        }
+        e.addChild(body)
+        if let c = cabP.entity(paint, "carCab") { e.addChild(c) }
+        if let g = cabG.entity(glass, "carGlass") { e.addChild(g) }
         let tire = WTex.plain(V3(0.05, 0.05, 0.05))
         for x in [L * 0.32, -L * 0.32] { for z in [Wd / 2 - 0.08, -Wd / 2 + 0.08] {
             let w = ModelEntity(mesh: .generateCylinder(height: 0.2, radius: 0.32), materials: [tire])

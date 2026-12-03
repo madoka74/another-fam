@@ -1474,7 +1474,7 @@ final class PlaySession {
     private func finishWalk() {
         walkWorld?.remove()
         walkWorld = nil
-        room.nav.mask = nil; room.nav.savedOnly = false
+        room.nav.mask = nil; room.nav.savedOnly = false; room.nav.liveBlock.removeAll()
         walkPlace = .real
         walkNote = nil
         exploreNote = nil
@@ -1509,6 +1509,7 @@ final class PlaySession {
         w.tick(dt)
         room.nav.mask = w.navMask
         room.nav.savedOnly = w.hidesReal && w.navMask != nil
+        if room.nav.liveBlock.count != w.liveBlock.count { room.nav.liveBlock = w.liveBlock }     // 지금 스캔으로 찾은 현실 사물 (0.13.61)
         let wn = w.note ?? w.wxNote
         if explorePid != nil { if exploreNote != wn { exploreNote = wn } } else if walkNote != wn { walkNote = wn }
         if w.phase == .done {
@@ -1517,7 +1518,7 @@ final class PlaySession {
                 nextPlace = nil
                 walkWorld?.remove()
                 walkWorld = nil
-                room.nav.mask = nil; room.nav.savedOnly = false
+                room.nav.mask = nil; room.nav.savedOnly = false; room.nav.liveBlock.removeAll()
                 walkNote = nil
                 walkPlace = .real
                 if np != .real { _ = startWalk(pid, place: np) }
