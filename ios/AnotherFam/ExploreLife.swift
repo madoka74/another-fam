@@ -247,7 +247,7 @@ final class ExploreLife {
                 let d = simd_distance(SIMD2<Float>(c.p.x, c.p.z), SIMD2<Float>(pr.p.x, pr.p.z))
                 let near: Float = c.stalking ? 0.28 : (c.speed > 0.6 ? 0.7 : 0.45)
                 if d < near && pr.p.y - env.map.floorY < 0.6 {
-                    let chance = (c.stalking ? 0.6 : 2.2) * dt
+                    let chance = (c.stalking ? 0.25 : 1.2) * dt          // 0.13.60: 0.6·2.2 → 덜 예민하게 (거의 늘 먼저 달아났음)
                     if Float.random(in: 0...1, using: &rng) < chance { startle(pr, from: c.p) }
                 }
             }
@@ -326,7 +326,15 @@ final class ExploreLife {
             let q2 = m.plane(SIMD2<Float>(np.x, np.z))
             let ft = furnTop(q2)
             // 가구 옆면도 벽처럼: 가구 윗면보다 낮게 그 칸으로 들어가면 튕기고 위로 (순간이동처럼 솟지 않게)
-            let ok = env.ghInside(q2) && env.ghRegion(q2) == pr.region && np.y >= fy + ft + 0.06
+            // 0.13.60: 몸 가운데 한 점만 보던 것을 날개 끝(앞·옆 8cm)까지 — 가운데만 비켜 가면 날개·몸 반이 기둥·가구·벽을 뚫고 지나갔음.
+            // 가구 윗면 위로는 10cm 넉넉히
+            var ok = env.ghInside(q2) && env.ghRegion(q2) == pr.region && np.y >= fy + ft + 0.1
+            if ok {
+                for o in [SIMD2<Float>(0.08, 0), SIMD2<Float>(-0.08, 0), SIMD2<Float>(0, 0.08), SIMD2<Float>(0, -0.08)] {
+                    let qq = q2 + o
+                    if !env.ghInside(qq) || env.ghRegion(qq) != pr.region || np.y < fy + furnTop(qq) + 0.06 { ok = false; break }
+                }
+            }
             if !ok {
                 pr.v = SIMD3<Float>(-pr.v.x * 0.6, abs(pr.v.y) + 0.2, -pr.v.z * 0.6)
                 np = pr.p

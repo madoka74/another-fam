@@ -143,9 +143,21 @@ extension WalkEnv {
             for k in 0..<n {
                 let p = w.a + dir * (len * (Float(k) + 0.5) / Float(n))
                 var interior = false
-                var d: Float = 0.25
-                while d <= 2.0 && !interior { if ghInside(p + out * d) { interior = true }; d += 0.1 }
+                // 0.13.60: 토막 가운데 한 줄만 보던 것을 옆으로 ±35cm 세 줄로 — 문 옆·스캔 빈틈 앞 토막이 '너머가 바깥'으로 잘못 나와,
+                // 방 사이 벽돌벽 중간에 유리 토막이 끼어 옆방이 훤히 비쳐 보였음
+                for lat: Float in [0, -0.35, 0.35] where !interior {
+                    var d: Float = 0.25
+                    while d <= 2.0 && !interior { if ghInside(p + dir * lat + out * d) { interior = true }; d += 0.1 }
+                }
                 kinds.append(!interior)
+            }
+            // 벽돌벽 사이(또는 끝)에 낀 1.5m 안 유리 토막은 벽돌로 — 진짜 바깥 창은 그보다 길게 이어짐
+            var r0 = 0
+            while r0 < n {
+                var r1 = r0
+                while r1 + 1 < n && kinds[r1 + 1] == kinds[r0] { r1 += 1 }
+                if kinds[r0] && r1 - r0 + 1 <= 6 && (r0 > 0 || r1 < n - 1) { for k in r0...r1 { kinds[k] = false } }
+                r0 = r1 + 1
             }
             // 이어진 토막
             var k0 = 0

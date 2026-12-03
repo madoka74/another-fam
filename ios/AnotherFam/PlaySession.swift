@@ -85,10 +85,15 @@ final class PlaySession {
     @ObservationIgnored private var oldHomeId: UUID?           // 지난 집을 제때 못 찾아 임시 집을 만든 동안: 늦게라도 찾으면 원래 자리로
     @ObservationIgnored private var spawned = false { didSet { if spawned && !oldValue { spawnedAt = CACurrentMediaTime() } } }
     @ObservationIgnored private var spawnedAt: Double = 0
-    /// 0.13.59: 고정점 고침을 따라 옮기는 문턱 — 켠 뒤 25초(방을 알아보며 큰 고침이 오는 동안)는 1.5cm, 그 뒤엔 5cm·2.3°.
-    /// 그 뒤의 작은 고침은 고개를 돌리거나 물건을 놓을(새 고정점) 때 추적이 고정점 어림을 2~4cm 씩 다시 알려 주는 것이라 실제 세계 자리는 그대로인데,
-    /// 그만큼 장난감·쿠션·팸을 옮겨 고개를 좌우로 돌리면 물건이 살짝 따라오는 듯 보였고(어지러움), 무언가 놓을 때 닿지도 않은 장난감이 갑자기 움직였음
-    private var followLim: Float { CACurrentMediaTime() - spawnedAt < 25 ? 0.015 : 0.05 }
+    /// 고정점 고침을 따를지 (0.13.60): 켠 뒤 25초 안(저장한 자리를 집 고정점 어림으로 처음 놓은 뒤 방을 알아보며 고침이 오는 동안)엔 1.5cm·0.7° 넘으면 따름.
+    /// 그 뒤엔 30cm·14° 넘는 큰 고침(추적을 잃었다 다시 찾음)만 따르고, 작은 고침은 '지금 고정점 어림'으로 받아들이기만 함 — 그 뒤의 팸·장난감·물건은
+    /// 실제 방(스캔 그물·가구 면)에 맞춰 놓여 있으므로, 고정점 어림이 고쳐졌다고 옮기면 오히려 실제 방에서 어긋남.
+    /// 0.13.55~59 는 1.5cm(0.13.59 는 5cm) 넘는 고침마다 팸·장난감을 통째로 옮겨: 고개를 돌릴 때 물건이 살짝 따라왔고(어지러움),
+    /// 집 고정점에서 먼 팸은 0.7~2.3° 회전 고침에도 수~십수 cm 옮겨져 소파·탁자 위에서 갑자기 면 밖으로 밀려 떨어졌음(가구에 묻히거나 공중에 뜸)
+    private func follows(_ d: simd_float4x4) -> Bool? {
+        if CACurrentMediaTime() - spawnedAt < 25 { return PlaySession.moved(d, 0.015) ? true : nil }
+        return PlaySession.moved(d, 0.3)
+    }
     @ObservationIgnored private var makingHome = false
     @ObservationIgnored private var held: [Prop?] = [nil, nil]
     @ObservationIgnored private var wasGrab = [false, false]
@@ -681,6 +686,9 @@ final class PlaySession {
             if [card, toastE].contains(where: { $0 != nil && under(h.entity, $0!) }) { continue }
             // 손에 든 것은 빼고 (0.9: 패드를 들고 방석 위를 지나가면 강아지가 패드 위로 옮겨졌다 돌아왔음)
             if props.contains(where: { ($0.kind != .fixed || roomOnly || $0.heldBy != nil) && under(h.entity, $0.entity) }) { continue }
+            // 0.13.60: 위를 보는 면만 디딜 면으로 — 스캔 그물의 세로 면(싱크대 앞판·걸어 둔 옷·소파 옆면)은 삼각형이 조금씩 기울어 있어
+            // 곧게 내려가는 줄에도 맞는데, 그 점을 디딜 면으로 삼아 떨어지다 공중(가구 앞)에 멈춰 떠 있다가 몇 번에 나눠 내려왔음
+            if abs(h.normal.y) < 0.7 { continue }
             best = max(best ?? -999, h.position.y)
         }
         return best
@@ -767,8 +775,9 @@ final class PlaySession {
         let d = m * a.inverse
         // 0.13.55: 1.5cm·0.7° 안의 고침은 무시 — 고개를 빨리 돌릴 때 고정점이 mm 단위로 왔다 갔다 하는 것을 그대로 따라 옮겨,
         // 쿠션·장난감·팸이 좌우로 흔들려 울렁거렸음 (실제로 어긋난 것은 그보다 크므로 그때만 옮김)
-        guard PlaySession.moved(d, followLim) else { return }
+        guard let f = follows(d) else { return }
         homeApplied = m
+        guard f else { return }
         let dy = PlaySession.yawOf(d)
         let fy = room.floorY
         for p in props where p.heldBy == nil && !p.inMouth {
@@ -787,7 +796,11 @@ final class PlaySession {
     /// 바닥 물건 하나를 자기 고정점 자리로 (강아지가 그 위에 있었으면 같이)
     private func followAnchor(_ p: Prop, _ id: UUID) {
         guard p.heldBy == nil, let m = anchorM[id] else { return }
-        if let ap = anchorApplied[id], !PlaySession.moved(m * ap.inverse, followLim) { return }      // 0.13.55: 작은 떨림은 무시 (위와 같음)
+        if let ap = anchorApplied[id] {
+            guard let f = follows(m * ap.inverse) else { return }
+            anchorApplied[id] = m
+            guard f else { return }
+        }
         anchorApplied[id] = m
         let fy = room.floorY ?? m.columns.3.y
         let before = PlaySession.pose(p.pos, yaw: PlaySession.yawOf(p.entity.transformMatrix(relativeTo: nil)))
