@@ -487,11 +487,12 @@ struct Family: Codable, Equatable {
     func relation(_ a: String, _ b: String) -> Float { rel[Family.pair(a, b)] ?? 0.1 }
 
     /// 공간에 나와 있지 않은 동안 흐른 시간: 팸마다 셈하되 패드·똥·패드 재고는 함께 씀
-    mutating func catchUp(_ now: Double = Date().timeIntervalSince1970, except: Set<String> = []) {
+    /// risk: 병이 생길 수 있음(확률) — 아이폰은 끔 (0.13.65: 폰마다 따로 주사위를 굴려 한 폰만 '아픈 것 같아요'를 울렸음)
+    mutating func catchUp(_ now: Double = Date().timeIntervalSince1970, except: Set<String> = [], risk: Bool = true) {
         for i in pets.indices where !except.contains(pets[i].id) {
             var v = pets[i].with(home)
             let before = home.poops
-            v.catchUp(now)
+            v.catchUp(now, risk: risk)
             home.padUses = v.padUses
             home.litterUses = v.litterUses
             if v.poops > before { home.poopBy += Array(repeating: v.id, count: v.poops - before) }

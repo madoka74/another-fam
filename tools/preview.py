@@ -47,10 +47,11 @@ def export(name, rot, root_pos=(0, 0, 0), age=None, extra=None):
     sh, n, (R, T, S), g = shells(rot, root_pos, age, floor=0.0)
     hd = IDX['head']
     sc = S[hd]
-    EY = (0.0215, .2375, .1772) if LOOK == 'cocker' else EYE
+    EY = tuple(C['EYE']) if 'EYE' in C.files else ((0.0215, .2375, .1772) if LOOK == 'cocker' else EYE)
+    NS = tuple(C['NOSE']) if 'NOSE' in C.files else NOSE
     def hp(q): return (T[hd] + R[hd] @ ((np.array(q) - REST[hd]) * sc)).tolist()
-    d = {"nsh": len(sh), "nv": sh.shape[1], "g": g, "eyeR": (.0102 if LOOK == "cocker" else EYE_R) * sc[0],
-         "eyes": [hp(EY), hp((-EY[0], EY[1], EY[2]))], "nose": hp(NOSE), "noseS": float(sc[0]), "joints": T.tolist()}
+    d = {"nsh": len(sh), "nv": sh.shape[1], "g": g, "eyeR": (float(C['EYER']) if 'EYER' in C.files else (.0102 if LOOK == "cocker" else EYE_R)) * sc[0],
+         "eyes": [hp(EY), hp((-EY[0], EY[1], EY[2]))], "nose": hp(NS), "noseS": float(sc[0]), "joints": T.tolist()}
     if CAT:
         d["cat"] = 1; d["zones"] = np.bincount(C['TZ'], minlength=5).tolist()
         d["age"] = age; d["dark"] = float(np.interp(age if age is not None else 400, [0, 90, 365], [1, .5, 0]))
@@ -109,15 +110,15 @@ for(const nm of names){ const [name,azo]=nm.split('@'); const s=new THREE.Scene(
    const gg=new THREE.Mesh(new THREE.SphereGeometry(1,10,8),hm); gg.position.fromArray(J.nose); gg.position.y-=sy0*.62; gg.position.z+=sz0*.62; gg.scale.set(sx0*.06,sy0*.40,sz0*.12); grp.add(gg); } grp.add(nm2);
  const fl=new THREE.Mesh(new THREE.PlaneGeometry(3,3),new THREE.MeshStandardMaterial({color:0x9a8f80,roughness:1})); fl.rotation.x=-Math.PI/2; s.add(fl);
  if(q.get('sk')){ for(const p of J.joints){const m=new THREE.Mesh(new THREE.SphereGeometry(.004),new THREE.MeshBasicMaterial({color:0xff0000,depthTest:false})); m.position.fromArray(p); m.renderOrder=9; grp.add(m);} }
- const cam=new THREE.PerspectiveCamera(30,1,0.01,10); const a=(az+parseFloat(azo||0))*Math.PI/180,e=el*Math.PI/180; const cy=parseFloat(q.get('cy')||'0.15')*J.g, dd=dist*(q.get('fit')?J.g:1);
- cam.position.set(Math.sin(a)*Math.cos(e)*dd,cy+Math.sin(e)*dd,Math.cos(a)*Math.cos(e)*dd); cam.lookAt(0,cy,0); scenes.push([s,cam]); }
+ const cam=new THREE.PerspectiveCamera(30,1,0.01,10); const a=(az+parseFloat(azo||0))*Math.PI/180,e=el*Math.PI/180; const cy=parseFloat(q.get('cy')||'0.15')*J.g, dd=dist*(q.get('fit')?J.g:1), cz=parseFloat(q.get('cz')||'0')*J.g;
+ cam.position.set(Math.sin(a)*Math.cos(e)*dd,cy+Math.sin(e)*dd,cz+Math.cos(a)*Math.cos(e)*dd); cam.lookAt(0,cy,cz); scenes.push([s,cam]); }
 const rows=Math.ceil(names.length/cols), cw=W/cols, ch=H/rows;
 scenes.forEach(([s,c],i)=>{const x=(i%cols)*cw,y=H-ch*(Math.floor(i/cols)+1); c.aspect=cw/ch; c.updateProjectionMatrix(); r.setViewport(x,y,cw,ch); r.setScissor(x,y,cw,ch); r.render(s,c);});
 document.title='done';
 </script></body></html>'''
 
 _srv = None
-def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fit=False, sk=False):
+def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fit=False, sk=False, cz=0.0):
     global _srv
     open(PV + '/view.html', 'w').write(HTML)
     # 털 무늬: 색 + 높이(알파) — 앱처럼 겹마다 문턱으로 가닥을 오려 냄
@@ -137,7 +138,7 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
     with sync_playwright() as p:
         b = p.chromium.launch(args=['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'])
         pg = b.new_page(viewport={'width': w, 'height': h})
-        url = f"http://127.0.0.1:8765/view.html?n={','.join(names)}&az={az}&el={el}&d={d}&cols={cols or len(names)}&cy={cy}" + ('&fit=1' if fit else '') + ('&sk=1' if sk else '')
+        url = f"http://127.0.0.1:8765/view.html?n={','.join(names)}&az={az}&el={el}&d={d}&cols={cols or len(names)}&cy={cy}&cz={cz}" + ('&fit=1' if fit else '') + ('&sk=1' if sk else '')
         pg.on('console', lambda m: print('JS:', m.text) if m.type == 'error' else None)
         pg.goto(url); pg.wait_for_function("document.title=='done'", timeout=120000); pg.wait_for_timeout(300)
         pg.screenshot(path=out); b.close()

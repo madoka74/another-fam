@@ -182,7 +182,6 @@ final class PhoneModel {
             st = await center.notificationSettings()
         }
         allowed = st.authorizationStatus == .authorized || st.authorizationStatus == .provisional
-        Forecast.noteDelivered()
         center.removeAllPendingNotificationRequests()
         if let d = await CloudSync.pull() { PhoneModel.cloudData = d }      // 켤 때·깨어날 때 클라우드킷에서도 한 번
         if let d = await CloudSync.pullShared() { PhoneModel.sharedData = d } // 가족이 나눠 준 것 (0.13.37)
@@ -190,7 +189,12 @@ final class PhoneModel {
         let ck = PhoneModel.cloudData.flatMap { Family.decode($0) }
         let sh = PhoneModel.sharedData.flatMap { Family.decode($0) }
         let newest = { (f: Family) in f.pets.map(\.lastSim).max() ?? 0 }
-        let own = [kv, ck].compactMap { $0 }.filter { !$0.pets.isEmpty }.max { newest($0) < newest($1) }
+        // 0.13.65: 주인 폰도 가족 폰과 같은 클라우드킷 기록을 먼저 씀 — 키-값 저장소는 저장할 때마다 올라가 몇 분 더 새것일 수 있는데,
+        // 알림 계획은 소식이 셈한 때(lastSim)를 기준으로 세우므로 소식이 조금만 달라도 두 폰의 알림 때·문구가 달라졌음.
+        // 키-값 쪽이 10분 넘게 새것일 때만(클라우드킷 올리기가 늦거나 실패) 그것을 씀
+        var own: Family?
+        if let c = ck, !c.pets.isEmpty { own = c; if let k = kv, !k.pets.isEmpty, newest(k) > newest(c) + 600 { own = k } }
+        else if let k = kv, !k.pets.isEmpty { own = k }
         // 내 비전 프로 소식이 있으면 그것, 없으면 가족이 나눠 준 것 (둘 다 있으면 더 새것)
         let fresh: Family?
         if let o = own, let s = sh, !s.pets.isEmpty { fresh = newest(s) > newest(o) ? s : o; source = newest(s) > newest(o) ? .shared : .own }
@@ -207,7 +211,7 @@ final class PhoneModel {
         let t0 = Date().timeIntervalSince1970
         // 지금까지 따라잡기 (팸마다, 패드·똥은 가족이 함께 씀 — 0.11.0)
         var caught = fam
-        caught.catchUp()
+        caught.catchUp(t0, risk: false)
         for saved in fam.pets {
             seen[saved.id] = saved.lastSim
             guard let c = caught.pet(saved.id) else { continue }
@@ -217,7 +221,8 @@ final class PhoneModel {
             // 비전에서 함께하는 동안은 그 팸의 폰 알림을 울리지 않음 (알릴 일은 비전 안에서). 비전 소식이 끊겨도 2시간 뒤부터는 다시 알림
             // 방금 비전에서 나왔으면 30분은 쉬었다가 (나오자마자 폰이 울리지 않게)
             let quiet = saved.together ? saved.lastSim + 2 * 3600 : (t0 - saved.lastSim < 1800 ? saved.lastSim + 1800 : 0)
-            plan += Forecast.plan(from: now, night: night, quietUntil: quiet).map { var a = $0; a.pet = saved.id; a.name = saved.name; return a }
+            // 0.13.65: 소식 그대로(그 소식이 셈한 때부터) 앞으로를 셈 — 같은 소식을 받은 폰은 언제 다시 셈해도 같은 알림 (지난 것은 뺌)
+            plan += Forecast.plan(from: fam.view(saved), now: t0, night: night, quietUntil: quiet).map { var a = $0; a.pet = saved.id; a.name = saved.name; return a }
         }
         pets = list
         if !list.contains(where: { $0.id == sel }) { sel = fam.active.isEmpty ? list[0].id : fam.active }
@@ -243,7 +248,6 @@ final class PhoneModel {
             let trig = UNTimeIntervalNotificationTrigger(timeInterval: max(5, a.at - t0), repeats: false)
             try? await center.add(UNNotificationRequest(identifier: "af.\(a.pet).\(a.kind).\(i)", content: c, trigger: trig))
         }
-        Forecast.remember(res)
     }
 }
 
@@ -271,7 +275,8 @@ enum Forecast {
         }
     }
 
-    private static func text(_ k: String, _ p: PetState, _ n: Int) -> String {
+    private static func text(_ k: String, _ p: PetState, _ n: Int, _ r: Double) -> String {
+        let pick = { (l: [String]) in l[min(l.count - 1, Int(r * Double(l.count)))] }
         let nm = p.name + josa(p.name)
         if k == "care" {
             // 앓으면 모습과 낫는 법, 아니면 챙길 것 (늦었으면 늦었다고)
@@ -297,7 +302,7 @@ enum Forecast {
             case "potty": say = ["모래 화장실이 더러워요. 모래를 갈아 주세요"]
             default: say = n == 0 ? ["기운이 없어 보여요", "웅크린 채 꼼짝하지 않아요"] : ["아직 기운이 없어요"]
             }
-            return "\(p.name + josa(p.name)) " + (say.randomElement() ?? say[0])
+            return "\(p.name + josa(p.name)) " + pick(say)
         }
         switch k {
         case "food":
@@ -311,7 +316,7 @@ enum Forecast {
         case "potty": say = ["패드가 가득 찼어요. 갈아 주세요"]
         default: say = n == 0 ? ["기운이 없어 보여요", "축 처져 있어요"] : ["아직 기운이 없어요"]
         }
-        return "\(nm) " + (say.randomElement() ?? say[0])
+        return "\(nm) " + pick(say)
     }
 
     /// 이름 끝 글자에 받침이 있으면 '이가'(깨몽이가), 없으면 '가'(몽이가) — 받침 있는 이름은 부를 때 '이'를 붙임
@@ -320,65 +325,46 @@ enum Forecast {
         return (c.value - 0xAC00) % 28 == 0 ? "가" : "이가"
     }
 
-    /// 이미 울린 알림 (종류 → 마지막으로 울린 때·몇 번째) — 계획을 다시 세워도 방금 울린 것을 또 울리지 않게
-    private static var sent: [String: [Double]] {
-        get { UserDefaults.standard.dictionary(forKey: "af.sent") as? [String: [Double]] ?? [:] }
-        set { UserDefaults.standard.set(newValue, forKey: "af.sent") }
+    /// 같은 소식이면 어느 폰에서 셈해도 같은 값 (0.13.65) — 전엔 알림 때(±10분)·문구·아침 미룸(7시 0~20분)을 폰마다 따로 무작위로 골랐고,
+    /// '이미 울린 알림' 기록도 폰마다 달라(언제 깨어 다시 셈했는지에 따라) 남편·아내 폰의 알림이 서로 달랐음
+    static func roll(_ key: String) -> Double {
+        var h: UInt64 = 1469598103934665603
+        for b in key.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+        h ^= h >> 29; h = h &* 0xBF58476D1CE4E5B9; h ^= h >> 32
+        return Double(h % 1_000_000) / 1_000_000
     }
 
-    /// 지난번 계획 중 이미 지난 것 = 울린 것으로 기록
-    static func noteDelivered() {
-        let now = Date().timeIntervalSince1970
-        guard let list = UserDefaults.standard.array(forKey: "af.plan") as? [[String: Any]] else { return }
-        var s = sent
-        for e in list {
-            guard let k = e["k"] as? String, let at = e["t"] as? Double, let n = e["n"] as? Double, at <= now else { continue }
-            if (s[k]?[0] ?? 0) < at { s[k] = [at, n] }
-        }
-        sent = s
-    }
-
-    /// 계획 기록: 종류 열쇠 = 팸|종류 (0.10.15 여러 팸 — 한 팸에 알린 것이 다른 팸 알림을 막지 않게)
-    static func remember(_ plan: [PlannedAlert]) {
-        UserDefaults.standard.set(plan.map { ["k": $0.key, "t": $0.at, "n": Double($0.n)] as [String: Any] }, forKey: "af.plan")
-    }
-
-    static func plan(from cur: PetState, night: Bool, quietUntil: Double) -> [PlannedAlert] {
-        let now = Date().timeIntervalSince1970
-        // 0.10.14 까지 기록(팸 없이 종류만)은 그 팸 것으로 봄
-        var prev: [String: [Double]] = [:]
-        for (k, v) in sent {
-            if k.hasPrefix(cur.id + "|") { prev[String(k.dropFirst(cur.id.count + 1))] = v }
-            else if !k.contains("|") && prev[k] == nil { prev[k] = v }
-        }
+    /// 알림 계획: 소식이 셈한 때(cur.lastSim)부터 10분씩 흘려 보며 무슨 일이 언제 생기는지 셈하고, 지금 뒤의 것만 예약.
+    /// 기준이 '지금'이 아니라 소식이라, 같은 소식을 받은 폰들은 언제 다시 셈해도 같은 계획이 나옴
+    static func plan(from cur: PetState, now: Double, night: Bool, quietUntil: Double) -> [PlannedAlert] {
         var out: [PlannedAlert] = []
         var state: [String: (on: Bool, last: Double, n: Int)] = [:]
-        for k in kinds {
-            // 지금 이미 그런데 조금 전에 알렸으면 그 다음 차례부터
-            if bad(k, cur), let s = prev[k], s.count == 2, now - s[0] < (again[k] ?? 3) * 3600 {
-                state[k] = (true, s[0], Int(s[1]) + 1)
-            } else { state[k] = (false, 0, 0) }
-        }
+        for k in kinds { state[k] = (false, 0, 0) }
         var p = cur
-        var t = now
+        // 너무 오래된 소식이면 (이틀 넘게) 하루 단위로 건너뛰어 따라잡은 뒤부터 (그 사이 알림은 이미 지났음)
+        var t = cur.lastSim
+        if now - t > 48 * 3600 { t += floor((now - 36 * 3600 - t) / 86400) * 86400; p.catchUp(t, risk: false) }
+        let start = t
         var poops = cur.poops
         let end = now + 30 * 3600
+        let base = cur.id + "|" + String(Int(cur.lastSim))
         while t < end {
-            let isNow = t == now
+            let first = t == start
             for k in kinds {
                 guard var st = state[k] else { continue }
                 var isBad = bad(k, p)
-                if k == "mess" { isBad = p.poops > poops || (isNow && p.poops > 0) }
+                if k == "mess" { isBad = p.poops > poops || (first && p.poops > 0) }
                 if !isBad && k != "mess" { st.on = false; st.n = 0; state[k] = st; continue }
                 if !isBad { continue }
                 let gap = (again[k] ?? 3) * 3600
                 if !st.on || (st.n <= maxAgain && t - st.last >= gap) {
                     if st.on && st.n > maxAgain { continue }
                     let n = st.on ? st.n : 0
-                    var at = isNow ? now + 5 : t + Double.random(in: -600...600)
-                    at = max(at, now + 5, quietUntil)
-                    if !night { at = daytime(at) }
-                    out.append(PlannedAlert(kind: k, at: at, text: text(k, p, n), n: n))
+                    let key = base + "|" + k + "|" + String(Int(t))
+                    var at = first ? start + 5 : t + (roll(key) - 0.5) * 1200
+                    at = max(at, start + 5, quietUntil)
+                    if !night { at = daytime(at, roll(key + "m")) }
+                    out.append(PlannedAlert(kind: k, at: at, text: text(k, p, n, roll(key + "t")), n: n))
                     st = (true, t, n + 1)
                     state[k] = st
                 }
@@ -387,7 +373,7 @@ enum Forecast {
             t += 600
             p.catchUp(t, risk: false)
         }
-        // 같은 때 몰리지 않게 (20분 간격) + 밤에 미뤄진 같은 종류는 하나만 + iOS 예약 한도(64) 안
+        // 같은 때 몰리지 않게 (20분 간격) + 밤에 미뤄진 같은 종류는 하나만 → 지난 것은 빼고 iOS 예약 한도(64) 안
         out.sort { $0.at < $1.at }
         var res: [PlannedAlert] = []
         var lastAt = -1e9
@@ -398,6 +384,7 @@ enum Forecast {
             seen.insert(key)
             if a.at - lastAt < 20 * 60 { a.at = lastAt + 20 * 60 }
             lastAt = a.at
+            if a.at <= now { continue }
             res.append(a)
             if res.count >= 48 { break }
         }
@@ -405,14 +392,14 @@ enum Forecast {
     }
 
     /// 밤 23시~7시면 아침 7시로 미룸
-    private static func daytime(_ t: Double) -> Double {
+    private static func daytime(_ t: Double, _ r: Double) -> Double {
         let cal = Calendar.current
         let d = Date(timeIntervalSince1970: t)
         let h = cal.component(.hour, from: d)
         guard h >= 23 || h < 7 else { return t }
         var day = cal.startOfDay(for: d)
         if h >= 23 { day = cal.date(byAdding: .day, value: 1, to: day) ?? day }
-        return (cal.date(bySettingHour: 7, minute: Int.random(in: 0...20), second: 0, of: day) ?? d).timeIntervalSince1970
+        return (cal.date(bySettingHour: 7, minute: Int(r * 20.99), second: 0, of: day) ?? d).timeIntervalSince1970
     }
 }
 

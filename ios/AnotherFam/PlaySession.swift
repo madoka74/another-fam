@@ -706,10 +706,9 @@ final class PlaySession {
     @ObservationIgnored private var toastMain = false            // 지금 떠 있는 것이 안내(toast)인지 (아니면 잠깐 상태 note)
     func toast(_ s: String) {
         let t = CACurrentMediaTime()
-        if toastMain && toastText != nil && t < toastUntil {
-            if toastText != s && !toastQ.contains(s) && toastQ.count < 3 { toastQ.append(s) }
-            return
-        }
+        // 0.13.65: 새 알림이 오면 앞 알림을 바로 내리고 새 것을 띄움 (전엔 앞 알림이 저절로 사라질 때까지 줄 세워 기다렸음)
+        if toastText == s && t < toastUntil { return }
+        toastQ.removeAll()
         showToast(s, t)
     }
     private func showToast(_ s: String, _ t: Double) {
