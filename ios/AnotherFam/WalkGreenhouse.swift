@@ -27,6 +27,8 @@ struct Greenhouse {
     var solid: [(a: SIMD2<Float>, b: SIMD2<Float>, n: SIMD2<Float>)] = []
     /// 창가 (평면: 유리 앞 바닥 자리, 바깥 방향)
     var windowSpots: [(p: SIMD2<Float>, out: SIMD2<Float>)] = []
+    /// 작업대 위 토분 (저장 좌표 바닥 가운데, 반지름) — 고양이가 내려앉을 때 피함 (0.13.64)
+    var pots: [(c: SIMD3<Float>, r: Float)] = []
     /// 고양이 선반·창턱 (평면 가운데·높이·길이 방향·안쪽 방향·반 크기·창가인지)
     struct Shelf { var c: SIMD2<Float>; var h: Float; var ax: SIMD2<Float>; var n: SIMD2<Float>; var half: SIMD2<Float>; var window: Bool }
     var shelves: [Shelf] = []
@@ -390,6 +392,7 @@ extension WalkEnv {
             for dx: Int32 in -2...2 { for dy: Int32 in -2...2 { used.insert(SIMD2<Int32>(k.x + dx, k.y + dy)) } }
             let c = Q(V2((Float(k.x) + 0.5) * fc, (Float(k.y) + 0.5) * fc), h)
             let r = rng.f(0.06...0.11), ph = rng.f(0.1...0.17)
+            gh.pots.append((c, r))
             pot.cylinder(c, r: r, h: ph, seg: 12, cap: false, tile: 0.4)
             pot.cylinder(c + V3(0, ph - 0.022, 0), r: r * 1.08, h: 0.022, seg: 12, cap: false, tile: 0.4)      // 토분 테두리
             soil.cylinder(c + V3(0, ph - 0.012, 0), r: r * 0.92, h: 0.01, seg: 12, tile: 0.3)

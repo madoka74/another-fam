@@ -275,10 +275,12 @@ final class Dog {
         var sp = !young && age < 90 ? min(1.12, pitch) * Double.random(in: 0.97...1.03) : Double.random(in: 0.96...1.04)
         if cat && stage == .senior { sp *= 0.93 }                   // 늙은 고양이는 조금 낮고 쉰 목소리
         if look == "cocker" { sp *= 0.84 }                           // 코카스패니얼: 말티즈보다 큰 몸이라 낮은 목소리 (같은 소리를 낮춰 냄)
+        // 0.13.64: 소리가 실제로 날 때만 짖는·으르렁 머리 동작 — 동시에 나는 소리 한도에 걸려 소리가 안 나도 입·머리만 움직여,
+        // 동작과 소리가 따로 노는 것처럼 보였음
         if let n = bank.play(name, on: mouth, gain: gain, speed: sp) {
             anim.speak(bank.envelope(n), rate: Float(sp))
+            if let head { anim.overlay(head) }
         }
-        if let head { anim.overlay(head) }
     }
 
     func fx(_ base: String, gain: Double) {
@@ -702,7 +704,11 @@ final class Dog {
         if !anim.busy && (path.isEmpty || !anim.moving) {
             // 제자리에서 돌 땐 '걷기' 대신 제자리 돌기 걸음(앞발은 도는 쪽, 뒷발은 반대쪽으로 옮겨 디딤) — 0.10.13. 도는 쪽이 바뀌면 걸음도 바꿈
             let want = young ? gaitName(0) : (side > 0 ? "pivot_l" : "pivot_r")
-            if !anim.moving || (turnGait && anim.gait != want) { anim.setGait(want); turnGait = true }
+            // 0.13.64: 길 없이(제자리) 걷는 걸음이 남아 있으면 제자리 돌기 걸음으로 바꿈 — 전엔 걷는 걸음이 걸려 있으면 바꾸지 않아,
+            // 그 걸음이 '걷기'가 아니면(냄새 걷기·살금 걷기 등) 도는 빠르기 0 으로 제자리에서 발만 구르다(가구 위 가장자리로 걷기 3초)
+            // 시간이 다 돼서야 돌고 뛰어내렸음 — 가구 위에서 내려오기 전 '한참 발 구르고 반 바퀴 돌고 뜀'의 원인
+            let walkingInPlace = path.isEmpty && anim.moving && !(anim.gait?.hasPrefix("pivot") ?? false)
+            if !anim.moving || (turnGait && anim.gait != want) || walkingInPlace { anim.setGait(want); turnGait = true }
         } else if turnGait && !turning {
             turnGait = false
             if path.isEmpty { anim.setGait(nil) }
@@ -1078,6 +1084,7 @@ final class Dog {
         anim.overlay(nil)
         if act == .sleep && a != .sleep { pet.asleep = false }
         if a == .trick && act != .trick { approachDone = false }
+        landThumped = false
         act = a
         actT = 0
         phase = 0
@@ -1983,7 +1990,9 @@ final class Dog {
         }
         if !greeted {
             greeted = true
-            if simd_distance(pos, s.userPos) < 6 && p.bond > 0.03 { begin(.greet); return }
+            // 0.13.64: 모두 늘 달려오지 않음 — 친한 정도·성격·나이·기운에 따라 (코카는 더 반기고 노견·기운 없는 팸은 덜)
+            let wantG = (cocker ? 0.85 : 0.65) * (0.5 + 0.5 * Double(p.bond)) * (stage == .senior ? 0.6 : 1) * (p.energy < 0.35 ? 0.5 : 1) * (0.75 + 0.5 * nature)
+            if simd_distance(pos, s.userPos) < 6 && p.bond > 0.03 && Double.random(in: 0...1) < wantG { begin(.greet); return }
         }
         if p.potty < 0.22 || (needPoop && p.potty < 0.6) { begin(.potty); return }
         // 배고프거나 목마른데 그릇에 있으면 먹고 나서 잠 (0.9: 밤엔 그릇에 사료가 가득해도 굶은 채 계속 잤음)
@@ -2197,7 +2206,8 @@ final class Dog {
                 if !anim.busy && anim.posture == standName && Float.random(in: 0...1) < 0.6 { anim.hold("knead"); purrUntil = now + 3.5; until = now + Double.random(in: 2.5...4.5) }
                 else { until = now + 0.8 }
             } else {
-                if !anim.busy && Float.random(in: 0...1) < 0.5 { anim.play(Bool.random() ? "spin_l" : "dig", then: "stand") }
+                // 0.13.64: 눕기 전 제자리 한 바퀴(spin_l)는 뺌 — 잠자리에서 늘 빙글 도는 게 어색했음. 가끔 잠자리를 앞발로 긁기만
+                if !anim.busy && Float.random(in: 0...1) < 0.25 { anim.play("dig", then: "stand") }
                 until = now + 1.6
             }
         case 1:
@@ -2229,7 +2239,11 @@ final class Dog {
             // 배고프거나 목마르거나 급하면 깨어 그릇·패드로 (그릇에 있을 때) — 밤에도
             let hungry = !baby && ((p.food < 0.3 && (s.own("bowl_food", pid)?.fill ?? 0) > 0.05) || (p.water < 0.25 && age >= 21 && (s.own("bowl_water", pid)?.fill ?? 0) > 0.05))
             let urgent = !baby && p.potty < 0.15
-            if (!sleepy && p.energy > 0.85 && actT > 20) || hungryBaby || ((hungry || urgent) && actT > 6) {
+            // 0.13.64: 깨는 때는 팸마다 다르게 — 앱을 켜면 모두 같은 때 자기 시작해, 기운이 찬 팸들이 20초에 한꺼번에 깨어 동시에 달려왔다
+            // 동시에 돌아가 잤음. 성격(nature)·나이·종(고양이는 더 오래)·잠마다 흔들림으로 20초~2분 남짓
+            if sleepMinFor == 0 { sleepMinFor = (15 + 45 * nature + Double.random(in: 0...40)) * tempo * (cat ? 1.4 : 1) }
+            if (!sleepy && p.energy > 0.85 && actT > Float(sleepMinFor)) || hungryBaby || ((hungry || urgent) && actT > 6) {
+                sleepMinFor = 0
                 pet.asleep = false
                 anim.stop()
                 if baby { begin(.idle, for: 1) }
@@ -2244,6 +2258,9 @@ final class Dog {
         }
     }
     private var sleepPose = "sleep_curl"
+    private var sleepMinFor: Double = 0
+    private var vocalNext: Double = 0
+    private var landThumped = false
 
     /// 잠자리 위 누울 자리: 가운데에 가깝고 그릇과 떨어진 곳
     private func bedSpot() -> SIMD2<Float>? {
@@ -2994,7 +3011,10 @@ final class Dog {
         // 실제로 몸을 돌림 (전엔 face() 가 30° 안에 들면 걸음을 내렸다 다시 걸어, 발만 구르고 몸은 거의 안 돌았음).
         // 다른 재주(앉아·애교·일어서·엎드려·굴러·손·하이파이브) 판정은 그대로 — 간식을 '돌릴' 때만 이 길로 옴
         let spinPose = anim.posture == "stand" || anim.posture == "sit"
-        if spinPose && age >= 90 && l < 0.45 && h > 0.05 && h < headH + 0.3 * g {
+        // 0.13.64: 몸 둘레(가운데에서 18cm×크기+10cm 넘게 떨어진 곳)를 돌 때만 셈 — 0.13.62 부터 앉은 채도 세면서, 머리 위(앉아)·코앞에 든 간식은
+        // 손이 2~3cm만 흔들려도 각도가 크게 바뀌어 '돌리는 중'으로 잘못 알아, 앉아·엎드려 등 다른 재주가 끝나지 않고(일어나 따라 돌려 함)
+        // 배우지 못했음 (테마든 집이든 같음 — 테마에서만 가르쳐서 거기서 드러났음)
+        if spinPose && age >= 90 && l > 0.18 * g + 0.1 && l < 0.5 && h > 0.05 && h < headH + 0.3 * g {
             let a = atan2(d.x, d.y)
             if let la = lastLureAng { var da = a - la; if da > .pi { da -= 2 * .pi } else if da < -.pi { da += 2 * .pi }; spinAcc += da }
             lastLureAng = a
@@ -3522,6 +3542,10 @@ final class Dog {
             // 0.13.63: 디딜 자리(가운데에서 비켜 났을 수 있음)를 바라본 뒤 뜀 — 옆으로 뛰어오르지 않게
             phase = 10; actT = 0
         case 10:
+            // 0.13.64: 벽 너머로는 뛰지 않음 (마지막 확인 — 면이 벽 너머에 걸쳐 있어도)
+            if s.room.nav.mask?.crossesWall(xz, SIMD2<Float>(toP.x, toP.z)) ?? false {
+                badPerches.append((pc.center, s.now + 300)); onPerch = nil; perchGoal = nil; perchAim = nil; begin(.idle, for: 0.5); return
+            }
             if !turnTo(toP, dt, tol: 0.25, giveUp: actT > 6) { return }
             anim.play("jump_up", then: "stand")
             phase = 3; actT = 0
@@ -3535,8 +3559,11 @@ final class Dog {
             let arc: Float = (dh >= 0 ? 0.05 + 0.12 * dh : 0.04) * sin(.pi * u)
             pos = fromP + (toP - fromP) * u
             pos.y = fromP.y + dh * e + arc
+            // 0.13.64: 발이 닿는 순간(뛰는 길 끝 0.7초)에 쿵 — 전엔 0.9초(닿고 0.2초 뒤)에 나서 무게감이 덜했음
+            if u >= 1 && !landThumped { landThumped = true; fx("thump", gain: pc.lap ? -32 : -26) }
             if actT > 0.9 {
-                onPerch = pc; phase = 4; perchAim = nil; fx("thump", gain: pc.lap ? -32 : -26)
+                landThumped = false
+                onPerch = pc; phase = 4; perchAim = nil
                 perchVisits.removeAll { s.now - $0.at > 300 }; perchVisits.append((pc.center, s.now))
                 if pc.shelf {
                     // 가상 선반·창턱 (0.13.40): 좁은 선반 위에서 벽을 따라 몸을 돌린 뒤 앉음 (벽을 향해 선 채 머리가 벽에 묻히지 않게)
@@ -3554,6 +3581,10 @@ final class Dog {
                         // 0.13.63: 앉기 전에 트인 쪽(방 안쪽·벌레 쪽)으로 돌아섬 — 내려앉은 방향 그대로 벽을 보고 멍하니 앉아 있었음
                         until = s.now + Double.random(in: 4...12)
                         perchLook = openDir(onPerch: true)
+                        if min(pc.half.x, pc.half.y) < 0.14 {             // 좁은 면: 긴 쪽을 따라 (지금 보는 쪽에 가까운 방향)
+                            let la = pc.half.x >= pc.half.y ? pc.ax : pc.az
+                            perchLook = pos + la * ((simd_dot(fwd, la) >= 0 ? 1 : -1) * 0.5)
+                        }
                         if perchLook != nil { phase = 11; actT = 0; return }
                         anim.setPosture(Bool.random() ? "sit" : "loaf")
                     } else {
@@ -3662,7 +3693,8 @@ final class Dog {
             pos.x = fromP.x + (toP.x - fromP.x) * u
             pos.z = fromP.z + (toP.z - fromP.z) * u
             pos.y = max(toP.y, fromP.y + vy0 * min(t, air) - 4.9 * min(t, air) * min(t, air))
-            if t > air + 0.3 { fx("thump", gain: -24); perchGoal = nil; perchAim = nil; begin(.idle, for: 1) }
+            if t >= air && !landThumped { landThumped = true; fx("thump", gain: -24) }          // 닿는 순간 (0.13.64: 0.3초 늦었음)
+            if t > air + 0.3 { landThumped = false; perchGoal = nil; perchAim = nil; begin(.idle, for: 1) }
         }
     }
     private var fromP = SIMD3<Float>(0, 0, 0), toP = SIMD3<Float>(0, 0, 0)
@@ -3673,7 +3705,7 @@ final class Dog {
     private var phaseT: Double = 0
     /// 몸(앞·뒤·양옆 네 점)이 높이 y 의 면 위에 다 올라가는 자리: 그대로면 그 자리, 걸치면 받쳐진 쪽(또는 toward 쪽)으로 옮긴 자리.
     /// 안쪽으로 30cm 옮겨도 안 되면 바깥으로 비킨 자리(y = -1: 바닥으로 마저 떨어짐). 면이 아예 없으면 nil
-    func wholeOn(_ c: SIMD3<Float>, toward: SIMD2<Float>?) -> SIMD3<Float>? {
+    func wholeOn(_ c: SIMD3<Float>, toward: SIMD2<Float>?, alongAxis: SIMD3<Float>? = nil) -> SIMD3<Float>? {
         let y = c.y
         let f = SIMD2<Float>(fwd.x, fwd.z), sd = SIMD2<Float>(f.y, -f.x)
         let offs = [f * (0.13 * g), -f * (0.13 * g), sd * (0.06 * g), -sd * (0.06 * g)]
@@ -3681,6 +3713,12 @@ final class Dog {
         let q0 = SIMD2<Float>(c.x, c.z)
         let ok = offs.map { on(q0 + $0) }
         if ok.allSatisfy({ $0 }) { return c }
+        // 0.13.64: 좁은 면 — 지금 방향으론 안 맞아도 면의 긴 쪽을 따라 서면 맞으면 그 자리 (내려앉은 뒤 긴 쪽으로 돌아앉음)
+        if let ax = alongAxis {
+            let f2 = simd_normalize(SIMD2<Float>(ax.x, ax.z)), s2 = SIMD2<Float>(f2.y, -f2.x)
+            let o2 = [f2 * (0.13 * g), -f2 * (0.13 * g), s2 * (0.06 * g), -s2 * (0.06 * g)]
+            if on(q0) && o2.allSatisfy({ on(q0 + $0) }) { return c }
+        }
         var dir = toward.map { $0 - q0 } ?? offs.enumerated().reduce(SIMD2<Float>(0, 0)) { ok[$1.offset] ? $0 + $1.element : $0 }
         if simd_length(dir) < 1e-4 { dir = -offs.enumerated().reduce(SIMD2<Float>(0, 0)) { ok[$1.offset] ? $0 : $0 + $1.element } }
         guard simd_length(dir) > 1e-4 else { return nil }
@@ -3714,6 +3752,7 @@ final class Dog {
     }
     /// 그 자리에 다른 팸이 없는지 (같은 높이 둘레)
     private func landFree(_ q: SIMD3<Float>) -> Bool {
+        if s.walkWorld?.nearPot(q, 0.1 * g + 0.04) ?? false { return false }       // 온실 작업대 토분은 피해 내려앉음 (0.13.64)
         for o in others where o.act != .held && abs(o.pos.y - q.y) < 0.15 {
             if simd_distance(o.xz, SIMD2<Float>(q.x, q.z)) < 0.2 * o.size + 0.17 * size { return false }
         }
@@ -3722,7 +3761,8 @@ final class Dog {
     /// 면 위 내려앉을 자리: 먼저 t, 안 되면 면 안쪽 점들을 t 에서 가까운 차례로 — 네 발 밑에 실제 면이 있고(wholeOn) 다른 팸이 없는 곳
     private func landing(_ pc: Perch, near t: SIMD3<Float>) -> SIMD3<Float>? {
         let c2 = SIMD2<Float>(pc.center.x, pc.center.z)
-        if landFree(t), let w = wholeOn(t, toward: c2), w.y >= 0, landFree(w) { return w }
+        let long: SIMD3<Float>? = pc.shelf ? nil : (pc.half.x >= pc.half.y ? pc.ax : pc.az)
+        if landFree(t), let w = wholeOn(t, toward: c2, alongAxis: long), w.y >= 0, landFree(w) { return w }
         let ix = max(0, pc.half.x - 0.06), iz = max(0, pc.half.y - 0.06)
         var pts: [SIMD3<Float>] = []
         var a = -ix
@@ -3736,7 +3776,7 @@ final class Dog {
         for q in pts.prefix(160) where landFree(q) {
             // 가운데 한 점부터 (빠르게) — 면이 있으면 네 발까지
             guard let sy = s.surfaceBelow(SIMD3<Float>(q.x, y, q.z), from: y + 0.06), sy > y - 0.03 else { continue }
-            if let w = wholeOn(SIMD3<Float>(q.x, y, q.z), toward: c2), w.y >= 0, landFree(w) { return w }
+            if let w = wholeOn(SIMD3<Float>(q.x, y, q.z), toward: c2, alongAxis: long), w.y >= 0, landFree(w) { return w }
         }
         return nil
     }
@@ -4123,9 +4163,15 @@ extension Dog {
                         say("growl", gain: -12)
                     }
                     socialNext = now + 1.2
+                    vocalNext = now + 1.1
                 } else if phase == 1 && now > socialNext {
                     phase = 2
                     if cat { say("growl", gain: -14) } else { bark() }
+                } else if phase >= 1 && now > vocalNext {
+                    // 0.13.64: 으르렁·하악 자세를 붙들고 있는 동안 소리도 이어서 (전엔 첫 1초만 소리가 나고 나머지는 입만 벌린 채 조용했음)
+                    vocalNext = now + Double.random(in: 0.9...1.5)
+                    if phase == 1 { say(cat ? "hiss" : "growl", gain: cat ? -12 : -13) }
+                    else if Float.random(in: 0...1) < 0.5 { if cat { say("growl", gain: -15) } else { say("growl", gain: -14, head: "growl") } }
                 }
             }
         case .ignore:

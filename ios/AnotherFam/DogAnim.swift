@@ -512,12 +512,18 @@ final class DogAnimator {
             p.q[J.earL] = p.q[J.earL] * Q.rz(outL) * Q.rx(back)
             p.q[J.earR] = p.q[J.earR] * Q.rz(outR) * Q.rx(-back)
         }
+        // 0.13.64: 강아지는 빨리 달릴 때(종종걸음·뛰기) 입을 살짝 벌리고 헐떡이듯 — 늘 다물고 달렸음
+        if !cat, let gn = gait, gn == "run" || gn == "trot" || gn == "gallop", voiceT < 0 {
+            let k: Float = gn == "trot" ? 0.6 : 1
+            p.q[J.jaw] = p.q[J.jaw] * Q.rx(k * (0.14 + 0.05 * sin(noisePh * 9)))
+        }
         // 소리에 맞춘 입
         if voiceT >= 0 {
             let i = Int(voiceT * 60 * voiceRate)
             if i < voice.count {
                 let e = voice[i]
-                p.q[J.jaw] = p.q[J.jaw] * Q.rx(0.42 * e.squareRoot())
+                // 0.13.64: 입을 더 크게 (24° → 짖을 땐 32° 남짓) — 털에 가려 입을 벌리는지 거의 안 보였음
+                p.q[J.jaw] = p.q[J.jaw] * Q.rx(0.56 * min(1, e * 1.5).squareRoot())
                 p.q[J.head] = p.q[J.head] * Q.rx(-0.06 * e)
                 voiceT += dt
             } else { voiceT = -1 }

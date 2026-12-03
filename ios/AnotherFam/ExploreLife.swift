@@ -99,6 +99,7 @@ final class ExploreLife {
             if hidden && seen(p) { continue }
             let r = env.ghRegion(p2)
             guard r >= 0 else { continue }
+            if !k.flies && !groundOK(p2, region: r) { continue }           // 바닥 벌레는 가구 기둥 밖 바닥에만 (0.13.64)
             // 0.13.44: 다시 나타날 땐 대개 고양이 둘레(1.5~5m, 같은 방)에 — 집 저편에만 나타나 고양이가 할 일이 없었음
             if hidden, let c = lastCat, tries < 60 {
                 let d = simd_distance(SIMD2<Float>(p.x, p.z), SIMD2<Float>(c.x, c.z))
@@ -126,6 +127,15 @@ final class ExploreLife {
         return l < 4.2 && simd_dot(d / max(l, 1e-4), look) > 0.6
     }
 
+    /// 바닥 벌레가 디딜 수 있는 곳 (평면 좌표, 0.13.64): 집 안 걸을 수 있는 칸 + 몸 둘레 6cm 안에 가구 기둥이 없음.
+    /// 온실 칸 표(ghWalk)는 방 안 가구 칸도 '걸을 수 있음'으로 둬서, 벽 곁 벌레가 가구 기둥 속으로 뛰어들어 갔고 고양이는 그 앞에서 못 다가가 멈춰 있었음
+    private func groundOK(_ q: SIMD2<Float>, region: Int) -> Bool {
+        guard env.ghWalk(q), env.ghRegion(q) == region else { return false }
+        for o in [SIMD2<Float>(0, 0), SIMD2<Float>(0.06, 0), SIMD2<Float>(-0.06, 0), SIMD2<Float>(0, 0.06), SIMD2<Float>(0, -0.06)] {
+            if furnTop(q + o) >= 0.04 || !env.ghWalk(q + o) { return false }
+        }
+        return true
+    }
     private func furnTop(_ p2: SIMD2<Float>) -> Float {
         let fc = env.map.furnCell
         return env.gh.furn[SIMD2<Int32>(Int32((p2.x / fc).rounded(.down)), Int32((p2.y / fc).rounded(.down)))] ?? 0
@@ -421,7 +431,7 @@ final class ExploreLife {
                 // 조금 기어감 (3~6cm)
                 pr.yaw += Float.random(in: -0.8...0.8, using: &rng)
                 let to = pr.p + SIMD3<Float>(sin(pr.yaw), 0, cos(pr.yaw)) * Float.random(in: 0.03...0.06, using: &rng)
-                if env.ghWalk(m.plane(SIMD2<Float>(to.x, to.z))) && env.ghRegion(m.plane(SIMD2<Float>(to.x, to.z))) == pr.region {
+                if groundOK(m.plane(SIMD2<Float>(to.x, to.z)), region: pr.region) {
                     pr.hop = (pr.p, to, 0, 0.6, 0.0)
                 }
                 pr.until = now + Double.random(in: 2...8, using: &rng)
@@ -449,7 +459,14 @@ final class ExploreLife {
             let q = m.plane(SIMD2<Float>(to.x, to.z))
             // 뛰는 길 가운데도 방 안 (벽 너머로 넘지 않게)
             let mid = m.plane(SIMD2<Float>((to.x + pr.p.x) / 2, (to.z + pr.p.z) / 2))
-            guard env.ghWalk(q), env.ghRegion(q) == pr.region, env.ghInside(mid) else { continue }
+            guard groundOK(q, region: pr.region), env.ghInside(mid) else { continue }
+            // 뛰는 길 위에 높은 가구가 없게 (뛰는 높이보다 높은 기둥은 넘지 못함)
+            var over = false
+            for f in [Float(0.25), 0.5, 0.75] {
+                let w = m.plane(SIMD2<Float>(pr.p.x + (to.x - pr.p.x) * f, pr.p.z + (to.z - pr.p.z) * f))
+                if furnTop(w) > 0.12 { over = true; break }
+            }
+            if over { continue }
             pr.yaw = a
             pr.state = .hop
             pr.hop = (pr.p, SIMD3<Float>(to.x, m.floorY + 0.004, to.z), 0, Float.random(in: 0.32...0.48, using: &rng), Float.random(in: 0.1...0.28, using: &rng))

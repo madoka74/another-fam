@@ -448,6 +448,13 @@ final class WalkWorld {
         }
     }
 
+    /// 가구 위 토분(온실) 곁인지 — 지금 좌표, 토분 둘레 + r (0.13.64: 고양이가 토분과 겹쳐 내려앉았음)
+    func nearPot(_ p: SIMD3<Float>, _ r: Float) -> Bool {
+        guard let e = env, let f = fit, !e.gh.pots.isEmpty else { return false }
+        let sp = f.toSaved(p)
+        return e.gh.pots.contains { abs($0.c.y - sp.y) < 0.25 && simd_distance(SIMD2<Float>($0.c.x, $0.c.z), SIMD2<Float>(sp.x, sp.z)) < $0.r + r }
+    }
+
     /// 0.13.61: 저장한 가구 기둥 윗면 → 오를 수 있는 면 (VR 에서 보이는 가구 = 오를 수 있는 가구).
     /// 전엔 가상 선반과 '지금 스캔한 평면 중 저장 가구와 맞는 것'만 오를 면이라, 평면이 잡히지 않은 가구(대부분의 기둥)는 보여도 오르지 못했음.
     /// 같은 높이 칸을 욕심껏 큰 사각형으로 묶음(가로·세로 25cm 넘는 것, 바닥 위 20cm~1.8m)
@@ -457,9 +464,25 @@ final class WalkWorld {
         let furn = furnCache
         var used = Set<SIMD2<Int32>>()
         var out: [Perch] = []
+        // 평면 좌표 두 점 사이에 저장 벽 줄이 있는지
+        func wallBetween(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Bool {
+            func cr(_ o: SIMD2<Float>, _ p: SIMD2<Float>, _ q: SIMD2<Float>) -> Float { (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x) }
+            for w in m.walls {
+                let d1 = cr(w.a, w.b, a), d2 = cr(w.a, w.b, b), d3 = cr(a, b, w.a), d4 = cr(a, b, w.b)
+                if (d1 > 0) != (d2 > 0) && (d3 > 0) != (d4 > 0) { return true }
+            }
+            return false
+        }
         for k in furn.keys.sorted(by: { $0.y != $1.y ? $0.y < $1.y : $0.x < $1.x }) where !used.contains(k) {
             guard let h = furn[k], h >= 0.2, h <= 1.8 else { continue }
-            func same(_ q: SIMD2<Int32>) -> Bool { !used.contains(q) && abs((furn[q] ?? -9) - h) < 0.01 }
+            // 0.13.64: 벽(저장 벽 줄)을 사이에 둔 칸은 잇지 않음 — 벽을 사이에 둔 같은 높이 가구(주방 조리대와 화장실 세면대 등)가
+            // 한 면으로 묶여, 고양이가 이쪽에서 뛰어 벽 너머 쪽에 내려앉았음(벽을 뚫고 닫힌 문 너머 방으로)
+            let k0 = SIMD2<Float>((Float(k.x) + 0.5) * fc, (Float(k.y) + 0.5) * fc)
+            func inRoom(_ q: SIMD2<Int32>) -> Bool {
+                let p = SIMD2<Float>((Float(q.x) + 0.5) * fc, (Float(q.y) + 0.5) * fc)
+                return !wallBetween(k0, p)
+            }
+            func same(_ q: SIMD2<Int32>) -> Bool { !used.contains(q) && abs((furn[q] ?? -9) - h) < 0.01 && inRoom(q) }
             var w: Int32 = 1
             while same(SIMD2<Int32>(k.x + w, k.y)) && w < 40 { w += 1 }
             var d: Int32 = 1
@@ -469,7 +492,9 @@ final class WalkWorld {
             }
             for j in 0..<d { for i in 0..<w { used.insert(SIMD2<Int32>(k.x + i, k.y + j)) } }
             let sx = Float(w) * fc, sz = Float(d) * fc
-            guard sx >= 0.25, sz >= 0.25, out.count < 160 else { continue }
+            // 0.13.64: 좁은 선반·작은 탁자도 (한 변 16cm 넘고 다른 변 30cm 넘거나 둘 다 22cm 넘으면) — 25cm × 25cm 는 커서 넓은 곳만 올랐음.
+            // 좁은 면은 내려앉은 뒤 긴 쪽을 따라 돌아앉음 (Dog)
+            guard (min(sx, sz) >= 0.16 && max(sx, sz) >= 0.3) || min(sx, sz) >= 0.22, out.count < 200 else { continue }
             let c2 = SIMD2<Float>(Float(k.x) * fc + sx / 2, Float(k.y) * fc + sz / 2)
             let c = e.Q(c2, h)
             let a = e.Q(c2 + SIMD2<Float>(1, 0), h) - c, n = e.Q(c2 + SIMD2<Float>(0, 1), h) - c
