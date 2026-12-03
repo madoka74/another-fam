@@ -84,7 +84,7 @@ final class NavGrid {
     /// 굳은 칸 (칸 → 높이)
     func tallConfirmed(now: Double) -> [Int32: Float] {
         var out: [Int32: Float] = [:]
-        for (c, h) in tallH where (tallN[c] ?? 0) >= 2 && now - (tallFirst[c] ?? now) >= 2 { out[c] = h }
+        for (c, h) in tallH where (tallN[c] ?? 0) >= 3 && now - (tallFirst[c] ?? now) >= 4 { out[c] = h }
         return out
     }
     /// 가상 세계에서 저장 공간에 없는 현실 사물이 있는 칸 (몸 여유 포함) — 길찾기가 피함
@@ -755,7 +755,9 @@ struct RasterJob: Sendable {
                     let h = p.y - fy
                     if isFloor { out.floor.append(Int32(c)) }
                     else if h > 0.06 && h < 0.40 { out.block.append(Int32(c)) }
-                    if !isFloor && h > 0.06 && h < 2.0 { tallD[Int32(c)] = max(tallD[Int32(c)] ?? 0, h) }
+                    // 0.13.62: 가구 '윗면'(누운 면)만, 바닥 위 10cm~1.3m — 벽·문짝·커튼 같은 세운 면과 천장·매단 것은 사물 높이로 치지 않음
+                    // (0.13.61 은 세운 면까지 2m 높이로 쳐 벽마다·문 자리까지 하늘 높이 나무 기둥이 빽빽이 섰음)
+                    if !isFloor && abs(fn.y) > 0.7 && h > 0.1 && h < 1.3 { tallD[Int32(c)] = max(tallD[Int32(c)] ?? 0, h) }
                 }
             }
         }

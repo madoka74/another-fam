@@ -86,6 +86,8 @@ final class DogAnimator {
     var groundSpeed: Float = -1
     private var stepK: Float = 1
     /// 그 걸음의 제 빠르기 (m/s, 실제 크기 — 섞는 중 아님)
+    /// 동작 한 번 길이 (초, 지금 빠르기로)
+    func clipDur(_ n: String) -> Float { (D.clips[n]?.dur ?? 1) / max(0.1, rate) }
     func gaitSpeed(_ n: String) -> Float { (D.clips[n]?.speed ?? 0) * rate * growth.g }
     /// 제자리 돌기 걸음(pivot_l·r)이 디딘 발을 땅에 붙인 채 도는 빠르기 (라디안/초) — tools/dog_anim.py PIVOT_W 와 같은 값 (0.13.45)
     static let pivotW: Float = 2.0

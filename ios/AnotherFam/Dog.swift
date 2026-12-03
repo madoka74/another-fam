@@ -1722,7 +1722,7 @@ final class Dog {
                     if k == "paw" { anim.play(Bool.random() ? "paw_l" : "paw_r", then: "sit"); pawAt = now }
                     if k == "spin" { anim.play(Bool.random() ? "spin_l" : "spin_r", then: "stand"); spunAt = now + 2.6 }
                     if k == "speak" { bark(); barkedAt = now }
-                    if k == "crawl" { crawlCmdT = 1.6; crawledAt = now + 1.6 }
+                    if k == "crawl" { crawlCmdT = crawlCmdDur; crawledAt = now + Double(crawlCmdDur); until = max(until, now + Double(crawlCmdDur) + 0.4) }
                     if k == "five" { anim.play(Bool.random() ? "five_l" : "five_r", then: "sit"); fiveAt = now }
                 }
                 if commandCrawl(dt) { return }
@@ -2906,7 +2906,8 @@ final class Dog {
         stopMoving()
         // 간식이 머리 바로 위(몸 가운데에서 가까움)면 몸을 돌리지 않음 — 조금만 흔들려도 방향이 크게 바뀌어
         // 앉거나 애교 중에 일어나 돌아 버림 (0.12.7)
-        if l > 0.12 * g + 0.05 { _ = face(tp, dt, rate: 4) }
+        // 돌아 따라가기 중(0.13.62)엔 아래 '돌아' 쪽에서 몸을 돌림
+        if l > 0.12 * g + 0.05 && !spinFollow { _ = face(tp, dt, rate: 4) }
         // 입에 닿으면 먹음 — 자세 재주는 1초 넘게 그 자세였던 것(입으로 가져오는 동안 다른 자리를 지나도 3초 안이면 그대로)
         // 기어 온 뒤 간식을 멈춰 주면(0.4초) 엎드린 채 턱을 내려 바닥의 간식을 받아먹음.
         // 0.12.7 은 '엎드려를 1초 지킨 뒤'에도 받아먹게 해서, 엎드리자마자 코앞의 간식을 먹어 버려 기어를 시작할 틈이 없었음(실수 — 되돌림)
@@ -2946,14 +2947,35 @@ final class Dog {
             }
         }
         // 돌아: 선 채로 간식을 머리 높이에서 몸 둘레로 빙 돌리면(240° 넘게) 따라 한 바퀴 돎 (생후 3개월부터)
-        if anim.posture == "stand" && age >= 90 && l < 0.45 && h > 0.05 && h < headH + 0.2 * g {
+        // 0.13.62: 앉아 있어도 간식이 몸 둘레를 돌면 각도를 셈 — 머리 높이 앞의 간식은 '앉아' 자리라 바로 앉아 버려(선 채만 셌음)
+        // 돌아를 할 수가 없었음. 60° 넘게 돌리면 일어나 따라 돌고(앉아 있었으면), 따라 도는 동안엔 제자리 돌기 걸음을 놓지 않고 간식 쪽으로
+        // 실제로 몸을 돌림 (전엔 face() 가 30° 안에 들면 걸음을 내렸다 다시 걸어, 발만 구르고 몸은 거의 안 돌았음).
+        // 다른 재주(앉아·애교·일어서·엎드려·굴러·손·하이파이브) 판정은 그대로 — 간식을 '돌릴' 때만 이 길로 옴
+        let spinPose = anim.posture == "stand" || anim.posture == "sit"
+        if spinPose && age >= 90 && l < 0.45 && h > 0.05 && h < headH + 0.3 * g {
             let a = atan2(d.x, d.y)
             if let la = lastLureAng { var da = a - la; if da > .pi { da -= 2 * .pi } else if da < -.pi { da += 2 * .pi }; spinAcc += da }
             lastLureAng = a
-            if abs(spinAcc) > 4.2 && !anim.busy { anim.play(spinAcc > 0 ? "spin_l" : "spin_r", then: "stand"); spunAt = s.now + 2.6; spinAcc = 0; return }
+            if anim.posture == "stand" && abs(spinAcc) > 4.2 && !anim.busy {
+                if turnGait { turnGait = false; anim.setGait(nil) }
+                anim.play(spinAcc > 0 ? "spin_l" : "spin_r", then: "stand"); spunAt = s.now + 2.6; spinAcc = 0; return
+            }
         } else { lastLureAng = nil }
         spinAcc *= max(0, 1 - dt * 0.6)
-        if abs(spinAcc) > 2.0 || s.now < spunAt { lureT = 0; return }      // 크게 돌리는 중(115° 넘게)엔 앉지 않고 따라 돎
+        let wasFollow = spinFollow
+        spinFollow = spinFollow ? abs(spinAcc) > 0.6 : abs(spinAcc) > 1.05
+        if spinFollow && s.now > spunAt && !anim.busy {
+            if anim.posture == "sit" { anim.setPosture(standName); lureT = 0; return }
+            if anim.posture == "stand" && l > 0.05 {
+                let dyS = Q.adiff(atan2(d.x, d.y), yaw)
+                anim.setGait(dyS > 0 ? "pivot_l" : "pivot_r"); turnGait = true
+                let r = max(1.2, anim.pivotRate ?? 0) * dt
+                yaw += max(-r, min(r, dyS))
+            }
+        } else if wasFollow && !spinFollow && turnGait && (anim.gait?.hasPrefix("pivot") ?? false) {
+            turnGait = false; anim.setGait(nil)                 // 따라 돌기를 멈춤 — 걸음을 내림 (한 번만)
+        }
+        if spinFollow || s.now < spunAt { lureT = 0; return }      // 크게 돌리는 중(60° 넘게)엔 앉지 않고 따라 돎
         // 손 (0.10.12): 간식은 한 손에 든 채, 다른 빈 손을 내밂 — 간식을 들고 있으면 팸이 간식만 보고 있어서
         // 0.10.11 까지의 '빈 손 내밀고 앞발 올리면 간식'은 간식을 꺼내 오는 동안 시간이 지나 배울 수 없었음
         //  손: 앉아 있는 팸 가슴 앞에 빈 손바닥을 낮게(턱 아래) 0.6초 → 앞발을 올림 (생후 8주부터)
@@ -3030,6 +3052,7 @@ final class Dog {
     private var heardWords: [(String, Double)] = []
     private var pendingTrick: String?
     private var commandAt: Double = -99, pawAt: Double = -99, rolledAt: Double = -99
+    private var spinFollow = false                    // 돌아: 간식을 따라 도는 중 (0.13.62)
     private var spunAt: Double = -99, crawledAt: Double = -99, fiveAt: Double = -99, barkedAt: Double = -99
     private var fiveT: Float = 0, crawlT: Float = 0, crawlCmdT: Float = 0, crawlDist: Float = 0
     private var approachDone = false
@@ -3072,7 +3095,9 @@ final class Dog {
     private var treatStillT: Float = 0
     private var lastTreatP = SIMD3<Float>(0, 0, 0)
 
-    /// 말로 시킨 '기어': 엎드린 채 1.6초 앞으로 김
+    /// 말로 시킨 '기어'가 기는 시간 (0.13.62): 기는 걸음 2.5번(양쪽 발 2~3번씩) + 걸음이 붙는 0.3초. 1.6초는 한 발씩만 내딛고 멈춰 무슨 재주인지 몰랐음
+    private var crawlCmdDur: Float { max(1.6, anim.clipDur("army") * 2.5 + 0.3) }
+    /// 말로 시킨 '기어': 엎드린 채 앞으로 김
     private func commandCrawl(_ dt: Float) -> Bool {
         guard crawlCmdT > 0 else { return false }
         crawlCmdT -= dt
@@ -3222,7 +3247,7 @@ final class Dog {
             if anim.posture == "stand" && !anim.busy { anim.play(Bool.random() ? "spin_l" : "spin_r", then: "stand"); spunAt = s.now + 2.6 } else { anim.setPosture("stand") }
         case "speak": bark(); barkedAt = s.now
         case "crawl":
-            if anim.posture == "down" { crawlCmdT = 1.6; crawledAt = s.now + 1.6 } else { anim.setPosture("down") }
+            if anim.posture == "down" { crawlCmdT = crawlCmdDur; crawledAt = s.now + Double(crawlCmdDur); until = max(until, s.now + Double(crawlCmdDur) + 0.4) } else { anim.setPosture("down") }
         case "five":
             if anim.posture == "sit" && !anim.busy { anim.play(Bool.random() ? "five_l" : "five_r", then: "sit"); fiveAt = s.now } else { anim.setPosture("sit") }
         default: break

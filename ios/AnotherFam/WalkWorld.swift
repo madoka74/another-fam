@@ -443,7 +443,7 @@ final class WalkWorld {
                 let cc = f.toCurrent(c)
                 return Perch(center: cc, ax: simd_normalize(f.toCurrent(c + a) - cc), az: simd_normalize(f.toCurrent(c + n) - cc), half: sh.half, shelf: true, window: sh.window)
             }
-            s.room.setShelves(list + furnPerches(e, f))
+            s.room.setShelves(list + furnPerches(e, f) + livePerches)
         }
     }
 
@@ -598,47 +598,46 @@ final class WalkWorld {
     private var autoDoor: Int?
     private var freePeek = false              // 더블탭으로 연 현실 원
 
-    // MARK: 지금 스캔으로 찾은 현실 사물 (0.13.61)
-    // 저장 공간(어나더 스페이스 가구)에 없는 현실 사물 — 새로 들인 가구·옮긴 의자·바닥에 둔 짐 — 이 가상 세계에서 보이지 않아 부딪혔음(위험).
-    // 어나더 스페이스처럼: 지금 스캔 그물에서 바닥 아닌 것이 2번 넘게·2초 넘게 보인 칸(8cm)을 굳히고, 저장 가구보다 12cm 넘게 높으면
-    // 그 높이 기둥을 장소 사물 무늬로 덮어 보여 줌. 한 번 보이면 이번에 끝날 때까지 그대로(나타났다 사라졌다 하지 않게), 높아지기만 함.
-    // 이웃 8칸 중 2칸 넘게 함께 있어야(허공 점·먼지 거름), 문 자리·내 몸 둘레는 뺌. 팸 길찾기도 이 칸(+몸 여유 한 칸)을 피함
-    private var liveAt: Double = 0
+    // MARK: 지금 스캔으로 찾은 현실 사물 (0.13.61, 0.13.62 다시)
+    // 기본은 저장 공간(어나더 스페이스 가구). 그 위에 '저장 가구에 없는데 지금 스캔에 보이는 가구'만 덧붙임 — 새로 들인 가구·옮긴 의자·바닥에 둔 짐.
+    // 0.13.62: 0.13.61 은 세운 면(벽·문짝)까지 2m 높이 칸으로 쳐, 맞춤이 몇 cm만 어긋나도 벽마다·저장 가구 둘레마다·문 자리까지 8cm 기둥이
+    // 하늘 높이로 빽빽이 섰고 계속 바뀌었음(고양이가 묻힘). 이제:
+    //  - 가구 윗면(누운 면)만, 바닥 위 10cm~1.3m (Room 래스터)
+    //  - 벽 30cm·문 자리(앞뒤 60cm·양옆 40cm)·저장 가구 둘레 20cm·내 몸 둘레는 뺌 (맞춤 어긋남으로 생기는 가는 조각)
+    //  - 붙은 칸 덩어리가 24cm × 24cm(9칸) 넘어야, 덩어리 하나는 한 높이(가운데 값, 10cm 단위)로 — 조각나지 않게
+    //  - 한 번 보이면 이번 동안 그대로 (높이도 안 바뀜), 다시 그리기는 4초에 한 번까지
+    //  - 큰 사각형으로 묶어 장소 사물(온실은 화단·작업대·선반)로 그리고, 윗면은 고양이가 오르는 면으로도 씀
+    private var liveAt: Double = 0, liveDrawAt: Double = 0
     private var liveShown: [Int32: Float] = [:]
+    private var liveDirty = false
     private var liveEnt: Entity?
     private var liveOrigin = SIMD2<Float>(.nan, .nan)
     private(set) var liveBlock = Set<Int>()
+    private var livePerches: [Perch] = []
     private func liveTick(_ now: Double) {
         guard now > liveAt, let s, let m = map, let f = fit, let e = env else { return }
         liveAt = now + 1
         let nav = s.room.nav
         if liveOrigin != SIMD2<Float>(nav.ox, nav.oz) {               // 길찾기 격자가 새로 잡히면 칸 번호가 달라짐 → 처음부터
             liveOrigin = SIMD2<Float>(nav.ox, nav.oz)
-            liveShown.removeAll(); liveBlock.removeAll(); liveEnt?.removeFromParent(); liveEnt = nil
+            liveShown.removeAll(); liveBlock.removeAll(); livePerches.removeAll(); liveEnt?.removeFromParent(); liveEnt = nil
         }
+        if !liveShown.isEmpty && liveEnt?.parent !== e.root { liveDirty = true }     // 장소를 바꿔 세계가 새로 지어졌으면 다시 그림
         let conf = nav.tallConfirmed(now: now)
-        guard !conf.isEmpty else { return }
         let body = head.map { bodyPoint($0) }
-        var changed = !liveShown.isEmpty && liveEnt?.parent !== e.root      // 장소를 바꿔 세계가 새로 지어졌으면 다시 그림
-        for (c, h) in conf {
-            if let old = liveShown[c] { if h > old + 0.05 { liveShown[c] = h; changed = true }; continue }
-            guard h >= 0.1 else { continue }
-            let ci = Int(c)
-            let p = nav.center(ci)
-            // 이웃 8칸 중 2칸 넘게
-            var nb = 0
-            for dj in -1...1 { for di in -1...1 where di != 0 || dj != 0 {
-                let n = Int32(ci + dj * NavGrid.n + di)
-                if conf[n] != nil { nb += 1 }
-            } }
-            guard nb >= 2 else { continue }
-            if let b = body, simd_distance(SIMD2<Float>(b.x, b.z), p) < 0.45 { continue }
+        let N = NavGrid.n
+        // 1) 넣을 만한 칸
+        var cand: [Int32: Float] = [:]
+        for (c, h) in conf where liveShown[c] == nil {
+            let p = nav.center(Int(c))
+            if let b = body, simd_distance(SIMD2<Float>(b.x, b.z), p) < 0.5 { continue }
             let sp = f.toSaved(SIMD3<Float>(p.x, 0, p.y))
             let pl = m.plane(SIMD2<Float>(sp.x, sp.z))
-            guard m.walkable(pl) else { continue }                     // 벽·집 밖은 이미 벽
-            // 벽 곁 20cm 는 뺌 — 맞춤이 몇 cm 어긋나면 벽 그물이 방 안쪽 칸에 들어와 벽마다 가는 기둥 줄이 생김
-            if [SIMD2<Float>(0.2, 0), SIMD2<Float>(-0.2, 0), SIMD2<Float>(0, 0.2), SIMD2<Float>(0, -0.2)].contains(where: { !m.walkable(pl + $0) }) { continue }
-            if furnTop(pl) > h - 0.12 { continue }                     // 저장 가구가 이미 덮음
+            guard m.walkable(pl) else { continue }
+            let offs: [SIMD2<Float>] = [SIMD2(0.3, 0), SIMD2(-0.3, 0), SIMD2(0, 0.3), SIMD2(0, -0.3)]
+            if offs.contains(where: { !m.walkable(pl + $0) }) { continue }                                   // 벽 30cm
+            let fo: [SIMD2<Float>] = [SIMD2(0, 0), SIMD2(0.2, 0), SIMD2(-0.2, 0), SIMD2(0, 0.2), SIMD2(0, -0.2)]
+            if fo.contains(where: { furnTop(pl + $0) > 0.05 }) { continue }                                  // 저장 가구 둘레 20cm
             var nearDoor = false
             for d in m.doors {
                 let pa = m.flat(d.a), pb = m.flat(d.b)
@@ -646,54 +645,93 @@ final class WalkWorld {
                 guard L > 0.1 else { continue }
                 let r = SIMD2<Float>(sp.x - pa.x, sp.z - pa.y), dir = ab / L
                 let al = simd_dot(r, dir), of = abs(simd_dot(r, SIMD2<Float>(-dir.y, dir.x)))
-                if al > -0.15 && al < L + 0.15 && of < 0.35 { nearDoor = true; break }
+                if al > -0.4 && al < L + 0.4 && of < 0.6 { nearDoor = true; break }
             }
             if nearDoor { continue }
-            liveShown[c] = h
-            changed = true
+            cand[c] = h
         }
-        guard changed else { return }
+        // 2) 덩어리 (네 방향 이웃)
+        var seen = Set<Int32>()
+        for (c0, _) in cand where !seen.contains(c0) {
+            var comp: [Int32] = [], q = [c0]
+            seen.insert(c0)
+            var touch: Float?
+            while let c = q.popLast() {
+                comp.append(c)
+                for n in [c - Int32(N), c + Int32(N), c - 1, c + 1] {
+                    if let sh = liveShown[n] { touch = touch ?? sh }
+                    if cand[n] != nil && !seen.contains(n) { seen.insert(n); q.append(n) }
+                }
+            }
+            if let t = touch {                                                  // 이미 보인 덩어리에 이어지면 그 높이로 덧붙임
+                guard comp.count >= 3 else { continue }
+                for c in comp { liveShown[c] = t }
+                liveDirty = true
+            } else if comp.count >= 9 {
+                let hs = comp.compactMap { cand[$0] }.sorted()
+                let h = max(0.1, (hs[hs.count / 2] / 0.1).rounded() * 0.1)
+                for c in comp { liveShown[c] = h }
+                liveDirty = true
+            }
+        }
+        guard liveDirty, now > liveDrawAt else { return }
+        liveDirty = false
+        liveDrawAt = now + 4
         // 팸 길찾기: 사물 칸 + 둘레 한 칸
         var lb = Set<Int>()
-        for (c, _) in liveShown { let ci = Int(c); for dj in -1...1 { for di in -1...1 { lb.insert(ci + dj * NavGrid.n + di) } } }
+        for (c, _) in liveShown { let ci = Int(c); for dj in -1...1 { for di in -1...1 { lb.insert(ci + dj * N + di) } } }
         liveBlock = lb
-        // 그리기 (저장 좌표, 높이 무리마다 무늬)
+        // 같은 높이 칸을 큰 사각형으로
+        var used = Set<Int32>()
+        var rects: [(i0: Int, j0: Int, w: Int, d: Int, h: Float)] = []
+        for c in liveShown.keys.sorted() where !used.contains(c) {
+            let h = liveShown[c]!
+            let ci = Int(c), i0 = ci % N, j0 = ci / N
+            func same(_ i: Int, _ j: Int) -> Bool { let k = Int32(j * N + i); return !used.contains(k) && liveShown[k] == h }
+            var w = 1
+            while i0 + w < N && same(i0 + w, j0) { w += 1 }
+            var d = 1
+            rows: while j0 + d < N { for i in i0..<(i0 + w) where !same(i, j0 + d) { break rows }; d += 1 }
+            for j in j0..<(j0 + d) { for i in i0..<(i0 + w) { used.insert(Int32(j * N + i)) } }
+            rects.append((i0, j0, w, d, h))
+        }
         liveEnt?.removeFromParent()
         let holder = Entity()
-        let cs = NavGrid.cell / 2
         var tops = [WMesh(), WMesh(), WMesh()], sides = [WMesh(), WMesh(), WMesh()]
-        func bucket(_ h: Float) -> Int { h < 0.6 ? 0 : (h < 1.3 ? 1 : 2) }
-        for (c, h) in liveShown {
-            let p = nav.center(Int(c))
-            let k = bucket(h)
-            let corners = [SIMD2<Float>(-cs, -cs), SIMD2<Float>(cs, -cs), SIMD2<Float>(cs, cs), SIMD2<Float>(-cs, cs)].map { o -> SIMD3<Float> in
-                let w = f.toSaved(SIMD3<Float>(p.x + o.x, 0, p.y + o.y)); return SIMD3<Float>(w.x, m.floorY, w.z)
+        var perches: [Perch] = []
+        let cell = NavGrid.cell
+        for r in rects {
+            let k = r.h < 0.6 ? 0 : (r.h < 1.0 ? 1 : 2)
+            let c0 = nav.center(r.j0 * N + r.i0) - SIMD2<Float>(cell / 2, cell / 2)
+            let x0 = c0.x, z0 = c0.y, x1 = x0 + Float(r.w) * cell, z1 = z0 + Float(r.d) * cell
+            let cs = [SIMD2<Float>(x0, z0), SIMD2<Float>(x1, z0), SIMD2<Float>(x1, z1), SIMD2<Float>(x0, z1)].map { q -> SIMD3<Float> in
+                let w = f.toSaved(SIMD3<Float>(q.x, 0, q.y)); return SIMD3<Float>(w.x, m.floorY, w.z)
             }
-            let up = SIMD3<Float>(0, h, 0)
-            tops[k].quad(corners[0] + up, corners[1] + up, corners[2] + up, corners[3] + up, normal: SIMD3<Float>(0, 1, 0),
-                         uv: (SIMD2<Float>(corners[0].x, corners[0].z) / 0.8, SIMD2<Float>(corners[1].x, corners[1].z) / 0.8,
-                              SIMD2<Float>(corners[2].x, corners[2].z) / 0.8, SIMD2<Float>(corners[3].x, corners[3].z) / 0.8))
-            let ci = Int(c)
-            let nbs = [ci - NavGrid.n, ci + 1, ci + NavGrid.n, ci - 1]
-            let ctr = (corners[0] + corners[2]) / 2
-            for (q, (i0, i1)) in zip(nbs, [(0, 1), (1, 2), (2, 3), (3, 0)]) {
-                let nh = liveShown[Int32(q)] ?? 0
-                guard nh < h - 0.001 else { continue }
-                let a = corners[i0], b = corners[i1]
+            let up = SIMD3<Float>(0, r.h, 0)
+            func uv(_ p: SIMD3<Float>) -> SIMD2<Float> { SIMD2<Float>(p.x, p.z) / 0.8 }
+            tops[k].quad(cs[0] + up, cs[1] + up, cs[2] + up, cs[3] + up, normal: SIMD3<Float>(0, 1, 0), uv: (uv(cs[0]), uv(cs[1]), uv(cs[2]), uv(cs[3])))
+            let ctr = (cs[0] + cs[2]) / 2
+            for (i0, i1) in [(0, 1), (1, 2), (2, 3), (3, 0)] {
+                let a = cs[i0], b = cs[i1], L = simd_distance(a, b)
                 let out = simd_normalize((a + b) / 2 - ctr)
-                let along = (a.x + a.z) / 0.8
-                sides[k].quad(a + SIMD3<Float>(0, nh, 0), b + SIMD3<Float>(0, nh, 0), b + up, a + up, normal: out,
-                              uv: (SIMD2<Float>(along, nh / 0.8), SIMD2<Float>(along + NavGrid.cell / 0.8, nh / 0.8),
-                                   SIMD2<Float>(along + NavGrid.cell / 0.8, h / 0.8), SIMD2<Float>(along, h / 0.8)))
+                sides[k].quad(a, b, b + up, a + up, normal: out,
+                              uv: (SIMD2<Float>(0, 0), SIMD2<Float>(L / 0.8, 0), SIMD2<Float>(L / 0.8, r.h / 0.8), SIMD2<Float>(0, r.h / 0.8)))
+            }
+            let sx = Float(r.w) * cell, sz = Float(r.d) * cell
+            if r.h >= 0.2 && sx >= 0.24 && sz >= 0.24 {
+                perches.append(Perch(center: SIMD3<Float>((x0 + x1) / 2, (s.room.floorY ?? 0) + r.h, (z0 + z1) / 2),
+                                     ax: SIMD3<Float>(1, 0, 0), az: SIMD3<Float>(0, 0, 1), half: SIMD2<Float>(sx / 2 - 0.02, sz / 2 - 0.02)))
             }
         }
         for k in 0..<3 {
-            let (tm, sm) = e.liveMats([0.4, 1.0, 1.6][k])
+            let (tm, sm) = e.liveMats([0.4, 0.8, 1.2][k])
             if let t = tops[k].entity(tm, "live") { holder.addChild(t) }
             if let sd = sides[k].entity(sm, "live") { holder.addChild(sd) }
         }
         e.root.addChild(holder)
         liveEnt = holder
+        livePerches = perches
+        shelfFit = nil                                                     // 오를 면 다시 (탐험)
     }
 
     /// 몸 자리 (눈이 아니라 목 뒤: 눈에서 9cm 뒤·7cm 아래) — 고개만 숙이거나 돌려도 '문 자리 안'으로 잘못 알지 않게
