@@ -2117,6 +2117,7 @@ final class PlaySession {
                     if p.inMouth { continue }
                     held[i] = p
                     p.heldBy = i
+                    if p.kind == .toy { for d in dogs where d.entity.isEnabled { d.toyLifted(p) } }      // 0.13.67: 드는 순간 근처 팸이 눈여겨봄
                     openN[i] = 0
                     p.setMode(.kinematic)
                     let pm = p.entity.transformMatrix(relativeTo: nil)
@@ -2202,8 +2203,14 @@ final class PlaySession {
         p.thrownAt = now
         p.releasePos = p.pos
         p.chaseSent = sp > 1.1
-        // 던지면 쫓아가고, 곁에 내려놓으면 다가와 봄 — 여러 팸이면 가장 하고 싶어 하는 한 팸만 (모두 한 곳으로 달려가 겹치지 않게)
-        if p.kind == .toy, let d = chaser(for: p) { if sp > 1.1 { d.thrown(p) } else { d.noticed(p) } }
+        // 0.13.67 장난감 시나리오 다시: 전엔 놓는 순간 '가장 하고 싶어 하는 한 팸'을 골라 무조건 맡겼는데, 그 팸이 하필 공을 든 손을 보며
+        // 엉덩이를 들고 조르던 팸이라 그 자세가 안 풀려 움직이지 못했고, 나머지는 아예 반응하지 않았음.
+        // 이제: 던지는 순간엔 그 장난감을 눈여겨보던 팸만 (종·나이·기운에 따라) 바로 쫓아가고, 떨어져 멈추면 그 둘레 팸들이 저마다 확률로 반응
+        if p.kind == .toy && p.item != "wand" {
+            p.landPending = true
+            p.throwSpeed = sp
+            for d in dogs where d.entity.isEnabled { d.toyLaunched(p, thrown: sp > 1.1) }
+        }
     }
 
     // MARK: 손에 든 도구 (0.10.0) — 봉지·물병을 그릇 위에서 기울여 붓기, 패드로 오줌 닦기, 봉투로 똥 줍기
@@ -2242,7 +2249,18 @@ final class PlaySession {
             let d = SIMD2<Float>(p.pos.x - p.releasePos.x, p.pos.z - p.releasePos.z)
             if simd_length(d) > 0.9 {
                 p.chaseSent = true
-                if let dg = chaser(for: p) { dg.thrown(p) }
+                for dg in dogs where dg.entity.isEnabled { dg.toyLaunched(p, thrown: true) }
+            }
+        }
+        // 0.13.67: 놓은 장난감이 바닥에 멈추면(또는 4초) 그 둘레 팸에게 알림
+        if let fy = room.floorY {
+            for p in props where p.kind == .toy && p.landPending {
+                if p.heldBy != nil || p.inMouth { p.landPending = false; continue }
+                let settled = now - p.thrownAt > 0.25 && simd_length(p.velocity) < 0.5 && p.pos.y < fy + 0.3
+                if settled || now - p.thrownAt > 4 {
+                    p.landPending = false
+                    for dg in dogs where dg.entity.isEnabled { dg.toyLanded(p, thrown: p.chaseSent) }
+                }
             }
         }
     }

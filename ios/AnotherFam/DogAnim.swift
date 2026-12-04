@@ -55,7 +55,7 @@ final class DogAnimator {
     /// 0.13.58: 화면 하나가 아니라 0.4초 동안 남김 (걸음이 섞이는 동안에도 다리 동작은 제 박자로 흘러감) — 멈춤·제자리 돌기·걷기가
     /// 몇 화면 사이에 번갈아 바뀌면 바뀔 때마다 섞기가 처음(0)부터 다시 시작돼, 다리가 섞기 시작 자세에 붙은 채 한 발을 아주 느리게 드는
     /// '랙 걸린 듯한' 걸음이 몇 걸음 이어졌음 (쿠션으로 돌아서 갈 때 등)
-    private var gaitStash: (gait: String, clip: Clip, t: Float, from: Pose?, fade: Float, fadeDur: Float, age: Float)?
+    private var gaitStash: (gait: String, clip: Clip, t: Float, from: Pose?, fade: Float, fadeDur: Float, age: Float, fs: Float, fp: Float)?
 
     init(_ d: DogData) {
         D = d
@@ -161,14 +161,15 @@ final class DogAnimator {
             // 조금 전(0.4초 안)에 멈추거나 바꾼 걸음을 다시 — 멈추기 전 걸음을 그 박자 그대로 이어 감 (다리가 첫 장에 얼어붙은 채 몸만 돌던 것)
             // 같은 화면이면 그대로, 시간이 조금 지났으면 지금 자세에서 짧게(0.1초) 섞어 들어감
             gait = g; cur = st.clip; curT = st.t
-            if st.age <= 0 { from = st.from; fade = st.fade; fadeDur = st.fadeDur }
-            else { from = bodyPose; fade = max(0, min(st.fade, 1) - 0.15); fadeDur = 0.1 }
-            fromSpeed = sp0; fromPivot = pv0
+            // 0.13.67: 같은 화면 되살리기면 섞던 빠르기의 출발값도 그대로 — 전엔 멈춤(빠르기 0)을 출발값으로 덮어, 매 화면 멈췄다 되살리는 곳
+            // (간식 이끌기 등)에선 제자리 돌기 빠르기가 섞이는 내내 0 근처에서 다시 시작해 도는 둥 마는 둥 발만 굴렀음
+            if st.age <= 0 { from = st.from; fade = st.fade; fadeDur = st.fadeDur; fromSpeed = st.fs; fromPivot = st.fp }
+            else { from = bodyPose; fade = max(0, min(st.fade, 1) - 0.15); fadeDur = 0.1; fromSpeed = sp0; fromPivot = pv0 }
             gaitStash = nil
             return
         }
         if let old = gait, cur.tag == "loco" || cur.name == old {
-            gaitStash = (old, cur, curT, from, fade, fadeDur, 0)
+            gaitStash = (old, cur, curT, from, fade, fadeDur, 0, fromSpeed, fromPivot)
         } else { gaitStash = nil }
         gait = g
         oneShot = false

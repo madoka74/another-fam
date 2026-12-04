@@ -689,22 +689,26 @@ final class Dog {
             if !anim.busy && !baby { anim.setPosture(standName) }
             return false
         }
-        if !turning && abs(dy) < 0.45 {
+        // 0.13.67: 맞춤 정도를 거리에 맞춤 — 가까운 것(코앞 간식·바로 앞 사람)은 손이 2~3cm 만 흔들려도 각도가 크게 바뀌어, '6° 안까지 돌기'를
+        // 끝내지 못하고 제자리 돌기 걸음을 끝없이 이어 갔음(돌아 뒤 정면에서·사람을 볼 때 발을 종종 구름). 옆으로 6cm 안이면 맞은 것으로 침
+        let fd = simd_length(SIMD2<Float>(p.x - pos.x, p.z - pos.z))
+        let tolA = atan2(0.06 * max(0.6, g), max(fd, 0.05))
+        let startA = max(0.45, tolA * 2.2), doneA = max(0.1, tolA)
+        if !turning && abs(dy) < startA {
             if turnGait { turnGait = false; if path.isEmpty { anim.setGait(nil) } }
             return true
         }
         // 0.13.63 제자리 발 구르기(종종종) 정리: 한 번 돌기 시작하면 거의 끝까지(6° 안) 돌고 멈춤, 멈춘 뒤 1초는 50° 안이면 새로 돌지 않고
         // 고개·몸을 천천히(발 없이 무게 옮기듯) 맞춤. 전엔 30° 에서 멈췄다 45° 에서 다시 돌아, 보는 대상(나·쿠션·벌레)이 조금씩 움직이면
         // 한 발 디디고 멈추고를 되풀이했음 (걸음이 붙는 데 0.2초라 한 번에 한 발씩만 디딤)
-        if !turning && s.now < turnRestAt && abs(dy) < 0.9 {
-            yaw += max(-0.5 * dt, min(0.5 * dt, dy))
-            return abs(dy) < 0.45
-        }
-        if turning && abs(dy) < 0.1 {
+        // 0.13.67: 멈춘 뒤 맞추기는 고개로만 (바라보기) — 0.13.63 부터 발 없이 몸을 초당 0.5 라디안으로 돌려, 움직이는 것(다른 팸·사람)을
+        // 보는 동안 발도 안 구르고 몸이 조금씩 빙그르 도는 이상한 모습이었음
+        if !turning && s.now < turnRestAt && abs(dy) < 0.9 { return abs(dy) < 0.45 }
+        // 움직이는 것을 1.5초 넘게 따라 돌았으면 50° 안에서 멈추고 고개로 봄 (끝없이 발 구르며 따라 돌지 않게)
+        if turning && (abs(dy) < doneA || (s.now - turnStartAt > 1.5 && abs(dy) < 0.45)) {
             if turnGait { turnGait = false; if path.isEmpty { anim.setGait(nil) } }
             turning = false
-            turnRestAt = s.now + 1
-            yaw += max(-0.5 * dt, min(0.5 * dt, dy))
+            turnRestAt = s.now + 1.5
             return true
         }
         // 0.13.61: 다른 동작(냄새 맡기·짖기 등)을 하는 중이라 발을 디딜 수 없으면 몸을 돌리지 않고 기다림 — 전엔 동작을 하며 발은 그대로 둔 채
@@ -714,6 +718,7 @@ final class Dog {
             yaw += max(-1.5 * dt, min(1.5 * dt, dy))
             return abs(dy) < 0.25
         }
+        if !turning { turnStartAt = s.now }
         turning = true
         // 0.13.45: 제자리 돌기 걸음 중엔 그 걸음이 디딘 발을 붙인 채 도는 빠르기로만 (전엔 초당 2.8 라디안으로 돌려 발이 옆으로 미끄러졌음)
         // 0.13.55: 걸음이 아직 섞여 들어오는 중이어도 초당 0.9 라디안은 돎 (자세를 바꾸는 중이라 걸음이 늦게 붙으면 발만 구르고 안 돌았음)
@@ -1168,7 +1173,7 @@ final class Dog {
 
     /// 물건 앞 자리 잡기 → 고개 숙여 물기. 이 동안은 다른 할 일을 멈춤
     private func pickApproach(_ dt: Float) {
-        guard let t = pickTarget, s.props.contains(where: { $0 === t }), t.heldBy == nil, s.now < pickGiveUp else {
+        guard let t = pickTarget, s.props.contains(where: { $0 === t }), t.heldBy == nil, !t.inMouth || carry === t, s.now < pickGiveUp else {
             if let t = pickTarget, s.now >= pickGiveUp { unreachable[t.uid] = s.now + 20 }
             pickTarget = nil; return
         }
@@ -1251,14 +1256,86 @@ final class Dog {
         if Float.random(in: 0...1) < (cat ? 0.15 + 0.45 * pet.bond : 0.35 + 0.6 * pet.bond) { begin(.come); phase = 0 }
     }
 
-    func thrown(_ p: Prop) {
-        // 아직 어린 강아지(3주 전): 쫓아가진 못하고 소리 난 쪽을 봄
-        if baby || stage.rawValue < Stage.social.rawValue { if act != .sleep { anim.overlay("ear_perk") }; return }
-        guard !baby, act != .sleep, act != .held, act != .potty, stage.rawValue >= Stage.social.rawValue else { return }
-        target = p
-        begin(.fetch)
+    func thrown(_ p: Prop) { toyLaunched(p, thrown: true) }
+
+    // MARK: 장난감 들기·던지기·떨어짐 (0.13.67)
+    // 실제 모습대로: 사람이 장난감을 드는 순간 가까이 있던 팸 가운데 몇이(종·나이·기운·놀이 배부름에 따라 확률로) 눈여겨봄 — 멀리 있거나
+    // 다른 데 정신 팔린 팸은 모름. 던지면 눈여겨보던 팸이 바로 쫓아가기도 하고, 떨어져 멈추면 떨어진 곳 둘레 팸들이 저마다 확률로
+    // 쫓아가거나(여럿일 수도, 아무도 아닐 수도) 쳐다보기만 함. 먼저 문 팸이 가지고, 나머지는 그만둠
+    private var toyEye: (uid: String, until: Double, eager: Bool)?
+
+    /// 이 장난감을 얼마나 좋아하나 (대략 0~1)
+    func toyInterest(_ p: Prop) -> Float {
+        let b: Float
+        if cat { b = p.item == "frisbee" ? 0.15 : (p.base == "ball" ? 0.5 : 0.4) }       // 고양이: 굴러가는 작은 것엔 반응, 원반은 거의 안 봄
+        else if cocker { b = 0.95 }                                                       // 코카: 사냥·회수견 — 쫓아가 물어 옴
+        else { b = p.item == "frisbee" ? 0.45 : 0.6 }                                    // 말티즈: 공은 좋아하나 코카보다 덜
+        let ageK: Float
+        switch stage {
+        case .social: ageK = 0.9
+        case .juvenile: ageK = 1.1
+        case .adolescent: ageK = 1.15
+        case .adult: ageK = 1.0
+        case .mature: ageK = 0.75
+        case .senior: ageK = 0.4
+        default: ageK = 0
+        }
+        return b * ageK * (0.3 + 0.7 * pet.energy) * (1.25 - 0.5 * pet.fun) * (0.75 + 0.35 * pet.mood)
+    }
+
+    /// 지금 하던 일을 두고 장난감에 마음을 줄 수 있나 (자거나 먹거나 안겨 있거나 재주·쓰다듬기 중이면 아님)
+    private var toyFree: Bool {
+        canPlay && act != .petted && act != .greet && s.explorePid != pid && !(act == .fetch && target != nil)
+    }
+
+    /// 사람이 장난감을 집어 듦
+    func toyLifted(_ p: Prop) {
+        guard p.item != "wand", toyFree else { return }
+        let d = simd_distance(SIMD2<Float>(p.pos.x, p.pos.z), xz)
+        let R: Float = cat ? 3.0 : 4.0
+        guard d < R else { return }
+        let k = toyInterest(p)
+        let notice = min(0.95, 0.2 + k) * (1 - 0.55 * d / R)
+        guard Float.random(in: 0...1) < notice else { return }
+        let eager = Float.random(in: 0...1) < k * (1.1 - d / R)
+        toyEye = (p.uid, s.now + 30, eager)
         anim.overlay("ear_perk")
-        if !cat && Float.random(in: 0...1) < 0.7 { bark() }
+        if !cat && eager && Float.random(in: 0...1) < 0.3 { bark() }
+    }
+
+    /// 사람이 장난감을 놓음 (thrown: 손 빠르기로 던짐)
+    func toyLaunched(_ p: Prop, thrown: Bool) {
+        guard let e = toyEye, e.uid == p.uid, e.until > s.now, toyFree, !(act == .fetch && target === p) else { return }
+        toyEye = (p.uid, s.now + 8, e.eager)
+        guard thrown else { return }
+        // 눈여겨보던 팸: 던지는 걸 보고 바로 달려감 (좋아할수록·조르던 팸일수록)
+        let k = toyInterest(p) * (cat ? 0.75 : 1.2) + (e.eager ? 0.25 : 0)
+        if Float.random(in: 0...1) < min(0.95, k) {
+            target = p
+            begin(.fetch)
+            anim.overlay("ear_perk")
+            if !cat && Float.random(in: 0...1) < 0.5 { bark() }
+        } else { anim.overlay("ear_perk") }
+    }
+
+    /// 놓은 장난감이 바닥에 멈춤 — 떨어진 곳 둘레 팸이 확률로 반응
+    func toyLanded(_ p: Prop, thrown: Bool) {
+        guard toyFree, !(act == .fetch && target === p), !(act == .toy && target === p) else { return }
+        let watched = toyEye.map { $0.uid == p.uid && $0.until > s.now } ?? false
+        let d = simd_distance(SIMD2<Float>(p.pos.x, p.pos.z), xz)
+        let R: Float = (cat ? 2.5 : 3.5) * (watched ? 1.6 : 1)
+        guard d < R, canReach(p) else { return }
+        let k = toyInterest(p) * (watched ? 1.1 : 0.6) * (thrown ? 1 : 0.6) * (1 - 0.7 * d / R)
+        let r = Float.random(in: 0...1)
+        if r < k {
+            target = p
+            if thrown || cat { begin(.fetch) } else { ballNudges = 0; begin(.toy) }
+            anim.overlay("ear_perk")
+            if !cat && Float.random(in: 0...1) < 0.3 { bark() }
+        } else if r < k * 2.2 {
+            toyEye = (p.uid, s.now + 4, false)         // 쳐다보기만
+            anim.overlay("ear_perk")
+        }
     }
 
     /// 장난감을 쫓을 수 있는 때 (던진 장난감을 맡을 팸 고르기)
@@ -1629,6 +1706,7 @@ final class Dog {
         // 전엔 3.2m 안에서 쉬거나 부르는 중일 때만 쳐다봐, 귀만 살짝 세워 들었는지 알 수 없었음
         if !baby && s.now - nameHeardAt < 2.8 && act != .eat && act != .drink && act != .sleep && act != .potty { return s.userPos }
         if let t = exploreLook() { return t }
+        if let e = toyEye, e.until > s.now, act != .sleep, let t = s.props.first(where: { $0.uid == e.uid }), t.heldBy != nil || t.landPending { return t.pos }
         if act == .social, let m = mate { return social == .ignore && !leadSocial ? nil : m.headWorld }
         if let t = s.props.first(where: { $0.heldBy != nil && ($0.base == "treat" || $0.base == "dental" || $0.kind == .toy || $0.base == "bottle") }),
            simd_distance(t.pos, pos) < 1.6, !baby { return t.pos }
@@ -1697,8 +1775,9 @@ final class Dog {
                 // 손에 든 인형·장난감을 입 가까이 → 물고 당기기 (0.5.x 는 줄만 했음)
                 target = t
                 begin(.tug)
-            } else if let t = s.props.first(where: { $0.heldBy != nil && $0.kind == .toy }), simd_distance(t.pos, pos) < 2.2,
-                      act == .idle || act == .wander || act == .watch || act == .come, stage.rawValue >= Stage.social.rawValue, s.claim(t, pid) {
+            } else if let t = s.props.first(where: { $0.heldBy != nil && $0.kind == .toy }), let e = toyEye, e.uid == t.uid, e.eager, simd_distance(t.pos, pos) < 3,
+                      act == .idle || act == .wander || act == .watch || act == .come, stage.rawValue >= Stage.social.rawValue {
+                // 0.13.67: 들었을 때 눈여겨본, 조르고 싶은 팸만 (전엔 2.2m 안 한 팸이 무조건)
                 // 손에 든 공 등: 던져 주길 기다리며 엎드려 엉덩이 들기·짖기
                 heldToyT += dt
                 if heldToyT > 0.6 { heldToyT = 0; target = t; begin(.ask, for: 8); phase = 10 }
@@ -2797,6 +2876,7 @@ final class Dog {
         switch phase {
         case 0:
             if t.heldBy != nil { begin(.idle, for: 1); return }
+            if t.inMouth && carry !== t { begin(.idle, for: 1.5); anim.overlay(Bool.random() ? "look_l" : "ear_perk"); return }   // 다른 팸이 먼저 묾
             let tp = SIMD2<Float>(t.pos.x, t.pos.z)
             // 0.13.65: 던진 직후·날아가는 동안(구르는 중 포함)은 '닿을 수 없음'으로 보지 않음 — 놓는 순간 장난감은 아직 내 손(몸 둘레) 안이라
             // 첫 화면에 '못 감'으로 그만두고 그 장난감을 20초 동안 쳐다보지도 않았음 (던져도 거의 반응이 없던 까닭)
@@ -2821,7 +2901,7 @@ final class Dog {
                 pet.fun = min(1, pet.fun + 0.12)
                 pet.energy = max(0, pet.energy - 0.02)
                 // 유대가 깊을수록 물어 옴, 아니면 물고 달아나 흔듦
-                phase = Float.random(in: 0...1) < (cat ? 0.12 + 0.3 * pet.bond : 0.35 + 0.65 * pet.bond) ? 1 : 3
+                phase = Float.random(in: 0...1) < (cat ? 0.12 + 0.3 * pet.bond : (cocker ? 0.6 + 0.4 * pet.bond : 0.3 + 0.55 * pet.bond)) ? 1 : 3      // 0.13.67: 코카는 물어 옴이 본능
                 until = s.now + 4
                 // 고양이: 물어 오지 않으면 잡은 것을 물고 조금 떨어진 곳으로 가져가 내려놓음 (사냥감을 옮기듯)
                 if cat && phase == 3, let q = s.room.nav.randomSpot(near: xz, rMin: 0.5, rMax: 1.4) { spot = q }
@@ -3324,7 +3404,11 @@ final class Dog {
         // 빼 버려, 돌려도 각도를 전혀 세지 않아 돌아가 아예 나오지 않았고 간식 쪽으로 고개만 돌리다 말다 했음(영상) — 되돌림.
         // 손 떨림을 거르는 기준을 거리 대신 '돈 길이'(각도 × 반지름, 방향 있음)로: 머리 위·코앞에서 손이 2~3cm 떨려 각도가 크게 바뀌어도
         // 반지름이 작고 왔다 갔다 하니 길이는 쌓이지 않음 → 앉아·엎드려 등 다른 재주는 그대로, 얼굴 둘레로 돌리면 돎
-        if spinPose && age >= 90 && l > 0.06 && l < 0.5 && h > 0.05 && h < headH + 0.3 * g {
+        // 0.13.67: 돈 뒤 2.5초(돌기 동작 2.6초 포함)는 세지 않음 — 다 돈 뒤에도 손이 계속 원을 그리면 곧바로 다시 따라 돌기가 시작돼,
+        // 간식을 받아먹지 못하고 정면에서 발을 종종 구르며 따라 돌았음(영상)
+        let spinRest = s.now < spunAt + 2.5
+        if spinRest { spinAcc = 0; spinArc = 0; lastLureAng = nil }
+        if !spinRest && spinPose && age >= 90 && l > 0.06 && l < 0.5 && h > 0.05 && h < headH + 0.3 * g {
             let a = atan2(d.x, d.y)
             if let la = lastLureAng { var da = a - la; if da > .pi { da -= 2 * .pi } else if da < -.pi { da += 2 * .pi }; spinAcc += da; spinArc += da * l }
             lastLureAng = a
@@ -3406,7 +3490,7 @@ final class Dog {
         var learned = lured
         // 동작 재주(굴러·돌아·손·코·짖어)는 한 직후 간식, 자세(앉아·엎드려·애교·일어서)는 1초 유지 뒤 간식
         // 동작 재주는 '가장 최근에 한 것' 하나만 (0.10.12: 코를 댄 뒤 앞발을 올렸는데 '코'로 배우던 것)
-        let acts: [(String, Double, Double)] = [("roll", rolledAt, 5), ("spin", spunAt, 4), ("paw", pawAt, 6), ("crawl", crawledAt, 4), ("five", fiveAt, 4), ("speak", barkedAt, 6)]
+        let acts: [(String, Double, Double)] = [("roll", rolledAt, 5), ("spin", spunAt, 8), ("paw", pawAt, 6), ("crawl", crawledAt, 4), ("five", fiveAt, 4), ("speak", barkedAt, 6)]
         if let a = acts.filter({ s.now - $0.1 < $0.2 }).max(by: { $0.1 < $1.1 }) { learned = a.0 }
         else if learned == nil && s.now - commandAt < 8 && !commandTrick.isEmpty { learned = commandTrick }
         if let k = learned, !k.isEmpty { associate(k, &p) }
@@ -3432,6 +3516,7 @@ final class Dog {
     private var heardWords: [(String, Double)] = []
     private var pendingTrick: String?
     private var commandAt: Double = -99, pawAt: Double = -99, rolledAt: Double = -99
+    private var turnStartAt: Double = 0                // 제자리 돌기를 시작한 때 (0.13.67)
     private var spinFollow = false                    // 돌아: 간식을 따라 도는 중 (0.13.62)
     private var spinArc: Float = 0                    // 돌아: 간식이 몸 둘레로 돈 길이(m, 방향 있음) — 손 떨림 거르기 (0.13.66)
     private var spunAt: Double = -99, crawledAt: Double = -99, fiveAt: Double = -99, barkedAt: Double = -99

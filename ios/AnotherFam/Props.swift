@@ -82,6 +82,8 @@ final class Prop {
         }
     }
     var releasePos = SIMD3<Float>(0, 0, 0)   // 놓은 자리 (0.13.42)
+    var landPending = false                 // 놓은 뒤 아직 바닥에 멈추지 않음 — 멈추면 근처 팸에게 알림 (0.13.67)
+    var throwSpeed: Float = 0               // 놓을 때 손 빠르기
     var chaseSent = false                    // 놓은 뒤 팸에게 '던졌다'를 알렸는지
     var fill: Float = 0 { didSet { if fill != oldValue { showFill() } } }
     var foodId = "" { didSet { if foodId != oldValue { paintBag() } } }
