@@ -1125,7 +1125,9 @@ final class Dog {
         if kneadState == 2 { anim.stop() }
         kneadState = 0; kneadNext = 0
         // 코카스패니얼(냄새로 사냥하던 조렵견)은 돌아다닐 때 대부분 코를 땅에 대고 냄새를 따라감 (0.13.6)
-        sniffy = a == .wander && Float.random(in: 0...1) < (cocker ? 0.75 : 0.4)
+        // 0.13.69: 냄새 맡으며 걷기(고개를 바닥까지 숙임)는 가끔만 — 0.13.65 에 넣은 일과(순찰·문 냄새·땅 파기·물건 냄새)가 가는 길 내내
+        // 고개를 숙이게 해, 원래 잦던 비율(코카 75%)과 겹쳐 걸을 때 90% 가까이 바닥만 보고 다녔음. 냄새는 닿은 곳에서 맡음
+        sniffy = a == .wander && Float.random(in: 0...1) < (cocker ? 0.3 : 0.15)
         prancy = (a == .come || a == .greet) && pet.mood > 0.6 && Float.random(in: 0...1) < 0.5
         // 0.13.46: 팸마다 제 빠르기(tempo) — 정해진 시간(조르기 6초 등)이 모두 같아 여러 팸이 같은 때 와서 같은 때 툭툭 치고 같은 때 돌아섰음.
         // 종·나이·제 성격(아이디로 정해진 값)마다 머무는 시간이 다르고, 매번도 조금씩 다르게
@@ -1272,7 +1274,7 @@ final class Dog {
         l.append("자세 \(anim.posture) · 동작 \(anim.current)")
         l.append("걸음 \(anim.gait ?? "-") · 길 \(path.count) · 막힘 \(stuckN)\(turning ? " · 도는 중" : "")")
         if act == .trick {
-            l.append("돌아 \(Int(spinAcc * 57.3))° \(Int(spinArc * 100))cm\(spinFollow ? " 따라" : "") 몸 \(Int(followYaw * 57.3))°\(s.now - spunAt < 8 ? " · 돈 지 \(Int(max(0, s.now - spunAt)))초" : "")")
+            l.append("간식 \(lureStill ? "멈춤" : "움직임") · 돈 각도 \(Int(spinAcc * 57.3))°\(s.now - spunAt < 10 ? " · 돌아 한 지 \(Int(max(0, s.now - spunAt)))초" : "")")
         }
         for e in dbgEvents where s.now - e.1 < 10 { l.append("· \(e.0) (\(Int(s.now - e.1))초 전)") }
         return l.joined(separator: "\n")
@@ -2224,7 +2226,7 @@ final class Dog {
                 guard let q = s.room.nav.randomSpot(near: xz, rMin: near ? 1.0 : 0.5, rMax: near ? 3.5 : 2.6) else { continue }
                 if best == nil || simd_distance(q, me) > simd_distance(best!, me) { best = q }
             }
-            if let q = best { spot = q; begin(.wander); sniffy = Float.random(in: 0...1) < (cocker ? 0.85 : 0.6); return }
+            if let q = best { spot = q; begin(.wander); sniffy = Float.random(in: 0...1) < (cocker ? 0.35 : 0.2); return }
         case "watch":
             if let w = opening.randomElement(), let q = watchSpot(w) { spot = q; begin(.watch); return }
         case "perch":
@@ -2347,7 +2349,7 @@ final class Dog {
             // 순찰: 다음 자리로
             script = []
             routineN -= 1
-            if routineN > 0, let q = s.room.nav.randomSpot(near: xz, rMin: 1.0, rMax: 3.2) { goRoutine("patrol", to: q, sniff: !cat) }
+            if routineN > 0, let q = s.room.nav.randomSpot(near: xz, rMin: 1.0, rMax: 3.2) { goRoutine("patrol", to: q, sniff: cocker && Float.random(in: 0...1) < 0.35) }
             return true
         default: break
         }
@@ -2415,17 +2417,17 @@ final class Dog {
             if simd_length(d) < 1e-3 { d = SIMD2<Float>(0, 1) }
             let q = pc + simd_normalize(d) * (0.14 + 0.12 * g)
             guard let q2 = s.clearSpot(near: q, half: 0.06, within: 0.3) else { return false }
-            goRoutine("sniff", to: q2, aim: pr.pos, sniff: !cat && Bool.random())
+            goRoutine("sniff", to: q2, aim: pr.pos)
         case "door":
             guard let w = doors.randomElement(), let q = watchSpot(w) else { return false }
-            goRoutine("door", to: q, aim: w, sniff: !cat)
+            goRoutine("door", to: q, aim: w)
         case "patrol":
             guard let q = s.room.nav.randomSpot(near: xz, rMin: 1.2, rMax: 3.5) else { return false }
             routineN = cat ? 2 : (cocker ? 3 : 2)
-            goRoutine("patrol", to: q, sniff: !cat)
+            goRoutine("patrol", to: q, sniff: cocker && Float.random(in: 0...1) < 0.35)
         case "dig":
             guard let q = s.room.nav.randomSpot(near: xz, rMin: 0.5, rMax: 2.0) else { return false }
-            goRoutine("dig", to: q, sniff: true)
+            goRoutine("dig", to: q)
         case "nap":
             guard let w = wins.randomElement(), let q = watchSpot(w) else { return false }
             goRoutine("nap", to: q, aim: w)
@@ -3363,6 +3365,7 @@ final class Dog {
         // 간식이 멈춰 있는 시간 (초당 4cm 아래)
         if simd_distance(tp, lastTreatP) < 0.04 * dt { treatStillT += dt } else { treatStillT = 0 }
         lastTreatP = tp
+        if simd_distance(tp, lureRef) > 0.04 { lureRef = tp; lureMovedAt = s.now }
         if commandCrawl(dt) || crawlStep(dt, toN: toN, low: h) { lureT = 0; return }      // 간식을 든 채 '기어'라고 해도 김 (0.12.6 까지 이 경우 기지 않았음)
         // 간식 앞까지 옴 — 단, 사람 몸에 막혀 더 못 오면 그 자리에서 그대로 이어 함 (0.12.4: 앉은 사람이 제 앞에 든 간식에
         // 다가가려다 막혀 아래 이끌기가 하나도 돌지 않던 것)
@@ -3377,7 +3380,7 @@ final class Dog {
         // 간식이 머리 바로 위(몸 가운데에서 가까움)면 몸을 돌리지 않음 — 조금만 흔들려도 방향이 크게 바뀌어
         // 앉거나 애교 중에 일어나 돌아 버림 (0.12.7)
         // 돌아 따라가기 중(0.13.62)엔 아래 '돌아' 쪽에서 몸을 돌림
-        if l > 0.12 * g + 0.05 && !spinFollow { _ = face(tp, dt, rate: 4) }
+        if l > 0.12 * g + 0.05 { _ = face(tp, dt, rate: 4) }
         // 입에 닿으면 먹음 — 자세 재주는 1초 넘게 그 자세였던 것(입으로 가져오는 동안 다른 자리를 지나도 3초 안이면 그대로)
         // 기어 온 뒤 간식을 멈춰 주면(0.4초) 엎드린 채 턱을 내려 바닥의 간식을 받아먹음.
         // 0.12.7 은 '엎드려를 1초 지킨 뒤'에도 받아먹게 해서, 엎드리자마자 코앞의 간식을 먹어 버려 기어를 시작할 틈이 없었음(실수 — 되돌림)
@@ -3416,72 +3419,22 @@ final class Dog {
                 return
             }
         }
-        // 돌아: 선 채로 간식을 머리 높이에서 몸 둘레로 빙 돌리면(240° 넘게) 따라 한 바퀴 돎 (생후 3개월부터)
-        // 0.13.62: 앉아 있어도 간식이 몸 둘레를 돌면 각도를 셈 — 머리 높이 앞의 간식은 '앉아' 자리라 바로 앉아 버려(선 채만 셌음)
-        // 돌아를 할 수가 없었음. 60° 넘게 돌리면 일어나 따라 돌고(앉아 있었으면), 따라 도는 동안엔 제자리 돌기 걸음을 놓지 않고 간식 쪽으로
-        // 실제로 몸을 돌림 (전엔 face() 가 30° 안에 들면 걸음을 내렸다 다시 걸어, 발만 구르고 몸은 거의 안 돌았음).
-        // 다른 재주(앉아·애교·일어서·엎드려·굴러·손·하이파이브) 판정은 그대로 — 간식을 '돌릴' 때만 이 길로 옴
-        let spinPose = anim.posture == "stand" || anim.posture == "sit"
-        // 0.13.64: 몸 둘레(가운데에서 18cm×크기+10cm 넘게 떨어진 곳)를 돌 때만 셈 — 0.13.62 부터 앉은 채도 세면서, 머리 위(앉아)·코앞에 든 간식은
-        // 손이 2~3cm만 흔들려도 각도가 크게 바뀌어 '돌리는 중'으로 잘못 알아, 앉아·엎드려 등 다른 재주가 끝나지 않고(일어나 따라 돌려 함)
-        // 배우지 못했음 (테마든 집이든 같음 — 테마에서만 가르쳐서 거기서 드러났음)
-        // 0.13.66: 0.13.64 의 '몸 가운데에서 18cm×크기+10cm 넘게'는 사람들이 실제로 간식을 돌리는 자리(얼굴·코 둘레, 가운데에서 15~25cm)를
-        // 빼 버려, 돌려도 각도를 전혀 세지 않아 돌아가 아예 나오지 않았고 간식 쪽으로 고개만 돌리다 말다 했음(영상) — 되돌림.
-        // 손 떨림을 거르는 기준을 거리 대신 '돈 길이'(각도 × 반지름, 방향 있음)로: 머리 위·코앞에서 손이 2~3cm 떨려 각도가 크게 바뀌어도
-        // 반지름이 작고 왔다 갔다 하니 길이는 쌓이지 않음 → 앉아·엎드려 등 다른 재주는 그대로, 얼굴 둘레로 돌리면 돎
-        // 0.13.67: 돈 뒤 2.5초(돌기 동작 2.6초 포함)는 세지 않음 — 다 돈 뒤에도 손이 계속 원을 그리면 곧바로 다시 따라 돌기가 시작돼,
-        // 간식을 받아먹지 못하고 정면에서 발을 종종 구르며 따라 돌았음(영상)
-        let spinRest = s.now < spunAt + 2.5
-        if spinRest { spinAcc = 0; spinArc = 0; lastLureAng = nil }
-        if !spinRest && spinPose && age >= 90 && l > 0.06 && l < 0.5 && h > 0.05 && h < headH + 0.3 * g {
+        // 돌아: 선 채로 간식을 머리 높이에서 몸 둘레로 빙 돌리면(240° 넘게) 한 바퀴 돎 (생후 3개월부터)
+        // 0.13.69: 잘 되던 0.13.61 방식으로 되돌림 — 팸은 위의 face() 로 간식을 따라 몸을 돌리고, 간식이 몸 둘레를 240° 넘게 돌면 돌기 동작.
+        // 0.13.62~0.13.68 에 덧댄 '따라 돌기' 장치(방향 고정·따로 도는 걸음·각도×거리 거르기·따라 한 바퀴)를 모두 뺌 — 그 장치 때문에
+        // 처음 돌린 쪽으로는 제자리에서 발만 구르고, 앉은 채 각도를 세 다른 재주 학습을 막고, 간식을 왔다갔다만 해도 돌았음.
+        // 0.13.61 의 불편(머리 높이 앞 간식은 '앉아' 자리라 돌리기 시작하자마자 앉아 버림)은 아래 '간식이 멈췄을 때만 자세를 바꿈'으로 풂
+        if anim.posture == "stand" && age >= 90 && l < 0.45 && h > 0.05 && h < headH + 0.2 * g {
             let a = atan2(d.x, d.y)
-            if let la = lastLureAng { var da = a - la; if da > .pi { da -= 2 * .pi } else if da < -.pi { da += 2 * .pi }; spinAcc += da; spinArc += da * l }
+            if let la = lastLureAng { var da = a - la; if da > .pi { da -= 2 * .pi } else if da < -.pi { da += 2 * .pi }; spinAcc += da }
             lastLureAng = a
-            if anim.posture == "stand" && abs(spinAcc) > 4.2 && abs(spinArc) > 0.3 && !anim.busy {
+            if abs(spinAcc) > 4.2 && !anim.busy {
                 if turnGait { turnGait = false; anim.setGait(nil) }
-                anim.play(spinAcc > 0 ? "spin_l" : "spin_r", then: "stand"); spunAt = s.now + 2.6; spinAcc = 0; spinArc = 0; dbg("돌아 함"); return
+                anim.play(spinAcc > 0 ? "spin_l" : "spin_r", then: "stand"); spunAt = s.now + 2.6; spinAcc = 0; dbg("돌아 함"); return
             }
         } else { lastLureAng = nil }
         spinAcc *= max(0, 1 - dt * 0.6)
-        spinArc *= max(0, 1 - dt * 0.6)
-        let wasFollow = spinFollow
-        spinFollow = spinFollow ? abs(spinAcc) > 0.6 && abs(spinArc) > 0.06 : abs(spinAcc) > 1.05 && abs(spinArc) > 0.13
-        if spinFollow && s.now > spunAt && !anim.busy {
-            if anim.posture == "sit" { anim.setPosture(standName); lureT = 0; return }
-            if anim.posture == "stand" && l > 0.05 {
-                // 0.13.63: 간식이 도는 쪽으로만 돎 — 간식이 등 뒤쪽(180° 언저리)에 있으면 왼쪽·오른쪽 판단이 매 화면 바뀌어 걸음이 번갈아
-                // 바뀌며 '뭐에 걸린 듯' 못 돌았음 (간식을 빨리 돌려 팸이 뒤처지는 방향에서). 앞질렀으면(반대쪽 30° 안) 멈춰 기다림
-                let dyS = Q.adiff(atan2(d.x, d.y), yaw)
-                let dirS: Float = spinAcc > 0 ? 1 : -1
-                var turn = dyS
-                if dyS * dirS < 0 { turn = abs(dyS) > 0.5 ? dirS * (2 * .pi - abs(dyS)) : 0 }
-                if abs(turn) > 0.04 {
-                    anim.setGait(dirS > 0 ? "pivot_l" : "pivot_r"); turnGait = true
-                    let r = max(1.2, anim.pivotRate ?? 0) * dt
-                    let dyaw = max(-r, min(r, turn))
-                    yaw += dyaw
-                    followYaw += dyaw
-                    // 0.13.68: 간식을 따라 실제로 한 바퀴(300° 넘게) 돌았으면 '돌아'를 한 것 — 0.13.62 부터 천천히 돌리면 팸이 간식을 따라
-                    // 몸으로 돌기만 하고, '돌아'는 돌리는 각도가 빨리(초당 2.5 라디안 넘게) 쌓여 돌기 동작이 나올 때만 쳐서, 따라서 다 돌고
-                    // 간식을 먹어도 배운 게 없었음 (영상 뒷부분)
-                    if abs(followYaw) > 5.3 {
-                        followYaw = 0; spinAcc = 0; spinArc = 0; spinFollow = false
-                        turnGait = false; anim.setGait(nil)
-                        spunAt = s.now
-                        dbg("돌아 함 (따라 한 바퀴)")
-                        return
-                    }
-                } else if turnGait && (anim.gait?.hasPrefix("pivot") ?? false) {
-                    // 0.13.68: 간식이 멈췄거나 앞질렀으면 도는 걸음도 내림 — 전엔 걸음은 그대로 두고 몸만 멈춰, 간식을 반대로 돌리거나 손을
-                    // 멈추면 그 자리에서 발만 계속 굴렀음(영상 앞부분 '랙 걸린 듯')
-                    turnGait = false; anim.setGait(nil)
-                }
-            }
-        } else if wasFollow && !spinFollow && turnGait && (anim.gait?.hasPrefix("pivot") ?? false) {
-            turnGait = false; anim.setGait(nil)                 // 따라 돌기를 멈춤 — 걸음을 내림 (한 번만)
-        }
-        if !spinFollow { followYaw = 0 }
-        if spinFollow || s.now < spunAt { lureT = 0; return }      // 크게 돌리는 중(60° 넘게)엔 앉지 않고 따라 돎
+        if abs(spinAcc) > 2.0 || s.now < spunAt { lureT = 0; return }      // 크게 돌리는 중(115° 넘게)엔 앉지 않고 따라 돎
         // 손 (0.10.12): 간식은 한 손에 든 채, 다른 빈 손을 내밂 — 간식을 들고 있으면 팸이 간식만 보고 있어서
         // 0.10.11 까지의 '빈 손 내밀고 앞발 올리면 간식'은 간식을 꺼내 오는 동안 시간이 지나 배울 수 없었음
         //  손: 앉아 있는 팸 가슴 앞에 빈 손바닥을 낮게(턱 아래) 0.6초 → 앞발을 올림 (생후 8주부터)
@@ -3508,6 +3461,9 @@ final class Dog {
         // 몸 돌리기는 '일어서서 돌기'를 시켜, 엎드리려다 일어서다를 화면마다 되풀이하며 제자리에서 발만 굴렀음
         let inFront = l < 0.12 * g + 0.05 || abs(Q.adiff(atan2(d.x, d.y), yaw)) < 0.7
         if !inFront { lureT = 0; return }
+        // 0.13.69: 간식이 멈춰 있을 때(0.25초 동안 4cm 안)만 그 자리의 자세로 바꿈 — 실제로 '앉아'는 머리 위에 간식을 들고 기다려 가르침.
+        // 움직이는 간식(돌리는 중·옮기는 중)에 바로 자세를 바꾸면 돌아를 시작하자마자 앉아 버렸음(0.13.61)
+        if !lureStill && anim.posture != want { lureT = 0; return }
         if anim.posture != want && !anim.busy && s.now - commandAt > 4 {      // 말로 시킨 자세는 4초 동안 간식 자리로 바꾸지 않음
             // 처음엔 서툴러서 가끔 딴짓 (짖거나 뛰어오름)
             if Float.random(in: 0...1) < 0.012 * (1 - skill) { anim.play("hop", then: anim.posture); bark() }
@@ -3561,10 +3517,13 @@ final class Dog {
 
     // MARK: 말 알아듣기
     private var heardWords: [(String, Double)] = []
+    private var lastAssocAt: Double = -99
     private var pendingTrick: String?
     private var commandAt: Double = -99, pawAt: Double = -99, rolledAt: Double = -99
     private var turnStartAt: Double = 0                // 제자리 돌기를 시작한 때 (0.13.67)
-    private var followYaw: Float = 0                   // 돌아: 간식을 따라 실제로 돈 각도 (0.13.68)
+    private var followYaw: Float = 0                   // (0.13.68, 0.13.69 에서 안 씀)
+    private var lureRef = SIMD3<Float>(0, 0, 0), lureMovedAt: Double = 0
+    private var lureStill: Bool { s.now - lureMovedAt > 0.25 }
     private var spinFollow = false                    // 돌아: 간식을 따라 도는 중 (0.13.62)
     private var spinArc: Float = 0                    // 돌아: 간식이 몸 둘레로 돈 길이(m, 방향 있음) — 손 떨림 거르기 (0.13.66)
     private var spunAt: Double = -99, crawledAt: Double = -99, fiveAt: Double = -99, barkedAt: Double = -99
@@ -3665,6 +3624,7 @@ final class Dog {
         let now = s.now
         heardWords.append((w, now))
         heardWords.removeAll { now - $0.1 > 15 }
+        dbg("들음 '\(w)'")
         let name = pet.name.lowercased().replacingOccurrences(of: " ", with: "")
         if name.count >= 2 && w.contains(name) {
             // 자는 중 (0.12.8): 한 번 부르면 고개를 들고 엎드린 채 나를 봄(4~6초, 다시 안 부르면 도로 잠). 그때 또 부르면 일어나 오거나
@@ -3796,7 +3756,13 @@ final class Dog {
         let name = p.name.lowercased().replacingOccurrences(of: " ", with: "")
         // 간식을 먹기 전 15초 안에 들은 말 (0.10.4 까지 6초 — 엎드린 뒤 말하고 간식을 주기까지 넘기 쉬웠음)
         // 칭찬하는 말('옳지'·'잘했어' 등)은 재주 말로 짝짓지 않음 (0.12.7: 간식을 주며 늘 하는 칭찬이 모든 재주에 붙어 엉뚱한 말로 배웠음)
-        let ws = Set(heardWords.filter { s.now - $0.1 < 15 }.map { $0.0 }).filter { (name.isEmpty || !$0.contains(name)) && !Dog.praise.contains($0) }
+        // 0.13.69: 내가 받은 말 + 함께하기가 들은 말 기록(다른 팸 이름으로 부른 말 빼고, 지난 짝짓기 뒤의 것만) — 산책에서 '돌아'를 스무 번 말해도
+        // 말 짝이 0% 였음(들은 말 목록엔 '돌아'). 말이 이 팸에게 전해지는 길이 어디서 끊겼는지 코드로는 못 찾아, 짝짓기가 그 길에 기대지 않게 함
+        let others = s.fam.pets.filter { $0.id != pid }.map { $0.name.lowercased().replacingOccurrences(of: " ", with: "") }.filter { $0.count >= 2 }
+        let logged = s.heardLog.filter { s.now - $0.t < 15 && $0.t > lastAssocAt && ($0.to == nil || $0.to == pid) && !others.contains(where: $0.w.contains) }.map { $0.w }
+        let ws = Set(heardWords.filter { s.now - $0.1 < 15 }.map { $0.0 } + logged).filter { (name.isEmpty || !$0.contains(name)) && !Dog.praise.contains($0) }
+        lastAssocAt = s.now
+        dbg(ws.isEmpty ? "말 짝: 들은 말 없음" : "말 짝: \(ws.sorted().joined(separator: ","))")
         for w in ws {
             var m = p.words[w] ?? [:]
             let before = m[k] ?? 0

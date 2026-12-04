@@ -268,6 +268,8 @@ final class PlaySession {
     /// 사람이 지금 말하는 중 (팸이 짖음을 참음)
     var userSpeaking: Bool { ear.speaking }
 
+    /// 들은 말 기록 (0.13.69): 재주와 말을 짝지을 때 팸이 직접 받은 말뿐 아니라 이 기록도 봄 (다른 팸 이름을 불러 한 말은 그 팸 것만)
+    @ObservationIgnored private(set) var heardLog: [(w: String, t: Double, to: String?)] = []
     private func heardWord(_ w: String, mixed: Bool) {
         // 앱 소리(짖음 등)와 섞여 들린 말은, 이름·재주 말·팸이 이미 아는 말이 아니면 버림 (0.12.7 — 짖는 소리 때문에 엉뚱한 말을 배웠음)
         if mixed {
@@ -279,6 +281,7 @@ final class PlaySession {
             let exact = w.contains(n)
             guard n.count >= 2 && (exact || VoiceEar.callsName(w, n)), let d = dog(p.id) else { continue }
             lastHeard = (p.id, now)
+            logHeard(w, to: p.id)
             d.hear(exact ? w : n)
             return
         }
@@ -287,7 +290,12 @@ final class PlaySession {
         else if let d = gazedDog(), d.knows(w) { to = [d] }
         else { to = dogs.filter { $0.entity.isEnabled } }
         // 0.12.3: 들은 말·한 재주 알림은 띄우지 않음 (마이크가 잘 듣는지는 설정 › 목소리의 '마이크'·'최근 들은 말'에서 봄)
+        logHeard(w, to: to.count == 1 && lastHeard?.pid == to[0].pid ? to[0].pid : nil)
         for d in to { d.hear(w) }
+    }
+    private func logHeard(_ w: String, to: String?) {
+        heardLog.append((w, now, to))
+        heardLog.removeAll { now - $0.t > 20 }
     }
 
     // MARK: 내 몸 (0.12.8 → 0.13.12 몸 어림 하나로)
