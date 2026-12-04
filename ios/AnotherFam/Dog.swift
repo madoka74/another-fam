@@ -727,6 +727,7 @@ final class Dog {
         let r = anim.pivotRate.map { max($0, 0.25) } ?? ((anim.gait == gaitName(0) && anim.moving) ? min(rate, baby ? 1.2 : 1.8) : 0)
         let side = pivotSide(dy)
         yaw += (side > 0) == (dy > 0) ? max(-r * dt, min(r * dt, dy)) : side * r * dt
+        turnClear(dt)
         let young = baby || stage.rawValue < Stage.social.rawValue
         if !anim.busy && (path.isEmpty || !anim.moving) {
             // 제자리에서 돌 땐 '걷기' 대신 제자리 돌기 걸음(앞발은 도는 쪽, 뒷발은 반대쪽으로 옮겨 디딤) — 0.10.13. 도는 쪽이 바뀌면 걸음도 바꿈
@@ -776,7 +777,34 @@ final class Dog {
         turnGait = true
         let r = max(0.6, anim.pivotRate ?? 1.0) * dt
         yaw += max(-r, min(r, dy))
+        turnClear(dt)
         return false
+    }
+
+    /// 제자리에서 돌 때 몸 앞·뒤가 둘레 물건에 들어가면 그 반대쪽으로 조금씩 비켜 디딤 (0.13.70).
+    /// 전엔 몸 가운데를 축으로 돌리기만 해서, 벽·가구·토분 곁에서 돌면 몸 앞이나 엉덩이 1/3 이 그 속으로 들어갔음.
+    /// 비킬 자리도 막혀 있으면 그대로 둠(돌기를 막지는 않음 — 막으면 다 못 돌고 시간이 다 돼 옆·뒤로 뛰었음)
+    private func turnClear(_ dt: Float) {
+        let f = SIMD2<Float>(sin(yaw), cos(yaw))
+        let front = 0.14 * g, rear = 0.16 * g
+        let fb = !bodyFree(xz + f * front), rb = !bodyFree(xz - f * rear)
+        guard fb != rb else { return }
+        let step = min(0.006, 0.25 * dt) * (fb ? -1 : 1)
+        let np = xz + f * step
+        guard bodyFree(np), bodyFree(np + f * (fb ? -rear : front)) else { return }
+        if let pc = onPerch {
+            let w = SIMD3<Float>(np.x, pc.center.y, np.y) - pc.center
+            if abs(simd_dot(w, pc.ax)) > pc.half.x - 0.04 || abs(simd_dot(w, pc.az)) > pc.half.y - 0.04 { return }
+        }
+        pos.x = np.x; pos.z = np.y
+    }
+    /// 몸 한 점이 물건 속이 아닌지: 바닥이면 갈 수 있는 칸·벽 안쪽, 온실 토분 밖, 다른 팸 몸 밖
+    private func bodyFree(_ p: SIMD2<Float>) -> Bool {
+        if s.walkWorld?.nearPot(SIMD3<Float>(p.x, pos.y, p.y), 0.02) ?? false { return false }
+        let nav = s.room.nav
+        if nav.mask?.crossesWall(xz, p) ?? false { return false }
+        if onPerch == nil && nav.ready && !nav.open && !nav.walkable(p.x, p.y) && nav.walkable(pos.x, pos.z) { return false }
+        return true
     }
     private var moveRate: Float = 0, moveXZPrev = SIMD2<Float>(0, 0)
     private var pivoting = false                     // 길 가다 크게 틀어져 제자리에서 도는 중 (0.13.45)
@@ -4030,7 +4058,9 @@ final class Dog {
                 anim.setPosture("stand"); phase = 5
             }
         case 5:
-            if !anim.settled { return }
+            // 0.13.70: '자리 잡힘'(settled)은 걸음이 없어야 참인데, 아래 face() 가 제자리 돌기 걸음을 거는 순간 다음 화면부터 거짓이 돼
+            // 여기서 돌아가 버려, 도는 걸음만 남은 채 몸은 안 돌고 끝없이 발을 굴렀음(테스트 모드 'perch 5 · pivot_r · 도는 중')
+            if !anim.settled && !turnGait { return }
             let hi = (cat ? 1.1 : 0.62) * g + 0.25 + (mine.has("steps") ? 0.15 : 0)
             // 0.13.26: 너무 높아도 세 번 낑낑댄 뒤(약 1분)엔, 뛰어내릴 만한 높이(한도의 1.6배 안)면 조심스럽게 내려옴 —
             // 예전엔 안아 내려 줄 때까지 끝없이 기다려, 놓아 둔 지 오래돼도 아예 안 내려온다고 보였음
@@ -4049,10 +4079,12 @@ final class Dog {
                 return
             }
             // 뛰어내릴 쪽으로 돌기 — 2.5초 안에 못 돌면(바로 아래라 방향이 흔들리는 등) 그대로 뛰어내림 (0.13.31: 제자리걸음 무한 반복)
+            // 면 위면 내려갈 자리 고르기·가장자리까지 걷기·그쪽으로 돌기를 아래(jumpDown → 7)에서 한 번에 — 여기서 먼저 옛 자리 쪽으로 돌고
+            // 7 에서 새로 고른 자리 쪽으로 또 돌아 두 번 발을 굴렀음
+            if let pc2 = onPerch { onPerch = pc2; phaseT = 0; if turnGait { turnGait = false; anim.setGait(nil) }; jumpDown(toward: perchSpot); return }
             if phaseT == 0 { phaseT = s.now }
             if !face(SIMD3<Float>(perchSpot.x, pos.y, perchSpot.y), dt, rate: 4) && s.now - phaseT < 2.5 { return }
             phaseT = 0
-            if let pc2 = onPerch { onPerch = pc2; jumpDown(toward: perchSpot); return }
             anim.play("jump_down", then: "stand")
             fromP = pos
             toP = SIMD3<Float>(perchSpot.x, fy, perchSpot.y)
@@ -4163,7 +4195,13 @@ final class Dog {
     }
     /// 그 자리에 다른 팸이 없는지 (같은 높이 둘레)
     private func landFree(_ q: SIMD3<Float>) -> Bool {
-        if s.walkWorld?.nearPot(q, 0.1 * g + 0.04) ?? false { return false }       // 온실 작업대 토분은 피해 내려앉음 (0.13.64)
+        // 온실 작업대 토분은 피해 내려앉음 (0.13.64). 0.13.70: 몸 길이까지 — 전엔 몸 가운데만 재서(반지름 10cm×크기+4cm) 뛰어든 쪽으로
+        // 길게 놓인 몸 앞·뒤 1/3 이 토분과 겹쳤음. 뛰는 방향(지금 자리 → 내려앉을 곳)으로 놓일 몸의 앞·가운데·뒤를 봄
+        var jd = SIMD2<Float>(q.x - pos.x, q.z - pos.z)
+        jd = simd_length(jd) > 0.01 ? simd_normalize(jd) : SIMD2<Float>(fwd.x, fwd.z)
+        for k: Float in [-0.15, 0, 0.13] {
+            if s.walkWorld?.nearPot(SIMD3<Float>(q.x + jd.x * k * g, q.y, q.z + jd.y * k * g), 0.06 * g + 0.03) ?? false { return false }
+        }
         for o in others where o.act != .held && abs(o.pos.y - q.y) < 0.15 {
             if simd_distance(o.xz, SIMD2<Float>(q.x, q.z)) < 0.2 * o.size + 0.17 * size { return false }
         }
@@ -4249,14 +4287,21 @@ final class Dog {
         // 예전엔 둘레 2칸에 없으면 그 자리 그대로 뛰어내려 (탐험 중) 가상 가구 속에 파묻혔음
         let nav = s.room.nav
         let wall = { (c: SIMD2<Float>) in nav.mask?.crossesWall(self.xz, c) ?? false }      // 0.13.46: 벽 너머(옆방)엔 내려앉지 않음
-        if let cell = nav.nearest(want.x, want.y, r: 2), simd_distance(nav.center(cell), want) < 0.2, !wall(nav.center(cell)) { perchSpot = nav.center(cell) }
+        // 0.13.70: 내려앉을 바닥은 몸 앞·뒤(뛰는 쪽으로 놓임)까지 갈 수 있는 칸 — 전엔 몸 가운데 칸만 봐서 엉덩이·머리가 가구 속에 내려앉았음
+        let fits = { (c: SIMD2<Float>) -> Bool in
+            var d = c - self.xz
+            d = simd_length(d) > 0.01 ? simd_normalize(d) : dir
+            let a = c + d * (0.14 * self.g), b = c - d * (0.16 * self.g)
+            return !nav.ready || nav.open || (nav.walkable(a.x, a.y) && nav.walkable(b.x, b.y))
+        }
+        if let cell = nav.nearest(want.x, want.y, r: 2), simd_distance(nav.center(cell), want) < 0.2, !wall(nav.center(cell)), fits(nav.center(cell)) { perchSpot = nav.center(cell) }
         else {
             let reach = k + 0.13 * g + 0.15
             var found: SIMD2<Float>?
             for a: Float in [0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.4, -2.4, .pi] {
                 let d = SIMD2<Float>(dir.x * cos(a) - dir.y * sin(a), dir.x * sin(a) + dir.y * cos(a))
                 let c = xz + d * reach
-                if nav.walkable(c.x, c.y), !wall(c), !others.contains(where: { simd_distance($0.xz, c) < 0.16 * $0.size + 0.14 * g }) { found = c; break }
+                if nav.walkable(c.x, c.y), !wall(c), fits(c), !others.contains(where: { simd_distance($0.xz, c) < 0.16 * $0.size + 0.14 * g }) { found = c; break }
             }
             if found == nil, let cell = nav.nearest(want.x, want.y, r: 8), !wall(nav.center(cell)) { found = nav.center(cell) }
             if found == nil {
