@@ -526,9 +526,11 @@ final class Dog {
         if !retracing && (path.isEmpty || simd_distance(pathGoal, t) > 0.2 || s.now > repathAt) {
             // 다른 팸 몸은 길찾기에서 비켜 감 (지금 붙어 있는 팸은 빼고 — 시작 자리가 막혀 길을 못 찾지 않게)
             let saved = nav.extra
+            // 0.13.71: 이미 그 팸 둘레 안에 들어와 있으면 둘레를 지금 거리만큼 줄여서라도 넣음 — 전엔 아예 빼서, 바로 곁의 팸을
+            // 가로지르는 길이 나왔고 한 걸음 만에 그 팸 몸에 막혀 기다렸다 같은 길을 또 찾기를 되풀이했음(잠자리 곁에서 한참 못 감)
             for o in others where !(act == .social && mate === o) {
-                let r = 0.17 * o.size + 0.12 * g
-                if simd_distance(xz, o.xz) > r + 0.03 { nav.extra.append((c: o.xz, r: r)) }
+                let r = min(0.17 * o.size + 0.12 * g, simd_distance(xz, o.xz) - 0.04)
+                if r > 0.06 { nav.extra.append((c: o.xz, r: r)) }
             }
             // 모래 화장실(벽 높이 7.5~11cm)은 비켜 감 — 고양이도 볼일 볼 땐 들어가는 자리(앞 낮은 벽 앞)까지 걸어가 뛰어 들어감 (0.12.8:
             // 0.12.7 까지 고양이는 화장실 한가운데로 그냥 걸어 들어가 벽을 뚫고 지나갔음)
@@ -626,18 +628,23 @@ final class Dog {
         // 도는 반경: 걷기 몸 길이(20cm × 크기), 빠를수록 넓게(뛰기 35cm) — 디딘 발이 옆으로 쓸리지 않는 만큼 (0.13.63)
         let rad: Float = (0.2 + 0.1 * min(1.5, max(0, v / max(0.3, g) - 0.5))) * g
         let omega: Float = crawler ? 1.2 : min(4.5, max(0.5, v / rad, anim.pivotCarry))
+        let yaw0 = yaw
         yaw += max(-omega * dt, min(omega * dt, dy))
         let step: Float = min(dw, v * dt)
         let dir = SIMD2<Float>(sin(yaw), cos(yaw))
         let np = xz + dir * step
         if intoPack(np) {
             // 다른 팸 몸으로 들어가는 걸음: 그 자리에 멈춰 잠깐 기다렸다가 비켜 가는 길을 다시 찾음 (0.11.0)
+            // 0.13.71: 못 디딘 걸음이면 돌린 몸도 되돌림 — 전엔 걸음은 막혔는데 몸만 그 화면만큼 돌아, 막힐 때마다(0.3~0.7초) 발 없이
+            // 조금씩 돌았음(다른 팸 곁에서 시계·반시계로 번갈아 천천히 도는 모습)
+            yaw = yaw0
             stopMoving(); path.removeAll()
             packWaitUntil = s.now + Double.random(in: 0.3...0.7)
             repathAt = 0
             return simd_distance(xz, t) < reach + 0.25 ? 1 : 0
         } else if intoUser(np) {
             // 내 몸 안으로 들어가는 걸음은 하지 않음 (바깥에서 멈춤)
+            yaw = yaw0
             stopMoving(); path.removeAll()
             return simd_distance(xz, t) < reach + 0.35 ? 1 : 0
         } else if (nav.open || nav.walkable(np.x, np.y) || escapes(np) || retracing) && !intoFixed(np, goal: t) {
@@ -653,6 +660,7 @@ final class Dog {
             // 막힌 걸음: 걸음 동작을 멈추고(제자리 걸음 없이) 길을 다시 찾음.
             // 0.13.66: 막힌 뒤 바로(다음 화면) 다시 걸으면 같은 자리에서 또 막혀 '걷기 시작 → 멈춤'이 화면마다 되풀이돼(최대 20번) 가구·구석 앞에서
             // 발을 동동 굴렀음 → 0.35초 서서 기다렸다 다시 찾고, 네 번 막히면 그 일을 그만둠
+            yaw = yaw0
             path.removeAll()
             stopMoving()
             stuckN += 1
@@ -1144,6 +1152,7 @@ final class Dog {
         anim.overlay(nil)
         if act == .sleep && a != .sleep { pet.asleep = false }
         script = []; scriptFace = nil; routine = nil
+        if a != .sleep { bedWaitUntil = 0; bedWhined = false }
         if a == .trick && act != .trick { approachDone = false }
         landThumped = false
         act = a
@@ -1569,7 +1578,14 @@ final class Dog {
             let L: Float = 0.12 * g
             let fp = pos + fwd * L, bp = pos - fwd * L
             let yf = supportY(fp.x, fp.z), yb = supportY(bp.x, bp.z), yc = supportY(pos.x, pos.z)
-            let sy = max(yc, (yf + yb) * 0.5)
+            var sy = max(yc, (yf + yb) * 0.5)
+            // 0.13.71: 누운 자세는 배·옆구리가 몸 자리보다 2cm 남짓 아래까지 내려옴(눌린 살) — 맨바닥에선 바닥에 가려 안 보이지만, 방석·매트·담요
+            // 위에선 그 면이 몸을 가려 몸이 매트 속으로 가라앉아 보였음 → 면 위에 누우면 그만큼 올려 면에 얹힘 (1cm 는 눌린 채로)
+            let pn = anim.posture
+            if ["down", "rest", "side", "curl", "belly", "loaf"].contains(pn) || anim.current.hasPrefix("sleep") {
+                let fl = s.room.floorAt(pos.x, pos.z) ?? (s.room.floorY ?? pos.y)
+                if yc > fl + 0.004 { sy += 0.013 * g }
+            }
             pos.y += (sy - pos.y) * min(1, dt * 10)
             tilt = max(-0.45, min(0.45, atan2(yf - yb, 2 * L)))
         }
@@ -2304,6 +2320,15 @@ final class Dog {
     private var userMovedAt: Double = -99
     private var nearT: Float = 0, awayT: Float = 0
     private var sleepTries = 0
+    private var bedWaitUntil: Double = 0, bedWhined = false
+    /// 다른 팸이 자러 와서 내가 그 팸 잠자리에 있으면 비켜 줌 (깨어 있을 때) — 자러 갈 때면 내 잠자리로, 아니면 곁으로 (0.13.71)
+    func yieldBed(_ b: Prop) {
+        guard !asleepNow, act != .held, act != .petted, act != .eat, act != .drink, act != .potty else { return }
+        let night = s.hour >= 22 || s.hour < 7
+        if (night || pet.energy < 0.35), s.bed(pid) != nil, s.bed(pid) !== b { begin(.sleep); phase = 0; return }
+        let c = SIMD2<Float>(b.pos.x, b.pos.z)
+        if let q = s.room.nav.randomSpot(near: c, rMin: 0.7, rMax: 1.6) { spot = q; begin(.wander) }
+    }
 
     // MARK: 일과 (0.13.65)
     // 한 시간 남짓 지켜봐도 몇 가지 동작만 보였던 까닭: 스스로 고르는 일이 오기·곁에 있기·돌아다니기·쉬기·창밖·소파 여섯 가지뿐이고,
@@ -2621,6 +2646,32 @@ final class Dog {
         case 0:
             // 잠자리로: 방석·담요 위, 그릇을 피한 자리. 못 가면 조금 뒤 다시 (세 번 못 가면 그 자리에서)
             // (0.9: 담요 가운데에 그릇이 있으면 길을 못 찾아 그릇 옆 맨바닥에서 잤음)
+            // 0.13.71: 내 잠자리에 다른 팸이 있으면 곁에서 앉아 기다림 — 깨어 있는 팸이면 비켜 주고(자기 잠자리로·다른 곳으로),
+            // 자고 있으면 40초까지 기다렸다 그래도 안 비면 그 곁에서 잠. 전엔 곧장 그 곁 맨바닥에 누워 버려, 잠자리를 차지했던 팸이
+            // 곧 자기 자리로 간 뒤에도 엉뚱한 곳에서 잤음
+            if let b = s.bed(pid), let o = others.first(where: { $0.act != .held && simd_distance($0.xz, SIMD2<Float>(b.pos.x, b.pos.z)) < 0.24 + 0.06 * g }) {
+                if bedWaitUntil == 0 {
+                    bedWaitUntil = now + (o.asleepNow ? 40 : 25)
+                    o.yieldBed(b)
+                    dbg("잠자리에 \(o.pet.name) — 기다림")
+                }
+                if now < bedWaitUntil {
+                    let c = SIMD2<Float>(b.pos.x, b.pos.z)
+                    var dv = xz - c
+                    dv = simd_length(dv) > 0.01 ? simd_normalize(dv) : SIMD2<Float>(fwd.x, fwd.z) * -1
+                    let r = travel(dt, to: c + dv * (0.42 + 0.12 * g), reach: 0.1, fast: 0)
+                    if r != 0 {
+                        stopMoving()
+                        if face(b.pos, dt, rate: 3) && anim.posture == standName && !anim.busy && actT > 2 { anim.setPosture("sit") }
+                    }
+                    if !bedWhined && now > bedWaitUntil - 12 { bedWhined = true; whine() }
+                    return
+                }
+            } else if bedWaitUntil > 0 {
+                // 비었음 — 일어나 들어감
+                bedWaitUntil = 0; bedWhined = false
+                if anim.posture != standName { anim.setPosture(standName); return }
+            }
             if let q = bedSpot() {
                 let r = travel(dt, to: q, reach: 0.06, fast: 0)
                 if r == 0 { return }
@@ -2649,6 +2700,9 @@ final class Dog {
             // 고양이: 동그랗게 말기·식빵 자세로 졸기가 가장 흔함, 배를 보이고 자는 건 아주 믿을 때만
             if cat && !baby { poses = stage == .senior ? ["sleep_curl", "sleep_loaf", "sleep_side"] : (pet.bond > 0.7 ? ["sleep_curl", "sleep_curl", "sleep_loaf", "sleep_side", "sleep_belly"] : ["sleep_curl", "sleep_curl", "sleep_loaf", "sleep_side"]) }
             // 0.13.46: 팸마다 즐겨 자는 자세가 있음 (절반은 그 자세) — 셋이 늘 같은 자세로 자던 것
+            // 0.13.71: 둥근 방석(둘레 쿠션) 안에선 배를 보이고 다리를 든 자세로 자지 않음 — 몸이 길게 펴져 둘레 쿠션에 걸쳐 비스듬히
+            // 누운 채 다리를 쳐든 모습이 됐음. 그런 자세는 넓은 담요·매트·바닥에서만
+            if s.bed(pid)?.base == "bed", let b = s.bed(pid), simd_distance(SIMD2<Float>(b.pos.x, b.pos.z), xz) < 0.3 { poses.removeAll { $0 == "sleep_belly" } }
             let fav = poses[min(poses.count - 1, Int(nature * Double(poses.count)))]
             let name = Bool.random() ? fav : (poses.randomElement() ?? "sleep_curl")
             let via = name == "sleep_side" ? "side" : (name == "sleep_curl" ? "curl" : (name == "sleep_belly" ? "belly" : (name == "sleep_loaf" ? "loaf" : "rest")))
@@ -2702,7 +2756,8 @@ final class Dog {
         var best = c
         var bs: Float = -99
         var offs: [SIMD2<Float>] = [SIMD2<Float>(0, 0)]
-        for k in 0..<8 { let a = Float(k) / 8 * 2 * .pi; offs.append(SIMD2<Float>(cos(a), sin(a)) * 0.07); offs.append(SIMD2<Float>(cos(a), sin(a)) * 0.13) }
+        // 둥근 방석은 가운데 방석 안(7cm)에서만 — 13cm 면 몸이 둘레 쿠션에 걸쳐 기울어 누웠음 (0.13.71)
+        for k in 0..<8 { let a = Float(k) / 8 * 2 * .pi; offs.append(SIMD2<Float>(cos(a), sin(a)) * 0.07); if b.base != "bed" { offs.append(SIMD2<Float>(cos(a), sin(a)) * 0.13) } }
         for o in offs {
             let q = c + o
             guard b.top(at: SIMD3<Float>(q.x, b.pos.y, q.y)) != nil else { continue }
