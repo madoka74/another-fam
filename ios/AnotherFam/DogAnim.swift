@@ -255,7 +255,8 @@ final class DogAnimator {
         var dc = d
         if gait != nil, cur.tag == "loco", abs(cur.speed) > 0.01, groundSpeed >= 0 {
             let exp = abs(speed)                         // 지금 내야 할 빠르기 (섞는 중이면 섞인 만큼)
-            let k = exp < 0.03 ? 1 : max(0.5, min(1.5, groundSpeed / exp))
+            // 0.13.66: 아래쪽 한계 0.5 → 0.3 — 몸이 거의 안 나가는데(막힘·느린 꺾기) 발은 절반 박자로 계속 디뎌 '제자리 발 동동'으로 보였음
+            let k = exp < 0.03 ? 1 : max(0.3, min(1.5, groundSpeed / exp))
             stepK += (k - stepK) * min(1, dt * 8)
             dc = d * stepK
         } else { stepK = 1 }

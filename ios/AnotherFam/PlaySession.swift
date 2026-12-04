@@ -2079,6 +2079,9 @@ final class PlaySession {
             let h = hs[i]
             let grab = h.seen && (h.pinch || h.fist)
             if let p = held[i] {
+                // 0.13.66: 던지는 순간 손 추적이 끊기면(빠른 손) 0.3초 동안 마지막 자리에 장난감이 멈춰 있다가 빠르기 0 으로 그 자리에 떨어졌음 —
+                // 빠르게 움직이던 손의 추적이 끊기면 바로 그 빠르기로 놓음(던짐)
+                if h.seen && p.kind == .toy && now - h.lastT > 0.06 && simd_length(h.vel) > 1.1 { release(i, p, h); continue }
                 if !h.seen {
                     if now - h.lastT > 0.25 { release(i, p, h) }
                     continue

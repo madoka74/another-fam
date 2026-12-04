@@ -562,7 +562,23 @@ final class Dog {
             if path.isEmpty { stopMoving(); return simd_distance(xz, t) <= reach + 0.12 || (pathShort && simd_distance(xz, t) < 1.4) ? 1 : -1 }
             return 0
         }
-        let want = atan2(dv.x, dv.y)
+        // 0.13.66 앞 길 보며 가기: 다음 길 점이 도는 반경 안으로 들어오면 그 너머 점 쪽으로 미리 휘어 듦 (사이가 막히지 않았을 때만).
+        // 전엔 길 점에 6cm 안까지 다가간 뒤에야 다음 점을 봐서, 길이 꺾이는 곳(가구 모서리·구석)마다 한자리에서 크게(80° 넘게) 틀어져
+        // 제자리 돌기로 발을 구르며 돌았음 — 실제 동물처럼 꺾이는 곳 앞에서부터 둥글게 돎
+        var aim = wp
+        if path.count > 1 && !retracing {
+            let look = 0.2 * g + 0.1
+            if dw < look {
+                let seg = path[1] - wp
+                let sl = simd_length(seg)
+                if sl > 1e-3 {
+                    let c = wp + seg / sl * min(sl, look - dw)
+                    if nav.open || nav.clearLine(xz, c) { aim = c }
+                }
+            }
+        }
+        let av = aim - xz
+        let want = atan2(av.x, av.y)
         let dy = Q.adiff(want, yaw)
         // 0.13.45 걷기·돌기 규칙 하나 (모든 팸·AR/VR 같음) — 발과 몸이 따로 놀던 까닭과 고친 것:
         // ① 크게 틀어져 있으면(55° 넘음, 17° 안으로 들어올 때까지) 앞으로 가지 않고 제자리 돌기 걸음으로 돎 — 그 걸음이 발을 붙인 채 도는 빠르기(pivotW)로.
@@ -573,10 +589,10 @@ final class Dog {
         let crawler = baby || stage.rawValue < Stage.social.rawValue
         // 0.13.48: 제자리 돌기는 크게(80° 넘게) 틀어졌을 때만, 50° 안으로 들어오면 걸으며 작게 휘어 돎 — 내려오거나 일어나 뒤로 갈 때마다
         // 제자리에서 끝까지 한 바퀴 도는 모습이 늘 같아 어색했음 (실제 강아지·고양이는 반쯤 돌고 나머지는 걸으며 휨)
-        // 0.13.65: 가다가 방향을 바꿀 땐 거의 되돌아갈 때(130° 넘게)·멈춰 있다 출발할 때만 제자리 돌기, 그 밖엔 걸으며 휘어 돎(아래) —
-        // 가다 꺾을 때마다 제자리에서 발을 구르며 돌아 버그처럼 보였음
-        let walkingNow = anim.moving && !(anim.gait?.hasPrefix("pivot") ?? false)
-        if !crawler && ((abs(dy) > 1.4 && !walkingNow) || abs(dy) > 2.3 || (pivoting && abs(dy) > 0.9)) {
+        // 0.13.66: 0.13.65 에서 걷는 중엔 크게 꺾여도 제자리 돌기 대신 걸음을 1/4 까지 줄이며 휘어 돌게 했더니, 다리 박자는 0.5 아래로
+        // 안 내려가 몸보다 두 배 빨리 움직여 '제자리에서 발 동동'이 훨씬 잦아졌음(가구·구석·출발마다) — 되돌림.
+        // 대신 꺾이는 일 자체를 줄임: 아래 '앞 길 보며 가기' (다음 길 점이 가까우면 미리 그쪽으로 휘어 듦)
+        if !crawler && (abs(dy) > 1.4 || (pivoting && abs(dy) > 0.9)) {
             pivoting = true
             let side = pivotSide(dy)
             anim.setGait(side > 0 ? "pivot_l" : "pivot_r")
@@ -598,7 +614,6 @@ final class Dog {
                 if tturn > 0.6 { turnCap = min(turnCap, tturn > 1.05 ? 0 : 1) }
             }
         }
-        if abs(dy) > 0.9 { turnCap = 0 }
         let slowForTurn = level > turnCap
         level = min(level, turnCap)
         // 0.13.48: 걸음 바꾸기는 0.7초에 한 번까지 — 거리·살금살금 경계(1.2m 등)에서 걸음이 매 화면 바뀌면 섞는 중인 다리는 거의 안 움직이는데
@@ -610,12 +625,9 @@ final class Dog {
         let v = anim.speed
         // 도는 반경: 걷기 몸 길이(20cm × 크기), 빠를수록 넓게(뛰기 35cm) — 디딘 발이 옆으로 쓸리지 않는 만큼 (0.13.63)
         let rad: Float = (0.2 + 0.1 * min(1.5, max(0, v / max(0.3, g) - 0.5))) * g
-        var omega: Float = crawler ? 1.2 : min(4.5, max(0.5, v / rad, anim.pivotCarry))
-        // 크게 틀어졌으면(50° 넘게) 걸음을 줄이며 휘어 돎 (걷기 걸음 그대로)
-        var arcK: Float = 1
-        if !crawler && abs(dy) > 0.9 { omega = max(omega, 2.2); arcK = max(0.25, cos(abs(dy)) + 0.3) }
+        let omega: Float = crawler ? 1.2 : min(4.5, max(0.5, v / rad, anim.pivotCarry))
         yaw += max(-omega * dt, min(omega * dt, dy))
-        let step: Float = min(dw, v * dt * arcK)
+        let step: Float = min(dw, v * dt)
         let dir = SIMD2<Float>(sin(yaw), cos(yaw))
         let np = xz + dir * step
         if intoPack(np) {
@@ -638,11 +650,14 @@ final class Dog {
             pos.z += dir.y * step
             slideFace(SIMD2<Float>(0, dir.y), dt, omega)
         } else if step > 0 {
-            // 막힌 걸음: 걸음 동작을 멈추고(제자리 걸음 없이) 길을 다시 찾음
+            // 막힌 걸음: 걸음 동작을 멈추고(제자리 걸음 없이) 길을 다시 찾음.
+            // 0.13.66: 막힌 뒤 바로(다음 화면) 다시 걸으면 같은 자리에서 또 막혀 '걷기 시작 → 멈춤'이 화면마다 되풀이돼(최대 20번) 가구·구석 앞에서
+            // 발을 동동 굴렀음 → 0.35초 서서 기다렸다 다시 찾고, 네 번 막히면 그 일을 그만둠
             path.removeAll()
             stopMoving()
             stuckN += 1
-            if stuckN > 20 { return -1 }
+            if stuckN > 4 { return -1 }
+            packWaitUntil = s.now + 0.35
         }
         return 0
     }
@@ -1088,6 +1103,11 @@ final class Dog {
         }
         if act == .tug || act == .toy || act == .fetch { if a != .toy && a != .fetch && a != .tug { dropCarry() } }
         if act == .eat || act == .drink || act == .nurse { anim.stop() }
+        // 0.13.66: 붙든 되풀이 동작(조르기 엉덩이 들기·꾹꾹이·배 비비기 등)은 그 일이 끝나면 함께 끝냄 — 전엔 다음 일로 넘어가도 계속 붙들고 있어
+        // 걸음이 '바쁨'으로 막혔음: 공을 든 손을 보며 엉덩이를 들고 조르던 강아지는 공을 던져도 14초 동안 그 자세로 꼼짝 않다가 그만뒀음
+        // (던진 공에 아무도 반응하지 않던 까닭 — 조르던 팸이 가장 하고 싶어 하니 늘 그 팸이 맡았음)
+        if anim.holding { anim.stop() }
+        holdStopAt = 0
         anim.overlay(nil)
         if act == .sleep && a != .sleep { pet.asleep = false }
         script = []; scriptFace = nil; routine = nil
@@ -2782,7 +2802,10 @@ final class Dog {
             // 첫 화면에 '못 감'으로 그만두고 그 장난감을 20초 동안 쳐다보지도 않았음 (던져도 거의 반응이 없던 까닭)
             let flying = s.now - t.thrownAt < 2.0 || simd_length(t.velocity) > 0.3 || t.pos.y > (s.room.floorY ?? pos.y) + 0.15
             let r = travel(dt, to: tp, reach: 0.10 + 0.08 * g, fast: 2)
-            if flying && r != -1 && actT < 14 { if r == 1 && simd_length(t.velocity) > 0.3 { return } }
+            if flying && actT < 14 {
+                if r == -1 { _ = face(t.pos, dt, rate: 4); return }      // 날아가는 동안 길이 아직 안 나오면 그쪽을 보며 기다림 (그만두지 않음)
+                if r == 1 && simd_length(t.velocity) > 0.3 { return }
+            }
             else if r == -1 || actT > 14 || !canReach(t) || (r == 1 && simd_distance(tp, xz) > 0.30 + 0.08 * g) {
                 if r != -1 && actT <= 14 { unreachable[t.uid] = s.now + 20 }
                 begin(.idle, for: 2); anim.overlay("confused"); return
@@ -3297,18 +3320,23 @@ final class Dog {
         // 0.13.64: 몸 둘레(가운데에서 18cm×크기+10cm 넘게 떨어진 곳)를 돌 때만 셈 — 0.13.62 부터 앉은 채도 세면서, 머리 위(앉아)·코앞에 든 간식은
         // 손이 2~3cm만 흔들려도 각도가 크게 바뀌어 '돌리는 중'으로 잘못 알아, 앉아·엎드려 등 다른 재주가 끝나지 않고(일어나 따라 돌려 함)
         // 배우지 못했음 (테마든 집이든 같음 — 테마에서만 가르쳐서 거기서 드러났음)
-        if spinPose && age >= 90 && l > 0.18 * g + 0.1 && l < 0.5 && h > 0.05 && h < headH + 0.3 * g {
+        // 0.13.66: 0.13.64 의 '몸 가운데에서 18cm×크기+10cm 넘게'는 사람들이 실제로 간식을 돌리는 자리(얼굴·코 둘레, 가운데에서 15~25cm)를
+        // 빼 버려, 돌려도 각도를 전혀 세지 않아 돌아가 아예 나오지 않았고 간식 쪽으로 고개만 돌리다 말다 했음(영상) — 되돌림.
+        // 손 떨림을 거르는 기준을 거리 대신 '돈 길이'(각도 × 반지름, 방향 있음)로: 머리 위·코앞에서 손이 2~3cm 떨려 각도가 크게 바뀌어도
+        // 반지름이 작고 왔다 갔다 하니 길이는 쌓이지 않음 → 앉아·엎드려 등 다른 재주는 그대로, 얼굴 둘레로 돌리면 돎
+        if spinPose && age >= 90 && l > 0.06 && l < 0.5 && h > 0.05 && h < headH + 0.3 * g {
             let a = atan2(d.x, d.y)
-            if let la = lastLureAng { var da = a - la; if da > .pi { da -= 2 * .pi } else if da < -.pi { da += 2 * .pi }; spinAcc += da }
+            if let la = lastLureAng { var da = a - la; if da > .pi { da -= 2 * .pi } else if da < -.pi { da += 2 * .pi }; spinAcc += da; spinArc += da * l }
             lastLureAng = a
-            if anim.posture == "stand" && abs(spinAcc) > 4.2 && !anim.busy {
+            if anim.posture == "stand" && abs(spinAcc) > 4.2 && abs(spinArc) > 0.3 && !anim.busy {
                 if turnGait { turnGait = false; anim.setGait(nil) }
-                anim.play(spinAcc > 0 ? "spin_l" : "spin_r", then: "stand"); spunAt = s.now + 2.6; spinAcc = 0; return
+                anim.play(spinAcc > 0 ? "spin_l" : "spin_r", then: "stand"); spunAt = s.now + 2.6; spinAcc = 0; spinArc = 0; return
             }
         } else { lastLureAng = nil }
         spinAcc *= max(0, 1 - dt * 0.6)
+        spinArc *= max(0, 1 - dt * 0.6)
         let wasFollow = spinFollow
-        spinFollow = spinFollow ? abs(spinAcc) > 0.6 : abs(spinAcc) > 1.05
+        spinFollow = spinFollow ? abs(spinAcc) > 0.6 && abs(spinArc) > 0.06 : abs(spinAcc) > 1.05 && abs(spinArc) > 0.13
         if spinFollow && s.now > spunAt && !anim.busy {
             if anim.posture == "sit" { anim.setPosture(standName); lureT = 0; return }
             if anim.posture == "stand" && l > 0.05 {
@@ -3405,6 +3433,7 @@ final class Dog {
     private var pendingTrick: String?
     private var commandAt: Double = -99, pawAt: Double = -99, rolledAt: Double = -99
     private var spinFollow = false                    // 돌아: 간식을 따라 도는 중 (0.13.62)
+    private var spinArc: Float = 0                    // 돌아: 간식이 몸 둘레로 돈 길이(m, 방향 있음) — 손 떨림 거르기 (0.13.66)
     private var spunAt: Double = -99, crawledAt: Double = -99, fiveAt: Double = -99, barkedAt: Double = -99
     private var fiveT: Float = 0, crawlT: Float = 0, crawlCmdT: Float = 0, crawlDist: Float = 0
     private var approachDone = false
