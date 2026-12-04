@@ -1885,6 +1885,7 @@ final class PlaySession {
             Store.save(family: fam, force: true)
         }
         for d in dogs where !(hiddenForWalk && d.pid != outPid) { d.tick(dt) }
+        testOverlay()
         pack(dt)
         let hold = dogs.contains { $0.holding }
         if hold != holding { holding = hold }
@@ -2698,6 +2699,44 @@ final class PlaySession {
         if let c = claims[p.uid], c.pid != pid, c.until > now, dog(c.pid)?.entity.isEnabled == true { return false }
         claims[p.uid] = (pid, now + 1.0)
         return true
+    }
+
+    // MARK: 테스트 모드 (0.13.68)
+    private var testTags: [String: (e: ModelEntity, text: String)] = [:]
+    private var testAt: Double = 0
+    private func testOverlay() {
+        let on = UserDefaults.standard.bool(forKey: "af.testMode")
+        if !on {
+            if !testTags.isEmpty { for t in testTags.values { t.e.removeFromParent() }; testTags.removeAll() }
+            return
+        }
+        for d in dogs {
+            guard let t = testTags[d.pid] else { continue }
+            t.e.isEnabled = d.entity.isEnabled
+            t.e.position = d.headWorld + SIMD3<Float>(0, 0.16, 0)
+        }
+        guard now > testAt else { return }
+        testAt = now + 0.33
+        for d in dogs where d.entity.isEnabled {
+            let txt = d.dbgText
+            if let t = testTags[d.pid], t.text == txt { continue }
+            guard let rt = TestTag.texture(txt) else { continue }
+            let tex = rt.0, aspect = rt.1
+            var m = UnlitMaterial()
+            m.color = .init(tint: .white, texture: .init(tex))
+            m.blending = .transparent(opacity: 0.85)
+            let w: Float = 0.2
+            if let t = testTags[d.pid] {
+                t.e.model = ModelComponent(mesh: .generatePlane(width: w, height: w * aspect), materials: [m])
+                testTags[d.pid] = (t.e, txt)
+            } else {
+                let e = ModelEntity(mesh: .generatePlane(width: w, height: w * aspect), materials: [m])
+                e.components.set(BillboardComponent())
+                e.position = d.headWorld + SIMD3<Float>(0, 0.16, 0)
+                root.addChild(e)
+                testTags[d.pid] = (e, txt)
+            }
+        }
     }
 
     /// 던지거나 삑 소리를 낸 장난감을 쫓을 팸: 놀 수 있는 팸 가운데 가장 놀고 싶고 가까운 팸

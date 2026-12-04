@@ -1187,11 +1187,13 @@ final class Dog {
         if baby || anim.posture != standName {
             pickStarted = true; pickByClip = false; pickAt = s.now + 0.1; return
         }
-        if simd_distance(xz, standAt) > 0.03 {
-            // 내 몸 등에 막혀 '도착'으로 끝났는데 실제론 멀면 못 닿는 것 → 포기하고 한동안(20초) 다시 노리지 않음 (0.12.9)
+        let ds = simd_distance(xz, standAt)
+        if ds > 0.03 {
+            // 0.13.68: 길 칸(8cm)에 맞춰 멈추면 무는 자리에서 6cm 넘게 떨어지는 일이 흔해 '못 닿음'으로 포기했음(공 앞까지 가서 그냥 돌아옴) —
+            // 14cm 안이면 그 자리에서 고개 숙여 묾 (무는 동작이 고개를 뻗어 닿음). 더 멀면 4초 동안 다시 다가감 (굴러간 공 따라가기)
             let r = travel(dt, to: standAt, reach: 0.02, fast: 0)
-            if r == -1 || (r == 1 && simd_distance(xz, standAt) > 0.06) { unreachable[t.uid] = s.now + 20; pickTarget = nil }
-            return
+            if r == -1 { unreachable[t.uid] = s.now + 20; pickTarget = nil; dbg("물러 못 감"); return }
+            if !(r == 1 && ds <= 0.14) { return }
         }
         stopMoving()
         if !face(bp, dt, rate: 4) { return }
@@ -1258,6 +1260,24 @@ final class Dog {
 
     func thrown(_ p: Prop) { toyLaunched(p, thrown: true) }
 
+    // MARK: 테스트 모드 (0.13.68) — 설정에서 켜면 머리 위에 지금 하는 일·자세·걸음·최근 판단을 작게 보여 줌 (문제 영상에서 원인을 바로 짚게)
+    private var dbgEvents: [(String, Double)] = []
+    func dbg(_ t: String) {
+        dbgEvents.append((t, s.now))
+        if dbgEvents.count > 3 { dbgEvents.removeFirst() }
+    }
+    var dbgText: String {
+        var l: [String] = []
+        l.append("\(pet.name) · \(String(describing: act)) \(phase)")
+        l.append("자세 \(anim.posture) · 동작 \(anim.current)")
+        l.append("걸음 \(anim.gait ?? "-") · 길 \(path.count) · 막힘 \(stuckN)\(turning ? " · 도는 중" : "")")
+        if act == .trick {
+            l.append("돌아 \(Int(spinAcc * 57.3))° \(Int(spinArc * 100))cm\(spinFollow ? " 따라" : "") 몸 \(Int(followYaw * 57.3))°\(s.now - spunAt < 8 ? " · 돈 지 \(Int(max(0, s.now - spunAt)))초" : "")")
+        }
+        for e in dbgEvents where s.now - e.1 < 10 { l.append("· \(e.0) (\(Int(s.now - e.1))초 전)") }
+        return l.joined(separator: "\n")
+    }
+
     // MARK: 장난감 들기·던지기·떨어짐 (0.13.67)
     // 실제 모습대로: 사람이 장난감을 드는 순간 가까이 있던 팸 가운데 몇이(종·나이·기운·놀이 배부름에 따라 확률로) 눈여겨봄 — 멀리 있거나
     // 다른 데 정신 팔린 팸은 모름. 던지면 눈여겨보던 팸이 바로 쫓아가기도 하고, 떨어져 멈추면 떨어진 곳 둘레 팸들이 저마다 확률로
@@ -1295,9 +1315,10 @@ final class Dog {
         let R: Float = cat ? 3.0 : 4.0
         guard d < R else { return }
         let k = toyInterest(p)
-        let notice = min(0.95, 0.2 + k) * (1 - 0.55 * d / R)
-        guard Float.random(in: 0...1) < notice else { return }
+        let notice = min(0.95, 0.35 + k) * (1 - 0.4 * d / R)
+        guard Float.random(in: 0...1) < notice else { dbg("장난감 듦: 못 봄 (\(Int(notice * 100))%)"); return }
         let eager = Float.random(in: 0...1) < k * (1.1 - d / R)
+        dbg("장난감 듦: 봄\(eager ? "·조름" : "") (\(Int(notice * 100))%)")
         toyEye = (p.uid, s.now + 30, eager)
         anim.overlay("ear_perk")
         if !cat && eager && Float.random(in: 0...1) < 0.3 { bark() }
@@ -1310,7 +1331,9 @@ final class Dog {
         guard thrown else { return }
         // 눈여겨보던 팸: 던지는 걸 보고 바로 달려감 (좋아할수록·조르던 팸일수록)
         let k = toyInterest(p) * (cat ? 0.75 : 1.2) + (e.eager ? 0.25 : 0)
-        if Float.random(in: 0...1) < min(0.95, k) {
+        let go = Float.random(in: 0...1) < min(0.95, k)
+        dbg("던짐 봄: \(go ? "쫓음" : "안 쫓음") (\(Int(min(0.95, k) * 100))%)")
+        if go {
             target = p
             begin(.fetch)
             anim.overlay("ear_perk")
@@ -1325,8 +1348,9 @@ final class Dog {
         let d = simd_distance(SIMD2<Float>(p.pos.x, p.pos.z), xz)
         let R: Float = (cat ? 2.5 : 3.5) * (watched ? 1.6 : 1)
         guard d < R, canReach(p) else { return }
-        let k = toyInterest(p) * (watched ? 1.1 : 0.6) * (thrown ? 1 : 0.6) * (1 - 0.7 * d / R)
+        let k = min(0.95, toyInterest(p) * (watched ? 1.4 : 0.9) * (thrown ? 1 : 0.6) * (1 - 0.5 * d / R))
         let r = Float.random(in: 0...1)
+        dbg("장난감 떨어짐 \(String(format: "%.1f", d))m: \(r < k ? "쫓음" : (r < k * 2.2 ? "봄" : "무시")) (\(Int(k * 100))%)")
         if r < k {
             target = p
             if thrown || cat { begin(.fetch) } else { ballNudges = 0; begin(.toy) }
@@ -2892,6 +2916,7 @@ final class Dog {
             }
             if r == 1 && simd_length(t.velocity) < 1.2 && t.pos.y - pos.y < 0.3 {
                 if !face(t.pos, dt, rate: 5) { return }
+                dbg("장난감 앞 — 물기")
                 pickUp(t)
                 phase = 5; until = s.now + 1.2
             }
@@ -3414,7 +3439,7 @@ final class Dog {
             lastLureAng = a
             if anim.posture == "stand" && abs(spinAcc) > 4.2 && abs(spinArc) > 0.3 && !anim.busy {
                 if turnGait { turnGait = false; anim.setGait(nil) }
-                anim.play(spinAcc > 0 ? "spin_l" : "spin_r", then: "stand"); spunAt = s.now + 2.6; spinAcc = 0; spinArc = 0; return
+                anim.play(spinAcc > 0 ? "spin_l" : "spin_r", then: "stand"); spunAt = s.now + 2.6; spinAcc = 0; spinArc = 0; dbg("돌아 함"); return
             }
         } else { lastLureAng = nil }
         spinAcc *= max(0, 1 - dt * 0.6)
@@ -3433,12 +3458,29 @@ final class Dog {
                 if abs(turn) > 0.04 {
                     anim.setGait(dirS > 0 ? "pivot_l" : "pivot_r"); turnGait = true
                     let r = max(1.2, anim.pivotRate ?? 0) * dt
-                    yaw += max(-r, min(r, turn))
+                    let dyaw = max(-r, min(r, turn))
+                    yaw += dyaw
+                    followYaw += dyaw
+                    // 0.13.68: 간식을 따라 실제로 한 바퀴(300° 넘게) 돌았으면 '돌아'를 한 것 — 0.13.62 부터 천천히 돌리면 팸이 간식을 따라
+                    // 몸으로 돌기만 하고, '돌아'는 돌리는 각도가 빨리(초당 2.5 라디안 넘게) 쌓여 돌기 동작이 나올 때만 쳐서, 따라서 다 돌고
+                    // 간식을 먹어도 배운 게 없었음 (영상 뒷부분)
+                    if abs(followYaw) > 5.3 {
+                        followYaw = 0; spinAcc = 0; spinArc = 0; spinFollow = false
+                        turnGait = false; anim.setGait(nil)
+                        spunAt = s.now
+                        dbg("돌아 함 (따라 한 바퀴)")
+                        return
+                    }
+                } else if turnGait && (anim.gait?.hasPrefix("pivot") ?? false) {
+                    // 0.13.68: 간식이 멈췄거나 앞질렀으면 도는 걸음도 내림 — 전엔 걸음은 그대로 두고 몸만 멈춰, 간식을 반대로 돌리거나 손을
+                    // 멈추면 그 자리에서 발만 계속 굴렀음(영상 앞부분 '랙 걸린 듯')
+                    turnGait = false; anim.setGait(nil)
                 }
             }
         } else if wasFollow && !spinFollow && turnGait && (anim.gait?.hasPrefix("pivot") ?? false) {
             turnGait = false; anim.setGait(nil)                 // 따라 돌기를 멈춤 — 걸음을 내림 (한 번만)
         }
+        if !spinFollow { followYaw = 0 }
         if spinFollow || s.now < spunAt { lureT = 0; return }      // 크게 돌리는 중(60° 넘게)엔 앉지 않고 따라 돎
         // 손 (0.10.12): 간식은 한 손에 든 채, 다른 빈 손을 내밂 — 간식을 들고 있으면 팸이 간식만 보고 있어서
         // 0.10.11 까지의 '빈 손 내밀고 앞발 올리면 간식'은 간식을 꺼내 오는 동안 시간이 지나 배울 수 없었음
@@ -3462,6 +3504,10 @@ final class Dog {
         if want.isEmpty { lureT = 0; return }
         if want != lureKind { lureKind = want; lureT = 0 }
         let skill = pet.tricks[want] ?? 0
+        // 0.13.68: 간식이 옆·뒤에 있으면 자세를 바꾸지 않고 먼저 그쪽으로 몸을 돌림 — 전엔 바닥 가까이 옆·뒤에 든 간식에 '엎드려'를 시키는 동시에
+        // 몸 돌리기는 '일어서서 돌기'를 시켜, 엎드리려다 일어서다를 화면마다 되풀이하며 제자리에서 발만 굴렀음
+        let inFront = l < 0.12 * g + 0.05 || abs(Q.adiff(atan2(d.x, d.y), yaw)) < 0.7
+        if !inFront { lureT = 0; return }
         if anim.posture != want && !anim.busy && s.now - commandAt > 4 {      // 말로 시킨 자세는 4초 동안 간식 자리로 바꾸지 않음
             // 처음엔 서툴러서 가끔 딴짓 (짖거나 뛰어오름)
             if Float.random(in: 0...1) < 0.012 * (1 - skill) { anim.play("hop", then: anim.posture); bark() }
@@ -3494,6 +3540,7 @@ final class Dog {
         if let a = acts.filter({ s.now - $0.1 < $0.2 }).max(by: { $0.1 < $1.1 }) { learned = a.0 }
         else if learned == nil && s.now - commandAt < 8 && !commandTrick.isEmpty { learned = commandTrick }
         if let k = learned, !k.isEmpty { associate(k, &p) }
+        dbg("간식 먹음 → \(learned.map { $0.isEmpty ? "배운 것 없음" : "'\($0)' 상" } ?? "배운 것 없음")")
         commandAt = -99; pawAt = -99; rolledAt = -99; spunAt = -99; crawledAt = -99; fiveAt = -99; barkedAt = -99; poseHeldAt = -99
         p.food = min(1, p.food + 0.04)
         p.fun = min(1, p.fun + 0.05)
@@ -3517,6 +3564,7 @@ final class Dog {
     private var pendingTrick: String?
     private var commandAt: Double = -99, pawAt: Double = -99, rolledAt: Double = -99
     private var turnStartAt: Double = 0                // 제자리 돌기를 시작한 때 (0.13.67)
+    private var followYaw: Float = 0                   // 돌아: 간식을 따라 실제로 돈 각도 (0.13.68)
     private var spinFollow = false                    // 돌아: 간식을 따라 도는 중 (0.13.62)
     private var spinArc: Float = 0                    // 돌아: 간식이 몸 둘레로 돈 길이(m, 방향 있음) — 손 떨림 거르기 (0.13.66)
     private var spunAt: Double = -99, crawledAt: Double = -99, fiveAt: Double = -99, barkedAt: Double = -99

@@ -640,6 +640,7 @@ struct SettingsTab: View {
     @State private var volume: Double = UserDefaults.standard.object(forKey: "af.volume") as? Double ?? 0
     @State private var askRemove: PetState?
     @State private var voice = VoiceEar.enabled
+    @State private var testMode = UserDefaults.standard.bool(forKey: "af.testMode")
     private var model: AppModel { AppModel.shared }
 
     var body: some View {
@@ -692,6 +693,10 @@ struct SettingsTab: View {
                 }
             }
             WalkSpaceSection()
+            Section("시험") {
+                Toggle("테스트 모드", isOn: Binding(get: { testMode }, set: { testMode = $0; UserDefaults.standard.set($0, forKey: "af.testMode") }))
+                Text("팸 머리 위에 지금 하는 일·자세·걸음·최근 판단을 작게 보여 줘요. 이상한 동작을 영상으로 찍을 때만 켜 주세요.").font(.footnote).foregroundStyle(.secondary)
+            }
             Section("가족") {
                 ForEach(fam.pets, id: \.id) { p in
                     // 팸마다 따로 헤어질 수 있음 (그 팸 이름이 붙은 물건도 함께 정리). 함께하는 동안은 안 됨

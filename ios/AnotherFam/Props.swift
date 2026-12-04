@@ -1135,6 +1135,31 @@ final class Prop {
 
 /// 간단한 그물·재질
 /// 이름표 (0.11.0): 팸 목의 이름표, 팸마다 따로 쓰는 물건(그릇·잠자리·젖병)에 붙는 이름 — 글자를 그림으로 그려 판에 입힘
+/// 테스트 모드 글 판 (0.13.68): 어두운 반투명 바탕에 작은 고정폭 글자
+@MainActor
+enum TestTag {
+    static func texture(_ text: String) -> (TextureResource, Float)? {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let fs: CGFloat = 22, lh: CGFloat = 28, w: CGFloat = 560
+        let h = CGFloat(lines.count) * lh + 16
+        let fmt = UIGraphicsImageRendererFormat()
+        fmt.scale = 1
+        fmt.opaque = false
+        let size = CGSize(width: w, height: h)
+        let img = UIGraphicsImageRenderer(size: size, format: fmt).image { _ in
+            UIColor(white: 0, alpha: 0.55).setFill()
+            UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 14).fill()
+            for (i, ln) in lines.enumerated() {
+                let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.monospacedSystemFont(ofSize: i == 0 ? fs + 2 : fs, weight: i == 0 ? .semibold : .regular),
+                                                            .foregroundColor: UIColor(white: 1, alpha: i == 0 ? 0.95 : 0.85)]
+                (ln as NSString).draw(at: CGPoint(x: 14, y: 8 + CGFloat(i) * lh), withAttributes: attrs)
+            }
+        }
+        guard let cg = img.cgImage, let t = try? TextureResource(image: cg, options: .init(semantic: .color)) else { return nil }
+        return (t, Float(h / w))
+    }
+}
+
 @MainActor
 enum NameTag {
     private static var cache: [String: TextureResource] = [:]
