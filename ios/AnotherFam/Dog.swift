@@ -643,12 +643,22 @@ final class Dog {
             stopMoving(); path.removeAll()
             packWaitUntil = s.now + Double.random(in: 0.3...0.7)
             repathAt = 0
-            return simd_distance(xz, t) < reach + 0.25 ? 1 : 0
+            if simd_distance(xz, t) < reach + 0.25 { return 1 }
+            // 0.13.76: 막힘으로 셈 — 전엔 다른 팸·내 몸에 막힌 걸음은 세지 않아, 길찾기가 같은 길을 다시 주면 '한 걸음 → 막힘 → 다시 찾기'를
+            // 끝없이 되풀이하며 그 자리에서 서성였음(내 다리 곁 잠자리로 가던 도카). 다른 팸은 비켜 줄 수 있으니 8번까지
+            stuckN += 1
+            return stuckN > 8 ? -1 : 0
         } else if intoUser(np) {
             // 내 몸 안으로 들어가는 걸음은 하지 않음 (바깥에서 멈춤)
             yaw = yaw0
             stopMoving(); path.removeAll()
-            return simd_distance(xz, t) < reach + 0.35 ? 1 : 0
+            if simd_distance(xz, t) < reach + 0.35 { return 1 }
+            // 0.13.76: 위와 같음 — 길찾기의 내 몸 원(몸 + 5cm)은 팸 몸통 가운데만 막고, 이 판정은 팸 머리 끝(크기 1.5 코카면 24cm 앞)까지 봐서
+            // 길은 '갈 수 있다'·걸음은 '막힘'이 엇갈렸음. 0.35초 서서 기다렸다 다시 찾고, 네 번 막히면 그만둠
+            stuckN += 1
+            if stuckN > 4 { return -1 }
+            packWaitUntil = s.now + 0.35
+            return 0
         } else if (nav.open || nav.walkable(np.x, np.y) || escapes(np) || retracing) && !intoFixed(np, goal: t) {
             pos.x = np.x; pos.z = np.y
             stuckN = 0
@@ -706,7 +716,10 @@ final class Dog {
         // 끝내지 못하고 제자리 돌기 걸음을 끝없이 이어 갔음(돌아 뒤 정면에서·사람을 볼 때 발을 종종 구름). 옆으로 6cm 안이면 맞은 것으로 침
         let fd = simd_length(SIMD2<Float>(p.x - pos.x, p.z - pos.z))
         let tolA = atan2(0.06 * max(0.6, g), max(fd, 0.05))
-        let startA = max(0.45, tolA * 2.2), doneA = max(0.1, tolA)
+        let doneA = max(0.1, tolA)
+        // 0.13.76: 움직이는 간식을 따라 돌 땐(follow) 작게 어긋나도 곧바로 이어 돌고, 간식이 움직이는 동안엔 다 돌았다고 걸음을 내리지 않음 —
+        // 전엔 26° 어긋나야 돌기 시작하고 6° 안이면 걸음을 내려, 원을 그리는 간식을 '돌다 멈추다'로 따라가 뚝뚝 끊겼음
+        let startA = follow ? max(0.2, doneA * 1.5) : max(0.45, tolA * 2.2)
         if !turning && abs(dy) < startA {
             if turnGait { turnGait = false; if path.isEmpty { anim.setGait(nil) } }
             return true
@@ -718,7 +731,7 @@ final class Dog {
         // 보는 동안 발도 안 구르고 몸이 조금씩 빙그르 도는 이상한 모습이었음
         if !follow && !turning && s.now < turnRestAt && abs(dy) < 0.9 { return abs(dy) < 0.45 }
         // 움직이는 것을 1.5초 넘게 따라 돌았으면 50° 안에서 멈추고 고개로 봄 (끝없이 발 구르며 따라 돌지 않게)
-        if turning && (abs(dy) < doneA || (!follow && s.now - turnStartAt > 1.5 && abs(dy) < 0.45)) {
+        if turning && !follow && (abs(dy) < doneA || (s.now - turnStartAt > 1.5 && abs(dy) < 0.45)) {
             if turnGait { turnGait = false; if path.isEmpty { anim.setGait(nil) } }
             turning = false
             turnRestAt = s.now + 1.5
@@ -1168,7 +1181,7 @@ final class Dog {
         anim.overlay(nil)
         if act == .sleep && a != .sleep { pet.asleep = false }
         script = []; scriptFace = nil; routine = nil
-        if a != .sleep { bedWaitUntil = 0; bedWhined = false }
+        if a != .sleep { bedWaitUntil = 0; bedWhined = false; bedWaitSpot = nil }
         if a == .trick && act != .trick { approachDone = false }
         landThumped = false
         act = a
@@ -2355,6 +2368,7 @@ final class Dog {
     private var nearT: Float = 0, awayT: Float = 0
     private var sleepTries = 0
     private var bedWaitUntil: Double = 0, bedWhined = false
+    private var bedWaitSpot: SIMD2<Float>?
     /// 다른 팸이 자러 와서 내가 그 팸 잠자리에 있으면 비켜 줌 (깨어 있을 때) — 자러 갈 때면 내 잠자리로, 아니면 곁으로 (0.13.71)
     func yieldBed(_ b: Prop) {
         guard !asleepNow, act != .held, act != .petted, act != .eat, act != .drink, act != .potty else { return }
@@ -2691,9 +2705,23 @@ final class Dog {
                 }
                 if now < bedWaitUntil {
                     let c = SIMD2<Float>(b.pos.x, b.pos.z)
-                    var dv = xz - c
-                    dv = simd_length(dv) > 0.01 ? simd_normalize(dv) : SIMD2<Float>(fwd.x, fwd.z) * -1
-                    let r = travel(dt, to: c + dv * (0.42 + 0.12 * g), reach: 0.1, fast: 0)
+                    // 0.13.76: 기다릴 자리를 처음 한 번만 정함 — 전엔 '잠자리 → 지금 내 자리' 쪽으로 매 화면 다시 잡아, 길이 돌아가면(사람 다리·가구)
+                    // 걷는 만큼 자리도 따라 돌아 닿지 못하고 그 둘레를 왔다갔다 서성였음. 갈 수 있고 사람 몸 밖인 자리 중 가장 가까운 곳
+                    if bedWaitSpot == nil {
+                        let rr: Float = 0.42 + 0.12 * g
+                        let nav = s.room.nav
+                        var best: (SIMD2<Float>, Float)?
+                        for k in 0..<12 {
+                            let a = Float(k) / 12 * 2 * .pi
+                            let q = c + SIMD2<Float>(cos(a), sin(a)) * rr
+                            guard nav.open || !nav.ready || nav.walkable(q.x, q.y), s.userDepth(q, 0.12 * g) <= 0 else { continue }
+                            let dq = simd_distance(q, xz)
+                            if best == nil || dq < best!.1 { best = (q, dq) }
+                        }
+                        bedWaitSpot = best?.0 ?? xz
+                    }
+                    let r = travel(dt, to: bedWaitSpot!, reach: 0.1, fast: 0)
+                    if r == -1 { bedWaitSpot = xz }                                  // 못 가면 지금 자리에서 기다림
                     if r != 0 {
                         stopMoving()
                         if face(b.pos, dt, rate: 3) && anim.posture == standName && !anim.busy && actT > 2 { anim.setPosture("sit") }
@@ -2703,7 +2731,7 @@ final class Dog {
                 }
             } else if bedWaitUntil > 0 {
                 // 비었음 — 일어나 들어감
-                bedWaitUntil = 0; bedWhined = false
+                bedWaitUntil = 0; bedWhined = false; bedWaitSpot = nil
                 if anim.posture != standName { anim.setPosture(standName); return }
             }
             if let q = bedSpot() {
@@ -3523,8 +3551,23 @@ final class Dog {
         // 간식이 머리 바로 위(몸 가운데에서 가까움)면 몸을 돌리지 않음 — 조금만 흔들려도 방향이 크게 바뀌어
         // 앉거나 애교 중에 일어나 돌아 버림 (0.12.7)
         // 돌아 따라가기 중(0.13.62)엔 아래 '돌아' 쪽에서 몸을 돌림
-        if l > 0.12 * g + 0.05 { _ = face(tp, dt, rate: 4, follow: true) }
+        // 0.13.76: 간식이 움직이는 동안만 '따라 돌기'(follow) — 멈추면 보통 바라보기처럼 다 돌고 걸음을 내림
+        if l > 0.12 * g + 0.05 { _ = face(tp, dt, rate: 4, follow: !lureStill) }
         else if turnGait { turnGait = false; turning = false; if anim.gait?.hasPrefix("pivot") ?? false { anim.setGait(nil) } }    // 머리 위 간식: 돌던 걸음은 내림
+        // 0.13.76 돌아 = 간식을 따라 몸이 실제로 한 바퀴(300°) 돈 것도 — 0.13.69 에 0.13.61 판정(간식이 몸 둘레를 240° 빨리 돎)만 남겨,
+        // 천천히 원을 그려 팸이 몸으로 따라 다 돌아도(간식 각도는 초당 0.6씩 줄어 240°에 못 미침) 돌아로 치지 않았음(영상).
+        // 0.13.68 에도 이렇게 쳤고 그때는 돌아로 배웠음 — 셈만 되살림(그때의 '따로 도는 걸음'은 쓰지 않음, 도는 건 위 face)
+        let dYaw = Q.adiff(yaw, lureYawPrev)
+        lureYawPrev = yaw
+        if turnGait && !lureStill && abs(dYaw) < 0.3 {
+            if followYaw * dYaw < 0 && abs(followYaw) > 0.5 { followYaw = 0 }        // 반대로 돌기 시작하면 처음부터
+            followYaw += dYaw
+            if abs(followYaw) > 5.3 && s.now > spunAt {
+                followYaw = 0; spinAcc = 0
+                spunAt = s.now
+                dbg("돌아 함 (따라 한 바퀴)")
+            }
+        } else if s.now - lureMovedAt > 1.2 { followYaw = 0 }
         // 입에 닿으면 먹음 — 자세 재주는 1초 넘게 그 자세였던 것(입으로 가져오는 동안 다른 자리를 지나도 3초 안이면 그대로)
         // 기어 온 뒤 간식을 멈춰 주면(0.4초) 엎드린 채 턱을 내려 바닥의 간식을 받아먹음.
         // 0.12.7 은 '엎드려를 1초 지킨 뒤'에도 받아먹게 해서, 엎드리자마자 코앞의 간식을 먹어 버려 기어를 시작할 틈이 없었음(실수 — 되돌림)
@@ -3666,7 +3709,8 @@ final class Dog {
     private var pendingTrick: String?
     private var commandAt: Double = -99, pawAt: Double = -99, rolledAt: Double = -99
     private var turnStartAt: Double = 0                // 제자리 돌기를 시작한 때 (0.13.67)
-    private var followYaw: Float = 0                   // (0.13.68, 0.13.69 에서 안 씀)
+    private var followYaw: Float = 0                   // 돌아: 간식을 따라 몸이 실제로 돈 각도 (0.13.68, 0.13.76 다시 씀)
+    private var lureYawPrev: Float = 0
     private var lureRef = SIMD3<Float>(0, 0, 0), lureMovedAt: Double = 0
     private var lureStill: Bool { s.now - lureMovedAt > 0.25 }
     private var spinFollow = false                    // 돌아: 간식을 따라 도는 중 (0.13.62)
