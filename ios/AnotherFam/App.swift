@@ -17,9 +17,10 @@ struct AnotherFamApp: App {
             HomeView()
         }
         .defaultSize(width: 900, height: 660)
-        // 팸과 함께하는 동안 메인 메뉴는 손 닿는 가까이(시스템이 사람 곁에 두는 자리), 아닐 땐 시선 정면(기본).
-        // visionOS 는 앱이 창을 공간의 정한 점(예: 왼쪽)에 놓는 API 를 주지 않음 — 정면·곁(utilityPanel)·다른 창 옆만 고를 수 있음
-        .defaultWindowPlacement { _, _ in AppModel.nearWindow ? WindowPlacement(.utilityPanel) : WindowPlacement(nil) }
+        // 0.13.77: 함께하는 동안에도 시스템 기본 자리(시선 정면, 눈높이, 적당한 거리, 똑바로 섬)로.
+        // 전엔 함께하는 동안 '곁 자리'(utilityPanel)로 열어, 시스템이 그 자리를 낮고 가깝게 비스듬히 잡아 팸을 가리고
+        // 팸 때문에 이동 막대·버튼이 잘 안 눌렸음. 창은 하나뿐인 메인 창 그대로(새 메뉴판을 만들지 않음 — 0.11.1 교훈)
+        .defaultWindowPlacement { _, _ in WindowPlacement(nil) }
         .onChange(of: phase) { _, p in
             if p == .active { AppModel.shared.wake() } else { AppModel.shared.sleep() }
         }

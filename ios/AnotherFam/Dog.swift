@@ -1182,6 +1182,7 @@ final class Dog {
         if act == .sleep && a != .sleep { pet.asleep = false }
         script = []; scriptFace = nil; routine = nil
         if a != .sleep { bedWaitUntil = 0; bedWhined = false; bedWaitSpot = nil }
+        if [.sleep, .eat, .drink, .toy, .fetch, .trick, .petted, .held, .tug, .potty, .nurse].contains(a) { calmStreak = 0 }      // 가라앉기 셈 다시 (0.13.77)
         if a == .trick && act != .trick { approachDone = false }
         landThumped = false
         act = a
@@ -2290,10 +2291,14 @@ final class Dog {
         if joinSeat(0.25 + 0.5 * want) { return }
         if Float.random(in: 0...1) < (stage.rawValue <= Stage.adolescent.rawValue ? 0.4 : 0.32) && pickRoutine(dUser: dUser) { return }
         let tired: Float = p.energy < 0.6 ? 1 : 0.35
+        // 0.13.77 가라앉기: 쉬지 않고 짧은 일(곁에 서 있기·잠깐 돌아다니기·몸짓)을 고를수록 엎드려 쉬기를 더 고름.
+        // 전엔 이 셋을 고를 확률이 늘 같아, 곁에서 3~7초 서서 몸짓 → 1~3m 돌아다님 → 다시 와서 서서 몸짓…을 몇 분씩 되풀이했음(모든 팸).
+        // 실제 개는 한동안 둘레를 살피다 이내 자리를 잡고 엎드림
+        let settle = Float(min(6, calmStreak))
         var opts: [(String, Float)] = [
             (near ? "stay" : "come", near ? want : want * 0.8),
-            ("roam", (cocker ? 1.0 : 0.4) * (near ? 1 - want : 0.8)),            // 코카: 냄새 따라 돌아다니기를 훨씬 즐김 (0.13.55)
-            ("rest", 0.22 * tired * (near ? 1 - want : 1)),
+            ("roam", (cocker ? 1.0 : 0.4) * (near ? 1 - want : 0.8) / (1 + 0.25 * settle)),            // 코카: 냄새 따라 돌아다니기를 훨씬 즐김 (0.13.55)
+            ("rest", 0.22 * tired * (near ? 1 - want : 1) + 0.12 * settle),
         ]
         if !opening.isEmpty { opts.append(("watch", 0.15 * (0.3 + 0.7 * fresh("watch", 120)))) }
         if perchNear != nil { opts.append(("perch", (cocker ? 0.08 : 0.16) * (0.3 + 0.7 * fresh("perch", 120)))) }          // 말티즈는 소파에 올라 사람 곁 자리를 좋아함
@@ -2302,6 +2307,7 @@ final class Dog {
         var pick = "stay"
         for o in opts { r -= o.1; if r <= 0 { pick = o.0; break } }
         lastDid[pick] = now
+        calmStreak = pick == "rest" ? 0 : calmStreak + 1
         let young = stage == .social || stage == .juvenile || stage == .adolescent
         switch pick {
         case "come": begin(.come); return
@@ -2326,9 +2332,14 @@ final class Dog {
             return
         default: break
         }
-        begin(.idle, for: young ? Double.random(in: 2...5) : (stage == .senior ? Double.random(in: 4...10) : Double.random(in: 3...7)))
-        fidget()
+        // 곁에 머물기(stay): 이어 고를수록 앉고 → 엎드리고, 더 오래 머물고, 몸짓은 드물게 (0.13.77)
+        let base = young ? Double.random(in: 2...5) : (stage == .senior ? Double.random(in: 4...10) : Double.random(in: 3...7))
+        begin(.idle, for: base * (1 + 0.5 * Double(settle)))
+        if settle >= 4 && anim.posture != "down" && anim.posture != "rest" { anim.setPosture(stage == .senior ? "rest" : "down") }
+        else if settle >= 2 && anim.posture == standName { anim.setPosture("sit") }
+        else if Float.random(in: 0...1) < 1 / (1 + 0.6 * settle) { fidget() }
     }
+    private var calmStreak = 0                   // 쉬지 않고 짧은 일을 고른 횟수 (0.13.77)
     private var perchGoal: Perch?
     private var mischiefAt: Double = 0
     private var padOut = SIMD2<Float>(0, 1)
@@ -5143,11 +5154,15 @@ extension Dog {
            let q = watchSpot(w) {
             spot = q; begin(.watch); return
         }
-        if r < 0.72, let q = s.room.nav.randomSpot(near: xz, rMin: 0.5, rMax: 2.2) { spot = q; begin(.wander); return }
+        // 0.13.77 가라앉기 (강아지와 같음): 쉬지 않고 짧게 돌아다니거나 몸짓을 할수록 돌아다니기는 줄고 식빵·웅크리기로 오래 쉼
+        let settle = Float(min(6, calmStreak))
+        if r < 0.56 + 0.16 / (1 + 0.4 * settle), let q = s.room.nav.randomSpot(near: xz, rMin: 0.5, rMax: 2.2) { calmStreak += 1; spot = q; begin(.wander); return }
         if r < 0.78 && dUser > 1.3 && p.bond > 0.3 { begin(.come); return }
         // 그 밖: 그 자리에서 쉬며 그루밍·식빵 (고양이는 가만히 있는 시간이 김)
-        begin(.idle, for: stage == .senior ? Double.random(in: 6...14) : Double.random(in: 4...10))
-        fidgetCat()
+        let baseC = stage == .senior ? Double.random(in: 6...14) : Double.random(in: 4...10)
+        begin(.idle, for: baseC * (1 + 0.5 * Double(settle)))
+        if settle >= 3 && anim.posture != "loaf" && anim.posture != "curl" { anim.setPosture(Bool.random() ? "loaf" : "curl"); calmStreak = 0 }
+        else { calmStreak += 1; if Float.random(in: 0...1) < 1 / (1 + 0.6 * settle) { fidgetCat() } }
     }
 
     /// 가만있을 때의 작은 행동 (고양이): 그루밍이 가장 잦고, 식빵·앉기·눈 천천히 깜빡이기·하품·기지개

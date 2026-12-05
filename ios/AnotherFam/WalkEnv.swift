@@ -898,34 +898,35 @@ final class WalkEnv {
         // 0.13.73 온실: 유리 지붕 위로도 내려 지붕에서 멈춤 (설계는 처음부터 '비·눈은 지붕 위에서 멈춤'이었는데 지붕 위 칸을 아예 만들지 않아,
         // 비가 와도 유리벽 너머 먼 띠에만 내려 탐험에선 날씨가 비로 보이지 않았음). 칸 수는 아래와 같은 한도(30개 남짓)
         if place == .greenhouse {
-            // 0.13.76: 집 경계 상자를 큰 칸(2m 남짓)으로 덮어 모두 지붕 높이에서 멈추게 했더니, 집 밖인데 상자 안인 곳(벽 바로 밖 1m·ㄱ자 집의
-            // 빈 모서리)에서도 비가 지붕 높이에서 끊겨, 바깥이 실외인 좁은 방(만화방·공방)에선 유리 너머 가까이 끊긴 빗줄기가 방 안에 내리는
-            // 것처럼 보였음 → 1m 줄마다 '집 안(지붕 아래)'·'집 밖'을 나눠 이어진 구간끼리 묶음: 집 안 = 지붕 30cm 위에서 멈춤, 집 밖 = 땅까지.
-            // 묶음 수는 줄 수 × 바뀌는 횟수(보통 30~50개)
-            let roofTop = gh.roofH + 0.3
-            func isIn(_ q: SIMD2<Float>) -> Bool {
-                guard let c = map.cell(q), c < gh.inside.count else { return false }
-                return gh.inside[c] != 0
+            // 0.13.77: 온실 지붕 위에는 비·눈을 내리지 않음 — 어나더 스페이스 0.5.43 에서 확인된 것과 같은 착시: 유리 지붕으로 올려다보면
+            // 지붕 높이(보이지 않는 면)에서 사라지는 빗줄기가 방 안으로 내리는 것처럼 보임 → 그때 정한 규칙대로 실내 장소는 지붕 위에 안 내림.
+            // 0.13.74(지붕 위에서 멈춤)·0.13.76(집 안/밖 나눔)은 이 규칙을 놓친 것이라 되돌림.
+            // 집 둘레 1m 는 처마처럼 비움(0.5.42: 창 바로 밖 빗줄기가 창틀 안에 겹쳐 방 안에 내리는 것처럼 보였음) — 그 밖은 땅까지.
+            // 집 경계 상자 안이라도 집 밖(ㄱ자 집의 빈 모서리 등)은 1m 줄마다 이어진 구간끼리 묶어 내림 (보통 묶음 30개 안팎)
+            func nearHouse(_ q: SIMD2<Float>) -> Bool {
+                for i in -1...1 { for j in -1...1 {
+                    if let c = map.cell(q + V2(Float(i), Float(j))), c < gh.inside.count, gh.inside[c] != 0 { return true }
+                } }
+                return false
             }
             var rv = inLo.y
             while rv < inHi.y {
                 let d = min(1, inHi.y - rv)
-                var runStart = inLo.x, runIn: Bool? = nil
+                var runStart = inLo.x, runOut: Bool? = nil
                 var ru = inLo.x
                 while ru <= inHi.x {
                     var cls: Bool? = nil
                     if ru < inHi.x {
                         let w = min(1, inHi.x - ru)
-                        // 칸 안 9 곳 중 하나라도 집 안이면 지붕 아래로 침 (집 안에 비가 들어오지 않게)
-                        var anyIn = false
-                        for i in 0..<3 { for j in 0..<3 where !anyIn { anyIn = isIn(V2(ru + w * (Float(i) + 0.5) / 3, rv + d * (Float(j) + 0.5) / 3)) } }
-                        cls = anyIn
+                        var near = false
+                        for i in 0..<3 { for j in 0..<3 where !near { near = nearHouse(V2(ru + w * (Float(i) + 0.5) / 3, rv + d * (Float(j) + 0.5) / 3)) } }
+                        cls = !near
                     }
-                    if cls != runIn {
-                        if let r0 = runIn, ru > runStart {
-                            _ = emitter(V2((runStart + ru) / 2, rv + d / 2), V2(ru - runStart, d), stopAt: r0 ? roofTop : 0.05)
+                    if cls != runOut {
+                        if runOut == true, ru > runStart {
+                            _ = emitter(V2((runStart + ru) / 2, rv + d / 2), V2(ru - runStart, d))
                         }
-                        runStart = ru; runIn = cls
+                        runStart = ru; runOut = cls
                     }
                     ru += 1
                 }

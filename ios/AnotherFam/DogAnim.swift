@@ -473,7 +473,15 @@ final class DogAnimator {
                 let w: Float = amp * wk[k] * sin(ph)
                 p.q[j] = simd_quatf(angle: w, axis: ax) * p.q[j]
             }
-            p.q[J.root] = p.q[J.root] * Q.ry(0.025 * min(1, amp) * sin(wagPh + 2.6))        // 엉덩이도 살짝
+            // 엉덩이도 살짝 — 0.13.77: 뿌리(몸 전체)를 돌리던 것을 엉덩이만(뿌리 + 등 반대로): 뿌리 돌림은 머리까지 통째로 초당 6번 흔들어,
+            // 늘 꼬리를 세게 흔드는 코카(wagBoost 0.8~)는 서 있거나 앉아 있을 때 몸·머리가 쉬지 않고 떨려 정신없어 보였음.
+            // 앉거나 엎드려 엉덩이가 바닥에 닿아 있으면 안 흔듦. 세기는 꼬리 흔들기 세기의 절반 쪽으로(코카 몸이 커 같은 각도도 크게 보임)
+            let seated = posture == "sit" || posture == "down" || posture == "rest" || posture == "beg" || posture == "sploot"
+            if !seated {
+                let hip: Float = 0.02 * min(1, amp * 0.7) * sin(wagPh + 2.6)
+                p.q[J.root] = p.q[J.root] * Q.ry(hip)
+                p.q[J.spine] = Q.ry(-hip) * p.q[J.spine]
+            }
         }
         // 바라보기 (목·머리에 나눠)
         // 0.10.6: 쓰다듬는 손처럼 바라볼 곳이 머리에 거의 붙어 있으면 방향(atan2)이 손 떨림마다 좌우·앞뒤로 뒤집혀
