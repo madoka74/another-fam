@@ -146,6 +146,8 @@ enum ASShare {
         var mid: SIMD2<Float> { (lo + hi) / 2 }
         /// 한 방 안의 문 (방을 나누지 않은 실제 문 자리)
         var single: Bool { roomA == roomB }
+        /// 방 A 입구 줄에서 방 B 입구 줄까지 (평면) — 벽 두께 (어나더 팸 0.13.78)
+        var toB: SIMD2<Float> { alongU ? SIMD2<Float>(pB - pA, 0) : SIMD2<Float>(0, pB - pA) }
         /// 방 r 쪽 입구 변 (a, b, 그 방을 향한 방향) — 문짝을 세울 줄 (양옆 벽과 같은 줄)
         func edge(for r: Int) -> (SIMD2<Float>, SIMD2<Float>, SIMD2<Float>) {
             let n0 = SIMD2<Float>(nA[0], nA[1])

@@ -111,7 +111,9 @@ final class MeshKeeper {
 /// 산책 공간 하나 — 평면(벽과 나란히 돌린 집 평면) 위의 걸을 수 있는 칸·벽 줄·문·가구 기둥 + 벽 맞추기 지도
 struct WalkMap: Codable, Sendable {
     struct Seg: Codable, Sendable { var a: SIMD2<Float>; var b: SIMD2<Float>; var n: SIMD2<Float> }
-    struct DoorSeg: Codable, Sendable { var a: SIMD2<Float>; var b: SIMD2<Float>; var n: SIMD2<Float>; var glass: Bool }
+    /// a·b = 방 A 쪽 입구 줄(벽 한쪽 면), toB = 그 줄에서 방 B 쪽 입구 줄(벽 반대쪽 면)까지 (평면, 0.13.78).
+    /// 문짝은 벽 두께 안 어디에든 있을 수 있어, 어나더 스페이스처럼 두 줄 사이 전체(+앞뒤 12cm)를 문 자리로 봄. 예전 저장본엔 없음(nil)
+    struct DoorSeg: Codable, Sendable { var a: SIMD2<Float>; var b: SIMD2<Float>; var n: SIMD2<Float>; var glass: Bool; var toB: SIMD2<Float>? = nil }
     /// 이 앱의 공간 고정점 (스캔한 공간만): 저장할 때의 앵커 변환 (열 순서 16개)
     struct Pin: Codable, Sendable { var id: UUID; var m: [Float] }
 
@@ -218,7 +220,12 @@ final class WalkStore {
     nonisolated static func load(_ id: String) -> (WalkMap, [UInt8])? {
         let f = dir.appendingPathComponent(id, isDirectory: true)
         guard let d = try? Data(contentsOf: f.appendingPathComponent("map.json")),
-              let m = try? JSONDecoder().decode(WalkMap.self, from: d), m.v <= 1 else { return nil }
+              var m = try? JSONDecoder().decode(WalkMap.self, from: d), m.v <= 1 else { return nil }
+        // 0.13.78: 예전에 가져온 공간은 문 두께(toB)가 없음 → 어나더 스페이스 원본 배치가 남아 있으면 같은 순서로 채움
+        if m.source == "as", m.doors.contains(where: { $0.toB == nil }), let sid = m.srcId, let lay = ASShare.loadLayout(sid) {
+            let ds = lay.doors.filter { $0.nA.count >= 2 }
+            if ds.count == m.doors.count { for k in ds.indices { m.doors[k].toB = ds[k].toB } }
+        }
         let k = (try? Data(contentsOf: f.appendingPathComponent("kind.bin"))).map { [UInt8]($0) } ?? []
         return (m, k.count == m.kindW * m.kindH ? k : [])
     }
@@ -295,7 +302,7 @@ final class WalkStore {
         var doors: [WalkMap.DoorSeg] = []
         for d in lay.doors where d.nA.count >= 2 {
             let (a, b, n) = d.edge(for: d.roomA)
-            doors.append(.init(a: a, b: b, n: n, glass: d.glass))
+            doors.append(.init(a: a, b: b, n: n, glass: d.glass, toB: d.toB))
         }
         let m = WalkMap(id: "as-" + String(UUID().uuidString.prefix(8)), name: e.name, source: "as", srcId: e.id, at: Date().timeIntervalSince1970,
                         angle: sp.angle, ox: sp.ox, oz: sp.oz, floorY: sp.floorY,
