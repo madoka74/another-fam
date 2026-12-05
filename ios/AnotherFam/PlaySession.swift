@@ -1879,7 +1879,9 @@ final class PlaySession {
         // 소파·가구 뒤의 그릇·패드·강아지까지 모두 가구를 뚫고 보였음. 속의 눈·혀가 보이던 진짜 원인(눈앞 잘림)은 0.10.1 에서 고침
         if !dogs.isEmpty {
             // 가상 산책 중엔 끔: 현실 벽 가림 그물이 가상 하늘·풍경을 지워 현실 벽이 보이게 됨 (가구 자리는 가상 사물이 덮음)
-            let off = dogs.contains { $0.holding } || (walkWorld?.hidesReal ?? false)
+            // 0.13.78: 메인 메뉴 창이 열려 있는 동안에도 끔 — 창은 시스템이 시선 정면 몇 걸음 앞에 세우는데(앱이 거리를 정하는 API 없음),
+            // 그 사이에 있는 현실 가구·벽의 가림 그물이 창을 가구 모양대로 잘라 먹었음(창이 가구 뒤에 있는 것처럼 가려짐)
+            let off = dogs.contains { $0.holding } || (walkWorld?.hidesReal ?? false) || AppModel.shared.mainOpen
             if room.occlusion == off { room.occlusion = !off }
         }
         live(dt)

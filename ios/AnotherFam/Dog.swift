@@ -843,6 +843,7 @@ final class Dog {
         let fy = s.room.floorY ?? min(a.y, b.y)
         return m.tallBetween(a2, b2, top: max(a.y, b.y) - fy + 0.1)
     }
+    private var begBarked = false                    // 물어 온 뒤 조르는 짖음을 이번에 냈나 (0.13.78)
     private var moveRate: Float = 0, moveXZPrev = SIMD2<Float>(0, 0)
     private var pivoting = false                     // 길 가다 크게 틀어져 제자리에서 도는 중 (0.13.45)
 
@@ -1343,6 +1344,7 @@ final class Dog {
         if act == .trick {
             l.append("간식 \(lureStill ? "멈춤" : "움직임") · 돈 각도 \(Int(spinAcc * 57.3))°\(s.now - spunAt < 10 ? " · 돌아 한 지 \(Int(max(0, s.now - spunAt)))초" : "")")
         }
+        if s.outPid == pid, let w = s.walkWorld, !w.doorDbg.isEmpty { l.append(w.doorDbg) }     // 0.13.78: 가장 가까운 문 판정
         for e in dbgEvents where s.now - e.1 < 10 { l.append("· \(e.0) (\(Int(s.now - e.1))초 전)") }
         return l.joined(separator: "\n")
     }
@@ -3117,11 +3119,16 @@ final class Dog {
                 if r == 1 && !face(s.userPos, dt, rate: 4) { return }
                 putDown()
                 pet.bond = min(1, pet.bond + 0.004)
-                phase = 2; until = s.now + 4.5
+                phase = 2; until = s.now + 4.5; begBarked = false
             }
         case 2:
             _ = face(s.userPos, dt)
-            if carry == nil && !anim.busy && anim.current != "bow_wiggle" && s.now < until - 1 { anim.hold("bow_wiggle"); if Bool.random() { bark() } }
+            // 0.13.78: 조르는 짖음은 내려놓은 뒤 한 번만. 전엔 나를 따라 제자리 돌 때마다(pivot 걸음이 bow_wiggle 을 끊음) 다시 bow_wiggle + 50% 짖음이라
+            // 0.3초마다 짖어 '이상한 깽깽 소리'로 들렸음(테스트 표시: 도카 fetch 2 · 도는 중 · 소리 bark/bark_double 연달아). 도는 동안엔 다시 잡지 않음
+            if carry == nil && !anim.busy && !anim.moving && !turning && anim.current != "bow_wiggle" && s.now < until - 1 {
+                anim.hold("bow_wiggle")
+                if !begBarked { begBarked = true; if Bool.random() { bark() } }
+            }
             if s.now > until { anim.stop(); anim.setPosture("stand"); begin(.idle, for: 1) }
         default:
             if cat {
@@ -5678,6 +5685,7 @@ extension Dog {
         gateTarget = t
         gateWhy = why
         guard exBegin(.gate) else { return }
+        dbg("문 앞 기다림: 길 없음")
         // 0.13.46: 문 앞에서 기다리는 건 15~30초까지 — 그 뒤엔 다른 일을 찾음 (옆방에서 나오다 길이 막혀 내가 갈 때까지 1분 넘게 서 있었음)
         until = s.now + Double.random(in: 15...30)
     }

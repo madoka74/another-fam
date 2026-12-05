@@ -1195,7 +1195,7 @@ final class Prop {
 enum TestTag {
     // 0.13.72: 글이 바뀔 때마다(0.33초마다) 새 텍스처·새 판 그물을 만들던 것을, 크기가 고정된 그림 한 장을 그 자리에서 바꿔 그리는 방식으로
     // (가상 산책처럼 그래픽 메모리를 많이 쓰는 곳에서 자원이 쉬지 않고 새로 생겼다 버려지는 일을 없앰)
-    static let W: CGFloat = 560, LH: CGFloat = 28, LINES = 7
+    static let W: CGFloat = 640, LH: CGFloat = 28, LINES = 9     // 0.13.78: 문 판정 두 줄
     static var H: CGFloat { CGFloat(LINES) * LH + 16 }
     static var aspect: Float { Float(H / W) }
 
@@ -1225,7 +1225,7 @@ enum TestTag {
         var m = UnlitMaterial()
         m.color = .init(tint: .white, texture: .init(t))
         m.blending = .transparent(opacity: 0.85)
-        let w: Float = 0.2
+        let w: Float = 0.23       // 0.13.78: 그림 폭 560 → 640 (글자 크기 그대로)
         let e = ModelEntity(mesh: .generatePlane(width: w, height: w * aspect), materials: [m])
         e.components.set(BillboardComponent())
         return (e, t)

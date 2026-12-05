@@ -92,7 +92,13 @@ final class NavGrid {
         for (_, m) in tallBy { for (c, h) in m { u[c] = max(u[c] ?? 0, h) } }
         for c in Array(tallFirst.keys) where u[c] == nil { tallFirst[c] = nil; tallN[c] = nil }
         var out: [Int32: Float] = [:]
-        for (c, h) in u where (tallN[c] ?? 0) >= 3 && now - (tallFirst[c] ?? now) >= 4 { out[c] = h }
+        // 0.13.78: 그물 조각은 다 훑고 나면 더 오지 않음 — 들어서며 한두 번만 온 가구는 '3번' 을 끝내 못 채워, 돌아서거나 물러나
+        // 그 조각이 다시 올 때(현실 원을 띄우려 움직일 때)야 생겼음. 지금 그물에 8초 넘게 그대로 있으면 횟수 없이 굳힘
+        // (그물에서 빠지면 처음부터 다시 세므로, 떠난 내 다리가 남던 0.13.63 문제는 그대로 막힘)
+        for (c, h) in u {
+            let age = now - (tallFirst[c] ?? now)
+            if ((tallN[c] ?? 0) >= 3 && age >= 4) || age >= 8 { out[c] = h }
+        }
         return out
     }
     /// 가상 세계에서 저장 공간에 없는 현실 사물이 있는 칸 (몸 여유 포함) — 길찾기가 피함
