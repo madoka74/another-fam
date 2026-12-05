@@ -65,15 +65,21 @@ enum WalkWX: String, Sendable {
     }
     /// WMO 날씨 코드 + 바람(km/h) + 구름 양(%) → 날씨.
     /// 0.13.10: 구름 양을 함께 봄 — 날씨 코드만 보면 기상청 '구름많음'(하늘의 6~8할)이 코드 1(대체로 맑음)로 와서 맑음으로 그렸음
-    static func from(code: Int, wind: Double, cover: Double?) -> WalkWX {
+    /// 0.13.72: 밖에 비가 오는데 맑음·구름으로 그렸음 — 날씨 코드는 모델이 한 시간 단위로 정한 값이라 지금 내리는 약한 비를
+    /// '흐림(3)'으로 주는 일이 잦음 → 지금 강수량(mm, 지난 15분~1시간)을 함께 봐서, 내리고 있으면 양에 맞춰 가랑비·비·폭우(눈이면 눈)로
+    static func from(code: Int, wind: Double, cover: Double?, precip: Double? = nil, snow: Double? = nil) -> WalkWX {
         let base = from(code: code, wind: wind)
+        if ([WalkWX.clear, .cloudy, .wind] as [WalkWX]).contains(base), let p = precip, p >= 0.1 {
+            if let sn = snow, sn > 0 { return sn >= 1 ? .heavysnow : .snow }
+            return p < 0.5 ? .drizzle : (p < 4 ? .rain : .storm)
+        }
         if base == .clear, let c = cover, c >= 55 { return .cloudy }
         return base
     }
     static func from(code: Int, wind: Double) -> WalkWX {
         switch code {
         case 51...57: return .drizzle
-        case 61, 63, 80, 81: return .rain
+        case 61, 63, 66, 67, 80, 81: return .rain       // 66·67 어는비 (0.13.72: 빠져 있어 맑음으로 그렸음)
         case 65, 82, 95...99: return .storm
         case 71, 73, 77, 85: return .snow
         case 75, 86: return .heavysnow
@@ -167,19 +173,20 @@ final class WalkWeather: NSObject, CLLocationManagerDelegate {
         } else {
             return (.clear, "위치를 받지 못해 날씨는 맑음으로 보여요")
         }
-        let u = URL(string: String(format: "https://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f&current=weather_code,wind_speed_10m,cloud_cover&daily=sunrise,sunset&timezone=auto&forecast_days=1", coord.0, coord.1))!
+        let u = URL(string: String(format: "https://api.open-meteo.com/v1/forecast?latitude=%.3f&longitude=%.3f&current=weather_code,wind_speed_10m,cloud_cover,precipitation,snowfall&daily=sunrise,sunset&timezone=auto&forecast_days=1", coord.0, coord.1))!
         do {
             var rq = URLRequest(url: u)
             rq.timeoutInterval = 10
             let (d, _) = try await URLSession.shared.data(for: rq)
             struct R: Decodable {
-                struct C: Decodable { let weather_code: Int; let wind_speed_10m: Double; let cloud_cover: Double? }
+                struct C: Decodable { let weather_code: Int; let wind_speed_10m: Double; let cloud_cover: Double?; let precipitation: Double?; let snowfall: Double? }
                 struct D: Decodable { let sunrise: [String]; let sunset: [String] }
                 let current: C
                 let daily: D?
             }
             let r = try JSONDecoder().decode(R.self, from: d)
-            let wx = WalkWX.from(code: r.current.weather_code, wind: r.current.wind_speed_10m, cover: r.current.cloud_cover)
+            let wx = WalkWX.from(code: r.current.weather_code, wind: r.current.wind_speed_10m, cover: r.current.cloud_cover,
+                                 precip: r.current.precipitation, snow: r.current.snowfall)
             last = (wx, Date())
             cover = r.current.cloud_cover
             self.coord = (coord.0, coord.1)

@@ -249,7 +249,7 @@ struct HomeTab: View {
                 Text("함께한 지 \(days)일").font(.caption).foregroundStyle(.secondary)
             }
             ProgressView(value: min(1, age / p.maxAge))
-            HStack(spacing: 14) {
+            HStack(alignment: .top, spacing: 14) {   // 0.13.72: 오른쪽 버튼 칸 높이가 바뀌어도 고리 줄이 위아래로 움직이지 않게
                 ForEach(0..<items.count, id: \.self) { i in
                     let k = NeedInfo.key(items[i].0)
                     Button {
@@ -264,7 +264,7 @@ struct HomeTab: View {
                 if p.breed.kind == .dog && p.has("leash") && age < 70 {
                     // 0.13.21: 하네스는 있는데 아직 어림 — 버튼을 아예 숨기면 왜 없는지 알 수 없어서, 흐린 버튼과 남은 날을 보여 줌
                     VStack(spacing: 4) {
-                        Label("산책", systemImage: "figure.walk").frame(minWidth: 110, minHeight: 40).opacity(0.4)
+                        Label("산책", systemImage: "figure.walk").frame(width: PetCardBtn.w, height: PetCardBtn.h).opacity(0.4)
                         Text("생후 70일부터 · \(max(1, Int((70 - age).rounded(.up))))일 남음").font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -272,21 +272,22 @@ struct HomeTab: View {
                 if p.breed.kind == .cat {
                     VStack(spacing: 4) {
                         if age < 56 {
-                            Label("탐험", systemImage: "leaf").frame(minWidth: 110, minHeight: 40).opacity(0.4)
+                            Label("탐험", systemImage: "leaf").frame(width: PetCardBtn.w, height: PetCardBtn.h).opacity(0.4)
                             Text("생후 8주부터 · \(max(1, Int((56 - age).rounded(.up))))일 남음").font(.caption).foregroundStyle(.secondary)
                         } else if model.session?.explorePid == p.id {
                             Button {
                                 model.session?.endExplore()
                             } label: {
-                                Label("탐험 끝", systemImage: "leaf.fill").frame(minWidth: 110, minHeight: 40)
+                                Label("탐험 끝", systemImage: "leaf.fill").frame(width: PetCardBtn.w, height: PetCardBtn.h)
                             }
-                            if let n = model.session?.exploreNote { Text(n).font(.caption).foregroundStyle(.orange).frame(maxWidth: 220) }
+                            .overlay(alignment: .leading) { NoteDot(note: model.session?.exploreNote).offset(x: -24) }
+                            Text(WalkPlace.greenhouse.title).font(.caption).foregroundStyle(.secondary)
                         } else {
                             Button {
                                 guard let s = model.session else { model.notice = "먼저 '팸들과 함께하기'를 눌러 주세요"; return }
                                 if let n = s.startExplore(p.id) { model.notice = n }
                             } label: {
-                                Label("탐험", systemImage: "leaf").frame(minWidth: 110, minHeight: 40)
+                                Label("탐험", systemImage: "leaf").frame(width: PetCardBtn.w, height: PetCardBtn.h)
                             }
                             .disabled(exploreBlock(p) != nil)
                             Text(WalkPlace.greenhouse.title).font(.caption).foregroundStyle(.secondary)
@@ -299,15 +300,15 @@ struct HomeTab: View {
                             Button {
                                 model.session?.endWalk()
                             } label: {
-                                Label("산책 끝", systemImage: "figure.walk").frame(minWidth: 110, minHeight: 40)
+                                Label("산책 끝", systemImage: "figure.walk").frame(width: PetCardBtn.w, height: PetCardBtn.h)
                             }
+                            .overlay(alignment: .leading) { NoteDot(note: model.session?.walkNote).offset(x: -24) }
                             // 산책을 끝내지 않고 다른 장소로 (0.13.8)
                             WalkMenu(pid: p.id, current: model.session?.walkPlace, off: false).equatable()
                         } else {
                             // 어디를 산책할지 (0.13.0): 현실 / 집 앞 / 공원 / 바닷가
                             WalkMenu(pid: p.id, current: nil, off: walkBlock(p) != nil).equatable()      // 못 할 땐 흐리게만
                         }
-                        if walkingMe, let n = model.session?.walkNote { Text(n).font(.caption).foregroundStyle(.orange).frame(maxWidth: 220) }
                         Text("오늘 \(Int(p.walkM))m").font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -812,6 +813,25 @@ struct WalkSpaceSection: View {
     }
 }
 
+/// 팸 카드의 산책·탐험·장소 바꾸기 버튼 크기 (0.13.72): 글(산책/산책 끝/장소 바꾸기)에 따라 버튼 크기가 달라져 줄이 흔들렸음 → 모두 같은 크기
+enum PetCardBtn { static let w: CGFloat = 150, h: CGFloat = 40 }
+
+/// 산책·탐험 중 알림 점 (0.13.72): 버튼 아래에 글('위치를 가져오는 중…' 등)이 나타났다 사라지며 카드 줄이 흔들렸음 →
+/// 버튼 앞 고정 자리의 작은 위치 아이콘으로 (알릴 게 없으면 투명 — 자리는 그대로). 아이콘을 바라보면 내용이 뜸
+struct NoteDot: View {
+    let note: String?
+    var body: some View {
+        Image(systemName: "location.fill")
+            .font(.caption)
+            .foregroundStyle(.orange)
+            .symbolEffect(.pulse, isActive: note != nil)
+            .opacity(note == nil ? 0 : 1)
+            .frame(width: 18)
+            .help(note ?? "")
+            .accessibilityLabel(note ?? "")
+    }
+}
+
 /// 산책 장소 메뉴 (0.13.26): 따로 떼어 낸 뷰 — 입력(팸·지금 장소·흐림)이 그대로면 다시 그리지 않음.
 /// 예전엔 팸 카드 안에 있어, 게이지가 0.5초마다 바뀌어 카드가 다시 그려질 때마다 열린 메뉴도 새로 만들어져 깜빡였음
 struct WalkMenu: View, Equatable {
@@ -838,8 +858,8 @@ struct WalkMenu: View, Equatable {
                 }
             }
         } label: {
-            if current != nil { Label("장소 바꾸기", systemImage: "arrow.triangle.2.circlepath").frame(minWidth: 110, minHeight: 34) }
-            else { Label("산책", systemImage: "figure.walk").frame(minWidth: 110, minHeight: 40) }
+            if current != nil { Label("장소 바꾸기", systemImage: "arrow.triangle.2.circlepath").frame(width: PetCardBtn.w, height: PetCardBtn.h) }
+            else { Label("산책", systemImage: "figure.walk").frame(width: PetCardBtn.w, height: PetCardBtn.h) }
         }
         .disabled(off)
     }

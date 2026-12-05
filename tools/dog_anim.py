@@ -431,9 +431,14 @@ trans("rest", "down", REST_, DOWN, .6)
 # 0.13.33: 엎드림 ↔ 뒷다리 쭉 뻗기 — 접힌 뒷다리(무릎이 배 옆 앞쪽)에서 뒤로 뻗은 다리까지 곧장 섞으면 넓적다리가 엉덩이 위(등 쪽)로
 # 넘어가며 돌아 로봇 다리처럼 보였음(무릎 높이 +5.1cm, 거꾸로 도는 꼴). 실제 개처럼 다리를 옆으로 벌려 바닥을 따라 뒤로 미끄러뜨림
 # (가운데 자세: 넓적다리를 옆으로 2.2rad 벌리고 무릎을 편 채 바닥 가까이 — 무릎이 엉덩이보다 높아지지 않음, 장마다 0.28rad 안)
-SPLOOT_MID = S(SPLOOT, HL=('a', .6, 2.2, -.4, .9), HR=('a', .6, 2.2, -.4, .9))
-trans("down", "sploot", DOWN, SPLOOT, 1.0, [(.45, SPLOOT_MID)])
-trans("sploot", "down", SPLOOT, DOWN, 1.0, [(.55, SPLOOT_MID)])
+# 0.13.72: 전환 중간 자세가 다리를 옆으로 2.2rad 벌려(바닥 밑으로 들어간 다리를 floor_fix가 옆으로 들어올려) 90° 옆으로 휘둘렀음
+# → 뒷다리를 접어 배 밑에 모은 뒤(SM1), 엉덩이를 살짝 들고 다리를 뒤아래로 뻗고(SMR), 내려앉으며 뒤로 미끄러뜨림(SM2).
+#   세 중간 자세 모두 발이 바닥 위(leg_low ≥ 0)라 floor_fix가 다리를 옆으로 꺾지 않음
+SM1 = S(SPLOOT, dy=-.09, HL=('a', .1, .12, -2.2, .4), HR=('a', .1, .12, -2.2, .4))
+SMR = S(SPLOOT, dy=-.04, pitch=.35, HL=('a', .7, .1, -.6, .6), HR=('a', .7, .1, -.6, .6))
+SM2 = S(SPLOOT, dy=-.08, HL=('a', 1.05, .15, -.25, .9), HR=('a', 1.05, .15, -.25, .9))
+trans("down", "sploot", DOWN, SPLOOT, 1.2, [(.25, SM1), (.5, SMR), (.75, SM2)])
+trans("sploot", "down", SPLOOT, DOWN, 1.2, [(.25, SM2), (.5, SMR), (.75, SM1)])
 trans("down", "side", DOWN, SIDE, 1.0, [(.5, S(DOWN, roll=.7, dy=-.104, dx=-.01))], [(.75, "thump")])
 trans("side", "down", SIDE, DOWN, 1.0, [(.5, S(DOWN, roll=.7, dy=-.104, dx=-.01))])
 trans("down", "curl", DOWN, CURL, 1.4, [(.45, S(DOWN, roll=.7, dy=-.104, dx=-.01))])   # 0.13.36: 옆으로 눕기처럼 굴러 누운 뒤 말기
@@ -442,8 +447,14 @@ trans("side", "belly", SIDE, BELLY, .9, [(.5, S(BELLY, roll=2.2))])
 trans("belly", "side", BELLY, SIDE, .8, [(.5, S(SIDE, roll=2.2))])
 trans("sit", "beg", SIT, BEG, .6)
 trans("beg", "sit", BEG, SIT, .5)
-trans("stand", "hind", STAND, HIND, .65, [(.35, S(CROUCH, pitch=-.3))])
-trans("hind", "stand", HIND, STAND, .55, ev=[(.46, "step")])
+# 0.13.72: 서기(앞다리 IK 값) ↔ 뒷발로 서기(앞다리 직접 각 'a') 사이를 섞으면 lerp 가 반에서 한 장 만에 바꿔(형식이 달라 이어 섞지 못함)
+# 일어서는 중간에 앞다리가 툭 튀었음 → 서기·웅크림의 앞다리를 같은 모양의 'a' 값(수치로 맞춘 값)으로 적어 처음부터 끝까지 이어 섞음
+FA_ST = ('a', 0, 0, 0, 0)                       # 서기 앞다리와 같음 (오차 0)
+FA_CR = ('a', .41, .164, -1.595, 1.185)         # 웅크림 앞다리와 거의 같음
+STAND_A = S(STAND, FL=FA_ST, FR=FA_ST)
+HIND_MID = S(CROUCH, pitch=-.3, FL=FA_CR, FR=FA_CR)
+trans("stand", "hind", STAND_A, HIND, .65, [(.35, HIND_MID)])
+trans("hind", "stand", HIND, STAND_A, .55, ev=[(.46, "step")])
 trans("stand", "bow", STAND, BOW, .35)
 trans("bow", "stand", BOW, STAND, .35)
 
@@ -635,8 +646,14 @@ seq("jump_up", [(0, STAND), (.22, S(CROUCH, dy=-.06, pitch=-.2, nk=(-.4, 0, 0)))
                (.22, S(dy=.02, pitch=-.2, FL=('a', -.7, .05, .6, .2), FR=('a', -.7, .05, .6, .2), HL=('a', .2, .1, -1.2, .4), HR=('a', .2, .1, -1.2, .4))), (.2, S(dy=.0, dz=.0))], events=[(.2, "step"), (.8, "thump")], tag="jump")
 seq("jump_down", [(0, STAND), (.2, S(pitch=.35, dy=-.03, nk=(-.3, 0, 0), FL=(0, 0, .03, 0), FR=(0, 0, .03, 0))), (.2, S(pitch=.6, dy=.02, FL=('a', -1.0, .05, .4, .2), FR=('a', -1.0, .05, .4, .2), HL=(0, .02, -.05, .7), HR=(0, .02, -.05, .7), ear=(.6, 0))),
                  (.2, S(pitch=.25, dy=-.03, nk=(-.3, 0, 0), HL=('a', .3, .1, -1.0, .4), HR=('a', .3, .1, -1.0, .4))), (.2, S(CROUCH, dy=-.03)), (.15, STAND)], events=[(.6, "thump"), (.75, "step")], tag="jump")
-clip("greet_jump", [(0, HIND), (.9, HIND)], loop=True, mod=chain(lambda s, t: dict(s, dy=s["dy"] + .03 * abs(np.sin(np.pi * t / .3)), FL=('a', -.7 + .5 * np.sin(2 * np.pi * t / .3), .05, 1.2, .8), FR=('a', -.7 + .5 * np.sin(2 * np.pi * t / .3 + 2.2), .05, 1.2, .8)), osc("sp", .08, 3.3, idx=1)),
+def _gj(s, t): return dict(s, dy=s["dy"] + .03 * abs(np.sin(np.pi * t / .3)), FL=('a', -.7 + .5 * np.sin(2 * np.pi * t / .3), .05, 1.2, .8), FR=('a', -.7 + .5 * np.sin(2 * np.pi * t / .3 + 2.2), .05, 1.2, .8))
+clip("greet_jump", [(0, HIND), (.9, HIND)], loop=True, mod=chain(_gj, osc("sp", .08, 3.3, idx=1)),
      events=[(.3, "step"), (.6, "step"), (.89, "step")], tag="act")
+# 0.13.72: 서기 → 뒷발로 서서 반기기 사이 이음 (stand>hind 와 같은 길: 웅크렸다 일어섬). 전엔 0.3초 섞기로 몸이 83° 곧장 젖혀지며
+# 뒷다리가 바닥을 뚫었다 튀어 끊기듯 일어섰음. 앱(DogAnimator.hold/stop)이 이 이음이 있으면 먼저 틂
+GJ0 = _gj(HIND, 0)
+trans("stand", "greet_jump", STAND_A, GJ0, .65, [(.35, HIND_MID)])
+trans("greet_jump", "stand", GJ0, STAND_A, .55, ev=[(.46, "step")])
 clip("hind_paw", [(0, HIND), (1.2, HIND)], loop=True, mod=lambda s, t: dict(s, FL=('a', -.9 + .45 * np.sin(2 * np.pi * t / .4), .05, 1.2, .8), FR=('a', -.9 + .45 * np.sin(2 * np.pi * t / .4 + np.pi), .05, 1.2, .8), dx=.006 * np.sin(2 * np.pi * t / 1.2)), tag="act")
 clip("dig", [(0, S(BOW, pitch=.3, wag=.5, nk=(.2, 0, 0), hd=(.3, 0, 0))), (1.2, S(BOW, pitch=.3, wag=.5, nk=(.2, 0, 0), hd=(.3, 0, 0)))], loop=True,
      mod=lambda s, t: dict(s, FL=(.0, .02 + .02 * max(0, np.sin(2 * np.pi * t / .24)), .05 + .04 * np.cos(2 * np.pi * t / .24), -.6), FR=(.0, .02 + .02 * max(0, np.sin(2 * np.pi * t / .24 + np.pi)), .05 + .04 * np.cos(2 * np.pi * t / .24 + np.pi), -.6)),
@@ -873,7 +890,7 @@ if CAT:
                 FL=(.004, 0, .03, 0), FR=(.004, 0, .03, 0), HL=(.012, 0, .03, -.3), HR=(.012, 0, .03, -.3))
     clip("bow_wiggle", [(0, CROUCHC), (1.6, CROUCHC)], loop=True, mod=chain(osc("yaw", .05, 1.6), osc("roll", .05, 1.6, .25), osc("sp", .08, 1.6, idx=1)), tag="act")
     # 반기기: 다리에 몸 옆을 비비며 지나가듯 (꼬리는 세움 — 앱이 세움)
-    drop("greet_jump", "wiggle")
+    drop("greet_jump", "wiggle", "stand>greet_jump", "greet_jump>stand")
     clip("greet_jump", [(0, STAND), (2.0, STAND)], loop=True, mod=lambda s, t: dict(s, roll=.12 * np.sin(2 * np.pi * t / 2.0), yaw=.18 * np.sin(2 * np.pi * t / 2.0),
          sp=(0, -.2 * np.sin(2 * np.pi * t / 2.0), .05), nk=(.05, -.3 * np.sin(2 * np.pi * t / 2.0), .3 * np.sin(2 * np.pi * t / 2.0)), hd=(0, 0, .35 * np.sin(2 * np.pi * t / 2.0)), lid=.4), tag="act")
     clip("wiggle", [(0, STAND), (1.6, STAND)], loop=True, mod=chain(osc("hd", .25, .62, idx=2), osc("nk", .12, .62, idx=1), osc("roll", .04, .62)), tag="act")

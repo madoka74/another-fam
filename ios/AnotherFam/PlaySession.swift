@@ -2261,6 +2261,7 @@ final class PlaySession {
                 for dg in dogs where dg.entity.isEnabled { dg.toyLaunched(p, thrown: true) }
             }
         }
+        freeStuckToys()
         // 0.13.67: 놓은 장난감이 바닥에 멈추면(또는 4초) 그 둘레 팸에게 알림
         if let fy = room.floorY {
             for p in props where p.kind == .toy && p.landPending {
@@ -2271,6 +2272,40 @@ final class PlaySession {
                     for dg in dogs where dg.entity.isEnabled { dg.toyLanded(p, thrown: p.chaseSent) }
                 }
             }
+        }
+    }
+
+    /// 팸이 닿을 수 없는 곳(구석·가구 틈·벽 밑)에 멈춘 장난감은 가장 가까운 갈 수 있는 바닥 쪽으로 살짝 굴러 나옴 (0.13.72).
+    /// 전엔 구석에 멈춘 공에 팸이 가서 서성이다 포기했음 — 장난감은 늘 어떤 팸이든 입이 닿는 곳에 놓이게
+    @ObservationIgnored private var stuckToyAt: Double = 0
+    @ObservationIgnored private var stuckTries: [String: (n: Int, until: Double)] = [:]
+    private func freeStuckToys() {
+        guard now > stuckToyAt, let fy = room.floorY else { return }
+        stuckToyAt = now + 0.7
+        let nav = room.nav
+        guard nav.ready, !nav.open, !hiddenForWalk else { return }
+        for p in props where p.kind == .toy && p.heldBy == nil && !p.inMouth && p.entity.isEnabled {
+            guard p.pos.y < fy + 0.12, simd_length(p.velocity) < 0.15, now - p.thrownAt > 1 else { continue }
+            if let t = stuckTries[p.uid], now < t.until { continue }
+            // 입이 닿는 곳: 장난감 둘레 12cm 안 어느 쪽에든 몸이 설 수 있는 칸이 있으면 됨
+            var ok = nav.walkable(p.pos.x, p.pos.z, body: false)
+            if !ok {
+                for k in 0..<8 {
+                    let a = Float(k) / 8 * 2 * .pi
+                    if nav.walkable(p.pos.x + 0.12 * cos(a), p.pos.z + 0.12 * sin(a), body: false) { ok = true; break }
+                }
+            }
+            if ok { stuckTries[p.uid] = nil; continue }
+            let n = (stuckTries[p.uid]?.n ?? 0) + 1
+            stuckTries[p.uid] = (n, n >= 4 ? now + 30 : now + 1.2)
+            guard let c = nav.nearest(p.pos.x, p.pos.z, r: 10) else { continue }
+            let q = nav.center(c)
+            var d = SIMD2<Float>(q.x - p.pos.x, q.y - p.pos.z)
+            let l = simd_length(d)
+            guard l > 0.02 else { continue }
+            d /= l
+            let v = min(0.9, 0.35 + 1.6 * l)
+            p.setVelocity(SIMD3<Float>(d.x * v, 0.4, d.y * v))
         }
     }
 
@@ -2710,7 +2745,7 @@ final class PlaySession {
     }
 
     // MARK: 테스트 모드 (0.13.68)
-    private var testTags: [String: (e: ModelEntity, text: String)] = [:]
+    private var testTags: [String: (e: ModelEntity, tex: TextureResource, text: String)] = [:]
     private var testAt: Double = 0
     private func testOverlay() {
         let on = UserDefaults.standard.bool(forKey: "af.testMode")
@@ -2723,26 +2758,20 @@ final class PlaySession {
             t.e.isEnabled = d.entity.isEnabled
             t.e.position = d.headWorld + SIMD3<Float>(0, 0.16, 0)
         }
+        // 0.13.72: 글은 0.5초에 한 번, 바뀐 것만 같은 그림에 다시 그림 (새 텍스처·그물을 만들지 않음)
         guard now > testAt else { return }
-        testAt = now + 0.33
+        testAt = now + 0.5
         for d in dogs where d.entity.isEnabled {
             let txt = d.dbgText
-            if let t = testTags[d.pid], t.text == txt { continue }
-            guard let rt = TestTag.texture(txt) else { continue }
-            let tex = rt.0, aspect = rt.1
-            var m = UnlitMaterial()
-            m.color = .init(tint: .white, texture: .init(tex))
-            m.blending = .transparent(opacity: 0.85)
-            let w: Float = 0.2
             if let t = testTags[d.pid] {
-                t.e.model = ModelComponent(mesh: .generatePlane(width: w, height: w * aspect), materials: [m])
-                testTags[d.pid] = (t.e, txt)
-            } else {
-                let e = ModelEntity(mesh: .generatePlane(width: w, height: w * aspect), materials: [m])
-                e.components.set(BillboardComponent())
+                if t.text == txt { continue }
+                TestTag.update(t.tex, txt)
+                testTags[d.pid] = (t.e, t.tex, txt)
+            } else if let made = TestTag.make(txt) {
+                let e = made.0, tex = made.1
                 e.position = d.headWorld + SIMD3<Float>(0, 0.16, 0)
                 root.addChild(e)
-                testTags[d.pid] = (e, txt)
+                testTags[d.pid] = (e, tex, txt)
             }
         }
     }

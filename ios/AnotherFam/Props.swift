@@ -326,16 +326,37 @@ final class Prop {
             careTip = SIMD3<Float>(0, 0, -0.074)
             r = 0.06; shape = .generateBox(size: SIMD3<Float>(0.02, 0.02, 0.1)); mass = 0.02; bounce = 0.1
         case "checkup":
-            // 청진기: 은빛 판 + 검은 줄 (판을 팸 가슴에 댐)
-            add(Geo.lathe([(0, 0), (0.017, 0), (0.019, 0.004), (0.017, 0.010), (0, 0.010)], seg: 24), Geo.mat(SIMD3<Float>(0.82, 0.83, 0.85), rough: 0.18, metal: 1),
-                at: SIMD3<Float>(0, 0, -0.03), rot: simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(1, 0, 0)))
-            let tube = Geo.mat(SIMD3<Float>(0.10, 0.10, 0.11), rough: 0.6)
-            for k in 0..<10 {
-                let u = Float(k) / 9
-                add(.generateSphere(radius: 0.0045), tube, at: SIMD3<Float>(0.02 * sin(u * .pi), 0.012 * u, -0.03 + 0.012 + u * 0.09))
+            // 청진기 (0.13.72 실제 모양으로): 은빛 가슴판(진동판 + 검은 테) → 짧은 금속 목 → 손 뒤로 늘어진 고무관(하나) → 금속 Y 이음 →
+            // 두 갈래 고무관 → 은빛 귀꽂이 관 + 검은 귀마개. 전엔 판 하나에 검은 공 10개를 줄지어 놓아 구슬을 꿴 것 같았음
+            let lay = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(1, 0, 0))
+            let chrome = Geo.mat(SIMD3<Float>(0.84, 0.85, 0.87), rough: 0.14, metal: 1)
+            let rubber = Geo.mat(SIMD3<Float>(0.08, 0.08, 0.09), rough: 0.55)
+            let cp = SIMD3<Float>(0, 0, -0.03)
+            // 가슴판: 앞(-z)이 팸 쪽. 얇은 진동판(흰 회색) + 은빛 몸통 + 검은 테
+            add(Geo.lathe([(0, -0.004), (0.0175, -0.004), (0.0185, -0.002), (0.0185, 0.004), (0.016, 0.007), (0.006, 0.008), (0.005, 0.012), (0, 0.012)], seg: 32), chrome, at: cp, rot: lay)
+            add(Geo.lathe([(0, -0.0045), (0.0165, -0.0045), (0.0165, -0.0040), (0, -0.0040)], seg: 32), Geo.mat(SIMD3<Float>(0.90, 0.91, 0.92), rough: 0.35), at: cp, rot: lay)
+            add(Geo.lathe([(0.0168, -0.0048), (0.0198, -0.0045), (0.0202, 0.0005), (0.0186, 0.001), (0.0172, -0.002)], seg: 32), rubber, at: cp, rot: lay)
+            // 금속 목 (판 뒤에서 위로 꺾여 관으로)
+            add(Geo.tube([cp + SIMD3<Float>(0, 0, 0.010), cp + SIMD3<Float>(0, 0.004, 0.018), cp + SIMD3<Float>(0, 0.010, 0.024)], radius: 0.0028, seg: 12, per: 6), chrome)
+            // 고무관 하나: 손을 지나 뒤아래로 늘어짐
+            let yJ = SIMD3<Float>(0.008, -0.095, 0.075)
+            add(Geo.tube([cp + SIMD3<Float>(0, 0.010, 0.024), SIMD3<Float>(0, 0.012, 0.012), SIMD3<Float>(0.004, -0.004, 0.035), SIMD3<Float>(0.010, -0.040, 0.055),
+                          SIMD3<Float>(0.010, -0.075, 0.066), yJ], radius: 0.0036, seg: 12), rubber)
+            // Y 이음 (은빛 작은 마디)
+            add(.generateSphere(radius: 0.0052), chrome, at: yJ)
+            // 두 갈래 고무관 → 은빛 귀꽂이 관 → 검은 귀마개
+            for sx: Float in [-1, 1] {
+                let e0 = yJ + SIMD3<Float>(sx * 0.026, -0.022, 0.030)      // 고무관 끝 = 귀꽂이 관 시작
+                add(Geo.tube([yJ, yJ + SIMD3<Float>(sx * 0.010, -0.014, 0.010), yJ + SIMD3<Float>(sx * 0.020, -0.022, 0.020), e0], radius: 0.0030, seg: 10, per: 6), rubber)
+                let e1 = e0 + SIMD3<Float>(sx * 0.006, 0.030, 0.012), e2 = e1 + SIMD3<Float>(-sx * 0.010, 0.016, 0.004)
+                add(Geo.tube([e0, e0 + SIMD3<Float>(sx * 0.004, 0.014, 0.006), e1, e2], radius: 0.0016, seg: 10, per: 6), chrome)
+                let tip = ModelEntity(mesh: .generateSphere(radius: 1), materials: [rubber])
+                tip.scale = SIMD3<Float>(0.0045, 0.0055, 0.0045)
+                tip.position = e2 + SIMD3<Float>(-sx * 0.003, 0.004, 0)
+                entity.addChild(tip)
             }
-            careTip = SIMD3<Float>(0, 0, -0.03)
-            r = 0.06; shape = .generateBox(size: SIMD3<Float>(0.04, 0.03, 0.11)); mass = 0.05; bounce = 0.1
+            careTip = cp
+            r = 0.07; shape = ShapeResource.generateBox(size: SIMD3<Float>(0.07, 0.15, 0.17)).offsetBy(translation: SIMD3<Float>(0, -0.055, 0.045)); mass = 0.08; bounce = 0.1
         case "deworm", "heartworm", "joint", "probiotic":
             // 약 한 알: 구충제 = 흰 둥근 알, 심장사상충 예방약 = 고기맛 갈색 네모 츄어블, 관절 영양제 = 연갈색 뼈 모양, 유산균 = 노르스름한 둥근 알
             switch item {
@@ -354,9 +375,16 @@ final class Prop {
             r = 0.03; mass = 0.004; bounce = 0.1
         case "toothpaste":
             // 칫솔에 치약을 짠 것: 손잡이 + 머리의 흰 솔 + 파르스름한 치약 (머리를 입에 대고 문지름)
-            add(.generateBox(width: 0.010, height: 0.007, depth: 0.12, cornerRadius: 0.003), Geo.mat(SIMD3<Float>(0.35, 0.70, 0.62), rough: 0.4), at: SIMD3<Float>(0, 0, 0.01))
-            add(.generateBox(width: 0.010, height: 0.010, depth: 0.022, cornerRadius: 0.002), Geo.mat(SIMD3<Float>(0.96, 0.96, 0.96), rough: 0.9), at: SIMD3<Float>(0, 0.008, -0.04))
-            add(.generateBox(width: 0.007, height: 0.005, depth: 0.018, cornerRadius: 0.0025), Geo.mat(SIMD3<Float>(0.70, 0.88, 0.95), rough: 0.3), at: SIMD3<Float>(0, 0.015, -0.04))
+            // 0.13.72: 상자 셋이던 것을 실제 칫솔처럼 — 살짝 휜 손잡이(목이 가늘어짐) + 솔 다발(작은 원기둥 여러 개) + 둥글게 짠 치약
+            let handle = Geo.mat(SIMD3<Float>(0.35, 0.70, 0.62), rough: 0.35, coat: 0.6)
+            add(Geo.tube([SIMD3<Float>(0, -0.002, 0.07), SIMD3<Float>(0, 0, 0.02), SIMD3<Float>(0, 0.002, -0.02), SIMD3<Float>(0, 0.002, -0.05)], radius: 0.0042, seg: 12), handle)
+            add(.generateBox(width: 0.011, height: 0.005, depth: 0.026, cornerRadius: 0.0024), handle, at: SIMD3<Float>(0, 0.002, -0.042))
+            let bristle = Geo.mat(SIMD3<Float>(0.97, 0.97, 0.97), rough: 0.8)
+            for ix in -1...1 { for iz in -3...3 {
+                add(.generateCylinder(height: 0.008, radius: 0.0013), bristle, at: SIMD3<Float>(Float(ix) * 0.0032, 0.0085, -0.042 + Float(iz) * 0.0034))
+            } }
+            add(Geo.tube([SIMD3<Float>(0, 0.0145, -0.051), SIMD3<Float>(0.001, 0.0150, -0.044), SIMD3<Float>(-0.001, 0.0148, -0.037), SIMD3<Float>(0, 0.0146, -0.032)], radius: 0.0022, seg: 10, per: 6),
+                Geo.mat(SIMD3<Float>(0.72, 0.90, 0.97), rough: 0.25))
             careTip = SIMD3<Float>(0, 0.01, -0.04)
             r = 0.07; shape = .generateBox(size: SIMD3<Float>(0.012, 0.02, 0.13)); mass = 0.015; bounce = 0.1
         case "wipes":
@@ -1138,25 +1166,47 @@ final class Prop {
 /// 테스트 모드 글 판 (0.13.68): 어두운 반투명 바탕에 작은 고정폭 글자
 @MainActor
 enum TestTag {
-    static func texture(_ text: String) -> (TextureResource, Float)? {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        let fs: CGFloat = 22, lh: CGFloat = 28, w: CGFloat = 560
-        let h = CGFloat(lines.count) * lh + 16
+    // 0.13.72: 글이 바뀔 때마다(0.33초마다) 새 텍스처·새 판 그물을 만들던 것을, 크기가 고정된 그림 한 장을 그 자리에서 바꿔 그리는 방식으로
+    // (가상 산책처럼 그래픽 메모리를 많이 쓰는 곳에서 자원이 쉬지 않고 새로 생겼다 버려지는 일을 없앰)
+    static let W: CGFloat = 560, LH: CGFloat = 28, LINES = 7
+    static var H: CGFloat { CGFloat(LINES) * LH + 16 }
+    static var aspect: Float { Float(H / W) }
+
+    static func image(_ text: String) -> CGImage? {
+        let lines = Array(text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init).prefix(LINES))
+        let fs: CGFloat = 22
         let fmt = UIGraphicsImageRendererFormat()
         fmt.scale = 1
         fmt.opaque = false
-        let size = CGSize(width: w, height: h)
+        let size = CGSize(width: W, height: H)
+        let used = CGFloat(lines.count) * LH + 16
         let img = UIGraphicsImageRenderer(size: size, format: fmt).image { _ in
+            // 글 줄 수만큼만 바탕을 칠하고 아래는 투명 (판 크기는 늘 같음)
             UIColor(white: 0, alpha: 0.55).setFill()
-            UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: 14).fill()
+            UIBezierPath(roundedRect: CGRect(x: 0, y: H - used, width: W, height: used), cornerRadius: 14).fill()
             for (i, ln) in lines.enumerated() {
                 let attrs: [NSAttributedString.Key: Any] = [.font: UIFont.monospacedSystemFont(ofSize: i == 0 ? fs + 2 : fs, weight: i == 0 ? .semibold : .regular),
                                                             .foregroundColor: UIColor(white: 1, alpha: i == 0 ? 0.95 : 0.85)]
-                (ln as NSString).draw(at: CGPoint(x: 14, y: 8 + CGFloat(i) * lh), withAttributes: attrs)
+                (ln as NSString).draw(at: CGPoint(x: 14, y: H - used + 8 + CGFloat(i) * LH), withAttributes: attrs)
             }
         }
-        guard let cg = img.cgImage, let t = try? TextureResource(image: cg, options: .init(semantic: .color)) else { return nil }
-        return (t, Float(h / w))
+        return img.cgImage
+    }
+
+    static func make(_ text: String) -> (ModelEntity, TextureResource)? {
+        guard let cg = image(text), let t = try? TextureResource(image: cg, options: .init(semantic: .color)) else { return nil }
+        var m = UnlitMaterial()
+        m.color = .init(tint: .white, texture: .init(t))
+        m.blending = .transparent(opacity: 0.85)
+        let w: Float = 0.2
+        let e = ModelEntity(mesh: .generatePlane(width: w, height: w * aspect), materials: [m])
+        e.components.set(BillboardComponent())
+        return (e, t)
+    }
+
+    static func update(_ t: TextureResource, _ text: String) {
+        guard let cg = image(text) else { return }
+        try? t.replace(withImage: cg, options: .init(semantic: .color))
     }
 }
 
@@ -1358,6 +1408,55 @@ enum Geo {
     }
 
     /// 돌림체: (반지름, 높이) 꺾은선을 y축 둘레로 돌림. 꺾이는 곳마다 점을 따로 두어 모서리가 또렷함
+    /// 관 (0.13.72): 조절점을 부드럽게 이은 곡선(캣멀롬)을 따라 둥근 관 — 청진기 줄처럼 휘는 고무관.
+    /// 전엔 작은 공을 줄지어 놓아 구슬을 꿴 것처럼 보였음. 양면으로 그려 감김 방향과 상관없이 보임
+    static func tube(_ ctrl: [SIMD3<Float>], radius r: Float, seg: Int = 10, per: Int = 8) -> MeshResource? {
+        guard ctrl.count >= 2 else { return nil }
+        var pts: [SIMD3<Float>] = []
+        let c = [ctrl[0]] + ctrl + [ctrl[ctrl.count - 1]]
+        for i in 1..<(c.count - 2) {
+            let p0 = c[i - 1], p1 = c[i], p2 = c[i + 1], p3 = c[i + 2]
+            for k in 0..<per {
+                let t = Float(k) / Float(per), t2 = t * t, t3 = t2 * t
+                let a = 2 * p1, b = p2 - p0, cc = 2 * p0 - 5 * p1 + 4 * p2 - p3, d = -p0 + 3 * p1 - 3 * p2 + p3
+                pts.append(0.5 * (a + b * t + cc * t2 + d * t3))
+            }
+        }
+        pts.append(ctrl[ctrl.count - 1])
+        var pos: [SIMD3<Float>] = [], nrm: [SIMD3<Float>] = [], idx: [UInt32] = []
+        // 평행 이동 틀 (관이 꼬이지 않게)
+        var tan = simd_normalize(pts[1] - pts[0])
+        var n = abs(tan.y) < 0.9 ? simd_normalize(simd_cross(tan, SIMD3<Float>(0, 1, 0))) : simd_normalize(simd_cross(tan, SIMD3<Float>(1, 0, 0)))
+        for i in 0..<pts.count {
+            let nt = simd_normalize(i + 1 < pts.count ? pts[i + 1] - pts[max(0, i - 1)] : pts[i] - pts[i - 1])
+            let ax = simd_cross(tan, nt)
+            if simd_length(ax) > 1e-5 {
+                let ang = acos(max(-1, min(1, simd_dot(tan, nt))))
+                n = simd_quatf(angle: ang, axis: simd_normalize(ax)).act(n)
+            }
+            tan = nt
+            let bn = simd_normalize(simd_cross(tan, n))
+            for j in 0...seg {
+                let th = 2 * Float.pi * Float(j) / Float(seg)
+                let o = n * cos(th) + bn * sin(th)
+                pos.append(pts[i] + o * r); nrm.append(o)
+            }
+        }
+        let ring = UInt32(seg + 1)
+        for i in 0..<(pts.count - 1) {
+            for j in 0..<seg {
+                let a = UInt32(i) * ring + UInt32(j), b = a + 1, c2 = a + ring, d = c2 + 1
+                idx.append(contentsOf: [a, c2, b, b, c2, d])
+                idx.append(contentsOf: [a, b, c2, b, d, c2])
+            }
+        }
+        var d = MeshDescriptor(name: "tube")
+        d.positions = MeshBuffers.Positions(pos)
+        d.normals = MeshBuffers.Normals(nrm)
+        d.primitives = .triangles(idx)
+        return try? MeshResource.generate(from: [d])
+    }
+
     static func lathe(_ prof: [(Float, Float)], seg: Int) -> MeshResource? {
         var pos: [SIMD3<Float>] = [], nrm: [SIMD3<Float>] = [], idx: [UInt32] = [], uv: [SIMD2<Float>] = []
         var run: Float = 0

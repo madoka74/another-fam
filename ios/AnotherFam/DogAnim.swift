@@ -69,7 +69,9 @@ final class DogAnimator {
     var dip: Float = 0                                // 고개를 더 숙이는 양 (라디안, + 가 아래)
     var busy: Bool { oneShot || inTransition }
     /// 붙들어 둔 되풀이 동작(hold) 중 — 언제든 멈춰도 되는 것
-    var holding: Bool { oneShot && cur.loop && !inTransition }
+    var holding: Bool { oneShot && ((cur.loop && !inTransition) || pendingHold != nil) }
+    /// 붙들 동작에 들어가는 이음 동작(예: 서기>greet_jump — 뒷발로 일어서기)이 끝나면 틀 동작 (0.13.72)
+    private var pendingHold: Clip?
     /// 자세를 바꾸는 이음 동작(앉았다 일어서기 등)이 아직 끝나지 않음.
     /// 0.10.6 까지: 마지막 이음 동작은 대기열에서 빠진 채 재생돼 '바쁘지 않음'으로 보였음 → 다리가 굽은 채 걸음·제자리 돌기·다른 동작이
     /// 그 위에 끼어들어, 다리를 구부린 채 빙글빙글 돌거나 누운 자세에서 걸음으로 몸이 휙 뒤집혔음
@@ -111,6 +113,7 @@ final class DogAnimator {
     /// 자세 바꾸기. 이음 동작 길을 찾아 차례로
     func setPosture(_ p: String) {
         guard D.clips[p] != nil else { return }
+        pendingHold = nil
         gaitStash = nil
         if gait != nil { gait = nil }
         if p == posture && (cur.name == p || inTransition) && !oneShot { return }
@@ -168,6 +171,7 @@ final class DogAnimator {
             gaitStash = nil
             return
         }
+        pendingHold = nil
         if let old = gait, cur.tag == "loco" || cur.name == old {
             gaitStash = (old, cur, curT, from, fade, fadeDur, 0, fromSpeed, fromPivot)
         } else { gaitStash = nil }
@@ -187,6 +191,7 @@ final class DogAnimator {
     /// 한 번 하는 동작. then = 끝난 뒤 자세 (없으면 지금 자세로 돌아감)
     func play(_ name: String, then: String? = nil, fade f: Float = 0.2) {
         guard let c = D.clips[name] else { return }
+        pendingHold = nil
         gaitStash = nil
         gait = nil
         queue.removeAll()
@@ -202,21 +207,39 @@ final class DogAnimator {
 
     /// 되풀이 동작을 자세처럼 유지 (먹기·핥기 등). stop 으로 끝냄
     func hold(_ name: String) {
-        guard let c = D.clips[name], cur.name != name else { return }
+        guard let c = D.clips[name], cur.name != name, pendingHold?.name != name else { return }
+        let src = oneShot ? (after ?? posture) : posture
+        let fromPosture = !oneShot && queue.isEmpty
         gaitStash = nil
         gait = nil
         queue.removeAll()
         oneShot = true
         after = nil
-        start(c, fade: 0.3)
         once = false
+        // 0.13.72: 자세가 크게 다른 동작(서서 → 뒷발로 서서 반기기)은 이음 동작이 있으면 그것부터 — 전엔 0.3초 섞기로 몸이 83° 일어서며
+        // 뒷다리가 바닥을 뚫었다 튀어 '프레임 단위로 끊기듯' 일어섰음
+        if let intro = D.clips[src + ">" + name], fromPosture {
+            pendingHold = c
+            start(intro, fade: 0.15)
+        } else {
+            pendingHold = nil
+            start(c, fade: 0.3)
+        }
     }
 
     func stop() {
         guard oneShot else { return }
         gaitStash = nil
         oneShot = false
+        let held = pendingHold?.name ?? cur.name
+        pendingHold = nil
         if let a = after { posture = a }
+        // 0.13.72: 붙든 동작에서 자세로 돌아가는 이음 동작이 있으면 그것으로 (뒷발로 섰다가 앞발 내리기)
+        if D.clips[held + ">" + posture] != nil, cur.name == held {
+            queue = [held + ">" + posture]
+            next()
+            return
+        }
         if let c = D.clips[posture] { start(c, fade: 0.3) }
     }
 
@@ -268,7 +291,8 @@ final class DogAnimator {
         else if curT >= cur.dur {
             once = false
             curT = cur.dur
-            if !queue.isEmpty || cur.tag == "trans" { next() }
+            if let h = pendingHold, queue.isEmpty { pendingHold = nil; start(h, fade: 0.08) }
+            else if !queue.isEmpty || cur.tag == "trans" { next() }
             else if oneShot {
                 oneShot = false
                 if let a = after { posture = a }

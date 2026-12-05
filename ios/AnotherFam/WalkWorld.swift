@@ -43,6 +43,23 @@ struct WalkNavMask: Sendable {
         }
         return false
     }
+    /// 두 점 사이(양 끝 12cm 빼고)에 뛰는 높이(top, 바닥 위 m)보다 높은 저장 가구(기둥·책장·냉장고…)가 있나 (0.13.72).
+    /// 전엔 벽(바닥 아닌 칸)만 봐서, 오른쪽 면에서 왼쪽 면으로 둘 사이 큰 기둥을 뚫고 뛰었음
+    func tallBetween(_ a: SIMD2<Float>, _ b: SIMD2<Float>, top: Float) -> Bool {
+        let L = simd_distance(a, b)
+        guard L > 0.25 else { return false }
+        let n = max(2, Int((L / (map.furnCell * 0.5)).rounded(.up)))
+        for k in 0...n {
+            let t = Float(k) / Float(n)
+            guard t * L > 0.12, (1 - t) * L > 0.12 else { continue }
+            let q = a + (b - a) * t
+            let sp = fit.toSaved(SIMD3<Float>(q.x, 0, q.y))
+            let p = map.plane(SIMD2<Float>(sp.x, sp.z))
+            let kk = SIMD2<Int32>(Int32((p.x / map.furnCell).rounded(.down)), Int32((p.y / map.furnCell).rounded(.down)))
+            if (furn[kk] ?? 0) > top { return true }
+        }
+        return false
+    }
     static func clearGrid(_ m: WalkMap, furn: [SIMD2<Int32>: Float], r: Float) -> [UInt8] {
         let W = m.W, H = m.H
         guard m.walk.count == W * H else { return [] }
