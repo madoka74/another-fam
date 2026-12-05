@@ -859,7 +859,7 @@ final class WalkEnv {
         let vol = (inHi.x - inLo.x + 2 * outPad) * (inHi.y - inLo.y + 2 * outPad) * top
         let density = min(0.8, (snow ? 5000 : 4000) / max(1, pr.n * vol))
         let grow = min(2, max(1, (1 / max(density, 0.01)).squareRoot() * 0.6))
-        func emitter(_ center2: SIMD2<Float>, _ size2: SIMD2<Float>) -> Entity {
+        func emitter(_ center2: SIMD2<Float>, _ size2: SIMD2<Float>, stopAt: Float = 0.05) -> Entity {
             // 어나더 스페이스처럼 기본 눈·비 설정에서 시작해 흔들림·끌림·회전·빛 받음을 모두 0 으로 (곧게 떨어짐)
             var p = snow ? ParticleEmitterComponent.Presets.snow : ParticleEmitterComponent.Presets.rain
             p.emitterShape = .box
@@ -870,7 +870,7 @@ final class WalkEnv {
             p.speed = pr.v
             p.speedVariation = 0
             p.mainEmitter.birthRate = pr.n * size2.x * size2.y * density * pr.v
-            p.mainEmitter.lifeSpan = Double((top - 0.05) / pr.v)
+            p.mainEmitter.lifeSpan = Double((top - stopAt) / pr.v)
             p.mainEmitter.lifeSpanVariation = 0
             p.mainEmitter.acceleration = .zero
             p.mainEmitter.dampingFactor = 0
@@ -895,7 +895,23 @@ final class WalkEnv {
             root.addChild(e)
             return e
         }
-        // 안쪽 칸 (온실: 유리 지붕이 덮어 안쪽엔 내리지 않음 — 바깥 네 상자만)
+        // 0.13.73 온실: 유리 지붕 위로도 내려 지붕에서 멈춤 (설계는 처음부터 '비·눈은 지붕 위에서 멈춤'이었는데 지붕 위 칸을 아예 만들지 않아,
+        // 비가 와도 유리벽 너머 먼 띠에만 내려 탐험에선 날씨가 비로 보이지 않았음). 칸 수는 아래와 같은 한도(30개 남짓)
+        if place == .greenhouse {
+            let roofTop = gh.roofH + 0.08
+            let cellR: Float = max(2, ((inHi.x - inLo.x) * (inHi.y - inLo.y) / 30).squareRoot())
+            var ru = inLo.x
+            while ru < inHi.x {
+                var rv = inLo.y
+                while rv < inHi.y {
+                    let w = min(cellR, inHi.x - ru), d = min(cellR, inHi.y - rv)
+                    _ = emitter(V2(ru + w / 2, rv + d / 2), V2(w, d), stopAt: roofTop)
+                    rv += cellR
+                }
+                ru += cellR
+            }
+        }
+        // 안쪽 칸 (온실: 유리 지붕이 덮어 안쪽엔 내리지 않음 — 위에서 지붕까지만)
         // 0.13.72: 1m 칸 → 2m 칸. 1m 칸은 집 넓이만큼 입자 묶음이 생겨(12×10m 집이면 150개 넘게) 비·눈 오는 날 산책에 들어가면
         // 비전프로 화면 담당(backboardd)이 GPU 에서 멈춰 재부팅됐음 — 어나더 스페이스 0.5.31 과 같은 원인(입자 묶음 수가 공간 크기에 비례).
         // 탐험(온실)은 안쪽 칸이 없어(바깥 4개) 괜찮았음. 이제 집 넓이와 상관없이 최대 30개 남짓
