@@ -44,7 +44,7 @@ final class WalkEnv {
 
     let time: WalkTime, wx: WalkWX
     /// 비·눈 (안쪽 1m 칸은 머리 둘레 90cm 에서 끔 — 눈앞을 지나는 송이가 큰 얼룩처럼 번쩍이지 않게)
-    var precipCells: [(e: Entity, c: SIMD3<Float>)] = []
+    var precipCells: [(e: Entity, c: SIMD3<Float>, r: Float)] = []        // r = 칸 가운데에서 모서리까지
 
     init(map: WalkMap, place: WalkPlace, seed: UInt64, time: WalkTime, wx: WalkWX) {
         self.map = map
@@ -895,19 +895,23 @@ final class WalkEnv {
             root.addChild(e)
             return e
         }
-        // 안쪽 1m 칸 (온실: 유리 지붕이 덮어 안쪽엔 내리지 않음 — 바깥 네 상자만)
+        // 안쪽 칸 (온실: 유리 지붕이 덮어 안쪽엔 내리지 않음 — 바깥 네 상자만)
+        // 0.13.72: 1m 칸 → 2m 칸. 1m 칸은 집 넓이만큼 입자 묶음이 생겨(12×10m 집이면 150개 넘게) 비·눈 오는 날 산책에 들어가면
+        // 비전프로 화면 담당(backboardd)이 GPU 에서 멈춰 재부팅됐음 — 어나더 스페이스 0.5.31 과 같은 원인(입자 묶음 수가 공간 크기에 비례).
+        // 탐험(온실)은 안쪽 칸이 없어(바깥 4개) 괜찮았음. 이제 집 넓이와 상관없이 최대 30개 남짓
+        let cell: Float = max(2, ((inHi.x - inLo.x) * (inHi.y - inLo.y) / 30).squareRoot())
         var u = place == .greenhouse ? inHi.x : inLo.x
         while u < inHi.x {
             var v = inLo.y
             while v < inHi.y {
-                let w = min(1, inHi.x - u), d = min(1, inHi.y - v)
+                let w = min(cell, inHi.x - u), d = min(cell, inHi.y - v)
                 let c2 = V2(u + w / 2, v + d / 2)
                 let e = emitter(c2, V2(w, d))
                 let q = map.flat(c2)
-                precipCells.append((e, V3(q.x, map.floorY, q.y)))
-                v += 1
+                precipCells.append((e, V3(q.x, map.floorY, q.y), max(w, d) * 0.71))
+                v += cell
             }
-            u += 1
+            u += cell
         }
         // 바깥 네 상자 (둘레 6m)
         let W = inHi.x - inLo.x, D = inHi.y - inLo.y
@@ -919,8 +923,8 @@ final class WalkEnv {
 
     /// 머리(저장 좌표) 둘레 90cm 칸의 비·눈은 끔
     func precipHead(_ h: SIMD3<Float>) {
-        for (e, c) in precipCells {
-            let on = simd_distance(V2(c.x, c.z), V2(h.x, h.z)) > 0.9 + 0.71
+        for (e, c, r) in precipCells {
+            let on = simd_distance(V2(c.x, c.z), V2(h.x, h.z)) > 0.9 + r
             if e.isEnabled != on { e.isEnabled = on }
         }
     }
