@@ -261,6 +261,8 @@ final class Dog {
     /// 높이를 억지로 바꾸지 않고 ±4% 만 흔들어 같은 소리도 매번 조금씩 다르게
     func say(_ base0: String, gain: Double = -8, head head0: String? = nil) {
         var base = base0, head = head0
+        // 0.13.75 테스트 모드: 어떤 소리를 왜(어느 일·동작 중) 냈는지 — 장난감을 물 때 나는 '깽깽' 소리의 출처를 찾으려고
+        if ["yip", "whimper", "whine", "bark", "bark_double", "woof", "growl_play"].contains(base0) { dbg("소리 \(base0) · \(String(describing: act)) \(anim.current)") }
         if cat {
             // 고양이 목소리로 바꿔 냄 (짖음·낑낑 → 야옹, 아기 → 가는 울음). 고양이에게 없는 소리(장난 으르렁·하품 소리)는 입 모양만
             if let h = head, ["bark", "bark2", "whine"].contains(h) { head = "meow" }
@@ -682,7 +684,10 @@ final class Dog {
     /// 몸 돌리기 (0.10.0): 서 있으면 발을 디디며 돎(제자리 걸음), 조금 벗어난 것은 고개로만 봄.
     /// 앉거나 엎드려 있으면 몸은 그대로 두고 고개로 보다가, 크게 벗어나면 일어나서 돎
     /// (0.9: 손·사람이 조금만 움직여도 앉은 채·선 채로 몸 전체가 빙글 돌아 통째로 좌우로 미끄러지는 것처럼 보였음)
-    private func face(_ p: SIMD3<Float>, _ dt: Float, rate: Float = 3) -> Bool {
+    /// follow (0.13.75): 손에 든 간식을 따라 몸을 돌릴 때 — 아래 '멈춘 뒤 1.5초 쉼'·'1.5초 따라 돈 뒤 멈춤'을 쓰지 않음.
+    /// 그 둘(0.13.63·0.13.67, 움직이는 것을 볼 때 발 구르기를 줄이려 넣음)이 간식 이끌기에도 걸려, 원을 그리는 간식을 1.5초 따라 돌다 멈추고
+    /// 1.5초 쉬기를 되풀이해 돌아를 이끌 수 없었음 (0.13.69 에 돌아 판정만 0.13.61 로 되돌리고 이 둘은 남아 있었음)
+    private func face(_ p: SIMD3<Float>, _ dt: Float, rate: Float = 3, follow: Bool = false) -> Bool {
         let want = atan2(p.x - pos.x, p.z - pos.z)
         let dy = Q.adiff(want, yaw)
         if act == .held {
@@ -711,9 +716,9 @@ final class Dog {
         // 한 발 디디고 멈추고를 되풀이했음 (걸음이 붙는 데 0.2초라 한 번에 한 발씩만 디딤)
         // 0.13.67: 멈춘 뒤 맞추기는 고개로만 (바라보기) — 0.13.63 부터 발 없이 몸을 초당 0.5 라디안으로 돌려, 움직이는 것(다른 팸·사람)을
         // 보는 동안 발도 안 구르고 몸이 조금씩 빙그르 도는 이상한 모습이었음
-        if !turning && s.now < turnRestAt && abs(dy) < 0.9 { return abs(dy) < 0.45 }
+        if !follow && !turning && s.now < turnRestAt && abs(dy) < 0.9 { return abs(dy) < 0.45 }
         // 움직이는 것을 1.5초 넘게 따라 돌았으면 50° 안에서 멈추고 고개로 봄 (끝없이 발 구르며 따라 돌지 않게)
-        if turning && (abs(dy) < doneA || (s.now - turnStartAt > 1.5 && abs(dy) < 0.45)) {
+        if turning && (abs(dy) < doneA || (!follow && s.now - turnStartAt > 1.5 && abs(dy) < 0.45)) {
             if turnGait { turnGait = false; if path.isEmpty { anim.setGait(nil) } }
             turning = false
             turnRestAt = s.now + 1.5
@@ -732,7 +737,10 @@ final class Dog {
         // 0.13.55: 걸음이 아직 섞여 들어오는 중이어도 초당 0.9 라디안은 돎 (자세를 바꾸는 중이라 걸음이 늦게 붙으면 발만 구르고 안 돌았음)
         // 0.13.61: 제자리 돌기 걸음이 붙는 만큼만 돎 (섞여 들어오는 동안 최소 0.25) — 걸음이 아직 안 붙었는데 초당 0.9 로 돌아 발이 미끄러졌음.
         // 제자리 돌기 걸음이 없으면(아기·걸음이 안 걸린 때) 돌지 않음 (발 없이 도는 것 없앰)
-        let r = anim.pivotRate.map { max($0, 0.25) } ?? ((anim.gait == gaitName(0) && anim.moving) ? min(rate, baby ? 1.2 : 1.8) : 0)
+        // 0.13.75: 같은 화면에서 stopMoving() 으로 막 꺼진 제자리 돌기 걸음은 그 빠르기로 (아래에서 곧 되살림) — 전엔 0 으로 읽어,
+        // 매 화면 stopMoving() 뒤 face() 를 부르는 일(간식 따라가기·고양이 화장실 앞·물기 전·당기기 전 등)에서 몸은 안 돌고 발만 굴렀음
+        let pr = anim.pivotRate ?? (turnGait ? anim.stashedPivotRate : nil)
+        let r = pr.map { max($0, 0.25) } ?? ((anim.gait == gaitName(0) && anim.moving) ? min(rate, baby ? 1.2 : 1.8) : 0)
         let side = pivotSide(dy)
         yaw += (side > 0) == (dy > 0) ? max(-r * dt, min(r * dt, dy)) : side * r * dt
         turnClear(dt)
@@ -2311,6 +2319,8 @@ final class Dog {
     private var perchGoal: Perch?
     private var mischiefAt: Double = 0
     private var padOut = SIMD2<Float>(0, 1)
+    private var perchStandAt: Double = 0         // 가구 위에서 선 채로 가만히 있기 시작한 때 (0.13.75)
+    private var litterFaceAtV: Double = 0          // 고양이 화장실 앞에서 돌기 시작한 때 (0.13.75)
     private var handCoolUntil: Double = 0, handLastPalm = SIMD3<Float>(0, -9, 0)
     /// 사고 치기 (코카, 산책 부족): 깔린 패드로 가서 물어뜯어 못 쓰게 함 — 없으면 잠자리(방석·담요)를 파헤치고 물고 흔듦
     private func mischief() -> Bool {
@@ -3259,6 +3269,10 @@ final class Dog {
             if !face(bite, dt, rate: 4) { return }
             if tooHigh { if !anim.busy && Float.random(in: 0...1) < dt * 0.8 { anim.play("hop", then: "stand") }; if actT > 10 { tugBite = nil; begin(.idle, for: 2) }; return }   // 닿게 내려 주길 기다리며 깡충
             phase = 1; tugGait = nil; anim.hold("tug"); nextVoice = s.now + Double.random(in: 3...8)
+            // 0.13.75: 문 순간을 알 수 있게 — 앙 무는 소리 + 짧은 장난 으르렁 (전엔 문 순간에 아무 표시가 없어 물었는지 알기 어려웠음)
+            fx("chomp", gain: -14)
+            if Float.random(in: 0...1) < 0.6 { say("growl_play", gain: -20, head: "growl") }
+            dbg("물고 당기기 시작")
         default:
             let fw = SIMD2<Float>(sin(yaw), cos(yaw))
             let want = bxz - fw * tugFwd                      // 지금 바라보는 쪽으로 입이 물 자리에 오는 몸 자리 (자세와 무관한 기준)
@@ -3509,7 +3523,8 @@ final class Dog {
         // 간식이 머리 바로 위(몸 가운데에서 가까움)면 몸을 돌리지 않음 — 조금만 흔들려도 방향이 크게 바뀌어
         // 앉거나 애교 중에 일어나 돌아 버림 (0.12.7)
         // 돌아 따라가기 중(0.13.62)엔 아래 '돌아' 쪽에서 몸을 돌림
-        if l > 0.12 * g + 0.05 { _ = face(tp, dt, rate: 4) }
+        if l > 0.12 * g + 0.05 { _ = face(tp, dt, rate: 4, follow: true) }
+        else if turnGait { turnGait = false; turning = false; if anim.gait?.hasPrefix("pivot") ?? false { anim.setGait(nil) } }    // 머리 위 간식: 돌던 걸음은 내림
         // 입에 닿으면 먹음 — 자세 재주는 1초 넘게 그 자세였던 것(입으로 가져오는 동안 다른 자리를 지나도 3초 안이면 그대로)
         // 기어 온 뒤 간식을 멈춰 주면(0.4초) 엎드린 채 턱을 내려 바닥의 간식을 받아먹음.
         // 0.12.7 은 '엎드려를 1초 지킨 뒤'에도 받아먹게 해서, 엎드리자마자 코앞의 간식을 먹어 버려 기어를 시작할 틈이 없었음(실수 — 되돌림)
@@ -3553,7 +3568,8 @@ final class Dog {
         // 0.13.62~0.13.68 에 덧댄 '따라 돌기' 장치(방향 고정·따로 도는 걸음·각도×거리 거르기·따라 한 바퀴)를 모두 뺌 — 그 장치 때문에
         // 처음 돌린 쪽으로는 제자리에서 발만 구르고, 앉은 채 각도를 세 다른 재주 학습을 막고, 간식을 왔다갔다만 해도 돌았음.
         // 0.13.61 의 불편(머리 높이 앞 간식은 '앉아' 자리라 돌리기 시작하자마자 앉아 버림)은 아래 '간식이 멈췄을 때만 자세를 바꿈'으로 풂
-        if anim.posture == "stand" && age >= 90 && l < 0.45 && h > 0.05 && h < headH + 0.2 * g {
+        // 0.13.75: 몸 둘레 범위를 크기에 맞춤 (0.45m 고정은 다 큰 코카의 얼굴 둘레를 도는 간식이 자주 벗어나 각도가 끊겼음)
+        if anim.posture == "stand" && age >= 90 && l < 0.3 + 0.15 * max(1, g) && h > 0.05 && h < headH + 0.2 * g {
             let a = atan2(d.x, d.y)
             if let la = lastLureAng { var da = a - la; if da > .pi { da -= 2 * .pi } else if da < -.pi { da += 2 * .pi }; spinAcc += da }
             lastLureAng = a
@@ -4133,6 +4149,16 @@ final class Dog {
                 }
             }
         case 4:
+            // 0.13.75: 쉬는 자리(가구 위)에서 선 채 4초 넘게 가만히 있으면 앉거나 엎드림 — 내려앉으며 정한 자세가 다른 일(바라보기 등)로
+            // 서기로 바뀐 뒤 그대로 남아, 소파 위에 1분 넘게 선 채 아무것도 안 했음(테스트 모드 'perch 4 · stand')
+            if !pc.lap, anim.posture == standName, anim.settled, !baby {
+                if perchStandAt == 0 { perchStandAt = s.now }
+                if s.now - perchStandAt > 4 {
+                    perchStandAt = 0
+                    let ex = s.explorePid == pid
+                    anim.setPosture(cat ? ((ex ? ["loaf", "sit"] : ["loaf", "curl", "sit"]).randomElement() ?? "loaf") : ((ex ? ["sit", "down"] : ["rest", "sit", "down"]).randomElement() ?? "sit"))
+                }
+            } else { perchStandAt = 0 }
             if pc.lap {
                 // 무릎: 내가 일어서거나 자리를 옮기면 바로 내려옴. 있는 동안 골골
                 let still = lapStill(pc)
@@ -5133,6 +5159,7 @@ extension Dog {
         if hopMove != nil { return }
         switch phase {
         case 0:
+            litterFaceAtV = 0
             if let b = box, clean, age >= 21 { target = b; let e = entry(b); spot = SIMD2<Float>(e.x, e.z) }
             else {
                 target = nil
@@ -5146,8 +5173,12 @@ extension Dog {
             if r == 0 { return }
             if let b = target, r == 1 {
                 // 화장실을 보고 섬 → 앞 낮은 벽을 깡충 넘어 모래 위로
-                if !face(b.pos, dt, rate: 4) { return }
+                // 0.13.75: 4초 안에 다 못 돌면 그대로 넘어감 (화장실 앞에서 몇 분씩 제자리 돌기 걸음만 하다 그 자리에 볼일을 봤음 — 원인은 face 의 빠르기 0, 위에서 고침)
+                if litterFaceAtV == 0 { litterFaceAtV = now }
+                if !face(b.pos, dt, rate: 4) && now - litterFaceAtV < 4 { return }
+                if turnGait { turnGait = false; turning = false; anim.setGait(nil) }
                 if anim.busy { return }
+                litterFaceAtV = 0
                 hopTo(inside(b), arc: 0.10 - 0.03 * g)
                 phase = 10; until = now + 0.7
                 return

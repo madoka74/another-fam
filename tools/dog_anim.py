@@ -437,8 +437,9 @@ trans("rest", "down", REST_, DOWN, .6)
 SM1 = S(SPLOOT, dy=-.09, HL=('a', .1, .12, -2.2, .4), HR=('a', .1, .12, -2.2, .4))
 SMR = S(SPLOOT, dy=-.04, pitch=.35, HL=('a', .7, .1, -.6, .6), HR=('a', .7, .1, -.6, .6))
 SM2 = S(SPLOOT, dy=-.08, HL=('a', 1.05, .15, -.25, .9), HR=('a', 1.05, .15, -.25, .9))
-trans("down", "sploot", DOWN, SPLOOT, 1.2, [(.25, SM1), (.5, SMR), (.75, SM2)])
-trans("sploot", "down", SPLOOT, DOWN, 1.2, [(.25, SM2), (.5, SMR), (.75, SM1)])
+# 0.13.75: 1.2초는 접고 펴는 게 너무 빨랐음 → 2초
+trans("down", "sploot", DOWN, SPLOOT, 2.0, [(.25, SM1), (.5, SMR), (.75, SM2)])
+trans("sploot", "down", SPLOOT, DOWN, 2.0, [(.25, SM2), (.5, SMR), (.75, SM1)])
 trans("down", "side", DOWN, SIDE, 1.0, [(.5, S(DOWN, roll=.7, dy=-.104, dx=-.01))], [(.75, "thump")])
 trans("side", "down", SIDE, DOWN, 1.0, [(.5, S(DOWN, roll=.7, dy=-.104, dx=-.01))])
 trans("down", "curl", DOWN, CURL, 1.4, [(.45, S(DOWN, roll=.7, dy=-.104, dx=-.01))])   # 0.13.36: 옆으로 눕기처럼 굴러 누운 뒤 말기

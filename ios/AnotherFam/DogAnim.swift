@@ -97,6 +97,12 @@ final class DogAnimator {
     /// 제자리 돌기에서 걷기로 막 바꾼 동안 남은 도는 빠르기 (섞는 동안 줄어듦) — 걸으며 마저 돌 때 갑자기 느려지지 않게
     var pivotCarry: Float { gait != nil && !(gait!.hasPrefix("pivot")) ? fromPivot * (1 - min(1, fade)) : 0 }
     var pivotRate: Float? { (gait?.hasPrefix("pivot") ?? false) ? fromPivot + (DogAnimator.pivotW * rate - fromPivot) * min(1, fade) : nil }
+    /// 같은 화면에서 방금 멈춘(곧 되살릴) 제자리 돌기 걸음의 도는 빠르기 (0.13.75) — 할 일 코드가 매 화면 stopMoving() 뒤 face() 를 부르면,
+    /// face 가 빠르기를 읽는 순간엔 걸음이 꺼져 있어 0 으로 읽고 몸은 안 돈 채 걸음만 되살아나 제자리에서 발만 굴렀음
+    var stashedPivotRate: Float? {
+        guard gait == nil, let st = gaitStash, st.age <= 0, st.gait.hasPrefix("pivot") else { return nil }
+        return st.fp + (DogAnimator.pivotW * rate - st.fp) * min(1, st.fade)
+    }
 
     private func start(_ c: Clip, fade f: Float) {
         // 0.12.1: 섞기 시작점은 '몸 동작만의 자세'(머리 겹치기·바라보기·숨·꼬리 흔들기를 얹기 전).

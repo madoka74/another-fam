@@ -2246,11 +2246,17 @@ final class PlaySession {
         if let fy = room.floorY {
             for p in props where p.kind == .toy && p.item != "wand" {
                 if p.heldBy != nil || p.inMouth { p.resting = false; p.stillT = 0; continue }
-                if p.resting { continue }
+                if p.resting {
+                    // 0.13.75: 예전에 선 채 재워진 것도 깨워 넘어뜨림 (한 번 보고 다시는 안 봄)
+                    if !p.tipChecked { p.tipChecked = true; if let d = p.unstableTip() { p.resting = false; p.stillT = 0; tipOver(p, d) } }
+                    continue
+                }
                 let v = p.velocity
                 if simd_length(v) < 0.03 && p.pos.y < fy + 0.6 && now - p.thrownAt > 1.5 {
                     p.stillT += dt
-                    if p.stillT > 0.8 { p.setVelocity(.zero); p.setMode(.kinematic); p.resting = true }
+                    // 0.13.75: 길쭉한 것·납작한 것이 세워진 채 멈췄으면 재우지 않고 넘어뜨림 (고리·로프가 선 채 서 있었음)
+                    if p.stillT > 0.3, let d = p.unstableTip() { p.stillT = 0; tipOver(p, d); continue }
+                    if p.stillT > 0.8 { p.setVelocity(.zero); p.setMode(.kinematic); p.resting = true; p.tipChecked = true }
                 } else { p.stillT = 0 }
             }
         }
@@ -2273,6 +2279,13 @@ final class PlaySession {
                 }
             }
         }
+    }
+
+    /// 세워진 채 멈춘 장난감을 넘어뜨림 (0.13.75): 선 쪽 끝을 d(수평) 쪽으로 기울이는 회전 + 살짝 밂
+    private func tipOver(_ p: Prop, _ d: SIMD3<Float>) {
+        p.setMode(.dynamic)
+        let axis = simd_normalize(simd_cross(SIMD3<Float>(0, 1, 0), d))
+        p.setVelocity(d * 0.12, spin: axis * 4)
     }
 
     /// 팸이 닿을 수 없는 곳(구석·가구 틈·벽 밑)에 멈춘 장난감은 가장 가까운 갈 수 있는 바닥 쪽으로 살짝 굴러 나옴 (0.13.72).

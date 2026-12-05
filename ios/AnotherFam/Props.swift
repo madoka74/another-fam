@@ -144,7 +144,34 @@ final class Prop {
     /// 0.13.55: 바닥에 멈춰 있는 장난감은 물리를 재워 둠 — 스캔 그물이 고쳐질 때마다 부딪힘 면이 바뀌어 팸이 다 자는데도
     /// 장난감들이 혼자 슬금슬금 움직였음. 누가 건드리면(팸·손·던짐) 바로 깸
     var resting = false
+    /// 놓였을 때 균형을 따지는 물건 반 크기 (물건 좌표, 처음 한 번 잼) — 0.13.75
+    private var restHalfV: SIMD3<Float>?
+    var restHalf: SIMD3<Float> {
+        if let h = restHalfV { return h }
+        let b = entity.visualBounds(relativeTo: entity)
+        let h = simd_max(b.extents / 2, SIMD3<Float>(repeating: 0.003))
+        restHalfV = h
+        return h
+    }
+    /// 설 수 없는 자세인가 (0.13.75): 길쭉한 것·납작한 것이 끝·가장자리로 선 채 — 세운 높이가 가장 얇은 쪽의 2.2배를 넘으면.
+    /// 물리 모양이 상자라 고리(납작한 상자 옆면)·로프(가는 상자 끝)가 딱 세워진 채 멈추면 넘어지지 않고 서 있었음.
+    /// 돌려줌: 넘어뜨릴 방향(수평) — 설 수 있으면 nil
+    func unstableTip() -> SIMD3<Float>? {
+        let h = restHalf
+        let q = entity.orientation(relativeTo: nil)
+        let ax = [q.act(SIMD3<Float>(1, 0, 0)), q.act(SIMD3<Float>(0, 1, 0)), q.act(SIMD3<Float>(0, 0, 1))]
+        let hs = [h.x, h.y, h.z]
+        var vy: Float = 0
+        var top = 0, topV: Float = -1
+        for i in 0..<3 { let c = abs(ax[i].y) * hs[i]; vy += c; if c > topV { topV = c; top = i } }
+        let mn = min(h.x, min(h.y, h.z))
+        guard vy > max(2.2 * mn, mn + 0.02) else { return nil }
+        var d = SIMD3<Float>(ax[top].x, 0, ax[top].z)
+        if simd_length(d) < 0.05 { let a = Float.random(in: 0...(2 * .pi)); d = SIMD3<Float>(cos(a), 0, sin(a)) }
+        return simd_normalize(d) * (ax[top].y >= 0 ? 1 : -1)
+    }
     var stillT: Float = 0
+    var tipChecked = false                  // 재운 뒤 '선 채인지' 한 번 봤음 (0.13.75)
 
     /// 따로 쓰는 물건에 주인 이름을 붙임 (0.11.0): 그릇은 바깥 앞쪽 벽, 잠자리는 앞 가장자리, 젖병은 옆
     private var nameE: ModelEntity?
