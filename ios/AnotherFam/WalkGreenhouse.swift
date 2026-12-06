@@ -419,17 +419,24 @@ extension WalkEnv {
                 gh.flowers.append(lc + V3(0, lr.y + 0.01, 0))
             default:
                 // 넓은 잎 (몬스테라 같은): 흙에서 잎자루가 비스듬히 올라가 그 끝에 넓은 잎이 바깥으로 기울어 달림 (0.13.44: 잎자루 없이 떠 있었음)
-                var hi: Float = 0
+                // 0.13.80: 나비가 앉을 자리 = 가장 높은 잎 위 (잎 가운데쯤 실제 잎 면 + 1cm). 전엔 화분 한가운데 위(가장 높은 잎자루 + 4cm)라
+                // 잎자루·잎은 모두 바깥으로 뻗어 있어 아무것도 없는 허공에 앉아 있었음
+                var hi: Float = -1, rest = top
                 for i in 0..<5 {
                     let a = Float(i) * 1.26 + rng.f(0...0.3)
                     let d = V3(cos(a), 0, sin(a))
                     let sh = rng.f(0.12...0.28)
                     let st = top + d * rng.f(0.03...0.07) + V3(0, sh, 0)
                     stem.tube(top + d * 0.008, st, r: 0.0045, seg: 5)
-                    WalkEnv.leaf(&leafL, st, d, len: rng.f(0.13...0.19), wid: rng.f(0.09...0.12), lift: rng.f(0.15...0.45), droop: rng.f(0.15...0.3))
-                    hi = max(hi, sh)
+                    let ln = rng.f(0.13...0.19), lift = rng.f(0.15...0.45), droop = rng.f(0.15...0.3)
+                    WalkEnv.leaf(&leafL, st, d, len: ln, wid: rng.f(0.09...0.12), lift: lift, droop: droop)
+                    if sh > hi {
+                        hi = sh
+                        let t: Float = 0.45
+                        rest = st + d * (ln * t * cos(lift)) + V3(0, ln * t * sin(lift) - droop * ln * t * t + 0.01, 0)
+                    }
                 }
-                gh.flowers.append(top + V3(0, hi + 0.04, 0))
+                gh.flowers.append(rest)
             }
         }
         add(pot, WTex.plain(safe(0.8) * V3(0.66, 0.4, 0.3)), "ghPot")              // 토분 (덜 붉게)

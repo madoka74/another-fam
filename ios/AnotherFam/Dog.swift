@@ -112,6 +112,9 @@ final class Dog {
     enum GateWhy { case prey(Int), user, spot }
     var gateWhy: GateWhy = .spot
     var gateLookUserUntil: Double = 0, gateNextAsk: Double = 0, gateCheckAt: Double = 0
+    private var preyRear = false                                     // 위에서 나는 벌레에 뒷발로 일어서 지켜보는 중 (0.13.80)
+    private var perchPose: String?                                   // 탐험 중 가구에 내려앉은 뒤 자세 (선 채·앉기·식빵 — 0.13.80)
+    private var gateAsks = 0, gateAskMax = 3, gateUserD0: Float = 0, gateComing = false       // 문 앞에서 나를 부른 횟수·처음 내 거리·내가 오는 중 (0.13.80)
     var exploreVoiceAt: Double = 0
     var watchOut: SIMD3<Float>?
     /// 몸이 바닥에서 움직이는 빠르기 (벌레가 놀라는지에 씀)
@@ -229,8 +232,10 @@ final class Dog {
     func shift(_ d: simd_float4x4) {
         func mv(_ p: SIMD3<Float>) -> SIMD3<Float> { let w = d * SIMD4<Float>(p.x, p.y, p.z, 1); return SIMD3<Float>(w.x, w.y, w.z) }
         func mv2(_ p: SIMD2<Float>) -> SIMD2<Float> { let w = mv(SIMD3<Float>(p.x, 0, p.y)); return SIMD2<Float>(w.x, w.z) }
+        let p0 = pos
         pos = mv(pos)
         yaw += atan2(d.columns.2.x, d.columns.2.z)
+        dbg("공간 고정점 고침으로 옮겨짐 \(Int(simd_distance(p0, pos) * 100))cm")
         lastPos = pos
         spot = mv2(spot)
         crumbs = crumbs.map(mv2)
@@ -398,6 +403,9 @@ final class Dog {
     private func dropCrumb() {
         guard !retracing, act != .held, act != .fall, act != .perch, onPerch == nil else { return }
         if let l = crumbs.last, simd_distance(l, xz) < 0.15 { return }
+        // 0.13.80: 자국이 끊긴 곳(가구에 뛰어올랐다 반대편으로 내려옴·옮겨짐 — 45cm 넘게 떨어짐)에선 새로 시작. 전엔 오르기 전 자국과 내려온 뒤
+        // 자국이 바로 이어져, 온 길 되짚기가 그 둘 사이를 곧게(가구를 가로질러) 걸어 가구 속을 바닥에서 천천히 지나갔음
+        if let l = crumbs.last, simd_distance(l, xz) > 0.45 { crumbs.removeAll() }
         crumbs.append(xz)
         if crumbs.count > 300 { crumbs.removeFirst(crumbs.count - 300) }
     }
@@ -422,6 +430,13 @@ final class Dog {
         let back = Array(crumbs[0...i].reversed())
         crumbs.removeAll()
         return (back, 0)
+    }
+
+    /// 가상 세계(저장 공간만 따르는 동안)의 가구·벽 칸인지 (0.13.80) — 온 길 되짚기도 여긴 지나지 않음 (보이는 세계 = 저장 공간)
+    private func inSavedFurniture(_ q: SIMD2<Float>) -> Bool {
+        let nav = s.room.nav
+        guard nav.savedOnly, let m = nav.mask else { return false }
+        return !m.ok(q.x, q.y)
     }
 
     /// 온 길을 되짚어 목표까지 갈 수 있나 (자국은 지우지 않음) — 탐험의 '문 앞에서 기다리기'는 이것도 안 될 때만 (0.13.53)
@@ -606,7 +621,12 @@ final class Dog {
         }
         pivoting = false
         // 가까운 목표·좁은 곳(길 점이 가까움)에선 걷기
-        var level = dw < 0.25 && path.count > 1 ? 0 : (d > 2.0 ? fast : (d > 0.8 ? min(fast, 1) : 0))
+        // 0.13.80: 거리로 고르는 걸음에 여유(되돌이)를 둠 — 지금 걸음보다 빠른 걸음은 경계 + 20cm 넘게, 느린 걸음은 경계 − 20cm 밑일 때만.
+        // 또 '다음 길 점까지 25cm 안이면 걷기'를 뺌: 길 점은 몇십 cm 마다 있어, 길 점마다 걷기 ↔ 종종걸음이 0.7초마다 번갈아 바뀌어
+        // 다리는 섞는 중인데 몸은 빠르기대로 나가 미끄러지듯 보였음 (테스트 표시: 달리기·종종걸음·걷기가 0.5초마다 바뀜). 꺾이는 곳은 아래 turnCap 이 줄임
+        let up: Float = 0.2
+        let lv2: Float = 2.0 + (travelLevel >= 2 ? -up : up), lv1: Float = 0.8 + (travelLevel >= 1 ? -up : up)
+        var level = d > lv2 ? fast : (d > lv1 ? min(fast, 1) : 0)
         // 0.13.63: 꺾을 땐 속도를 줄임 — 뛰는 채 초당 4.5 라디안으로 꺾어 디딘 발이 옆으로 쓸려 미끄러지듯(스케이트) 보였음.
         // 지금 30° 넘게 틀어져 있거나, 1m 안 다음 길 점에서 35° 넘게 꺾이면 한 단계(50°·60° 넘으면 걷기까지) — 줄일 땐 0.7초 기다리지 않음
         var turnCap = 2
@@ -624,7 +644,7 @@ final class Dog {
         // 몸은 빠르기대로 나가 미끄러지듯 보였음 (탐험 사냥에서 벌레가 움직일 때 특히)
         let gn = gaitName(level)
         if gn != anim.gait {
-            if anim.gait == nil || anim.gait!.hasPrefix("pivot") || s.now - gaitSwitchAt > 0.7 || slowForTurn { anim.setGait(gn); gaitSwitchAt = s.now }
+            if anim.gait == nil || anim.gait!.hasPrefix("pivot") || s.now - gaitSwitchAt > 0.7 || slowForTurn { anim.setGait(gn); gaitSwitchAt = s.now; travelLevel = level }
         }
         let v = anim.speed
         // 도는 반경: 걷기 몸 길이(20cm × 크기), 빠를수록 넓게(뛰기 35cm) — 디딘 발이 옆으로 쓸리지 않는 만큼 (0.13.63)
@@ -659,7 +679,7 @@ final class Dog {
             if stuckN > 4 { return -1 }
             packWaitUntil = s.now + 0.35
             return 0
-        } else if (nav.open || nav.walkable(np.x, np.y) || escapes(np) || retracing) && !intoFixed(np, goal: t) {
+        } else if (nav.open || nav.walkable(np.x, np.y) || escapes(np) || (retracing && !inSavedFurniture(np))) && !intoFixed(np, goal: t) {
             pos.x = np.x; pos.z = np.y
             stuckN = 0
         } else if step > 0, nav.walkable(xz.x + dir.x * step, xz.y), !intoFixed(SIMD2<Float>(xz.x + dir.x * step, xz.y), goal: t), abs(dv.x) > 0.01 {
@@ -785,6 +805,7 @@ final class Dog {
     private var turning = false, turnGait = false
     private var pullV: Float = 0
     private var gaitSwitchAt: Double = 0
+    private var travelLevel = 0                                       // 지금 걸음 단계 (거리 경계 되돌이용, 0.13.80)
     private var earYawPrev: Float = 0
     private var turnRestAt: Double = 0
     /// 뛰기 전·자리 잡기 전에 그쪽으로 몸을 돌림 (0.13.63): 제자리 돌기 걸음으로 발을 디디며, 다 돌 때까지 (시간 다 됐다고 옆·뒤를 본 채 뛰지 않게).
@@ -830,9 +851,26 @@ final class Dog {
     /// 몸 한 점이 물건 속이 아닌지: 바닥이면 갈 수 있는 칸·벽 안쪽, 온실 토분 밖, 다른 팸 몸 밖
     private func bodyFree(_ p: SIMD2<Float>) -> Bool {
         if s.walkWorld?.nearPot(SIMD3<Float>(p.x, pos.y, p.y), 0.02) ?? false { return false }
+        if onPerch != nil && tallerAt(p) { return false }          // 0.13.80: 가구 위에선 곁의 더 높은 면(벽처럼 솟은 기둥) 속으로 돌아 들어가지 않게
         let nav = s.room.nav
         if nav.mask?.crossesWall(xz, p) ?? false { return false }
         if onPerch == nil && nav.ready && !nav.open && !nav.walkable(p.x, p.y) && nav.walkable(pos.x, pos.z) { return false }
+        return true
+    }
+    /// 그 점에 지금 선 면보다 5cm 넘게 높은 것(곁의 더 높은 가구 기둥 등)이 있나 (0.13.80) — VR 은 저장한 가구 기둥, AR 은 몸 높이(35cm) 안의 면
+    private func tallerAt(_ q: SIMD2<Float>) -> Bool {
+        let fy = s.room.floorY ?? pos.y
+        if let v = s.walkWorld?.savedSurface(SIMD3<Float>(q.x, pos.y, q.y), floor: fy) { return v > pos.y + 0.05 }
+        if let v = s.surfaceBelow(SIMD3<Float>(q.x, pos.y, q.y), from: pos.y + 0.35) { return v > pos.y + 0.05 }
+        return false
+    }
+    /// 가구 위에서 그 방향(y)으로 돌아앉아도 몸(코끝~엉덩이·옆구리)이 곁의 더 높은 면에 묻히지 않는지 (0.13.80).
+    /// 전엔 내려앉을 때 뛰어든 방향으로만 네 발 자리를 재고, 내려앉은 뒤 트인 쪽·긴 쪽으로 돌아앉을 땐 재지 않아 곁에 솟은 기둥 속에 몸이 크게 묻힌 채 식빵을 했음
+    private func perchBodyFits(_ y: Float) -> Bool {
+        let f = SIMD2<Float>(sin(y), cos(y)), sd = SIMD2<Float>(f.y, -f.x)
+        for o in [f * (0.2 * g), -f * (0.17 * g), sd * (0.07 * g), -sd * (0.07 * g), f * (0.1 * g) + sd * (0.06 * g), f * (0.1 * g) - sd * (0.06 * g)] {
+            if tallerAt(xz + o) { return false }
+        }
         return true
     }
     /// 뛰는 길이 막혔나 (0.13.72): 벽 너머 + 두 점 사이의 더 높은 가구(기둥 등 — 높은 쪽 끝보다 10cm 넘게 높은 것)
@@ -845,6 +883,7 @@ final class Dog {
     }
     private var begBarked = false                    // 물어 온 뒤 조르는 짖음을 이번에 냈나 (0.13.78)
     private var moveRate: Float = 0, moveXZPrev = SIMD2<Float>(0, 0)
+    private var slideAcc: Float = 0, slideLogAt: Double = 0
     private var pivoting = false                     // 길 가다 크게 틀어져 제자리에서 도는 중 (0.13.45)
 
     private func supportY(_ x: Float, _ z: Float) -> Float {
@@ -1162,6 +1201,8 @@ final class Dog {
 
     // MARK: 행동 바꾸기
     private func begin(_ a: Act, for dur: Double = 0) {
+        // 0.13.80: 벌레를 보며 뒷발로 일어서 있다가 다른 일로 넘어가면 내려섬 (선 자세로 이어 감)
+        if act == .prey && a != .prey && preyRear { preyRear = false; if anim.posture == "hind" { anim.setPosture(standName) } }
         // 스스로 고른 일이 요즘 계속 막혔으면 대신 그 자리에서 쉬며 다른 작은 행동 (사람이 시킨 일은 그대로)
         if thinking, a != .idle, a != .potty, a != .sleep, let b = blockedUntil[a], s.now < b {
             thinking = false
@@ -1704,6 +1745,15 @@ final class Dog {
         moveRate = dt > 1e-4 ? min(2, simd_distance(xz, moveXZPrev) / dt) : 0          // 실제로 옮겨 간 빠르기 (장난감 밀기)
         moveXZPrev = xz
         anim.groundSpeed = moveRate
+        // 0.13.80 테스트 표시: 걸음·뛰기 동작 없이 몸이 바닥을 미끄러져 나가면 무슨 일 중이었는지 남김 (앉은 채 1m 미끄러진 것의 출처 찾기)
+        if !anim.moving && act != .perch && act != .fall && act != .held && hopMove == nil && lunge == nil && moveRate > 0.12 && moveRate < 1.9 {
+            slideAcc += moveRate * dt
+        } else { slideAcc = max(0, slideAcc - dt * 0.2) }
+        if slideAcc > 0.12 && s.now > slideLogAt {
+            slideLogAt = s.now + 3
+            dbg("발 없이 미끄러짐 \(Int(slideAcc * 100))cm · \(String(describing: act)) \(phase) \(anim.current)")
+            slideAcc = 0
+        }
         var job = anim.tick(dt)
         let lv: SIMD3<Float> = simd_quatf(angle: -yaw, axis: SIMD3<Float>(0, 1, 0)).act(velo)
         job.sway = simd_clamp(lv * (-0.22), SIMD3<Float>(repeating: -0.5), SIMD3<Float>(repeating: 0.5))
@@ -4197,14 +4247,21 @@ final class Dog {
                     if s.explorePid == pid {
                         // 탐험 중 가구 위 (0.13.45): 오래 눕지 않고 앉아 둘러봄 4~12초 — 그다음 이어 뛰거나 내려옴 (전엔 1~3분 누워 있었음)
                         // 0.13.63: 앉기 전에 트인 쪽(방 안쪽·벌레 쪽)으로 돌아섬 — 내려앉은 방향 그대로 벽을 보고 멍하니 앉아 있었음
-                        until = s.now + Double.random(in: 4...12)
+                        // 0.13.80: 내려앉은 뒤 늘 앉지 않음 — 기운·나이만큼 선 채 둘러보다(1~3초) 곧 이어 뛰거나 내려감, 아니면 앉기·식빵.
+                        // 전엔 탐험 중 가구에 오르면 100% 앉거나 식빵이었음
+                        let pep = min(1, pet.energy * 2) * (stage == .senior ? 0.5 : 1)
+                        if Float.random(in: 0...1) < 0.2 + 0.35 * pep {
+                            perchPose = "stand"; until = s.now + Double.random(in: 1.2...3.2)
+                        } else {
+                            perchPose = Bool.random() ? "sit" : "loaf"; until = s.now + Double.random(in: 4...12)
+                        }
                         perchLook = openDir(onPerch: true)
                         if min(pc.half.x, pc.half.y) < 0.14 {             // 좁은 면: 긴 쪽을 따라 (지금 보는 쪽에 가까운 방향)
                             let la = pc.half.x >= pc.half.y ? pc.ax : pc.az
                             perchLook = pos + la * ((simd_dot(fwd, la) >= 0 ? 1 : -1) * 0.5)
                         }
                         if perchLook != nil { phase = 11; actT = 0; return }
-                        anim.setPosture(Bool.random() ? "sit" : "loaf")
+                        if let pp = perchPose, pp != "stand" { anim.setPosture(pp) }
                     } else {
                         anim.setPosture((cat ? ["loaf", "curl", "sit", "down"] : ["rest", "curl", "sit", "sploot"]).randomElement() ?? "rest"); until = s.now + Double.random(in: cat ? 60...200 : 30...120)
                     }
@@ -4281,16 +4338,27 @@ final class Dog {
             phase = 6; actT = 0
         case 11:
             // 가구 위에서 트인 쪽으로 돌아선 뒤 앉음 (0.13.63)
+            if let t = perchLook, actT < 0.05, !perchBodyFits(atan2(t.x - pos.x, t.z - pos.z)) { perchLook = nil }     // 0.13.80: 돌아앉으면 곁 기둥에 묻힘 → 그대로
             if let t = perchLook, !turnTo(t, dt, giveUp: actT > 4) { return }
             perchLook = nil
-            anim.setPosture(Bool.random() ? "sit" : "loaf")
+            let pp = perchPose ?? (Bool.random() ? "sit" : "loaf")
+            if pp != "stand" { anim.setPosture(pp) }
+            perchPose = nil
             phase = 4
         case 8:
             // 선반 위: 벽을 따라 (지금 바라보는 쪽에 가까운 방향으로) 돌고 앉음 — 창턱이면 바깥을 보며 식빵·앉기
-            let sg: Float = simd_dot(fwd, pc.ax) >= 0 ? 1 : -1
-            if !turnTo(pos + pc.ax * (sg * 0.5), dt, giveUp: actT > 5) { return }
+            var sg: Float = simd_dot(fwd, pc.ax) >= 0 ? 1 : -1
+            // 0.13.80: 그쪽으로 돌면 몸이 곁 기둥·벽에 묻히면 반대쪽으로 (둘 다 안 되면 돌지 않음)
+            let ya = atan2(pc.ax.x * sg, pc.ax.z * sg)
+            if actT < 0.05 && !perchBodyFits(ya) { sg = -sg }
+            if perchBodyFits(atan2(pc.ax.x * sg, pc.ax.z * sg)) && !turnTo(pos + pc.ax * (sg * 0.5), dt, giveUp: actT > 5) { return }
             // 탐험 중엔 웅크려 자는 듯한 자세(curl·down) 없이 앉거나 식빵으로 둘러봄 (0.13.60: 선반에 올라 자는 것처럼 보였음)
-            anim.setPosture(pc.window || s.explorePid == pid ? (Bool.random() ? "loaf" : "sit") : (["loaf", "sit", "curl", "down"].randomElement() ?? "loaf"))
+            // 0.13.80: 탐험 중 선반에선 선 채 잠깐 둘러보고 이어 가기도 (기운만큼) — 늘 앉지 않게
+            if s.explorePid == pid && !pc.window && Float.random(in: 0...1) < 0.15 + 0.3 * min(1, pet.energy * 2) {
+                until = min(until, s.now + Double.random(in: 1.2...3))
+            } else {
+                anim.setPosture(pc.window || s.explorePid == pid ? (Bool.random() ? "loaf" : "sit") : (["loaf", "sit", "curl", "down"].randomElement() ?? "loaf"))
+            }
             phase = 4
         case 9:
             // 선반 → 더 높은 선반 (0.13.40): 오를 쪽을 보고 뛰어오름
@@ -5881,7 +5949,10 @@ extension Dog {
         if (now - preyProgAt > 8 && phase != 2 && phase != 4) || now - preyStartAt > 30 {
             preyIgnore[preyId] = now + 45
             preyIgnore = preyIgnore.filter { $0.value > now }
-            stalking = false; anim.stop(); begin(.idle, for: Double.random(in: 0.8...1.6)); return
+            // 0.13.80: 그만둘 땐 휙 돌아서지 않고 관심을 거두는 몸짓(앉아 핥기·두리번 등) 뒤에 — 전엔 한참 보다 아무 변화 없이 곧장 돌아섰음
+            stalking = false; anim.stop(); begin(.idle, for: Double.random(in: 2...3.5)); fidgetCat()
+            dbg("벌레에 다가가지 못해 관둠")
+            return
         }
         let pawAhead: Float = 0.18 * g
         let pounceMax: Float = 0.55 * g + 0.1
@@ -5900,6 +5971,21 @@ extension Dog {
             }
             var to = t2 - simd_normalize(t2 - xz + SIMD2<Float>(1e-4, 0)) * min(launchD, max(reach, d - 0.05))
             if !s.room.nav.walkable(to.x, to.y), let c = s.room.nav.nearest(to.x, to.y, r: 5) { to = s.room.nav.center(c) }
+            // 0.13.80: 갈 수 있는 가장 가까운 자리에서도 덮칠 거리가 안 되면(닫힌 문 너머·가구 속 벌레) 그 자리까지 가서 멍하니 서 있지 않음 —
+            // 문 너머면 문 앞에서 나를 부르고(gate), 아니면 그 벌레는 한동안 두고 다른 일로. 전엔 문 앞까지 가서 8초 동안 벌레 쪽만 보고 서 있다
+            // 갑자기 돌아섰음 (테스트 표시 'prey 0 · 길 0 · 문 … 너머 못 봄')
+            if low && simd_distance(to, t2) > launchD + pounceMax * 0.5 + 0.1 && simd_distance(xz, to) < 0.25 {
+                stalking = false
+                preyIgnore[preyId] = now + 45
+                if s.room.nav.path(from: xz, to: t2) == nil && !canRetrace(to: t2) {
+                    dbg("벌레에 닿을 수 없음 → 문 앞으로")
+                    goExplore(SIMD3<Float>(tp.x, fy, tp.z), why: .prey(preyId))
+                } else {
+                    dbg("벌레에 닿을 수 없음 → 다른 일")
+                    begin(.idle, for: Double.random(in: 0.8...1.6))
+                }
+                return
+            }
             // 멀면 종종걸음·달리기로, 1.2m 안은 살금살금 (곧장 달려들 땐 끝까지 종종걸음)
             let lowE = pet.energy < 0.2
             let fast = d > 1.2 ? (pr.kind.flies && pr.state == .fly && d > 1.8 && !lowE ? 2 : (lowE ? 0 : 1)) : (preyRush && !lowE ? 1 : 0)
@@ -5981,9 +6067,21 @@ extension Dog {
         default:
             // 높이 있음: 아래에서 올려다보며 꼬리 휘휘, 가끔 채터링 — 내려오면 낚아챔, 멀어지면 따라감
             stalking = false
-            if d > reach + 0.6 { phase = 0; return }
-            if h <= (canSwatUp ? upMax : 0.22 * g + 0.1) && d < reach + 0.2 { phase = 1; actT = 0; return }
+            if d > reach + 0.6 { if anim.posture == "hind" { anim.setPosture(standName) }; phase = 0; return }
+            if h <= (canSwatUp ? upMax : 0.22 * g + 0.1) && d < reach + 0.2 { if anim.posture == "hind" { anim.setPosture(standName) }; phase = 1; actT = 0; return }
             if !face(tp, dt, rate: 3) { return }
+            // 0.13.80: 앞발이 닿을 듯 말 듯(닿는 높이 위 40cm 안) 곁에서 날고 있는 벌레엔 — 어리고 기운 있을수록 자주 — 뒷발로 일어서서 지켜보다,
+            // 내려오면 그대로 앞발로 침(위 1 → 2 의 swat_up). 늘 그러지 않음: 그 밖(쉬는 벌레·더 높음·기운 없음·늙음)은 앉아 올려다보며 채터링.
+            // 전엔 위에 있는 벌레엔 늘 앉아 올려다보기만 해, 일어설 줄 아는데도 나는 벌레 앞에서 한 번도 일어서지 않았음
+            if actT < 0.05 {
+                let keen: Float = (stage == .senior ? 0.1 : (stage == .adult || stage == .mature ? 0.35 : 0.55)) * min(1, pet.energy * 2.5)
+                preyRear = canSwatUp && age > 150 && pr.state != .rest && h < upMax + 0.4 && d < reach + 0.4 && Float.random(in: 0...1) < keen
+            }
+            if preyRear {
+                if anim.posture != "hind" && !anim.busy { anim.setPosture("hind") }
+                if actT > 3.0 { anim.setPosture(standName); begin(.idle, for: 1.0) }
+                return
+            }
             if anim.posture != "sit" && !anim.busy && actT > 0.6 { anim.setPosture("sit") }
             if now > exploreVoiceAt { exploreVoiceAt = now + Double.random(in: 3...7); if Float.random(in: 0...1) < 0.5 { anim.overlay("chatter"); say("chirp", gain: -18) } }
             if actT > 3.5 { begin(.idle, for: 0.8) }                              // 0.13.55: 높은 벌레는 잠깐만 올려다봄 (전엔 8~16초)
@@ -6004,6 +6102,18 @@ extension Dog {
             if !face(gateToward, dt, rate: 3) && actT < 3 { return }
             anim.setPosture("sit")
             phase = 2
+            // 0.13.80: 문 앞 신호 — 앉자마자(1초 남짓) 나를 보고 또렷이 야옹, 3.5~5.5초 간격으로 2~3번. 전엔 4.5~9초마다 75% 로 작게(−15)만,
+            // 그것도 내가 1.2m 넘게 떨어졌을 때만 울어, 문 앞에 가만히 서 있는 것처럼만 보였음(사냥감을 보는지·막혀서인지·쉬는지 알 수 없음)
+            gateAsks = 0; gateAskMax = Int.random(in: 2...3); gateComing = false
+            gateUserD0 = simd_distance(SIMD2<Float>(s.userPos.x, s.userPos.z), xz)
+            gateNextAsk = now + Double.random(in: 0.8...1.5)
+            until = now + 40
+        case 3:
+            // 나를 돌아보기 (등 뒤에 있으면 몸을 돌려) → 앉아 부름
+            if !face(s.userPos, dt, rate: 3) && actT < 3 { return }
+            anim.setPosture("sit")
+            phase = 2
+            gateNextAsk = now
         default:
             if now > gateCheckAt {
                 gateCheckAt = now + 1.2
@@ -6011,6 +6121,7 @@ extension Dog {
                 if s.room.nav.path(from: xz, to: gt) != nil || canRetrace(to: gt) {
                     // 열렸음: 일어나 하려던 일로
                     anim.overlay("ear_perk")
+                    dbg("문 앞: 열려서 들어감")
                     switch gateWhy {
                     case .prey(let id): if exLife?.alive(id) != nil { startPrey(id, pointed: preyPointed) } else { spot = SIMD2<Float>(gateTarget.x, gateTarget.z); begin(.wander) }
                     case .user: begin(.come)
@@ -6020,13 +6131,46 @@ extension Dog {
                 }
             }
             let dUser = simd_distance(SIMD2<Float>(s.userPos.x, s.userPos.z), xz)
-            if now > gateNextAsk {
-                // 나를 돌아보며 부름 (곁에 와 있으면 문 쪽을 보며 짧게)
-                gateNextAsk = now + Double.random(in: 4.5...9)
-                if dUser > 1.2 {
-                    gateLookUserUntil = now + Double.random(in: 1.8...2.8)
-                    if Float.random(in: 0...1) < 0.75 { say(Float.random(in: 0...1) < 0.5 ? "meow" : "trill", gain: -15, head: "meow") }
-                } else if Float.random(in: 0...1) < 0.4 { say("trill", gain: -18, head: "meow") }
+            // 내가 알아채고 다가옴(1.6m 안, 또는 처음보다 80cm 넘게 가까워짐): 부르기를 멈추고 문을 열어 스캔할 시간만큼(20~30초) 더 기다림
+            if !gateComing && (dUser < 1.6 || dUser < gateUserD0 - 0.8) {
+                gateComing = true
+                until = max(until, now + Double.random(in: 20...30))
+                anim.overlay("ear_perk")
+                gateLookUserUntil = now + 1.5
+                say("trill", gain: -12, head: "meow")
+                gateNextAsk = now + Double.random(in: 4...7)
+                dbg("문 앞: 내가 오는 걸 보고 기다림")
+            } else if gateComing && dUser > max(2.5, gateUserD0 + 0.5) {
+                // 다가왔다가 다시 멀어짐: 한 번 더 부를 수 있게
+                gateComing = false
+                gateUserD0 = dUser
+                gateAsks = max(0, gateAskMax - 1)
+                gateNextAsk = now + Double.random(in: 1...2)
+            }
+            if gateComing {
+                // 곁에서: 문 쪽을 보며 가끔 짧게 (내가 문 앞에 있으니 크게 부르지 않음)
+                if now > gateNextAsk {
+                    gateNextAsk = now + Double.random(in: 4.5...8)
+                    if dUser < 1.2 && Float.random(in: 0...1) < 0.5 { say("trill", gain: -16, head: "meow") } else { gateLookUserUntil = now + 1.2 }
+                }
+            } else if gateAsks < gateAskMax {
+                if now > gateNextAsk {
+                    // 내가 몸 뒤쪽(90° 넘게)이면 몸을 돌려 나를 보고 부름
+                    let u = SIMD2<Float>(s.userPos.x - pos.x, s.userPos.z - pos.z)
+                    let ang = abs(Q.adiff(atan2(u.x, u.y), yaw))
+                    if ang > 1.6 && actT > 0.5 { phase = 3; actT = 0; return }
+                    gateAsks += 1
+                    gateLookUserUntil = now + Double.random(in: 2.0...2.8)
+                    say("meow", head: "meow")
+                    gateNextAsk = now + Double.random(in: 3.5...5.5)
+                    dbg("문 앞: 나를 부름 \(gateAsks)/\(gateAskMax)")
+                }
+            } else if now > gateNextAsk + 2 {
+                // 2~3번 불러도 내가 오지 않음: 다른 일을 찾음 (그 벌레는 한동안 고르지 않음 — 같은 문 앞으로 또 오지 않게)
+                dbg("문 앞: 반응 없어 다른 일")
+                if case .prey(let id) = gateWhy { preyIgnore[id] = now + 60 }
+                begin(.idle, for: Double.random(in: 1...2))
+                return
             }
         }
     }

@@ -661,6 +661,7 @@ final class WalkWorld {
     private var liveEnt: Entity?
     private var liveOrigin = SIMD2<Float>(.nan, .nan)
     private(set) var liveBlock = Set<Int>()
+    private(set) var liveVer = 0
     private var livePerches: [Perch] = []
     private func liveTick(_ now: Double) {
         guard now > liveAt, let s, let m = map, let f = fit, let e = env else { return }
@@ -668,7 +669,7 @@ final class WalkWorld {
         let nav = s.room.nav
         if liveOrigin != SIMD2<Float>(nav.ox, nav.oz) {               // 길찾기 격자가 새로 잡히면 칸 번호가 달라짐 → 처음부터
             liveOrigin = SIMD2<Float>(nav.ox, nav.oz)
-            liveShown.removeAll(); liveBlock.removeAll(); livePerches.removeAll(); liveEnt?.removeFromParent(); liveEnt = nil
+            liveShown.removeAll(); liveBlock.removeAll(); liveVer &+= 1; livePerches.removeAll(); liveEnt?.removeFromParent(); liveEnt = nil
         }
         if !liveShown.isEmpty && liveEnt?.parent !== e.root { liveDirty = true }     // 장소를 바꿔 세계가 새로 지어졌으면 다시 그림
         let conf = nav.tallConfirmed(now: now)
@@ -728,10 +729,17 @@ final class WalkWorld {
         guard liveDirty, now > liveDrawAt else { return }
         liveDirty = false
         liveDrawAt = now + 4
-        // 팸 길찾기: 사물 칸 + 둘레 한 칸
+        // 팸 길찾기: 사물 칸 + 둘레 20cm (0.13.80: 저장 가구와 같은 몸 여유 — 전엔 둘레 한 칸(8cm)만 막아, 지금 스캔으로 생긴 가구 곁을
+        // 지날 때 몸 앞뒤·옆이 가구 속에 크게 묻혔음)
         var lb = Set<Int>()
-        for (c, _) in liveShown { let ci = Int(c); for dj in -1...1 { for di in -1...1 { lb.insert(ci + dj * N + di) } } }
-        liveBlock = lb
+        for (c, _) in liveShown {
+            let ci = Int(c), i0 = ci % N, j0 = ci / N
+            for dj in -3...3 { for di in -3...3 where di * di + dj * dj <= 6 {
+                let a = i0 + di, b = j0 + dj
+                if a >= 0, b >= 0, a < N, b < N { lb.insert(b * N + a) }
+            } }
+        }
+        if lb != liveBlock { liveBlock = lb; liveVer &+= 1 }
         // 같은 높이 칸을 큰 사각형으로
         var used = Set<Int32>()
         var rects: [(i0: Int, j0: Int, w: Int, d: Int, h: Float)] = []
@@ -904,7 +912,10 @@ final class WalkWorld {
                     st.seenJ = seen
                     // 0.13.78 (어나더 스페이스): 닫혀 있는 동안 가장 많이 막혔던 때(55%↑)보다 15% 넘게 줄면 문짝이 움직이기 시작한 것 → 열림 증거
                     st.peak = max(st.peak, st.ratio)
-                    let dropped = st.peak > 0.55 && st.ratio < st.peak - 0.15
+                    // 0.13.80: 줄어든 뒤에도 절반 넘게 막혀 있으면 열림이 아님 — 0.13.79 는 '15% 넘게 줄면'만 봐서, 닫힌 문(98%)이 그물 흔들림으로
+                    // 80% 로 읽히자 열림이 돼 현실 원이 사라지고 고양이는 너머를 못 봐 문 앞에 멍하니 서 있었음(테스트 표시 '문틀 줄어듦 98→80%').
+                    // 어나더 스페이스는 덮임을 쌓아 둔 값(쉽게 줄지 않음)으로 재지만 여기는 그 순간의 그물로 재므로, 열리는 문짝처럼 크게(45% 밑까지) 줄 때만
+                    let dropped = st.peak > 0.55 && st.ratio < min(st.peak - 0.15, 0.45)
                     if (st.ratio < 0.30 && seen > 0.6) || dropped { st.openEv += 0.25; if st.openEv >= 1.5 && st.checks >= 2 {
                         st.closed = false; st.openUntil = now + 5; st.openEv = 0; st.openedAt = now; st.byMesh = true; st.viewT = 0
                         st.why = dropped ? "문틀 줄어듦 \(Int(st.peak * 100))→\(Int(st.ratio * 100))%" : "빈 문틀 \(Int(st.ratio * 100))%·둘레 \(Int(seen * 100))%"

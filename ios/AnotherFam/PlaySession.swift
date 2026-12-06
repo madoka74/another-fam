@@ -95,6 +95,7 @@ final class PlaySession {
         return PlaySession.moved(d, 0.3)
     }
     @ObservationIgnored private var makingHome = false
+    @ObservationIgnored private var liveVerSeen = -1
     @ObservationIgnored private var held: [Prop?] = [nil, nil]
     @ObservationIgnored private var wasGrab = [false, false]
     @ObservationIgnored private var openN = [0, 0]
@@ -1516,7 +1517,8 @@ final class PlaySession {
         w.tick(dt)
         room.nav.mask = w.navMask
         room.nav.savedOnly = w.hidesReal && w.navMask != nil
-        if room.nav.liveBlock.count != w.liveBlock.count { room.nav.liveBlock = w.liveBlock }     // 지금 스캔으로 찾은 현실 사물 (0.13.61)
+        // 지금 스캔으로 찾은 현실 사물 (0.13.61). 0.13.80: 칸 수가 같아도 바뀌었으면 넣음 (전엔 칸 수만 비교)
+        if liveVerSeen != w.liveVer { liveVerSeen = w.liveVer; room.nav.liveBlock = w.liveBlock }
         let wn = w.note ?? w.wxNote
         if explorePid != nil { if exploreNote != wn { exploreNote = wn } } else if walkNote != wn { walkNote = wn }
         if w.phase == .done {

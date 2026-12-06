@@ -348,9 +348,22 @@ final class ExploreLife {
                 return true
             }
             _ = ft
+            // 몸·날개 끝 다섯 점 중 벽·가구 밖인 점 수 (몸 가운데가 벽·가구 속이면 0)
+            func room(_ p: SIMD3<Float>) -> Int {
+                let c2 = m.plane(SIMD2<Float>(p.x, p.z))
+                guard env.ghInside(c2), env.ghRegion(c2) == pr.region, p.y >= fy + furnTop(c2) + 0.02 else { return 0 }
+                var n = 1
+                for o in [SIMD2<Float>(0.08, 0), SIMD2<Float>(-0.08, 0), SIMD2<Float>(0, 0.08), SIMD2<Float>(0, -0.08)] {
+                    let qq = c2 + o
+                    if env.ghInside(qq) && env.ghRegion(qq) == pr.region && p.y >= fy + furnTop(qq) + 0.06 { n += 1 }
+                }
+                return n
+            }
             // 0.13.61: 지금 자리부터 벽·가구 곁(여유 안)이면 그 자리에 붙들지 않고 그대로 날아 나오게 — 0.13.60 에 날개 끝 여유를 넣자
-            // 벽 곁 꽃·내려앉은 자리에서 날아오른 나비가 '갈 수 없는 곳'으로만 판정돼 벽에 반쯤 묻힌 채 멈춰 있었음
-            let ok = clear(np) || !clear(pr.p)
+            // 벽 곁 꽃·내려앉은 자리에서 날아오른 나비가 '갈 수 없는 곳'으로만 판정돼 벽에 반쯤 묻힌 채 멈춰 있었음.
+            // 0.13.80: 단, 빠져나오는 쪽으로만 — 전엔 '지금 자리가 여유 안이면 어디로든'이라 벽 곁에서 벽 속으로 더 날아 들어가 사라졌음
+            let r0 = clear(pr.p) ? 5 : room(pr.p)
+            let ok = clear(np) || (r0 < 5 && (room(np) >= max(1, r0) || (r0 == 0 && simd_distance(np, pr.goal) < simd_distance(pr.p, pr.goal))))
             if !ok {
                 pr.v = SIMD3<Float>(-pr.v.x * 0.6, abs(pr.v.y) + 0.2, -pr.v.z * 0.6)
                 np = pr.p

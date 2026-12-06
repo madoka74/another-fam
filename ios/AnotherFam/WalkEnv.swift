@@ -324,6 +324,9 @@ final class WalkEnv {
                 let L = simd_distance(a, b)
                 let dir = (b - a) / max(L, 1e-4)
                 let mid = (a + b) / 2
+                // 0.13.80: 벽 줄의 진짜 끝(모서리)에서만 늘림 — 어나더 스페이스 0.5.45 와 같은 원인: 같은 벽 줄 위에서 담 ↔ 칸막이가 바뀌는
+                // 자리에서도 담을 12cm(갓돌 14cm) 늘려, 늘린 담 안쪽 면이 칸막이 안쪽 면과 같은 평면에 12cm 겹쳐 그 자리만 깜빡였음
+                let atA = k0 == 0, atB = k1 == nseg - 1
                 k0 = k1 + 1
                 if inner[k1] {
                     // 방 사이 칸막이: 벽 줄에서 바깥으로 10cm 두께, 1.1m (공원: 다듬은 생울타리 · 바닷가: 판자 · 집 앞: 벽돌)
@@ -332,8 +335,10 @@ final class WalkEnv {
                 }
                 switch place {
                 case .alley:
-                    wall.box(mid + out * 0.12 + V3(0, 0.5, 0), V3(L / 2 + 0.12, 0.5 + dz, 0.12), ax: dir, az: out, tile: 0.8)
-                    cap.box(mid + out * 0.12 + V3(0, 1.03 + dz, 0), V3(L / 2 + 0.14, 0.03, 0.15), ax: dir, az: out, tile: 0.8)
+                    let ea: Float = atA ? 0.12 : 0, eb: Float = atB ? 0.12 : 0
+                    let ca: Float = ea + 0.02, cb: Float = eb + 0.02
+                    wall.box(mid + dir * ((eb - ea) / 2) + out * 0.12 + V3(0, 0.5, 0), V3(L / 2 + (ea + eb) / 2, 0.5 + dz, 0.12), ax: dir, az: out, tile: 0.8)
+                    cap.box(mid + dir * ((cb - ca) / 2) + out * 0.12 + V3(0, 1.03 + dz, 0), V3(L / 2 + (ca + cb) / 2, 0.03, 0.15), ax: dir, az: out, tile: 0.8)
                 case .park:
                     let np = max(1, Int(ceil(L / 1.3)))
                     for k in 0...np {
