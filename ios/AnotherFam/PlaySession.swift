@@ -1904,7 +1904,7 @@ final class PlaySession {
         walk(dt)
         walkWorldTick(dt)
         scanTick()
-        foamShow()
+        foamShow(dt)
         // 물리로 굴러간 것이 바닥 밑·너무 멀리 가면 내 앞으로
         if let fy = room.floorY {
             for p in props where (p.kind == .toy || p.kind == .tool) && p.heldBy == nil && !p.inMouth {
@@ -3049,24 +3049,101 @@ final class PlaySession {
         }
     }
 
-    private func foamShow() {
+    /// 거품 (0.13.81): 전엔 등 위 한 줄에 작은 공 14개를 몸 기준 제자리에 붙여(눕거나 고개를 돌려도 그대로) 거품이 줄어드는 것만 보였음 →
+    /// 등·옆구리·목·정수리에 몽글몽글 덩어리(26개)를 뼈(엉덩이·등·가슴·목·머리)에 붙여 자세를 따라가게 하고, 문지르는 동안엔 덩어리가 출렁이며
+    /// 손이 닿은 자리에서 비눗방울이 피어올라 터짐. 거품이 줄면 손이 닿은 쪽 덩어리부터 사라짐
+    @ObservationIgnored private var suds: [(e: ModelEntity, t: Float, v: SIMD3<Float>)] = []
+    @ObservationIgnored private var sudsAt: [String: Double] = [:]
+    private static let foamSpots: [(j: Int, o: SIMD3<Float>, r: Float)] = {
+        var out: [(j: Int, o: SIMD3<Float>, r: Float)] = []
+        // 몸통: 엉덩이·등·가슴 뼈마다 등 위 + 양 옆구리 위쪽
+        for (j, z) in [(J.root, Float(-0.03)), (J.spine, Float(-0.01)), (J.spine, Float(0.035)), (J.chest, Float(0.0)), (J.chest, Float(0.03))] {
+            out.append((j, SIMD3<Float>(0, 0.052, z), 0.022))
+            out.append((j, SIMD3<Float>(0.036, 0.038, z + 0.012), 0.017))
+            out.append((j, SIMD3<Float>(-0.036, 0.038, z - 0.008), 0.017))
+            out.append((j, SIMD3<Float>(0.05, 0.012, z), 0.013))
+            out.append((j, SIMD3<Float>(-0.05, 0.012, z), 0.013))
+        }
+        out.append((J.neck, SIMD3<Float>(0, 0.04, 0.0), 0.017))
+        out.append((J.head, SIMD3<Float>(0, 0.045, -0.005), 0.016))
+        return out
+    }()
+    private func foamShow(_ dt: Float) {
         for d in dogs {
             var balls = foamBalls[d.pid] ?? []
             if d.foam > 0 && balls.isEmpty {
-                let m = UnlitMaterial(color: UIColor(white: 0.97, alpha: 1))
-                for i in 0..<14 {
-                    let a = Float(i) * 2.4
-                    let e = ModelEntity(mesh: .generateSphere(radius: 0.016 + 0.006 * Float(i % 3)), materials: [m])
-                    e.position = SIMD3<Float>(cos(a) * 0.05, 0.19 + 0.02 * sin(a * 1.7), -0.08 + 0.02 * Float(i))
+                let m = PhysicallyBasedMaterial.foam
+                for (i, sp) in Self.foamSpots.enumerated() {
+                    let e = ModelEntity(mesh: .generateSphere(radius: sp.r * (0.85 + 0.3 * Float((i * 7) % 5) / 4)), materials: [m])
                     d.entity.addChild(e)
                     balls.append(e)
                 }
                 foamBalls[d.pid] = balls
             }
-            for (i, e) in balls.enumerated() {
-                let on = d.foam > Float(i) / 14
+            guard !balls.isEmpty else { continue }
+            let rubbing = now - d.foamRubAt < 0.25
+            let t = Float(now)
+            // 손이 닿은 자리 (몸 기준) — 거품이 줄면 그 둘레부터 사라짐
+            let hand = d.touchPointW.map { d.entity.convert(position: $0, from: nil) }
+            var order = Array(balls.indices)
+            if let h = hand { order.sort { simd_distance(balls[$0].position, h) > simd_distance(balls[$1].position, h) } }
+            let keep = Int((d.foam * Float(balls.count)).rounded(.up))
+            for (rank, i) in order.enumerated() {
+                let e = balls[i], sp = Self.foamSpots[i]
+                let on = d.foam > 0 && rank < keep
                 if e.isEnabled != on { e.isEnabled = on }
+                guard on else { continue }
+                let R = d.skin.R[sp.j], T = d.skin.T[sp.j], S = d.skin.S[sp.j]
+                e.position = T + R * (S * sp.o)
+                let w: Float = rubbing ? 1 + 0.18 * sin(t * 17 + Float(i) * 1.9) : 1 + 0.03 * sin(t * 2 + Float(i))
+                e.scale = SIMD3<Float>(w, 2 - w, w)
+            }
+            // 문지르는 손 둘레로 비눗방울
+            if rubbing, let p = d.touchPointW, now > sudsAt[d.pid, default: 0], suds.count < 40 {
+                sudsAt[d.pid] = now + 0.07
+                let k = d.entity.scale.x
+                let b = ModelEntity(mesh: .generateSphere(radius: Float.random(in: 0.004...0.009) * max(0.6, k)), materials: [PhysicallyBasedMaterial.bubble])
+                b.position = p + SIMD3<Float>(Float.random(in: -0.03...0.03), Float.random(in: 0...0.02), Float.random(in: -0.03...0.03))
+                root.addChild(b)
+                suds.append((b, 0, SIMD3<Float>(Float.random(in: -0.04...0.04), Float.random(in: 0.08...0.16), Float.random(in: -0.04...0.04))))
             }
         }
+        for k in suds.indices.reversed() {
+            var s = suds[k]
+            s.t += dt
+            let life: Float = 0.9
+            if s.t > life { s.e.removeFromParent(); suds.remove(at: k); continue }
+            s.e.position += s.v * dt
+            s.v *= 0.985
+            // 끝에서 살짝 부풀었다 톡 터짐
+            let u = s.t / life
+            let sc: Float = u < 0.85 ? 1 + 0.25 * u : max(0.01, 1.3 * (1 - (u - 0.85) / 0.15))
+            s.e.scale = SIMD3<Float>(repeating: sc)
+            suds[k] = s
+        }
+        // 거품이 다 없어진 팸은 덩어리를 치움
+        for d in dogs where d.foam <= 0 {
+            if let b = foamBalls[d.pid], !b.isEmpty, b.allSatisfy({ !$0.isEnabled }) { for e in b { e.removeFromParent() }; foamBalls[d.pid] = [] }
+        }
     }
+}
+
+extension PhysicallyBasedMaterial {
+    /// 샴푸 거품: 하얗고 부드럽게 빛을 받는 덩어리 (0.13.81 — 전엔 빛을 안 받는 흰 공이라 납작한 원판처럼 보였음)
+    @MainActor static let foam: PhysicallyBasedMaterial = {
+        var m = PhysicallyBasedMaterial()
+        m.baseColor = .init(tint: UIColor(white: 0.98, alpha: 1))
+        m.roughness = .init(floatLiteral: 0.55)
+        m.metallic = .init(floatLiteral: 0)
+        return m
+    }()
+    /// 비눗방울: 거의 투명한 무지갯빛 막
+    @MainActor static let bubble: PhysicallyBasedMaterial = {
+        var m = PhysicallyBasedMaterial()
+        m.baseColor = .init(tint: UIColor(red: 0.85, green: 0.93, blue: 1, alpha: 1))
+        m.roughness = .init(floatLiteral: 0.05)
+        m.metallic = .init(floatLiteral: 0.2)
+        m.blending = .transparent(opacity: .init(floatLiteral: 0.35))
+        return m
+    }()
 }

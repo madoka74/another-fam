@@ -511,6 +511,17 @@ final class Dog {
     }
 
     private func travelCore(_ dt: Float, to t0: SIMD2<Float>, reach: Float, fast: Int) -> Int {
+        // 0.13.81: 이미 들어와 있는 비켜 갈 둘레(가상 산책의 블랭키씨·그 팸 몸)는 지금 거리만큼 줄여서 봄 — 길찾기뿐 아니라 한 걸음씩 디딜 때도.
+        // 전엔 길찾기(다른 팸 둘레만 줄임)와 걸음(둘레 그대로)이 엇갈려, 산책을 시작한 자리(소파 곁) 바로 옆에 블랭키씨가 서 있으면
+        // 길은 있는데 첫 걸음부터 '갈 수 없는 칸'이라 막혀, 줄을 당겨도·앞에 서도 꼼짝 못 했음 (안아 옮겨야 했음)
+        let navX = s.room.nav
+        let exSaved = navX.extra
+        let me = xz
+        navX.extra = exSaved.map { (e: (c: SIMD2<Float>, r: Float)) -> (c: SIMD2<Float>, r: Float) in
+            let d = simd_distance(me, e.c)
+            return d < e.r ? (c: e.c, r: max(0, d - 0.04)) : e
+        }
+        defer { navX.extra = exSaved }
         // 목표가 내 몸 안이면(손에 든 간식·줄·내민 손 등) 몸 바깥 가장 가까운 곳으로 (0.10.9)
         let t = outsidePack(outsideUser(t0))
         let d = simd_distance(xz, t)
@@ -1187,6 +1198,47 @@ final class Dog {
     /// 이 물건 위에 있는지 (강아지가 올라가 있는 잠자리는 손으로 옮겨지지 않게)
     func isOn(_ p: Prop) -> Bool { p.top(at: pos) != nil }
 
+    /// 손이 몸에 닿은 자리 (세계, 닿지 않았으면 nil)
+    private(set) var touchPointW: SIMD3<Float>?
+    /// 거품을 마지막으로 문지른 때 (0.13.81 — 문지르는 동안 거품이 출렁이고 손 둘레로 비눗방울이 피어오름, PlaySession.foamShow)
+    private(set) var foamRubAt: Double = 0
+    private var latherAt: Double = 0
+    /// 거품 문지르는 소리 (0.13.81): 전엔 샴푸를 짤 때 한 번만 소리가 나고 문지르는 동안은 조용했음
+    private func lather() {
+        foamRubAt = s.now
+        guard s.now > latherAt else { return }
+        latherAt = s.now + Double.random(in: 0.34...0.46)
+        let bank = SoundBank.shared
+        bank.play(bank.has("lather") ? "lather" : "brush", on: entity, gain: -14, speed: Double.random(in: 0.92...1.08))
+    }
+
+    /// 볼일 자리(배변 패드·모래 화장실) 위에서 쉬지 않기 (0.13.81 — 모든 팸, 강아지·고양이): 볼일이 아닌데 몸(가운데·앞·뒤)이 그 위에 걸친 채
+    /// 멈춰 서면 곁 바닥으로 비켜 섬. 전엔 걷다 멈춘 자리가 패드면 그 위에 그대로 앉고·엎드리고·쉬었음 (실제 강아지·고양이는 볼일 자리에서 쉬지 않음)
+    private var toiletOffAt: Double = 0
+    private func stepOffToilet() -> Bool {
+        guard s.now > toiletOffAt, onPerch == nil, !baby, !s.hiddenForWalk, s.walkWorld?.hidesReal != true else { return false }
+        let f = SIMD3<Float>(fwd.x, 0, fwd.z) * (0.12 * g)
+        guard let t = s.props.first(where: { ($0.base == "pad" || $0.base == "litterbox") && $0.heldBy == nil && $0.entity.isEnabled
+            && ($0.top(at: pos) != nil || $0.top(at: pos + f) != nil || $0.top(at: pos - f) != nil) }), let h = t.footHalf else { return false }
+        toiletOffAt = s.now + 6
+        let c = SIMD2<Float>(t.pos.x, t.pos.z)
+        let r = simd_length(h) + 0.16 * g + 0.08
+        var d = xz - c
+        d = simd_length(d) > 0.02 ? simd_normalize(d) : SIMD2<Float>(fwd.x, fwd.z)
+        let nav = s.room.nav
+        for k in [0, 1, -1, 2, -2, 3, -3, 4] {
+            let a = Float(k) * .pi / 4
+            let q = c + SIMD2<Float>(d.x * cos(a) - d.y * sin(a), d.x * sin(a) + d.y * cos(a)) * r
+            guard nav.open || !nav.ready || nav.walkable(q.x, q.y), s.userDepth(q, 0.12 * g) <= 0,
+                  !s.props.contains(where: { ($0.base == "pad" || $0.base == "litterbox") && $0.heldBy == nil && $0.top(at: SIMD3<Float>(q.x, $0.pos.y, q.y)) != nil }) else { continue }
+            if anim.posture != standName && !anim.busy { anim.setPosture(standName) }
+            spot = q
+            begin(.wander)
+            return act == .wander
+        }
+        return false
+    }
+
     /// 이 점(세계 좌표)이 강아지 몸(관절들을 감싼 상자 + 털 두께) 가까이인지 — pad 는 세계 m (0.10.15 탭 거르기)
     func nearBody(_ w: SIMD3<Float>, pad: Float) -> Bool {
         guard entity.isEnabled else { return false }
@@ -1492,6 +1544,7 @@ final class Dog {
         var fastHit = false
         let headC: SIMD3<Float> = skin.T[J.head] + skin.R[J.head] * SIMD3<Float>(0, 0.02, 0.03)
         let a = skin.T[J.root], b = skin.T[J.chest]
+        var touchPt: SIMD3<Float>?
         for h in s.room.hands where h.seen {
             for pt in [h.palm, h.index, h.middle, h.thumb] {          // 쓰다듬을 땐 가운뎃손가락·엄지가 먼저 닿기도 함 (0.10.9)
                 let l = entity.convert(position: pt, from: nil)
@@ -1501,10 +1554,10 @@ final class Dog {
                 let c: SIMD3<Float> = a + ab * tt
                 let db = simd_distance(l, c)
                 if dh < 0.085 {
-                    touch = true
+                    touch = true; touchPt = pt
                     region = l.y < headC.y - 0.015 ? "chin" : "head"
                 } else if db < 0.098 {
-                    touch = true
+                    touch = true; touchPt = touchPt ?? pt
                     // 배는 몸 아래로 손이 들어갔을 때만 (0.10.0: 옆구리를 쓰다듬어도 배로 쳐서 매번 배를 보였음)
                     if region.isEmpty { region = l.y > c.y + 0.01 ? "back" : (l.y < c.y - 0.03 ? "belly" : "side") }
                 }
@@ -1513,10 +1566,12 @@ final class Dog {
         }
         if touch { touchT += dt; untouchT = 0; touchRegion = region } else { untouchT += dt; if untouchT > 0.4 { touchT = 0 } }
         touching = touch
+        touchPointW = touch ? touchPt : nil
         if touch || act == .held { lastTouchAt = s.now }
         // 0.13.72: 자는(또는 쓰다듬기 말고 다른 일을 하는) 팸의 거품도 문지르면 줄어듦 — 전엔 쓰다듬기 동작 안에서만 줄어, 자는 팸에게 샴푸를 쓰면
         // 아무리 문질러도 거품이 그대로였음. 자는 팸은 깨우지 않고 거품만 줄고, 다 헹궈지면 반짝임만 (몸 털기는 깨어 있을 때)
         if touch && foam > 0 && act != .petted && act != .held {
+            lather()
             foam = max(0, foam - 0.09 * dt)
             pet.clean = min(1, pet.clean + 0.12 * dt)
             if foam == 0 {
@@ -1661,7 +1716,11 @@ final class Dog {
             let L: Float = 0.12 * g
             let fp = pos + fwd * L, bp = pos - fwd * L
             let yf = supportY(fp.x, fp.z), yb = supportY(bp.x, bp.z), yc = supportY(pos.x, pos.z)
-            var sy = max(yc, (yf + yb) * 0.5)
+            // 0.13.81: 서서 걷는 동안엔 앞·뒷발이 디딘 높이로만 — 전엔 몸 가운데가 면 위면 그 높이(max)로 받쳐, 스크래처(5cm)·화장실을 길이로
+            // 걸어 나갈 때 앞발은 이미 바닥으로 내려섰는데 몸 가운데가 면을 벗어날 때까지 네 발이 다 면 높이에 떠서 걸었음(사용자: 떠서 움직이다 나중에 내려옴).
+            // 앉거나 누운 자세는 그대로 (몸 가운데가 방석·잠자리에 얹힘)
+            let lying = anim.posture != standName || anim.current.hasPrefix("sleep")
+            var sy = lying ? max(yc, (yf + yb) * 0.5) : (yf + yb) * 0.5
             // 0.13.71: 누운 자세는 배·옆구리가 몸 자리보다 2cm 남짓 아래까지 내려옴(눌린 살) — 맨바닥에선 바닥에 가려 안 보이지만, 방석·매트·담요
             // 위에선 그 면이 몸을 가려 몸이 매트 속으로 가라앉아 보였음 → 면 위에 누우면 그만큼 올려 면에 얹힘 (1cm 는 눌린 채로)
             let pn = anim.posture
@@ -1993,6 +2052,7 @@ final class Dog {
         case .idle:
             if holdStopAt > 0 && now > holdStopAt { holdStopAt = 0; anim.stop() }
             if (!script.isEmpty || scriptFace != nil) && now < until && scriptTick(dt) { return }
+            if script.isEmpty && scriptFace == nil && stepOffToilet() { return }
             if until > 0 && now < until {
                 if until - now > 1.5 && now > idleFidgetAt && !anim.busy { idleFidgetAt = now + Double.random(in: stage == .senior ? 4...8 : 2...4.5); fidget() }
                 return
@@ -2235,7 +2295,11 @@ final class Dog {
         let dir = (hx - xz) / max(d, 1e-4)
         let ex = min(d - lim, 1.2 * dt)                          // 한 화면에 끌리는 만큼 (초당 1.2m 까지 — 순간이동처럼 튀지 않게)
         let np = xz + dir * ex
-        if s.room.nav.walkable(np.x, np.y) && !intoFixed(np, goal: hx) { pos.x = np.x; pos.z = np.y }
+        // 0.13.81: 이미 갈 수 없는 칸(가구 곁·블랭키씨 둘레 등)에 서 있으면 줄이 끄는 쪽(손잡이 = 내가 선 곳)으로 끌려 나옴 — 벽 너머만 아니면.
+        // 전엔 끌린 자리도 갈 수 있는 칸이어야만 옮겨, 산책 시작 자리가 막혀 있으면 줄이 한도를 넘게 당겨져도 꼼짝 않았음
+        let nav = s.room.nav
+        let stuckHere = !nav.open && nav.ready && !nav.walkable(pos.x, pos.z) && !(nav.mask?.crossesWall(xz, np) ?? false)
+        if (nav.walkable(np.x, np.y) || stuckHere) && !intoFixed(np, goal: hx) { pos.x = np.x; pos.z = np.y }
         // 0.13.45: 끌리는 빠르기에 맞는 걸음으로 (전엔 늘 '걷기'(초당 37cm)인 채 초당 1.2m 까지 끌려 발은 느린데 몸만 빨리 미끄러졌음)
         pullV += (ex / max(dt, 1e-4) - pullV) * min(1, dt * 5)
         let lv = pullV > anim.gaitSpeed(gaitName(1)) * 1.1 ? 2 : (pullV > anim.gaitSpeed(gaitName(0)) * 1.1 ? 1 : 0)
@@ -2685,6 +2749,17 @@ final class Dog {
     }
 
     /// 가만있을 때의 작은 행동들 (나이·기분·자세에 맞게)
+    /// 최근 몸짓 (0.13.81 — 같은 몸짓을 잇달아 되풀이하지 않게)
+    private var fidgetHist: [Int] = []
+    /// 무게대로 하나 고르기 (최근 몸짓은 15%)
+    private func pickFidget(_ w0: [Float], set: Int) -> Int {
+        var w = w0
+        for h in fidgetHist where h / 100 == set && h % 100 < w.count { w[h % 100] *= 0.15 }
+        var rr = Float.random(in: 0...max(0.001, w.reduce(0, +))), k = w.count - 1
+        for (i, x) in w.enumerated() { rr -= x; if rr <= 0 { k = i; break } }
+        fidgetHist.append(set * 100 + k); if fidgetHist.count > 3 { fidgetHist.removeFirst() }
+        return k
+    }
     private func fidget() {
         guard !baby else { return }
         if cat { fidgetCat(); return }
@@ -2709,12 +2784,20 @@ final class Dog {
             }
         }
         w[29] = standing ? 0 : 1.6
+        // 0.13.81 몸짓 고르기 공통 규칙 (강아지·고양이): ① 방금(최근 3번) 한 몸짓은 덜(15%) 골라 같은 몸짓을 잇달아 되풀이하지 않음
+        // ② 아프거나 기운이 없으면 장난스러운 몸짓(빙글·구르기·덮치기·배 뒤집기·옆으로 기지개)은 드물게, 하품·졸기·눕기는 더 자주
+        let sick = !p.ill.isEmpty
+        let playK: Float = sick ? 0.1 : (0.3 + min(1, p.energy * 1.4) * 0.7)
+        for k in [12, 13, 14, 21, 26] { w[k] *= playK }
+        if sick || p.energy < 0.3 { for k in [1, 2, 7, 15, 23] { w[k] *= 1.8 } }
+        for h in fidgetHist where h / 100 == 0 && h < w.count { w[h] *= 0.15 }
         var r = 30
         for _ in 0..<6 {
             var rr = Float.random(in: 0...w.reduce(0, +)), k = 30
             for (i, x) in w.enumerated() { rr -= x; if rr <= 0 { k = i; break } }
             if ok(k) { r = k; break }
         }
+        fidgetHist.append(r); if fidgetHist.count > 3 { fidgetHist.removeFirst() }
         switch r {
         case 0: anim.setPosture("sit")
         case 1: anim.setPosture(stage == .senior ? "rest" : "down")
@@ -3439,7 +3522,7 @@ final class Dog {
             p.bond = min(1, p.bond + 0.0012 * dt)
             strokes += dt
             if brush { p.clean = min(1, p.clean + 0.03 * dt); if s.now > nextVoice { nextVoice = s.now + 0.7; fx("brush", gain: -18) } }
-            if foam > 0 { foam = max(0, foam - 0.09 * dt); p.clean = min(1, p.clean + 0.12 * dt); if foam == 0 { pet = p; begin(.idle, for: 2); anim.setPosture("stand"); anim.play("shake"); s.careFX(self, kind: 2); return } }
+            if foam > 0 { lather(); foam = max(0, foam - 0.09 * dt); p.clean = min(1, p.clean + 0.12 * dt); if foam == 0 { pet = p; begin(.idle, for: 2); anim.setPosture("stand"); anim.play("shake"); s.careFX(self, kind: 2); return } }
             // 한 번 쓰다듬는 동안의 '받는 모습'을 그때그때 정함 (0.10.1: 0.10.0 까지는 닿은 곳으로만 정해 늘 같은 몇 가지였고,
             // 옆구리도 배로 쳐서 몇 초면 거의 매번 배를 보였음). 나이·유대·기운·기분에 따라 다르고, 배 보이기는 드물게
             if petStyle.isEmpty { petStyle = pickPetStyle(p) }
@@ -4215,10 +4298,11 @@ final class Dog {
                 badPerches.append((pc.center, s.now + 300)); onPerch = nil; perchGoal = nil; perchAim = nil; begin(.idle, for: 0.5); return
             }
             if !turnTo(toP, dt, tol: 0.25, giveUp: actT > 6) { return }
+            if pos.y - (s.room.floorY ?? pos.y) < 0.1 { floorRef = xz }     // 0.13.81: 바닥에서 뛰어오른 자리 — 내려앉을 바닥이 이어져 있는지 볼 기준
             anim.play("jump_up", then: "stand")
             phase = 3; actT = 0
         case 3:
-            let u = min(1, max(0, (actT - 0.3) / 0.4))
+            let u = min(1, max(0, (actT - 0.34) / 0.44))     // 0.13.81: 웅크려 힘 모으는 .34초 뒤 떠서 .78초에 닿음 (jump_up·jump_down 과 맞춤)
             // 0.13.63 뛰는 길: 오를 땐 먼저 높이 오르고(빨리 올라 늦게 멈춤) 면 높이보다 조금(높이의 12% + 5cm) 더 떴다가 내려앉음 —
             // 전엔 높이를 고르게(smoothstep) 올려, 가로로 면 가장자리를 지날 때 아직 면 높이보다 낮아 가장자리를 뚫고 지나갔음.
             // 내려갈 땐 거꾸로 위에서 머물다 나중에 떨어짐 (위 면 가장자리를 뚫지 않게)
@@ -4229,7 +4313,7 @@ final class Dog {
             pos.y = fromP.y + dh * e + arc
             // 0.13.64: 발이 닿는 순간(뛰는 길 끝 0.7초)에 쿵 — 전엔 0.9초(닿고 0.2초 뒤)에 나서 무게감이 덜했음
             if u >= 1 && !landThumped { landThumped = true; fx("thump", gain: pc.lap ? -32 : -26) }
-            if actT > 0.9 {
+            if actT > 1.2 {     // 0.13.81: 닿은 뒤 웅크려 힘 죽이고 일어설 때까지
                 landThumped = false
                 onPerch = pc; phase = 4; perchAim = nil
                 perchVisits.removeAll { s.now - $0.at > 300 }; perchVisits.append((pc.center, s.now))
@@ -4388,13 +4472,13 @@ final class Dog {
             // 무게대로 떨어지는 포물선 (0.2초 웅크렸다 살짝 앞으로 뛰어 떨어짐). 가로는 고르게, 세로는 위로 0.8m/s 로 뜬 뒤 중력
             let h = max(0.05, fromP.y - toP.y), vy0: Float = 0.8
             let air = (vy0 + (vy0 * vy0 + 2 * 9.8 * h).squareRoot()) / 9.8
-            let t = max(0, actT - 0.2)
+            let t = max(0, actT - 0.38)     // 0.13.81: 내려다보며 웅크렸다(.25초) 밀어 나감 — jump_down 과 맞춤
             let u = min(1, t / air)
             pos.x = fromP.x + (toP.x - fromP.x) * u
             pos.z = fromP.z + (toP.z - fromP.z) * u
             pos.y = max(toP.y, fromP.y + vy0 * min(t, air) - 4.9 * min(t, air) * min(t, air))
             if t >= air && !landThumped { landThumped = true; fx("thump", gain: -24) }          // 닿는 순간 (0.13.64: 0.3초 늦었음)
-            if t > air + 0.3 { landThumped = false; perchGoal = nil; perchAim = nil; begin(.idle, for: 1) }
+            if t > air + 0.5 { landThumped = false; perchGoal = nil; perchAim = nil; begin(.idle, for: 1) }
         }
     }
     private var fromP = SIMD3<Float>(0, 0, 0), toP = SIMD3<Float>(0, 0, 0)
@@ -4551,16 +4635,30 @@ final class Dog {
             let a = c + d * (0.14 * self.g), b = c - d * (0.16 * self.g)
             return !nav.ready || nav.open || (nav.walkable(a.x, a.y) && nav.walkable(b.x, b.y))
         }
-        if let cell = nav.nearest(want.x, want.y, r: 2), simd_distance(nav.center(cell), want) < 0.2, !wall(nav.center(cell)), fits(nav.center(cell)) { perchSpot = nav.center(cell) }
+        // 0.13.81: 내려앉을 바닥에서 바닥에서 뛰어올랐던 자리까지 걸어갈 길이 있어야 — 갈 수 있는 칸이어도 선반·가구·벽 사이에 갇힌
+        // 작은 칸(다른 데와 이어지지 않음)에 내려앉으면, 거기서는 어디로 가는 길도 없어 탐험 중 고르는 일마다 '길 없음'으로 떨어져
+        // 그 자리에서 둘러보기·앉기·그루밍만 몇 분씩 되풀이했음(손뼉 칠 때까지). 몇 번 이어 뛰어 처음 자리와 멀어져도 바닥은 이어져 있음
+        let linked = { (c: SIMD2<Float>) -> Bool in
+            guard nav.ready, !nav.open, let r = self.floorRef else { return true }
+            return nav.path(from: c, to: r) != nil
+        }
+        if let cell = nav.nearest(want.x, want.y, r: 2), simd_distance(nav.center(cell), want) < 0.2, !wall(nav.center(cell)), fits(nav.center(cell)), linked(nav.center(cell)) { perchSpot = nav.center(cell) }
         else {
             let reach = k + 0.13 * g + 0.15
             var found: SIMD2<Float>?
             for a: Float in [0.5, -0.5, 1.0, -1.0, 1.6, -1.6, 2.4, -2.4, .pi] {
                 let d = SIMD2<Float>(dir.x * cos(a) - dir.y * sin(a), dir.x * sin(a) + dir.y * cos(a))
                 let c = xz + d * reach
-                if nav.walkable(c.x, c.y), !wall(c), fits(c), !others.contains(where: { simd_distance($0.xz, c) < 0.16 * $0.size + 0.14 * g }) { found = c; break }
+                if nav.walkable(c.x, c.y), !wall(c), fits(c), linked(c), !others.contains(where: { simd_distance($0.xz, c) < 0.16 * $0.size + 0.14 * g }) { found = c; break }
             }
-            if found == nil, let cell = nav.nearest(want.x, want.y, r: 8), !wall(nav.center(cell)) { found = nav.center(cell) }
+            if found == nil, let cell = nav.nearest(want.x, want.y, r: 8), !wall(nav.center(cell)), linked(nav.center(cell)) { found = nav.center(cell) }
+            if found == nil {
+                // 이어진 바닥을 조금 더 멀리(뛸 수 있는 거리 1.4배까지)
+                for a in stride(from: Float(0), to: 2 * .pi, by: .pi / 8) {
+                    let c = xz + SIMD2<Float>(cos(a), sin(a)) * reach * 1.4
+                    if nav.walkable(c.x, c.y), !wall(c), linked(c) { found = c; break }
+                }
+            }
             if found == nil {
                 // 둘레 어디에도 벽을 안 넘는 바닥이 없으면 올라온 자리(옛 perchSpot)로
                 for a in stride(from: Float(0), to: 2 * .pi, by: .pi / 8) {
@@ -4578,6 +4676,8 @@ final class Dog {
         perchWhines = 0
     }
     private var edgeP = SIMD3<Float>(0, 0, 0)
+    /// 마지막으로 바닥에서 뛰어오른 자리 (0.13.81)
+    private var floorRef: SIMD2<Float>?
     private var lapNext: Double = 0
     private var coughAt: Double = 0
     private var landY: Float = 0
@@ -5245,20 +5345,34 @@ extension Dog {
         guard !baby else { return }
         // 0.13.55: 탐험 중엔 눕거나 웅크려 자는 듯한 자세(식빵·옆으로·둥글게)를 하지 않음 — 짧게 서서·앉아 둘러보기만
         // (전엔 쉬는 틈마다 집에서처럼 식빵·둥글게를 골라 '탐험 가서 그냥 자고 있는' 모습이었음)
+        let p = pet
+        let sick = !p.ill.isEmpty
+        let standing = anim.posture == "stand"
         if s.explorePid == pid {
-            switch Int.random(in: 0..<6) {
+            // 0.13.81: 여섯 가지를 같은 확률로 고르던 것 → 무게 + 최근 것 덜 + 지금 자세로 할 수 있는 것만. 탐험 중엔 둘러보기·냄새·귀 쫑긋이 주이고
+            // 앉기·그루밍은 드물게 (뛰어내린 뒤 앉기 → 그루밍 → 둘러보기를 그 자리에서 되풀이하던 모습 줄임), 서 있으면 꼬리 살랑·기지개도
+            var w: [Float] = [2.2, standing ? 1.2 : 0, 1.4, standing ? 0.6 : 0, anim.posture == "sit" ? 0.5 : 0, 1.6, standing ? 0.5 : 0, 0.8, anim.posture == "sit" ? 1.2 : 0]
+            if sick || p.energy < 0.3 { w[3] *= 2; w[7] *= 2 }
+            switch pickFidget(w, set: 2) {
             case 0: anim.overlay(Bool.random() ? "look_l" : "look_r")
-            case 1: if anim.posture == "stand" { anim.play("look_back", then: "stand") } else { anim.overlay("tilt_r") }
+            case 1: anim.play("look_back", then: "stand")
             case 2: anim.overlay("ear_perk")
             case 3: anim.setPosture("sit")
-            case 4: if anim.posture == "sit" { anim.play("groom_face", then: "sit") } else { anim.overlay("look_l") }
-            default: anim.overlay("sniff_air")
+            case 4: anim.play("groom_face", then: "sit")
+            case 5: anim.overlay("sniff_air")
+            case 6: anim.play(Bool.random() ? "stretch_front" : "stretch_back")
+            case 7: anim.overlay("blink_slow")
+            default: anim.setPosture("stand")
             }
             return
         }
-        let p = pet
         let young = stage == .social || stage == .juvenile
-        switch Int.random(in: 0..<24) {
+        // 0.13.81: 24가지를 같은 확률로 → 같은 무게에서 최근 것 덜·아프거나 기운 없으면 장난(덮치기·옆으로 눕기) 드물게·하품·졸림 자주
+        var cw = [Float](repeating: 1, count: 24)
+        let playK: Float = sick ? 0.1 : (0.3 + min(1, p.energy * 1.4) * 0.7)
+        cw[18] *= playK; cw[19] *= playK
+        if sick || p.energy < 0.3 { for k in [2, 3, 4, 11, 12, 20] { cw[k] *= 1.8 } }
+        switch pickFidget(cw, set: 1) {
         case 0, 1: anim.setPosture("sit")
         case 2, 3: anim.setPosture("loaf")
         case 4: anim.setPosture(p.energy < 0.5 ? "curl" : "down")
@@ -5453,7 +5567,7 @@ extension Dog {
             p.bond = min(1, p.bond + 0.001 * dt)
             strokes += dt
             if brush { p.clean = min(1, p.clean + 0.04 * dt); if s.now > nextVoice { nextVoice = s.now + 0.7; fx("brush", gain: -18) } }     // 긴 털 고양이는 빗질이 더 중요
-            if foam > 0 { foam = max(0, foam - 0.09 * dt); p.clean = min(1, p.clean + 0.12 * dt); if foam == 0 { pet = p; begin(.idle, for: 2); anim.setPosture("stand"); anim.play("shake"); s.careFX(self, kind: 2); return } }
+            if foam > 0 { lather(); foam = max(0, foam - 0.09 * dt); p.clean = min(1, p.clean + 0.12 * dt); if foam == 0 { pet = p; begin(.idle, for: 2); anim.setPosture("stand"); anim.play("shake"); s.careFX(self, kind: 2); return } }
             // 배: 믿음이 깊지 않으면 싫어함
             if touchRegion == "belly" && p.bond < 0.6 && strokes > 0.8 {
                 pet = p

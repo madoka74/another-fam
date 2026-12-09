@@ -328,13 +328,15 @@ final class DogSkin {
                 // 홍채·동공은 감을 때 더 빨리 납작해져, 다 감으면 검은 테만 가는 선으로 남음
                 holder.orientation = Q.ry(s * 0.10)
                 // 0.13.26: 눈을 85% 크기로 — 사진 속 친칠라보다 눈이 얼굴에서 너무 커 보였음 (눈 자리·감기 계산은 그대로)
-                eyeS = SIMD3<Float>(0.85, 0.78, 0.85)                  // 살짝 아몬드 꼴 (위아래가 조금 좁음) — 감기 계산(매 화면 holder 크기)에 곱함
+                // 0.13.81: 85%·아몬드 꼴 → 92%·거의 둥글게 (사진 2장: 친칠라 눈은 얼굴에서 크고 동그랗게 앞을 봄 — 작은 아몬드 눈이 털에 묻혀
+                // 옆을 보는 구슬처럼 보였음). 눈 지름도 tools/dogrig.py EYE_R .0115 → .0128
+                eyeS = SIMD3<Float>(0.92, 0.9, 0.92)                   // 지름 ≈ 털 포함 얼굴 너비의 15% (사진 비율). 감기 계산(매 화면 holder 크기)에 곱함
                 let iris = ModelEntity(mesh: .generateSphere(radius: D.eyeR), materials: [em])
                 iris.scale = SIMD3<Float>(1, 1, 0.6)
                 holder.addChild(iris)
                 let pupil = ModelEntity(mesh: .generateSphere(radius: 1), materials: [DogSkin.plain(SIMD3<Float>(0.02, 0.02, 0.02), rough: 0.1)])
                 pupil.position = SIMD3<Float>(0, 0, D.eyeR * 0.52)
-                pupil.scale = SIMD3<Float>(D.eyeR * 0.25, D.eyeR * 0.44, D.eyeR * 0.16)      // 0.13.26: 사진처럼 작은 동공 (밝은 곳의 고양이)      // 0.13.6: 실내 사진처럼 둥근 편 (가는 세로 동공은 뱀눈처럼 보였음)
+                pupil.scale = SIMD3<Float>(D.eyeR * 0.40, D.eyeR * 0.50, D.eyeR * 0.16)      // 0.13.81: 사진처럼 둥글고 큰 동공 (실내)      // 0.13.26: 사진처럼 작은 동공 (밝은 곳의 고양이)      // 0.13.6: 실내 사진처럼 둥근 편 (가는 세로 동공은 뱀눈처럼 보였음)
                 holder.addChild(pupil)
                 let rim = ModelEntity(mesh: .generateSphere(radius: D.eyeR * 1.13), materials: [DogSkin.plain(SIMD3<Float>(0.08, 0.075, 0.075), rough: 0.5)])
                 rim.position = SIMD3<Float>(0, 0, -D.eyeR * 0.32)

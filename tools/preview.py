@@ -94,9 +94,9 @@ for(const nm of names){ const [name,azo]=nm.split('@'); const s=new THREE.Scene(
   const m=new THREE.MeshStandardMaterial({map:fur,color:c,roughness:0.9,alphaTest:k==0?0:Math.min(0.97,0.14+0.84*t),side:THREE.FrontSide});
   grp.add(new THREE.Mesh(g,m)); }
  const em=new THREE.MeshStandardMaterial({color:J.cat?(J.age!==null&&J.age<50?0x5478a8:0x6b99bd):(J.cocker?0x1c0f08:0x0b0705),roughness:0.08});
- for(const e of J.eyes){ const op=J.open===undefined?1:Math.max(.12,J.open); const eg=new THREE.Group(); eg.position.fromArray(e); if(J.cat){ eg.position.z-=.0012*J.noseS; } const es=J.cat?.85:(J.cocker?1:.86); eg.scale.set(es,op*es*(J.cat?.92:1),es); grp.add(eg);
+ for(const e of J.eyes){ const op=J.open===undefined?1:Math.max(.12,J.open); const eg=new THREE.Group(); eg.position.fromArray(e); if(J.cat){ eg.position.z-=.0012*J.noseS; } const es=J.cat?.92:(J.cocker?1:.86); eg.scale.set(es,op*es*(J.cat?.98:1),es); grp.add(eg);
   if(J.cat){ const ir=new THREE.Mesh(new THREE.SphereGeometry(J.eyeR,24,16),em); ir.scale.set(1,1,.6); eg.add(ir);
-   const pu=new THREE.Mesh(new THREE.SphereGeometry(1,16,12),new THREE.MeshStandardMaterial({color:0x050505,roughness:.1})); pu.position.z=J.eyeR*.52; pu.scale.set(J.eyeR*.25,J.eyeR*.44,J.eyeR*.16); eg.add(pu);
+   const pu=new THREE.Mesh(new THREE.SphereGeometry(1,16,12),new THREE.MeshStandardMaterial({color:0x050505,roughness:.1})); pu.position.z=J.eyeR*.52; pu.scale.set(J.eyeR*.40,J.eyeR*.50,J.eyeR*.16); eg.add(pu);
    const rim=new THREE.Mesh(new THREE.SphereGeometry(J.eyeR*1.13,24,16),new THREE.MeshStandardMaterial({color:0x151313,roughness:.5})); rim.position.z=-J.eyeR*.32; rim.scale.set(1,1,.6); eg.add(rim); }
   else { const m=new THREE.Mesh(new THREE.SphereGeometry(J.eyeR,24,16),em); eg.add(m);
    const rim=new THREE.Mesh(new THREE.SphereGeometry(J.eyeR*1.16,24,16),new THREE.MeshStandardMaterial({color:J.cocker?0x1a0f0a:0x0e0c0c,roughness:.6})); rim.position.z=-J.eyeR*.30; rim.scale.set(1,1,.65); eg.add(rim); } }

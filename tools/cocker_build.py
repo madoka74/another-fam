@@ -8,6 +8,7 @@
 사용: python3 tools/cocker_build.py"""
 import os, sys, json, struct
 os.environ["AF_SPECIES"] = "dog"
+os.environ["AF_LOOK"] = "cocker"     # 0.13.81: 코카 뒷다리 뼈 (dogrig)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np
 from scipy.spatial import cKDTree
@@ -46,10 +47,11 @@ def sdf_core(p):
         d = smin(d, sd_cone(p, (s*.036, .146, .066), (s*.040, .085, .058), .028, .0185), .018)
         d = smin(d, sd_cone(p, (s*.040, .085, .058), (s*.040, .034, .066), .0185, .0145), .006)
         d = smin(d, sd_ell(p, (s*.040, .0150, .077), (.0185, .0150, .0240)), .008)   # 크고 둥근 발
-        d = smin(d, sd_cone(p, (s*.038, .146, -.104), (s*.042, .090, -.084), .037, .0215), .02)
-        d = smin(d, sd_cone(p, (s*.042, .090, -.084), (s*.042, .048, -.124), .0205, .0135), .006)
-        d = smin(d, sd_cone(p, (s*.042, .048, -.124), (s*.042, .022, -.116), .0135, .0135), .004)
-        d = smin(d, sd_ell(p, (s*.042, .0150, -.108), (.0185, .0150, .0240)), .008)
+        # 0.13.81: 뒷다리 뼈(dogrig 코카)를 따라 — 무릎 뒤·위로, 짧은 정강이, 높은 비절
+        d = smin(d, sd_cone(p, (s*.038, .146, -.104), (s*.042, .088, -.093), .037, .0215), .02)
+        d = smin(d, sd_cone(p, (s*.042, .088, -.093), (s*.042, .052, -.118), .0205, .0135), .006)
+        d = smin(d, sd_cone(p, (s*.042, .052, -.118), (s*.042, .022, -.112), .0135, .0135), .004)
+        d = smin(d, sd_ell(p, (s*.042, .0150, -.106), (.0185, .0150, .0240)), .008)
     return d
 
 

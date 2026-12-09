@@ -140,6 +140,16 @@ def fur_fields(v, n, part):
         comb[cheek] = np.stack([np.sign(x[cheek]) * .45, np.full(cheek.sum(), -.20), np.full(cheek.sum(), -.55)], 1)
         face = (z > .148) & (y < .222)
         L = np.where(face, np.minimum(L, .016), L)
+        # 0.13.81 얼굴 판(사진 2장 — 눈·코·이마·눈 사이·주둥이 둘레가 짧고 매끈한 털, 그 둘레를 볼·턱 갈기가 둥글게 감쌈): 전엔 얼굴 앞도
+        # 1.4~3.6cm 털이 사방으로 서서 눈이 털 속에 묻혀 작아 보이고 얼굴이 털 뭉치(대걸레)처럼 보였음 → 앞을 보는 얼굴 판 전체를 짧게(6~10mm),
+        # 결은 코에서 바깥으로 눕힘. 판 가장자리(눈 바깥 ~ 볼)로 갈수록 길어져 볼 갈기와 이어짐 (한 곳만 바꾸지 않고 얼굴 전체 털 길이 분포를 바꿈)
+        fz = ss(z, .118, .142) * (1 - ss(np.abs(x), .030, .046)) * (1 - ss(y, .238, .252)) * ss(y, .168, .180)
+        L = L * (1 - fz) + np.minimum(L, .006 + .004 * ss(np.abs(x), .012, .034)) * fz
+        lg = np.where(head, lg * (1 - .85 * fz), lg)        # 뭉쳐 선 가닥 없이 벨벳처럼
+        rad = v - np.array(NOSE)
+        rad[:, 2] = -.6
+        rad /= np.linalg.norm(rad, axis=1, keepdims=True) + 1e-9
+        comb[head] = comb[head] * (1 - fz[head, None]) + rad[head] * fz[head, None]
         for s in (1, -1):
             de = np.linalg.norm(v - np.array([s * EYE[0], EYE[1], EYE[2]]), axis=1)
             L *= .06 + .94 * ss(de, .013, .031)

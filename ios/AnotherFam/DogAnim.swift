@@ -92,7 +92,7 @@ final class DogAnimator {
     func clipDur(_ n: String) -> Float { (D.clips[n]?.dur ?? 1) / max(0.1, rate) }
     func gaitSpeed(_ n: String) -> Float { (D.clips[n]?.speed ?? 0) * rate * growth.g }
     /// 제자리 돌기 걸음(pivot_l·r)이 디딘 발을 땅에 붙인 채 도는 빠르기 (라디안/초) — tools/dog_anim.py PIVOT_W 와 같은 값 (0.13.45)
-    static let pivotW: Float = 2.0
+    static let pivotW: Float = 3.2     // 0.13.81: 2.0 → 3.2 (제자리 잔걸음 머뭇거림)
     /// 지금 제자리 돌기 걸음을 하는 중이면 그 도는 빠르기 (섞이는 동안은 그만큼만), 아니면 nil
     /// 제자리 돌기에서 걷기로 막 바꾼 동안 남은 도는 빠르기 (섞는 동안 줄어듦) — 걸으며 마저 돌 때 갑자기 느려지지 않게
     var pivotCarry: Float { gait != nil && !(gait!.hasPrefix("pivot")) ? fromPivot * (1 - min(1, fade)) : 0 }

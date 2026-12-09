@@ -34,6 +34,9 @@ struct Greenhouse {
     var shelves: [Shelf] = []
     /// 나비가 내려앉는 꽃 자리 (저장 좌표)
     var flowers: [SIMD3<Float>] = []
+    /// 집 자리 (0.13.81): 집 안 칸 + 집 안 칸에 둘러싸인 빈 칸(스캔 안 된 벽장·두꺼운 벽 등) — 비·눈을 내리지 않는 기준.
+    /// 벽 두께·스캔 안 된 곳은 집 안 칸이 아니라, 그 자리에 바깥 비가 내려 방 안에서 보였음
+    var footprint: [UInt8] = []
     /// 밤 등불 (저장 좌표) — 나방이 모여듦
     var lamps: [SIMD3<Float>] = []
     /// 유리 밖 잔디의 참새 (저장 좌표)
@@ -76,6 +79,19 @@ extension WalkEnv {
             for j in max(0, j0)...min(H - 1, j1) { for i in max(0, i0)...min(W - 1, i1) where ins[j * W + i] == 0 { ins[j * W + i] = 2 } }
         }
         gh.inside = ins
+        // 집 자리: 바깥(격자 가장자리)에서 집 안 칸을 지나지 않고 닿는 빈 칸만 바깥, 나머지(둘러싸인 빈 칸)는 집 자리
+        var outside = [Bool](repeating: false, count: W * H)
+        var stack: [Int] = []
+        for i in 0..<W { for j in [0, H - 1] where ins[j * W + i] == 0 && !outside[j * W + i] { outside[j * W + i] = true; stack.append(j * W + i) } }
+        for j in 0..<H { for i in [0, W - 1] where ins[j * W + i] == 0 && !outside[j * W + i] { outside[j * W + i] = true; stack.append(j * W + i) } }
+        while let c = stack.popLast() {
+            let i = c % W, j = c / W
+            for (a, b) in [(i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1)] where a >= 0 && b >= 0 && a < W && b < H {
+                let n = b * W + a
+                if !outside[n] && ins[n] == 0 { outside[n] = true; stack.append(n) }
+            }
+        }
+        gh.footprint = outside.map { $0 ? 0 : 1 }
         // 방: 문 줄 칸을 막고 4방향 흐름 채우기 (문이 없는 공간은 이어진 곳 하나)
         var bar = [Bool](repeating: false, count: W * H)
         for d in map.doors {
@@ -174,14 +190,27 @@ extension WalkEnv {
                 let o2 = map.ex * out.x + map.ez * out.y
                 let o3 = simd_normalize(V3(o2.x, 0, o2.y))
                 let mid = (A + B) / 2
+                // 0.13.81: 모서리 틈 — 벽 끝이 맞닿는 벽 면에 딱 붙기만 해 그 줄 사이로 뒤(바깥·하늘)가 가늘게 비쳤음 (거의 모든 모서리).
+                // 진짜 벽 끝에서, 맞닿는 벽 뒤로 갈 때만 그 부분 두께 + 1cm 늘림 (fences 와 같은 규칙)
+                let atA = k0 == 0, atB = k1 == n - 1
+                func ext(_ th: Float) -> (SIMD3<Float>, Float) {          // (가운데, 반 길이)
+                    let ea = atA ? cornerExt(wi, atB: false, th) : 0, eb = atB ? cornerExt(wi, atB: true, th) : 0
+                    return (mid + d3 * ((eb - ea) / 2), L / 2 + (ea + eb) / 2)
+                }
+                func ends(_ th: Float) -> (SIMD3<Float>, SIMD3<Float>) {
+                    let ea = atA ? cornerExt(wi, atB: false, th) : 0, eb = atB ? cornerExt(wi, atB: true, th) : 0
+                    return (A - d3 * ea, B + d3 * eb)
+                }
                 if kinds[k0] {
                     gh.glass.append((a, b, w.n))
                     // 벽돌 낮은 벽 (55cm) + 흰 나무 창턱 — 앞면 = 벽 줄
-                    brick.box(mid + o3 * 0.09 + V3(0, 0.275, 0), V3(L / 2, 0.275 + dz, 0.09), ax: d3, az: o3, tile: 0.8)
-                    cap.box(mid + o3 * 0.1 + V3(0, 0.57 + dz, 0), V3(L / 2, 0.02, 0.1), ax: d3, az: o3, tile: 1)
+                    let (bm, bh) = ext(0.19), (cm, ch) = ext(0.21)
+                    brick.box(bm + o3 * 0.09 + V3(0, 0.275, 0), V3(bh, 0.275 + dz, 0.09), ax: d3, az: o3, tile: 0.8)
+                    cap.box(cm + o3 * 0.1 + V3(0, 0.57 + dz, 0), V3(ch, 0.02, 0.1), ax: d3, az: o3, tile: 1)
                     // 유리 (두 면) + 흰 철골: 세로 살 70cm 남짓마다, 가로 살 셋
                     let y0: Float = 0.59, y1 = H
-                    let g0 = A + o3 * 0.06, g1 = B + o3 * 0.06
+                    let (ga, gb) = ends(0.07)
+                    let g0 = ga + o3 * 0.06, g1 = gb + o3 * 0.06
                     glass.quad(g0 + V3(0, y0, 0), g1 + V3(0, y0, 0), g1 + V3(0, y1, 0), g0 + V3(0, y1, 0), normal: -o3)
                     glass.quad(g1 + V3(0, y0, 0), g0 + V3(0, y0, 0), g0 + V3(0, y1, 0), g1 + V3(0, y1, 0), normal: o3)
                     let nm = max(1, Int((L / 0.7).rounded()))
@@ -189,8 +218,9 @@ extension WalkEnv {
                         let q = A + d3 * (L * Float(m) / Float(nm)) + o3 * 0.06
                         frame.box(q + V3(0, (y0 + y1) / 2, 0), V3(0.016, (y1 - y0) / 2, 0.024), ax: d3, az: o3, tile: 1)
                     }
+                    let (fm3, fh) = ext(0.09)
                     for y in [y0 + 0.02, Float(1.75), y1 - 0.03] {
-                        frame.box(mid + o3 * 0.06 + V3(0, y + dz, 0), V3(L / 2, 0.016, 0.024), ax: d3, az: o3, tile: 1)
+                        frame.box(fm3 + o3 * 0.06 + V3(0, y + dz, 0), V3(fh, 0.016, 0.024), ax: d3, az: o3, tile: 1)
                     }
                     // 창가 (고양이 구경 자리): 유리 앞 30cm 바닥이 걸을 수 있는 곳이면 1m 마다
                     var s: Float = 0.4
@@ -202,10 +232,21 @@ extension WalkEnv {
                 } else {
                     // 벽돌 벽 (집 안끼리 맞댄 벽): 앞면 하나 + 위 갓돌. 담쟁이가 군데군데 타고 오름
                     gh.solid.append((a, b, w.n))
-                    let f0 = A + o3 * 0.001, f1 = B + o3 * 0.001
+                    let (wa, wb) = ends(0.03)
+                    let f0 = wa + o3 * 0.001, f1 = wb + o3 * 0.001
+                    let u0 = -simd_distance(wa, A) / 0.8, u1 = (L + simd_distance(wb, B)) / 0.8
                     wallIn.quad(f0, f1, f1 + V3(0, H, 0), f0 + V3(0, H, 0), normal: -o3,
-                                uv: (V2(0, 0), V2(L / 0.8, 0), V2(L / 0.8, H / 0.8), V2(0, H / 0.8)))
-                    cap.box(mid + o3 * 0.03 + V3(0, H - 0.02 + dz, 0), V3(L / 2, 0.03, 0.03), ax: d3, az: o3, tile: 1)
+                                uv: (V2(u0, 0), V2(u1, 0), V2(u1, H / 0.8), V2(u0, H / 0.8)))
+                    let (cm, ch) = ext(0.07)
+                    cap.box(cm + o3 * 0.03 + V3(0, H - 0.02 + dz, 0), V3(ch, 0.03, 0.03), ax: d3, az: o3, tile: 1)
+                    // 0.13.81: 같은 벽 줄에서 벽돌벽이 유리창으로 바뀌는 끝엔 벽 두께 마구리(13cm)를 세움 — 벽돌벽은 앞면 한 장뿐이라
+                    // 그 끝 모서리와 유리 사이로 뒤가 가는 줄로 비쳤음
+                    for (isEnd, e) in [(!atA, A), (!atB, B)] where isEnd {
+                        let nd: SIMD3<Float> = e == A ? -d3 : d3
+                        let p0 = e + o3 * 0.001, p1 = e + o3 * 0.13
+                        wallIn.quad(p0, p1, p1 + V3(0, H, 0), p0 + V3(0, H, 0), normal: nd, uv: (V2(0, 0), V2(0.16, 0), V2(0.16, H / 0.8), V2(0, H / 0.8)))
+                        wallIn.quad(p1, p0, p0 + V3(0, H, 0), p1 + V3(0, H, 0), normal: -nd, uv: (V2(0, 0), V2(0.16, 0), V2(0.16, H / 0.8), V2(0, H / 0.8)))
+                    }
                     var s: Float = rng.f(0.2...0.9)
                     while s < L - 0.2 {
                         let base = A + d3 * s
@@ -549,8 +590,8 @@ extension WalkEnv {
         let pw: Float = 0.7, pr = (LA + 5, LB + 5)
         groundStrip("dirt", -pr.0 - pw, pr.0 + pw, pr.1 - pw, pr.1 + pw, y: 0.004, tile: 2, k: 0.95)
         groundStrip("dirt", -pr.0 - pw, pr.0 + pw, -pr.1 - pw, -pr.1 + pw, y: 0.004, tile: 2, k: 0.95)
-        groundStrip("dirt", pr.0 - pw, pr.0 + pw, -pr.1 + pw, pr.1 - pw, y: 0.005, tile: 2, k: 0.95)
-        groundStrip("dirt", -pr.0 - pw, -pr.0 + pw, -pr.1 + pw, pr.1 - pw, y: 0.005, tile: 2, k: 0.95)
+        groundStrip("dirt", pr.0 - pw, pr.0 + pw, -pr.1 + pw, pr.1 - pw, y: 0.012, tile: 2, k: 0.95)
+        groundStrip("dirt", -pr.0 - pw, -pr.0 + pw, -pr.1 + pw, pr.1 - pw, y: 0.012, tile: 2, k: 0.95)      // 0.13.81: 가로 길(0.4cm)과 모서리에서 겹침 — 1mm 차이였음
         // 마을 길 (정원 밖, 양쪽)
         groundStrip("dirt", -150, 150, LB + 22 - 1.6, LB + 22 + 1.6, y: 0.003, tile: 2.5, k: 0.9)
         groundStrip("dirt", -150, 150, -LB - 22 - 1.6, -LB - 22 + 1.6, y: 0.003, tile: 2.5, k: 0.9)

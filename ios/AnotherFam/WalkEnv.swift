@@ -287,6 +287,31 @@ final class WalkEnv {
     /// 벽 줄마다 경계 — 0.13.31: 그림 한 장(얇은 판) 대신 입체 (어나더 스페이스 규칙 '바깥 장소 = 그 테마의 입체 울타리').
     /// 집 앞: 낮은 벽돌 담 + 갓돌 · 공원: 나무 기둥·가로대 울타리 + 뒤 생울타리 덤불 · 바닷가: 말뚝·밧줄 + 모래 언덕 풀 무더기.
     /// 벽 앞면(걸을 수 있는 쪽)에서 바깥으로만 세움 — 걷는 곳을 좁히지 않음. 문 자리는 비움(벽 줄에 없음)
+    /// 벽 끝 늘림 (0.13.81, 어나더 스페이스 '모서리 늘림'과 같은 규칙을 모든 벽에): 벽 wi 의 끝(a 또는 b)에서 같은 점을 나누는 다른 벽이
+    /// 있고, 늘린 쪽이 그 벽의 뒤(바깥)면 th 만큼 늘림 — 두 벽이 모서리에서 딱 맞닿기만 해 생기는 틈(뒤가 비침)을 메움.
+    /// 늘린 끝이 다른 벽 면과 같은 평면에 놓이지 않게 th 는 '그 벽 두께 + 1cm'. 반대로 방 안쪽(ㄱ자 안쪽 모서리)으로 튀어나가면 늘리지 않음
+    func cornerExt(_ wi: Int, atB: Bool, _ th: Float) -> Float {
+        let ws = map.walls
+        guard wi < ws.count else { return 0 }
+        let w = ws[wi]
+        let len = simd_distance(w.a, w.b)
+        guard len > 0.01 else { return 0 }
+        let p = atB ? w.b : w.a
+        let d = (w.b - w.a) / len * (atB ? 1 : -1)
+        let x = p + d * 0.05
+        var best: (Float, Int)?
+        for (vi, v) in ws.enumerated() where vi != wi {
+            let e = min(simd_distance(v.a, p), simd_distance(v.b, p))
+            if e < 0.06, best == nil || e < best!.0 { best = (e, vi) }
+        }
+        guard let vi = best?.1 else { return 0 }
+        let v = ws[vi]
+        let vl = simd_distance(v.a, v.b)
+        guard vl > 0.01 else { return 0 }
+        if abs(simd_dot((v.b - v.a) / vl, d)) > 0.95 { return 0 }          // 같은 줄로 이어지는 벽: 틈 없음
+        return simd_dot(x - v.a, -v.n) > 0 ? th : 0
+    }
+
     private func fences() {
         guard place != .real, place != .greenhouse else { return }          // 온실은 벽마다 유리벽·벽돌벽 (greenhouseWalls)
         var wall = WMesh(), cap = WMesh(), post = WMesh(), rail = WMesh(), rope = WMesh(), leafL = WMesh(), leafD = WMesh(), part = WMesh()
@@ -298,6 +323,17 @@ final class WalkEnv {
             if let c = map.cell(p), map.walk.count > c, map.walk[c] != 0 { return true }
             let k = SIMD2<Int32>(Int32((p.x / fc).rounded(.down)), Int32((p.y / fc).rounded(.down)))
             return (fm[k] ?? 0) > 0.04
+        }
+        // 0.13.81: 방 사이 칸막이는 두 방이 각자 세우므로 벽 두께가 10cm 안팎이면 두 칸막이가 같은 자리에 겹쳐(앞뒤 면이 같은 평면) 깜빡였음 —
+        // 이미 세운 칸막이 자리(평면, 바깥으로 10cm 띠)와 겹치는 구간은 건너뜀
+        var partBands: [(a: SIMD2<Float>, d: SIMD2<Float>, o: SIMD2<Float>, L: Float)] = []
+        func partCovered(_ q: SIMD2<Float>) -> Bool {
+            for b in partBands {
+                let r = q - b.a
+                let al = simd_dot(r, b.d), of = simd_dot(r, b.o)
+                if al > -0.02 && al < b.L + 0.02 && of > -0.03 && of < 0.13 { return true }
+            }
+            return false
         }
         for (wi, w) in map.walls.enumerated() {
             let len = simd_distance(w.a, w.b)
@@ -330,13 +366,30 @@ final class WalkEnv {
                 k0 = k1 + 1
                 if inner[k1] {
                     // 방 사이 칸막이: 벽 줄에서 바깥으로 10cm 두께, 1.1m (공원: 다듬은 생울타리 · 바닷가: 판자 · 집 앞: 벽돌)
-                    part.box(mid + out * 0.05 + V3(0, 0.55 + dz, 0), V3(L / 2, 0.55 + dz, 0.05), ax: dir, az: out, tile: 0.8)
+                    // 0.13.81: 이미 세운 칸막이와 겹치는 곳은 빼고, 모서리(벽 끝)에선 맞닿는 벽 뒤로 11cm 늘려 틈을 메움
+                    let ea: Float = atA ? cornerExt(wi, atB: false, 0.11) : 0, eb: Float = atB ? cornerExt(wi, atB: true, 0.11) : 0
+                    let n5 = max(1, Int((L / 0.05).rounded(.up)))
+                    var free: [Bool] = []
+                    for m in 0..<n5 { free.append(!partCovered(a2 + dir2 * (L * (Float(m) + 0.5) / Float(n5)) + out2 * 0.05)) }
+                    var m0 = 0
+                    while m0 < n5 {
+                        var m1 = m0
+                        while m1 + 1 < n5 && free[m1 + 1] == free[m0] { m1 += 1 }
+                        if free[m0] {
+                            let s0 = L * Float(m0) / Float(n5) - (m0 == 0 ? ea : 0), s1 = L * Float(m1 + 1) / Float(n5) + (m1 == n5 - 1 ? eb : 0)
+                            let c = a + dir * ((s0 + s1) / 2)
+                            part.box(c + out * 0.05 + V3(0, 0.55 + dz, 0), V3((s1 - s0) / 2, 0.55 + dz, 0.05), ax: dir, az: out, tile: 0.8)
+                        }
+                        m0 = m1 + 1
+                    }
+                    partBands.append((a2, dir2, out2, L))
                     continue
                 }
                 switch place {
                 case .alley:
-                    let ea: Float = atA ? 0.12 : 0, eb: Float = atB ? 0.12 : 0
-                    let ca: Float = ea + 0.02, cb: Float = eb + 0.02
+                    // 0.13.81: 모서리 늘림은 맞닿는 벽 뒤로 갈 때만, 담 두께(24cm) + 1cm — 전엔 늘 12cm 라 바깥 모서리 네모(24×24cm)가 반만 메워졌음
+                    let ea: Float = atA ? cornerExt(wi, atB: false, 0.25) : 0, eb: Float = atB ? cornerExt(wi, atB: true, 0.25) : 0
+                    let ca: Float = ea > 0 ? 0.28 : 0.02, cb: Float = eb > 0 ? 0.28 : 0.02
                     wall.box(mid + dir * ((eb - ea) / 2) + out * 0.12 + V3(0, 0.5, 0), V3(L / 2 + (ea + eb) / 2, 0.5 + dz, 0.12), ax: dir, az: out, tile: 0.8)
                     cap.box(mid + dir * ((cb - ca) / 2) + out * 0.12 + V3(0, 1.03 + dz, 0), V3(L / 2 + (ca + cb) / 2, 0.03, 0.15), ax: dir, az: out, tile: 0.8)
                 case .park:
@@ -442,6 +495,7 @@ final class WalkEnv {
             var top = WMesh(), side = WMesh()
             for k in group {
                 let h = fm[k] ?? 0
+                guard h >= 0.03 else { continue }           // 0.13.81: 바닥(0.6cm)과 거의 같은 높이의 얇은 깔개 기둥은 그리지 않음 (바닥과 겹쳐 깜빡임)
                 let u0 = Float(k.x) * fc, v0 = Float(k.y) * fc
                 let c = [Q(V2(u0, v0), 0), Q(V2(u0 + fc, v0), 0), Q(V2(u0 + fc, v0 + fc), 0), Q(V2(u0, v0 + fc), 0)]
                 let up = V3(0, h, 0)
@@ -494,12 +548,13 @@ final class WalkEnv {
         // 블랭키씨 길: 우리 쪽 보도(전봇대 안쪽) · 건너편 보도(가로등 바깥쪽)
         lanes = [WalkBlankys.Lane(a: P(-35, t0 + 0.55, 0), b: P(35, t0 + 0.55, 0), half: 0.2),
                  WalkBlankys.Lane(a: P(-35, road1 + 1.0, 0), b: P(35, road1 + 1.0, 0), half: 0.2)]
-        groundStrip("city_ground", -far, far, -LB - 8, t0, y: 0.0, tile: 3, k: 0.95)
+        // 0.13.81: 바깥 땅은 집 바닥(0.6cm)보다 1.8cm 넘게 아래로 — 같은 자리에 6mm 차이로 겹쳐 먼 곳·비스듬히 볼 때 바닥이 깜빡일 수 있었음
+        groundStrip("city_ground", -far, far, -LB - 8, t0, y: -0.012, tile: 3, k: 0.95)
         groundStrip("sidewalk", -far, far, t0, road0, y: 0.012, tile: 2, k: 1)
         groundStrip("asphalt", -far, far, road0, road1, y: 0.004, tile: 4, k: 0.92)
         groundStrip("sidewalk", -far, far, road1, walk1, y: 0.012, tile: 2, k: 1)
-        groundStrip("city_ground", -far, far, walk1, walk1 + 30, y: 0.0, tile: 3, k: 0.95)
-        groundStrip("city_ground", -far, far, -LB - 60, -LB - 8, y: 0.0, tile: 3, k: 0.95)
+        groundStrip("city_ground", -far, far, walk1, walk1 + 30, y: -0.012, tile: 3, k: 0.95)
+        groundStrip("city_ground", -far, far, -LB - 60, -LB - 8, y: -0.012, tile: 3, k: 0.95)
         // 연석 (보도 가장자리 12cm 턱)
         var curb = WMesh()
         for t in [road0, road1] { curb.box(P(0, t, 0.06), V3(far, 0.06, 0.08), ax: dA, az: dB, tile: 0.5) }
@@ -635,7 +690,7 @@ final class WalkEnv {
     // MARK: 공원
     private func park() {
         let far: Float = 150
-        groundStrip("grass", -far, far, -far, far, y: 0, tile: 3, k: 0.95)
+        groundStrip("grass", -far, far, -far, far, y: -0.012, tile: 3, k: 0.95)
         // 0.13.58: 겹치는 바닥 띠 높이 차를 1~5mm → 8mm 넘게 (멀리서 풀밭·오솔길·차선이 번갈아 깜빡였음)
         // 오솔길: 걸을 수 있는 곳 양 끝에서 A 쪽으로 이어지고, 바깥에서 고리처럼 돎
         let pw: Float = 1.3
@@ -752,8 +807,8 @@ final class WalkEnv {
         // 블랭키씨 길: 물가 젖은 모래 · 데크 가 마른 모래 (파라솔은 이 두 길을 비켜 꽂음)
         lanes = [WalkBlankys.Lane(a: P(-40, shoreT - 1.7, 0), b: P(40, shoreT - 1.7, 0), half: 0.6),
                  WalkBlankys.Lane(a: P(-30, LB + 2.0, 0), b: P(30, LB + 2.0, 0), half: 0.15)]
-        groundStrip("sand", -far, far, -far, shoreT - 3, y: 0, tile: 3, k: 1)
-        groundStrip("sand_wet", -far, far, shoreT - 3.2, shoreT + 0.4, y: -0.01, tile: 3, k: 0.9)
+        groundStrip("sand", -far, far, -far, shoreT - 3, y: -0.012, tile: 3, k: 1)
+        groundStrip("sand_wet", -far, far, shoreT - 3.2, shoreT + 0.4, y: -0.024, tile: 3, k: 0.9)
         // 바다: 물가부터 수평선(하늘 반구 안쪽)까지, 무늬가 천천히 흐름
         // 무늬 좌표는 장면 틀(s, t)로 — 바다를 A 쪽으로 무늬 한 칸만큼 옮겼다 되돌려도 이음이 보이지 않게
         func seaQuad(_ t0: Float, _ y: Float, _ tile: Float) -> WMesh {
@@ -908,10 +963,35 @@ final class WalkEnv {
             // 0.13.74(지붕 위에서 멈춤)·0.13.76(집 안/밖 나눔)은 이 규칙을 놓친 것이라 되돌림.
             // 집 둘레 1m 는 처마처럼 비움(0.5.42: 창 바로 밖 빗줄기가 창틀 안에 겹쳐 방 안에 내리는 것처럼 보였음) — 그 밖은 땅까지.
             // 집 경계 상자 안이라도 집 밖(ㄱ자 집의 빈 모서리 등)은 1m 줄마다 이어진 구간끼리 묶어 내림 (보통 묶음 30개 안팎)
-            func nearHouse(_ q: SIMD2<Float>) -> Bool {
-                for i in -1...1 { for j in -1...1 {
-                    if let c = map.cell(q + V2(Float(i), Float(j))), c < gh.inside.count, gh.inside[c] != 0 { return true }
-                } }
+            // 0.13.81: 집 자리(집 안 칸 + 그에 둘러싸인 빈 칸 — 두꺼운 벽 속·스캔 안 된 곳)를 1m 넓힌 칸 표로 판정. 전엔 집 안 칸만,
+            // 그것도 1/3m 간격 점으로만 재서, 집 안 칸이 아닌 벽 두께·빈 곳 위 칸에 비가 내려 방 안(벽 앞)에 빗줄기가 보였음.
+            // 어나더 스페이스는 방 윤곽(벽 포함)으로 재므로 이 문제가 없었음
+            let GW = map.W, GH = map.H
+            var eave = [UInt8](repeating: 0, count: GW * GH)
+            if gh.footprint.count == GW * GH {
+                let rr = Int((1.0 / map.res).rounded(.up))
+                var dist = [Int](repeating: Int.max, count: GW * GH)
+                var q: [Int] = []
+                for c in 0..<(GW * GH) where gh.footprint[c] != 0 { dist[c] = 0; q.append(c) }
+                var h = 0
+                while h < q.count {
+                    let c = q[h]; h += 1
+                    let d0 = dist[c]
+                    eave[c] = 1
+                    if d0 >= rr { continue }
+                    let i = c % GW, j = c / GW
+                    for (a, b) in [(i - 1, j), (i + 1, j), (i, j - 1), (i, j + 1), (i - 1, j - 1), (i + 1, j + 1), (i - 1, j + 1), (i + 1, j - 1)] where a >= 0 && b >= 0 && a < GW && b < GH {
+                        let n = b * GW + a
+                        if dist[n] > d0 + 1 { dist[n] = d0 + 1; q.append(n) }
+                    }
+                }
+            }
+            func tileNearHouse(_ u: Float, _ v: Float, _ w: Float, _ d: Float) -> Bool {
+                // 칸 안의 격자 칸 하나라도 집 자리 + 1m 면 내리지 않음 (격자 밖은 바깥)
+                let i0 = Int(((u - map.u0) / map.res).rounded(.down)), i1 = Int(((u + w - map.u0) / map.res).rounded(.up))
+                let j0 = Int(((v - map.v0) / map.res).rounded(.down)), j1 = Int(((v + d - map.v0) / map.res).rounded(.up))
+                if i1 < 0 || j1 < 0 || i0 >= GW || j0 >= GH || eave.isEmpty { return false }
+                for j in max(0, j0)...min(GH - 1, j1) { for i in max(0, i0)...min(GW - 1, i1) where eave[j * GW + i] != 0 { return true } }
                 return false
             }
             var rv = inLo.y
@@ -923,9 +1003,7 @@ final class WalkEnv {
                     var cls: Bool? = nil
                     if ru < inHi.x {
                         let w = min(1, inHi.x - ru)
-                        var near = false
-                        for i in 0..<3 { for j in 0..<3 where !near { near = nearHouse(V2(ru + w * (Float(i) + 0.5) / 3, rv + d * (Float(j) + 0.5) / 3)) } }
-                        cls = !near
+                        cls = !tileNearHouse(ru, rv, w, d)
                     }
                     if cls != runOut {
                         if runOut == true, ru > runStart {
