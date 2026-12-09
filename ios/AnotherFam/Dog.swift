@@ -112,6 +112,8 @@ final class Dog {
     enum GateWhy { case prey(Int), user, spot }
     var gateWhy: GateWhy = .spot
     var gateLookUserUntil: Double = 0, gateNextAsk: Double = 0, gateCheckAt: Double = 0
+    /// 기다리는 문 (지금 좌표 가운데·문 면 법선) — 0.13.81
+    var gateDoorC = SIMD2<Float>(0, 0), gateDoorN = SIMD2<Float>(0, 1), gateOpenSeenAt: Double = 0
     private var preyRear = false                                     // 위에서 나는 벌레에 뒷발로 일어서 지켜보는 중 (0.13.80)
     private var perchPose: String?                                   // 탐험 중 가구에 내려앉은 뒤 자세 (선 채·앉기·식빵 — 0.13.80)
     private var gateAsks = 0, gateAskMax = 3, gateUserD0: Float = 0, gateComing = false       // 문 앞에서 나를 부른 횟수·처음 내 거리·내가 오는 중 (0.13.80)
@@ -895,6 +897,9 @@ final class Dog {
     private var begBarked = false                    // 물어 온 뒤 조르는 짖음을 이번에 냈나 (0.13.78)
     private var moveRate: Float = 0, moveXZPrev = SIMD2<Float>(0, 0)
     private var slideAcc: Float = 0, slideLogAt: Double = 0
+    private var fastAcc: Float = 0, fastRatio: Float = 0
+    /// 화면 사이가 33ms 넘게 벌어진 때 (최근 5초, 0.13.81 테스트 표시 — 움직임이 뚝뚝 끊겨 보일 때 화면이 끊긴 건지 보려고)
+    private var hitchAt: [Double] = []
     private var pivoting = false                     // 길 가다 크게 틀어져 제자리에서 도는 중 (0.13.45)
 
     private func supportY(_ x: Float, _ z: Float) -> Float {
@@ -1433,7 +1438,8 @@ final class Dog {
         var l: [String] = []
         l.append("\(pet.name) · \(String(describing: act)) \(phase)")
         l.append("자세 \(anim.posture) · 동작 \(anim.current)")
-        l.append("걸음 \(anim.gait ?? "-") · 길 \(path.count) · 막힘 \(stuckN)\(turning ? " · 도는 중" : "")")
+        l.append("걸음 \(anim.gait ?? "-") · 길 \(path.count) · 막힘 \(stuckN)\(turning ? " · 도는 중" : "")"
+                 + " · \(String(format: "%.2f", moveRate))/\(String(format: "%.2f", abs(anim.speed)))m/s\(hitchAt.isEmpty ? "" : " · 끊김 \(hitchAt.count)/5초")")
         if act == .trick {
             l.append("간식 \(lureStill ? "멈춤" : "움직임") · 돈 각도 \(Int(spinAcc * 57.3))°\(s.now - spunAt < 10 ? " · 돌아 한 지 \(Int(max(0, s.now - spunAt)))초" : "")")
         }
@@ -1808,6 +1814,19 @@ final class Dog {
         if !anim.moving && act != .perch && act != .fall && act != .held && hopMove == nil && lunge == nil && moveRate > 0.12 && moveRate < 1.9 {
             slideAcc += moveRate * dt
         } else { slideAcc = max(0, slideAcc - dt * 0.2) }
+        // 0.13.81 테스트 표시: 걸음은 하는데 몸이 그 걸음 빠르기보다 35% 넘게 빨리 나가면(발 박자는 1.5배까지만 따라감 — 그 너머는 미끄러져 보임)
+        // 무슨 일·걸음이었는지 남김 (사용자: 축지법·스케이팅처럼 보임). 거꾸로 화면 사이가 길게 벌어진 때(끊김)도 셈
+        if anim.moving, !(anim.gait?.hasPrefix("pivot") ?? false), hopMove == nil, lunge == nil {
+            let ex = abs(anim.speed)
+            if ex > 0.05 && moveRate > ex * 1.35 { fastAcc += (moveRate - ex) * dt; fastRatio = max(fastRatio, moveRate / ex) } else { fastAcc = max(0, fastAcc - dt * 0.1) }
+            if fastAcc > 0.08 && s.now > slideLogAt {
+                slideLogAt = s.now + 3
+                dbg("걸음보다 빨리 \(Int(fastRatio * 100))% · \(String(describing: act)) \(phase) \(anim.gait ?? "-")")
+                fastAcc = 0; fastRatio = 0
+            }
+        }
+        if dt > 0.03 { hitchAt.append(s.now) }
+        hitchAt.removeAll { s.now - $0 > 5 }
         if slideAcc > 0.12 && s.now > slideLogAt {
             slideLogAt = s.now + 3
             dbg("발 없이 미끄러짐 \(Int(slideAcc * 100))cm · \(String(describing: act)) \(phase) \(anim.current)")
@@ -5864,6 +5883,19 @@ extension Dog {
               }) else { begin(.idle, for: Double.random(in: 2...5)); fidgetCat(); return }
         gateStand = exCur(g0.stand)
         gateToward = exCur(g0.toward)
+        // 0.13.81: 문 앞 기다리기는 막힌 곳 곁(1.2m 안)에 정말 닫힌 문이 있을 때만. 전엔 길이 없기만 하면 막힌 자리 앞에서 기다려,
+        // 문이 없는 주방 안쪽 벽·통유리 벽 앞에서도 앉아 '문 열어 달라'고 울었음 → 문이 없으면 그곳은 못 가는 곳으로 치고 다른 일
+        let gs2 = SIMD2<Float>(gateStand.x, gateStand.z)
+        guard let door = (s.room.nav.mask?.closedDoors ?? []).map({ d -> (c: SIMD2<Float>, n: SIMD2<Float>, dd: Float) in
+            let al = max(0, min(d.len, simd_dot(gs2 - d.a, d.dir)))
+            let q = d.a + d.dir * al
+            return (d.a + d.dir * (d.len / 2), d.nrm, simd_distance(gs2, q))
+        }).min(by: { $0.dd < $1.dd }), door.dd < 1.2 else {
+            if case .prey(let id) = why { preyIgnore[id] = s.now + 60 }
+            dbg("길 없음 · 문 없음 — 다른 일")
+            begin(.idle, for: Double.random(in: 0.8...1.6)); fidgetCat(); return
+        }
+        gateDoorC = door.c; gateDoorN = door.n; gateOpenSeenAt = 0
         gateTarget = t
         gateWhy = why
         guard exBegin(.gate) else { return }
@@ -6060,7 +6092,10 @@ extension Dog {
         // 0.13.61: 나아가지 않으면 그만둠 — 8초 넘게 5cm 도 더 다가가지 못하거나(벽·가구에 반쯤 묻힌 벌레, 갈 수 없는 곳), 한 벌레에 30초 넘게 매달리면
         // 다른 일로 (그 벌레는 45초 동안 다시 안 고름). 전엔 40~80초 동안 그 자리에서 벌레만 바라보며 서 있었고 불러야 움직였음
         if d < preyBestD - 0.05 { preyBestD = d; preyProgAt = now }
-        if (now - preyProgAt > 8 && phase != 2 && phase != 4) || now - preyStartAt > 30 {
+        // 0.13.81: '다가가지 못함'은 다가가는 중(0)에만 셈 — 전엔 웅크려 노리기·놓친 뒤 다시 노리기·높은 벌레 올려다보기(벌레 곁 30cm)도
+        // 8초 지나면 '다가가지 못해 관둠'이 돼, 코앞 벌레를 한참 보다 갑자기 돌아섰고 그 벌레는 45초 동안 무시해 눈앞에 있어도 지나쳤음
+        if phase != 0 { preyProgAt = now }
+        if (now - preyProgAt > 8 && phase == 0) || now - preyStartAt > 30 {
             preyIgnore[preyId] = now + 45
             preyIgnore = preyIgnore.filter { $0.value > now }
             // 0.13.80: 그만둘 땐 휙 돌아서지 않고 관심을 거두는 몸짓(앉아 핥기·두리번 등) 뒤에 — 전엔 한참 보다 아무 변화 없이 곧장 돌아섰음
@@ -6243,6 +6278,26 @@ extension Dog {
                     }
                     return
                 }
+                // 0.13.81: 기다리던 문이 열렸는데(닫힌 문 목록에서 빠짐) 하려던 곳으로는 여전히 길이 없음 — 문 너머(문 가운데에서 내 반대쪽 70cm)로
+                // 들어가 보고, 그것도 못 가면 다른 일. 전엔 문을 열어 줘도 그 목표 길만 보며 20~30초를 그 자리에 앉아 있었음
+                let stillClosed = (s.room.nav.mask?.closedDoors ?? []).contains { simd_distance($0.a + $0.dir * ($0.len / 2), gateDoorC) < 0.5 }
+                if !stillClosed {
+                    if gateOpenSeenAt == 0 { gateOpenSeenAt = now }
+                    let side: Float = simd_dot(xz - gateDoorC, gateDoorN) >= 0 ? -1 : 1
+                    let beyond = gateDoorC + gateDoorN * (side * 0.7)
+                    if s.room.nav.path(from: xz, to: beyond) != nil {
+                        anim.overlay("ear_perk")
+                        dbg("문 앞: 열려서 너머로")
+                        spot = beyond; begin(.wander)
+                        return
+                    }
+                    if now - gateOpenSeenAt > 2.5 {
+                        dbg("문 앞: 열렸지만 길 없음 — 다른 일")
+                        if case .prey(let id) = gateWhy { preyIgnore[id] = now + 60 }
+                        begin(.idle, for: 1)
+                        return
+                    }
+                } else { gateOpenSeenAt = 0 }
             }
             let dUser = simd_distance(SIMD2<Float>(s.userPos.x, s.userPos.z), xz)
             // 내가 알아채고 다가옴(1.6m 안, 또는 처음보다 80cm 넘게 가까워짐): 부르기를 멈추고 문을 열어 스캔할 시간만큼(20~30초) 더 기다림
@@ -6298,6 +6353,13 @@ extension Dog {
             begin(.idle, for: 2)
         }
         greeted = true
+        // 0.13.81: 하던 쉬기는 곧(1~3초) 마치고 탐험으로 — 전엔 소파 스툴 위에서 쉬던(perch 4 · 엎드림) 고양이가 그 쉬기 시간(수십 초~분)을
+        // 다 채울 때까지 탐험을 시작하지 않고 그 자리에 내내 있었음. 높은 곳에서 '안 내려가기로 한 20초'도 지움
+        perchStayUntil = 0
+        if (act == .perch && phase == 4) || act == .idle || act == .watch {
+            until = min(until, s.now + Double.random(in: 1...3))
+            if holdStopAt > 0 { holdStopAt = min(holdStopAt, s.now + 0.5) }
+        }
     }
 
     /// 탐험이 끝날 때 (나오는 연출이 시작될 때): 가상 선반 위면 내려오고, 사냥·문 앞 기다리기는 그만

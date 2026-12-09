@@ -34,6 +34,16 @@ struct WalkNavMask: Sendable {
     /// (탐험 고양이가 가구 속에 파묻힘) → 걸을 수 없는 칸·가구 칸에서 r 안쪽 칸은 모두 막음 (불러올 때 한 번)
     /// 두 점 사이에 저장한 벽(바닥이 아닌 칸)이 끼어 있나 — 뛰어내리기·뛰어오르기가 벽 너머 옆방에 내려앉지 않게 (0.13.46)
     func crossesWall(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Bool {
+        // 0.13.81: 저장한 벽 줄을 가로지르나 (방 사이 두께 없는 벽 — 걸을 수 있는 칸끼리 맞닿아 아래 칸 검사로는 안 잡힘)
+        let sa = fit.toSaved(SIMD3<Float>(a.x, 0, a.y)), sb = fit.toSaved(SIMD3<Float>(b.x, 0, b.y))
+        let pa = map.plane(SIMD2<Float>(sa.x, sa.z)), pb = map.plane(SIMD2<Float>(sb.x, sb.z))
+        func cr(_ o: SIMD2<Float>, _ p: SIMD2<Float>, _ q: SIMD2<Float>) -> Float { (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x) }
+        for w in map.walls {
+            if max(w.a.x, w.b.x) < min(pa.x, pb.x) || min(w.a.x, w.b.x) > max(pa.x, pb.x)
+                || max(w.a.y, w.b.y) < min(pa.y, pb.y) || min(w.a.y, w.b.y) > max(pa.y, pb.y) { continue }
+            let d1 = cr(pa, pb, w.a), d2 = cr(pa, pb, w.b), d3 = cr(w.a, w.b, pa), d4 = cr(w.a, w.b, pb)
+            if d1 * d2 < 0 && d3 * d4 < 0 { return true }
+        }
         let n = max(2, Int((simd_distance(a, b) / (map.res * 0.5)).rounded(.up)))
         for k in 0...n {
             let q = a + (b - a) * (Float(k) / Float(n))
@@ -71,6 +81,18 @@ struct WalkNavMask: Sendable {
             let k = SIMD2<Int32>(Int32((p.x / m.furnCell).rounded(.down)), Int32((p.y / m.furnCell).rounded(.down)))
             if (furn[k] ?? 0) >= 0.04 { bad[c] = true }
         } }
+        // 0.13.81: 저장한 벽 줄도 막음 — 어나더 스페이스의 방과 방 사이 벽은 두 방 바닥 칸이 맞닿은 경계 줄(두께 없음)이라, 걸을 수 있는 칸만 보면
+        // 그 줄을 그냥 지나갈 수 있었음 (바닥이 이어 스캔되는 통유리 벽: 팸이 벽을 뚫고 건너갔다 돌아옴). 문으로 뚫린 곳은 벽 줄이 없어 그대로 지나감
+        for w in m.walls {
+            let L = simd_distance(w.a, w.b)
+            let k = max(1, Int((L / (m.res * 0.5)).rounded(.up)))
+            for t in 0...k {
+                let q = w.a + (w.b - w.a) * (Float(t) / Float(k))
+                // 양쪽이 다 걸을 수 있는 칸일 때만 (바깥벽은 이미 걸을 수 없는 칸과 맞닿아 막혀 있음 — 통로를 더 좁히지 않게)
+                guard let c1 = m.cell(q + w.n * (m.res * 0.5)), let c2 = m.cell(q - w.n * (m.res * 0.5)), m.walk[c1] != 0, m.walk[c2] != 0 else { continue }
+                bad[c1] = true; bad[c2] = true
+            }
+        }
         let n = max(1, Int((r / m.res).rounded(.up)))
         var offs: [(Int, Int)] = []
         for dj in -n...n { for di in -n...n where Float(di * di + dj * dj) * m.res * m.res <= r * r { offs.append((di, dj)) } }
