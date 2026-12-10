@@ -1856,6 +1856,15 @@ final class Dog {
             tilt = max(-0.45, min(0.45, atan2(yf - yb, 2 * L)))
         }
         bodyTilt += (tilt - bodyTilt) * min(1, dt * 8)
+        // 0.13.89 마지막 막이 (모든 움직임 — 걷기·밀려남·덮치기·뛰기·되짚기·빠져나오기 모두): 이번 화면의 움직임이 닫힌 실제 문이나 저장한 벽 줄을
+        // 건너면 건너기 전 자리로 되돌림. 전엔 길찾기만 닫힌 문을 막고, 막힌 칸에서 빠져나오기(escapes)·온 길 되짚기·덮치기·곧게 걷기(터널·하우스·문 앞)
+        // 같은 길찾기 밖의 움직임은 문을 그대로 지나가, 닫힌 문 너머 방에 들어가 갇혔음 (사람이 따라가면 실제 문에 부딪힐 수 있어 위험)
+        if act != .held, let m = s.room.nav.mask, simd_distance(SIMD2<Float>(pos.x, pos.z), SIMD2<Float>(lastPos.x, lastPos.z)) > 1e-5,
+           m.stepCrosses(SIMD2<Float>(lastPos.x, lastPos.z), SIMD2<Float>(pos.x, pos.z)) {
+            pos.x = lastPos.x; pos.z = lastPos.z
+            if !path.isEmpty { path.removeAll() }
+            pounceDist = 0
+        }
         velo = (pos - lastPos) / dt
         watchDoors(SIMD2<Float>(lastPos.x, lastPos.z))
         lastPos = pos
@@ -2222,10 +2231,11 @@ final class Dog {
         guard now - trapSince > 8 else { return false }
         let side = simd_dot(xz - dc.c, dc.n) < 0 ? Float(-1) : 1
         guard side != dc.from, simd_distance(xz, dc.c) < 6 else { return false }      // 문 너머(들어온 쪽 반대)에 있을 때만
+        // 0.13.89: 닫힌 문을 뚫고 나가지 않음 — 들어온 문 앞으로 가서 앉아 문을 보며 울어 열어 달라고 함 (문이 열려 길이 생기면 나옴)
         escapeDoor = (dc.c + dc.n * (side * 0.45), dc.c + dc.n * (dc.from * 0.7))
         escapePhase = 0
         trapSince = 0
-        dbg("갇힘: 내게 오는 길 없음 → 들어온 문으로 되나감")
+        dbg("갇힘: 내게 오는 길 없음 → 들어온 문 앞에서 기다림")
         stopMoving(); anim.stop()
         begin(.idle, for: 30)
         return true
@@ -2239,13 +2249,22 @@ final class Dog {
             if r == 1 { escapePhase = 1 }
             return
         }
-        let d = simd_distance(xz, e.b)
-        if d < 0.05 || actT > 40 { escapeDoor = nil; if anim.moving { anim.setGait(nil) }; begin(.idle, for: 1); return }
-        if !face(SIMD3<Float>(e.b.x, pos.y, e.b.y), dt, rate: 4) { return }
-        if !anim.moving { anim.setGait(gaitName(0)) }
-        let st = min(d, abs(anim.speed) * dt)
-        pos.x += (e.b.x - xz.x) / d * st; pos.z += (e.b.y - xz.y) / d * st
+        // 문 앞: 문 쪽을 보고 앉아, 몇 초마다 울며 기다림. 길이 생기면(문이 열림) 끝 — 2분 넘게 안 열리면 그 자리에서 쉼
+        if anim.moving { anim.setGait(nil) }
+        if !face(SIMD3<Float>(e.b.x, pos.y, e.b.y), dt, rate: 4) && actT < 3 { return }
+        if anim.posture != "sit" && !anim.busy { anim.setPosture("sit") }
+        if s.now > escapeAskAt {
+            escapeAskAt = s.now + Double.random(in: 4...7)
+            if cat { say("meow", gain: -12) } else { whine() }
+            anim.overlay("look_back")
+        }
+        if s.now > trapCheckAt {
+            trapCheckAt = s.now + 1.5
+            let u = SIMD2<Float>(s.userPos.x, s.userPos.z)
+            if s.room.nav.path(from: xz, to: u) != nil || actT > 120 { escapeDoor = nil; begin(.idle, for: 1) }
+        }
     }
+    private var escapeAskAt: Double = 0
 
     // MARK: 행동 한 걸음
     private func step(_ dt: Float) {
@@ -4834,7 +4853,7 @@ final class Dog {
     private var exNoticeAt: Double = 0
     private var meetNext: Double = 0, meetUntil: Double = 0, meetAt = SIMD3<Float>(0, 0, 0)
     /// 사냥이 나아가지 않을 때 그만두기 (0.13.61): 가장 가까웠던 거리·그때, 한동안 다시 안 고를 벌레
-    private var preyBestD: Float = 99, preyProgAt: Double = 0, preyStartAt: Double = 0
+    private var preyBestD: Float = 99, preyProgAt: Double = 0, preyStartAt: Double = 0, preyMark = SIMD2<Float>(0, 0)
     private var preyIgnore: [Int: Double] = [:]
     func preyIgnored(_ id: Int) -> Bool { (preyIgnore[id] ?? 0) > s.now }
     /// 벌레가 벽·유리 너머인지 (0.13.88) — 너머의 벌레는 곁에서 사냥할 벌레로 고르지 않음 (멀리 있는 벌레 쪽으로 가기·문 앞 기다리기로만).
@@ -6881,7 +6900,7 @@ extension Dog {
         preyStrikes = 0
         newLaunch()
         preyRush = Float.random(in: 0...1) < 0.5
-        preyBestD = 99; preyProgAt = s.now; preyStartAt = s.now
+        preyBestD = 99; preyProgAt = s.now; preyStartAt = s.now; preyMark = xz
         // begin 이 '요즘 자꾸 막힌 일'이라 쉬기로 바꿨으면 그 쉬기에 사냥 시간을 덮어쓰지 않음 (0.13.42: 40~80초 멈춰 있었음)
         guard exBegin(.prey) else { return }
         until = s.now + Double.random(in: 40...80)
@@ -7063,6 +7082,9 @@ extension Dog {
         // 0.13.61: 나아가지 않으면 그만둠 — 8초 넘게 5cm 도 더 다가가지 못하거나(벽·가구에 반쯤 묻힌 벌레, 갈 수 없는 곳), 한 벌레에 30초 넘게 매달리면
         // 다른 일로 (그 벌레는 45초 동안 다시 안 고름). 전엔 40~80초 동안 그 자리에서 벌레만 바라보며 서 있었고 불러야 움직였음
         if d < preyBestD - 0.05 { preyBestD = d; preyProgAt = now }
+        // 0.13.89: 쫓아 움직이고 있으면(5cm 넘게 옮김) 나아감 — 전엔 '벌레와 가장 가까웠던 거리'만 봐서, 날아다니는 벌레를 거실 한가운데서
+        // 잘 따라가도 거리가 줄지 않으면 4~8초 만에 '다가가지 못함'으로 관뒀음
+        if simd_distance(xz, preyMark) > 0.05 { preyMark = xz; preyProgAt = now }
         // 0.13.81: '다가가지 못함'은 다가가는 중(0)에만 셈 — 전엔 웅크려 노리기·놓친 뒤 다시 노리기·높은 벌레 올려다보기(벌레 곁 30cm)도
         // 8초 지나면 '다가가지 못해 관둠'이 돼, 코앞 벌레를 한참 보다 갑자기 돌아섰고 그 벌레는 45초 동안 무시해 눈앞에 있어도 지나쳤음
         if phase != 0 { preyProgAt = now }

@@ -33,6 +33,28 @@ struct WalkNavMask: Sendable {
     /// 0.13.44: 가운데 한 점만 '걸을 수 있는 곳·가구 아님'을 봐서, 몸(반 폭 약 15cm)이 가상 가구·벽에 반쯤 묻힌 채 지나가고 섰음
     /// (탐험 고양이가 가구 속에 파묻힘) → 걸을 수 없는 칸·가구 칸에서 r 안쪽 칸은 모두 막음 (불러올 때 한 번)
     /// 두 점 사이에 저장한 벽(바닥이 아닌 칸)이 끼어 있나 — 뛰어내리기·뛰어오르기가 벽 너머 옆방에 내려앉지 않게 (0.13.46)
+    /// 한 걸음(a → b)이 저장한 벽 줄이나 닫힌 실제 문 줄(두께 가운데)을 건너는지 (0.13.89 — 모든 움직임에 거는 마지막 막이)
+    /// 칸 판정 없이 줄 건넘만 봄 — 문 자리 띠(앞뒤 22cm) 안에서 움직이는 것은 막지 않고, 문을 '건너는' 순간만 막음
+    func stepCrosses(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Bool {
+        for d in closedDoors {
+            let sa = simd_dot(a - d.a, d.nrm), sb = simd_dot(b - d.a, d.nrm)
+            guard (sa < 0) != (sb < 0) else { continue }
+            let t = sa / (sa - sb)
+            let q = a + (b - a) * t
+            let al = simd_dot(q - d.a, d.dir)
+            if al > -0.1 && al < d.len + 0.1 { return true }
+        }
+        let sa = fit.toSaved(SIMD3<Float>(a.x, 0, a.y)), sb = fit.toSaved(SIMD3<Float>(b.x, 0, b.y))
+        let pa = map.plane(SIMD2<Float>(sa.x, sa.z)), pb = map.plane(SIMD2<Float>(sb.x, sb.z))
+        func cr(_ o: SIMD2<Float>, _ p: SIMD2<Float>, _ q: SIMD2<Float>) -> Float { (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x) }
+        for w in map.walls {
+            if max(w.a.x, w.b.x) < min(pa.x, pb.x) || min(w.a.x, w.b.x) > max(pa.x, pb.x)
+                || max(w.a.y, w.b.y) < min(pa.y, pb.y) || min(w.a.y, w.b.y) > max(pa.y, pb.y) { continue }
+            let d1 = cr(pa, pb, w.a), d2 = cr(pa, pb, w.b), d3 = cr(w.a, w.b, pa), d4 = cr(w.a, w.b, pb)
+            if d1 * d2 < 0 && d3 * d4 < 0 { return true }
+        }
+        return false
+    }
     func crossesWall(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Bool {
         // 0.13.81: 저장한 벽 줄을 가로지르나 (방 사이 두께 없는 벽 — 걸을 수 있는 칸끼리 맞닿아 아래 칸 검사로는 안 잡힘)
         let sa = fit.toSaved(SIMD3<Float>(a.x, 0, a.y)), sb = fit.toSaved(SIMD3<Float>(b.x, 0, b.y))
