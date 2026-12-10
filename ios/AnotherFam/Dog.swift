@@ -4627,6 +4627,11 @@ final class Dog {
     // 전엔 계단을 '가지고 있으면 20cm 더 뛴다'는 숫자만 있었고 놓은 계단은 쓰이지 않았으며, 계단에 내려놓으면 충돌 상자(통짜 28cm) 위에 떠서
     // 면 확인(방 물건을 빼고 봄)에 '면 없음'으로 떨어졌다가 다시 계단에 내려앉기를 0.3초마다 되풀이했음 ('stand>down' 끝없이)
     private var stairQ: [Perch] = []
+    /// 하우스에서 머물 시간 (0 이면 들어가면서 정함) · 노즈워크 다음 찾는 때 · 찾은 수 (0.13.83)
+    private var houseStay: Double = 0
+    private var snuffleNext: Double = 0, snuffleFound = 0
+    /// 하우스 안에 있다가 다른 일(부름·밥 등)로 바뀌면 먼저 입구로 걸어 나옴 (벽을 뚫고 길찾기로 나가지 않게)
+    private var houseExit: SIMD2<Float>?
     private var stairPend: Perch?
     /// 이 면(소파 등)에 붙여 둔 계단 — 윗칸 뒤 끝이 면 가장자리에서 30cm 안이고 면이 윗칸보다 높을 때
     private func stairPair(_ pc: Perch) -> (lo: Perch, hi: Perch)? {
@@ -5337,9 +5342,6 @@ extension Dog {
         }
         return false
     }
-    /// 하우스에서 머물 시간 (0 이면 들어가면서 정함)
-    private var houseStay: Double = 0
-    private var snuffleNext: Double = 0, snuffleFound = 0
 
     /// 노즈워크 매트: 매트 곁으로 가서 코를 술 속에 박고 이리저리 킁킁 — 몇 초마다 간식 하나를 찾아 씹어 먹음(하나에 3~7초, 고양이·노견은 더 오래).
     /// 다 찾으면 매트를 한 번 더 훑어 보고 입맛을 다시며 떠남. 찾을 때마다 놀이·사랑 조금, 머리 쓰는 놀이라 기운도 조금 씀
@@ -5373,7 +5375,6 @@ extension Dog {
                     fx(cat ? "chew" : "chomp", gain: -16)
                     pet.food = min(1, pet.food + 0.015)
                     pet.love = min(1, pet.love + 0.01)
-                    pet.mood = min(1, pet.mood + 0.03)
                     phase = 3; actT = 0
                 } else {
                     // 다 먹음: 한 번 더 훑고 입맛 다시며 떠남
@@ -5436,7 +5437,6 @@ extension Dog {
             phase = 4
         case 4:
             pos.y = floorIn
-            pet.mood = min(1, pet.mood + 0.002 * dt)
             pet.energy = min(1, pet.energy + (pet.ill.isEmpty ? 0.0008 : 0.0015) * dt)     // 아늑한 곳에서 쉬면 기운이 조금씩
             if Float.random(in: 0...1) < dt * 0.08 { anim.overlay(Bool.random() ? "look_l" : (cat ? "blink_slow" : "sleepy")) }
             // 부르거나(손뼉·이름은 come 으로 바뀜) 쉴 만큼 쉬었으면 나옴
@@ -5463,8 +5463,7 @@ extension Dog {
             begin(.idle, for: 2)
         }
     }
-    /// 하우스 안에 있다가 다른 일(부름·밥 등)로 바뀌면 먼저 입구로 걸어 나옴 (벽을 뚫고 길찾기로 나가지 않게)
-    private var houseExit: SIMD2<Float>?
+
 
     func scratchStep(_ dt: Float) {
         guard let sc = target, s.props.contains(where: { $0 === sc }), sc.heldBy == nil else { begin(.idle, for: 1); return }
