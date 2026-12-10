@@ -139,7 +139,18 @@ enum Fit {
     static let nudgeStep: Float = 0.12
 
     /// 낮은 물건(머리가 넘어가는) 곁에 앞발이 가장자리에 닿게 설 거리: 가장자리 + 가슴 + 반폭 + 1cm
-    static func standOff(_ b: PetBody, _ it: Placed, _ d: SIMD2<Float>) -> Float { edge(it, d) + b.chest + b.halfW + 0.01 }
+    /// 물건 곁에 서기 (공통 단계): 물건 가운데를 바라보며 d 쪽에 섰을 때 몸(코·가슴·옆구리)이 물건에 묻히지 않는 가장 가까운 거리.
+    /// 둥근 물건은 가슴 앞이 닿는 자리, 모난 물건은 비스듬히 서면 옆구리가 모서리에 걸리므로 겹침이 없어질 때까지 1cm씩 물러남
+    static func standOff(_ b: PetBody, _ it: Placed, _ d: SIMD2<Float>) -> Float {
+        let dn = simd_normalize(d)
+        var r = edge(it, dn) + b.chest + 0.01
+        let yaw = atan2(-dn.x, -dn.y)
+        for _ in 0..<40 {
+            if overlap(b, Pose(at: it.o + dn * r, yaw: yaw, footY: it.y), [it]).pen <= 0.001 { return r }
+            r += 0.01
+        }
+        return r
+    }
 
     // MARK: 입구로 드나들기 (공통 단계)
     /// 입구로 드나드는 길 (세계): 입구 바깥 앞(몸이 다 바깥 — 코끝이 입구에서 6cm) → 입구 → 쉬는 자리(집) 또는 반대 입구 바깥(터널)
