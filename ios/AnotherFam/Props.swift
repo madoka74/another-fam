@@ -155,56 +155,20 @@ final class Prop {
         }
     }
 
-    // MARK: 몸이 들어가지 않는 모양 (0.13.86 — 한 규칙)
-    /// 바닥에 놓인 물건에서 팸 몸이 들어가면 안 되는 부분: 물건 기준 가운데·반 크기(둥근 것은 반지름 = h.x), tall 은 머리 높이까지 막는 벽·기둥
-    /// (낮은 것은 머리가 위로 넘어가므로 앞발까지만 봄). 들어가 쓰는 곳(하우스 안·터널 안)은 벽만이라 입구로만 드나듦.
-    /// 0.13.85 까지는 그릇·잠자리·화장실·계단 넷만 막아, 새 살림(하우스·캣타워·바구니·해먹·터널·물그릇)은 몸이 그대로 뚫고 지나가거나 겹쳐 누웠음
-    struct Solid { var c: SIMD2<Float>; var h: SIMD2<Float>; var round = false; var tall = false }
-    var solids: [Solid] {
-        switch base {
-        case "bowl_food", "bowl_water": return [Solid(c: .zero, h: SIMD2<Float>(0.078, 0.078), round: true)]
-        case "fountain": return [Solid(c: .zero, h: SIMD2<Float>(0.12, 0.12), round: true)]
-        case "bed": return [Solid(c: .zero, h: SIMD2<Float>(0.28, 0.28), round: true)]
-        case "litterbox": return [Solid(c: .zero, h: SIMD2<Float>(0.23, 0.18))]
-        case "steps": return [Solid(c: .zero, h: SIMD2<Float>(0.18, 0.25), tall: true)]
-        case "toybox": return [Solid(c: .zero, h: SIMD2<Float>(0.20, 0.15))]
-        case "house":
-            // 뒤·옆 벽과 입구 양옆 기둥 (앞 +z 가운데 36cm 가 입구)
-            return [Solid(c: SIMD2<Float>(0, -0.265), h: SIMD2<Float>(0.31, 0.02), tall: true),
-                    Solid(c: SIMD2<Float>(-0.295, 0), h: SIMD2<Float>(0.02, 0.28), tall: true),
-                    Solid(c: SIMD2<Float>(0.295, 0), h: SIMD2<Float>(0.02, 0.28), tall: true),
-                    Solid(c: SIMD2<Float>(-0.245, 0.265), h: SIMD2<Float>(0.065, 0.02), tall: true),
-                    Solid(c: SIMD2<Float>(0.245, 0.265), h: SIMD2<Float>(0.065, 0.02), tall: true)]
-        case "tunnel":
-            return [Solid(c: SIMD2<Float>(-0.14, 0), h: SIMD2<Float>(0.02, 0.5), tall: true), Solid(c: SIMD2<Float>(0.14, 0), h: SIMD2<Float>(0.02, 0.5), tall: true)]
-        case "cattower":
-            return Prop.towerPosts.map { Solid(c: SIMD2<Float>($0.0, $0.1), h: SIMD2<Float>(0.05, 0.05), tall: true) }
-        case "hammock":
-            // 다리 넷 (천 아래 38cm 는 비어 작은 팸은 밑으로 지나감 — 고양이가 뛰어오를 자리는 해먹 가장자리 앞 22cm)
-            var o: [Solid] = []
-            for sx: Float in [-1, 1] { for sz: Float in [-1, 1] { o.append(Solid(c: SIMD2<Float>(sx * 0.245, sz * 0.195), h: SIMD2<Float>(0.02, 0.02), tall: true)) } }
-            return o
-        default: return []
-        }
+    // MARK: 물건 정의서 (0.13.90)
+    /// 이 물건의 정의서(조각·면·입구·쓰는 팸)를 지금 놓인 자리·방향으로 — 몸 겹침·곁에 서기·드나들기·오르내리기·길찾기가 모두 이것 하나를 씀.
+    /// 0.13.89 까지는 물건마다 모양을 여러 곳(Prop.solids·길찾기 원·하우스 크기·해먹 높이·캣타워 발판)에 따로 적어, 새 물건을 넣거나 고칠 때마다
+    /// 한쪽만 바뀌어 겹침·끼임·허공 딛기가 되풀이됐음
+    var placed: Placed? {
+        guard let sp = Specs.of(base) else { return nil }
+        var ax3 = entity.convert(direction: SIMD3<Float>(1, 0, 0), to: nil); ax3.y = 0
+        let ax = simd_normalize(SIMD2<Float>(ax3.x, ax3.z) + SIMD2<Float>(1e-6, 0))
+        return Placed(sp, o: SIMD2<Float>(pos.x, pos.z), ax: ax, az: SIMD2<Float>(-ax.y, ax.x), y: pos.y)
     }
-    /// 터널 단면 (0.13.86): 반지름 16.5cm 원의 아래를 바닥(폭 22cm)에서 자른 모양, 바깥으로 grow 만큼 키움. 시계 반대 차례
-    static func tunnelProfile(_ grow: Float) -> [SIMD2<Float>] {
-        let R: Float = 0.165 + grow, w: Float = 0.11 + grow * 0.5
-        let cy = 0.002 - grow * 0.2 + (0.165 * 0.165 - 0.11 * 0.11).squareRoot()
-        let a0 = atan2(0.002 - grow * 0.2 - cy, w)                 // 오른쪽 바닥 모서리 각 (음수)
-        var out: [SIMD2<Float>] = []
-        let n = 30
-        for k in 0...n {
-            let a = a0 + (Float.pi - 2 * a0) * Float(k) / Float(n)
-            out.append(SIMD2<Float>(R * cos(a), cy + R * sin(a)))
-        }
-        out[0] = SIMD2<Float>(w, 0.002 - grow * 0.2); out[n] = SIMD2<Float>(-w, 0.002 - grow * 0.2)
-        return out                                                   // 마지막 → 처음 (바닥) 은 extrude 가 닫음
-    }
-    /// 해먹 천 매단 높이 · 빈 채 처짐 · 누웠을 때 처짐 (0.13.86)
-    static let hammockTop: Float = 0.455, hammockSagEmpty: Float = 0.04, hammockSagFull: Float = 0.085
-    /// 누운 팸이 딛는 높이 (가장 깊은 곳보다 조금 위 — 발·배 둘레 천 높이)
-    static var hammockBed: Float { hammockTop - hammockSagFull * 0.62 }
+    static var hammockTop: Float { Specs.hammockTop }
+    static var hammockSagEmpty: Float { Specs.hammockSagEmpty }
+    static var hammockSagFull: Float { Specs.hammockSagFull }
+    static var hammockBed: Float { Specs.hammockBed }
     private var slingE: ModelEntity?
     private var slingSag: Float = 0.04, slingVel: Float = 0
     private var slingLoaded = false
@@ -224,14 +188,9 @@ final class Prop {
     /// 해먹 천 위 높이 (세계, 누웠을 때 처짐) — 가운데 둘레는 누운 팸이 딛는 높이(hammockBed), 가장자리로 갈수록 천을 따라 오름 (0.13.88)
     func hammockSurface(_ w: SIMD2<Float>) -> Float {
         let l = entity.convert(position: SIMD3<Float>(w.x, pos.y, w.y), from: nil)
-        let u = max(-1, min(1, l.x / 0.20)), v = max(-1, min(1, l.z / 0.15))
-        let f = (1 - u * u * v * v) * (1 - 0.35 * u * u * u * u) * (1 - 0.35 * v * v * v * v)
-        let y = Prop.hammockTop - Prop.hammockSagFull * min(f, 0.62)
-        return entity.convert(position: SIMD3<Float>(l.x, y, l.z), to: nil).y
+        return entity.convert(position: SIMD3<Float>(l.x, Specs.slingTop(SIMD2<Float>(l.x, l.z)), l.z), to: nil).y
     }
 
-    /// 하우스에 들어가 돌아누울 수 있는 몸인지 (안쪽 56×50cm, 입구 높이 39cm) — 몸 길이(코~엉덩이 0.46 × 크기)가 안쪽 깊이보다 짧아야
-    static func houseFits(_ g: Float) -> Bool { 0.46 * g <= 0.49 }
     /// 물어뜯은 자국 (0.13.55): 패드를 물어뜯을 때마다 한 군데씩 — 찢긴 구멍(속 솜이 보이는 짙은 자리) + 둘레에 흩어진 조각. 새 패드로 갈면 없어짐
     private var tearE: [Entity] = []
     func setTears(_ n: Int) {
@@ -385,12 +344,8 @@ final class Prop {
     /// 0.13.86: 발판을 엇갈리게 — 실제 캣타워처럼 위 발판이 아래 발판 바로 위를 덮지 않아, 옆에서 비스듬히 뛰어오름.
     /// 0.13.85 는 세 발판이 거의 같은 자리에 겹쳐 쌓여, 아래층에서 위층으로 오를 때 발판 한가운데를 뚫고 올라갔고 꼭대기는 그렇게밖에 못 갔음.
     /// 기둥도 저마다 제 발판만 받침 (다른 발판을 뚫지 않게)
-    static let towerPosts: [(Float, Float, Float, Float)] = [(0.15, 0.15, 0.03, 0.385), (-0.17, 0.07, 0.03, 0.725), (0.09, -0.17, 0.03, 1.06)]
-    static let towerDecks: [(c: SIMD2<Float>, y: Float, size: SIMD2<Float>)] = [
-        (SIMD2<Float>(0.12, 0.11), 0.40, SIMD2<Float>(0.28, 0.28)),
-        (SIMD2<Float>(-0.12, 0.04), 0.74, SIMD2<Float>(0.28, 0.28)),
-        (SIMD2<Float>(0.05, -0.12), 1.075, SIMD2<Float>(0.34, 0.28)),
-    ]
+    static var towerPosts: [(Float, Float, Float, Float)] { Specs.towerPosts }
+    static var towerDecks: [(c: SIMD2<Float>, y: Float, size: SIMD2<Float>)] { Specs.towerDecks }
 
     /// 그릇 안쪽 반지름 (높이 y 에서) — 바닥 r 0.060(높이 0.008) → 입구 r 0.077(높이 0.044)
     static func bowlR(_ y: Float) -> Float { 0.060 + max(0, min(1, (y - 0.008) / 0.036)) * 0.017 }
@@ -688,12 +643,12 @@ final class Prop {
             // 0.13.86: 바닥에 놓인 터널처럼 아래가 판판(바닥 폭 22cm)하고 위는 둥근 단면(높이 29cm). 전엔 완전한 원통이라 바닥이 한 줄로만 닿아,
             // 안을 걷는 고양이 발(가운데서 양옆 4~6cm)이 둥근 바닥 천을 뚫고 터널 밖으로 비쳐 나왔음
             let cl = Geo.fabric("weave", SIMD3<Float>(0.42, 0.58, 0.80)), ring = Geo.mat(SIMD3<Float>(0.30, 0.42, 0.62), rough: 0.6)
-            let prof = Prop.tunnelProfile(0)
+            let prof = Specs.tunnelProfile(0)
             let tube = ModelEntity(mesh: Geo.extrude(prof, z0: -0.5, z1: 0.5) ?? .generateSphere(radius: 0.01), materials: [cl])
             entity.addChild(tube)
             for k in 0..<6 {
                 let z = -0.5 + Float(k) * 0.2
-                let rg = ModelEntity(mesh: Geo.extrude(Prop.tunnelProfile(0.005), z0: z - 0.006, z1: z + 0.006) ?? .generateSphere(radius: 0.01), materials: [ring])
+                let rg = ModelEntity(mesh: Geo.extrude(Specs.tunnelProfile(0.005), z0: z - 0.006, z1: z + 0.006) ?? .generateSphere(radius: 0.01), materials: [ring])
                 entity.addChild(rg)
             }
             r = 0.5; mass = 0.4; bounce = 0.05
@@ -713,7 +668,7 @@ final class Prop {
             for sz: Float in [-1, 1] { add(.generateBox(width: 0.52, height: 0.025, depth: 0.025, cornerRadius: 0.008), wood, at: SIMD3<Float>(0, 0.47, sz * 0.195)) }
             for sx: Float in [-1, 1] { add(.generateBox(width: 0.025, height: 0.025, depth: 0.42, cornerRadius: 0.008), wood, at: SIMD3<Float>(sx * 0.245, 0.47, 0)) }
             // 천: 위 막대 높이에 매단 모양(가운데 1 만큼 처짐)을 세로로 늘려 처짐 깊이를 바꿈
-            let sl = ModelEntity(mesh: Geo.sling(halfW: 0.20, halfD: 0.15) ?? .generateBox(width: 0.4, height: 0.01, depth: 0.3), materials: [cloth])
+            let sl = ModelEntity(mesh: Geo.sling(halfW: Specs.slingHalf.x, halfD: Specs.slingHalf.y) ?? .generateBox(width: 0.4, height: 0.01, depth: 0.3), materials: [cloth])
             sl.position = SIMD3<Float>(0, Prop.hammockTop, 0)
             sl.scale = SIMD3<Float>(1, Prop.hammockSagEmpty, 1)
             entity.addChild(sl)
@@ -1879,10 +1834,10 @@ enum Geo {
     static func sling(halfW hw: Float, halfD hd: Float, n: Int = 16) -> MeshResource? {
         var pos: [SIMD3<Float>] = [], nrm: [SIMD3<Float>] = [], uv: [SIMD2<Float>] = [], idx: [UInt32] = []
         func y(_ x: Float, _ z: Float) -> Float {
-            let u = x / hw, v = z / hd
+            // 0.13.90: 모양은 정의서(Specs.slingDepth) 하나 — 팸이 딛는 높이(slingTop)와 같은 식
             // 귀퉁이 넷만 매달려(0) 가장자리 가운데도 처지고(65%), 가운데가 가장 깊고 바닥이 넓게 둥긂 — 누운 팸의 발·배가 놓이는 곳(가운데에서
             // 긴 쪽 60%·짧은 쪽 80% 까지)이 가장 깊은 곳과 3cm 안쪽 (0.13.86 고침: 전엔 가운데만 뾰족하게 처져 누운 고양이 발·몸이 천 아래로 뚫고 나왔음)
-            return -(1 - u * u * v * v) * (1 - 0.35 * u * u * u * u) * (1 - 0.35 * v * v * v * v)
+            return -Specs.slingDepth(x / hw, z / hd)
         }
         for side in 0..<2 {
             let base = UInt32(pos.count)

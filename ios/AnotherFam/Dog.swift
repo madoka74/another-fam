@@ -499,7 +499,7 @@ final class Dog {
     }
     private func intoFixed(_ np: SIMD2<Float>, goal: SIMD2<Float>) -> Bool {
         if fixedRings(goal: goal).contains(where: { simd_distance(np, $0.c) < $0.r }) { return true }
-        // 0.13.86: 모든 바닥 물건의 실제 모양(Prop.solids)과 몸 — 더 깊이 들어가는 걸음은 안 디딤 (빠져나오는 걸음은 됨)
+        // 0.13.86: 모든 바닥 물건의 실제 모양(정의서 Specs 조각 — Fit.overlap)과 몸 — 더 깊이 들어가는 걸음은 안 디딤 (빠져나오는 걸음은 됨)
         // 0.13.88: 들어가는 걸음만 막음 — 이미 몸이 걸쳐 있으면(돌다가 걸침·물건을 몸 위에 놓음) 막지 않고 clearBody 가 밀어냄.
         // 전엔 걸친 채로 '더 깊이 들어가는' 걸음을 다 막아, 터널 벽에 걸친 타샤가 어느 쪽으로도 못 나가고 갇혀 꼼지락거렸음
         let a = solidScan(at: xz, yaw: yaw, goal: goal).pen
@@ -541,54 +541,33 @@ final class Dog {
         }
     }
 
-    /// 몸(뒤 13cm ~ 앞발 14cm·머리 19cm × 크기, 폭 5.5cm·누우면 8cm × 크기)이 물건 모양에 들어간 깊이의 합과 밀어낼 쪽 (0.13.86 — 한 규칙).
-    /// goal 이 지금 쓰려는 낮은 물건(그릇·바구니처럼 머리가 넘어가는 것) 곁이면 그 물건은 봐 줌 — 그 곁으로 다가가는 걸음 (높은 벽·기둥은 늘 막음)
+    /// 이 팸의 몸 치수 (정의서 PetBody — 물건 검사와 같은 값)
+    var petBody: PetBody { PetBody(cat: cat, cocker: cocker, g: g) }
+    /// 바닥 물건 중 지금 몸이 닿으면 안 되는 것들의 정의서 (q 둘레)
+    private func solidItems(near q: SIMD2<Float>, goal: SIMD2<Float>? = nil) -> [Placed] {
+        var out: [Placed] = []
+        let b = petBody
+        for p in s.props where p.heldBy == nil && !p.inMouth && p.kind != .toy && p.kind != .tool {
+            guard var pl = p.placed, !pl.spec.blocks.isEmpty, !solidFree(p) else { continue }
+            if simd_distance(pl.o, q) > 1.6 { continue }
+            // 지금 쓰려는 물건 곁으로 다가가는 걸음: 머리가 위로 넘어가는 낮은 조각(그릇 테·바구니 벽)은 봐 줌 — 높은 벽·기둥은 늘 막음
+            if let gq = goal, p === target || p === pickTarget {
+                let dg = gq - pl.o
+                if simd_length(dg) < 0.01 || simd_length(dg) < Fit.edge(pl, dg) + b.nose + 0.06 {
+                    var sp = pl.spec
+                    sp.blocks = sp.blocks.filter { $0.y1 >= 0.75 * b.height }
+                    pl.spec = sp
+                }
+            }
+            out.append(pl)
+        }
+        return out
+    }
+    /// 몸이 물건 조각에 들어간 깊이의 합과 밀어낼 쪽 — 정의서의 공통 규칙(Fit.overlap) 그대로 (0.13.90)
     private func solidScan(at q: SIMD2<Float>, yaw y: Float, wide: Bool = false, goal: SIMD2<Float>? = nil) -> (pen: Float, push: SIMD2<Float>) {
         guard s.walkWorld?.hidesReal != true else { return (0, .zero) }
-        let f = SIMD2<Float>(sin(y), cos(y))
         let lying = wide || ["side", "belly", "curl", "down", "rest", "sleep"].contains(anim.posture)
-        let wid: Float = (lying ? 0.08 : 0.055) * g
-        var pen: Float = 0, push = SIMD2<Float>(0, 0)
-        for p in s.props where p.heldBy == nil && !p.inMouth && p.kind != .toy && p.kind != .tool {
-            let sol = p.solids
-            if sol.isEmpty || solidFree(p) { continue }
-            let pc = SIMD2<Float>(p.pos.x, p.pos.z)
-            if simd_distance(pc, q) > 1.2 { continue }
-            var ax3 = p.entity.convert(direction: SIMD3<Float>(1, 0, 0), to: nil); ax3.y = 0
-            var az3 = p.entity.convert(direction: SIMD3<Float>(0, 0, 1), to: nil); az3.y = 0
-            let ax = simd_normalize(SIMD2<Float>(ax3.x, ax3.z) + SIMD2<Float>(1e-6, 0)), az = simd_normalize(SIMD2<Float>(az3.x, az3.z) + SIMD2<Float>(0, 1e-6))
-            for so in sol {
-                if let gq = goal, !so.tall, p === target || p === pickTarget {
-                    let gl = SIMD2<Float>(simd_dot(gq - pc, ax), simd_dot(gq - pc, az)) - so.c
-                    if abs(gl.x) < so.h.x + 0.12 * g + 0.06 && abs(gl.y) < so.h.y + 0.12 * g + 0.06 { continue }
-                }
-                let front: Float = (so.tall ? 0.19 : 0.14) * g
-                var best: Float = 0, bdir = SIMD2<Float>(0, 0)
-                for k in 0..<5 {
-                    let w = q - f * (0.13 * g) + f * ((0.13 * g + front) * Float(k) / 4)
-                    let l = SIMD2<Float>(simd_dot(w - pc, ax), simd_dot(w - pc, az)) - so.c
-                    // 밀어낼 쪽은 몸 가운데가 있는 쪽으로 (0.13.88) — 얇은 벽(터널·하우스)에 걸치면 끝점마다 반대쪽으로 밀려 몸이 벽을 넘어가거나 제자리에 갇혔음
-                    let lc = SIMD2<Float>(simd_dot(q - pc, ax), simd_dot(q - pc, az)) - so.c
-                    var pp: Float = 0, dl = SIMD2<Float>(0, 0)
-                    if so.round {
-                        let d = simd_length(l), need = so.h.x + wid
-                        if d < need { pp = need - d; dl = d > 1e-4 ? l / d : SIMD2<Float>(-f.x, -f.y) }
-                    } else {
-                        let ox = so.h.x + wid - abs(l.x), oz = so.h.y + wid - abs(l.y)
-                        if ox > 0 && oz > 0 {
-                            // 가운데 기준으로 덜 들어간 축으로 (가운데가 이미 안쪽이면 그 점 기준)
-                            let cx = so.h.x + wid - abs(lc.x), cz = so.h.y + wid - abs(lc.y)
-                            let useX = (cx > 0 && cz > 0) ? cx < cz : ox < oz
-                            if useX { pp = ox; dl = SIMD2<Float>(lc.x < 0 ? -1 : 1, 0) } else { pp = oz; dl = SIMD2<Float>(0, lc.y < 0 ? -1 : 1) }
-                        }
-                    }
-                    if pp > best { best = pp; bdir = ax * dl.x + az * dl.y }
-                }
-                pen += best
-                push += bdir * best
-            }
-        }
-        return (pen, push)
+        return Fit.overlap(petBody, Fit.Pose(at: q, yaw: y, footY: pos.y, lying: lying), solidItems(near: q, goal: goal))
     }
     /// 이 자리·방향으로 누워도 물건과 겹치지 않는지 (0.13.86)
     private func roomToLie() -> Bool { solidScan(at: xz, yaw: yaw, wide: true).pen < 0.01 }
@@ -618,6 +597,16 @@ final class Dog {
             return d < e.r ? (c: e.c, r: max(0, d - 0.04)) : e
         }
         defer { navX.extra = exSaved }
+        // 0.13.90: 목표 자리가 물건 둘레 길찾기 원 안이면(물건 곁에 서기·입구 앞) 그 원을 목표까지 줄임 — 원은 몸 반폭 + 걸음 여유라
+        // 곁에 설 자리(몸이 물건에 안 묻히는 가장 가까운 자리)가 늘 원 안에 들어, 길이 그 앞에서 끝나 닿지 못하고 맴돌았음.
+        // 몸이 실제로 물건에 들어가는지는 걸음마다 Fit.overlap 이 봄
+        do {
+            let tg = outsidePack(outsideUser(t0))
+            navX.extra = navX.extra.map { (e: (c: SIMD2<Float>, r: Float)) -> (c: SIMD2<Float>, r: Float) in
+                let d = simd_distance(tg, e.c)
+                return d < e.r ? (c: e.c, r: max(0, d - 0.03)) : e
+            }
+        }
         // 목표가 내 몸 안이면(손에 든 간식·줄·내민 손 등) 몸 바깥 가장 가까운 곳으로 (0.10.9)
         let t = outsidePack(outsideUser(t0))
         let d = simd_distance(xz, t)
@@ -1094,7 +1083,7 @@ final class Dog {
         let a = xz - f2 * (0.13 * g), b = xz + f2 * (0.14 * g)
         let wid: Float = 0.055 * g
         var push = SIMD2<Float>(0, 0)
-        // 0.13.86: 바닥 물건은 모두 실제 모양(Prop.solids)으로 — 그릇·잠자리·화장실·계단·하우스 벽·터널 벽·캣타워 기둥·바구니·해먹·흐르는 물그릇
+        // 0.13.86: 바닥 물건은 모두 실제 모양(정의서 Specs 조각 — Fit.overlap)으로 — 그릇·잠자리·화장실·계단·하우스 벽·터널 벽·캣타워 기둥·바구니·해먹·흐르는 물그릇
         push += solidScan(at: xz, yaw: yaw).push
         for p in s.props where p.heldBy == nil && !p.inMouth && p.id == "poop" {
             let c = SIMD2<Float>(p.pos.x, p.pos.z)
@@ -1332,6 +1321,32 @@ final class Dog {
     /// 겹치지 않는 곳. 0.13.85 까지는 늘 '물건 → 지금 내 쪽' 한 방향이라, 그쪽에 잠자리·다른 그릇이 있으면 그 자리에 닿지 못한 채
     /// 다가가기 → 밀려남을 되풀이하며 제자리에서 움찔거렸음 (물그릇 옆 잠자리)
     private var apSpot: SIMD2<Float>?, apFor = SIMD2<Float>(0, 0)
+    /// 그릇 밀기 (0.13.90): 그릇 곁 어디에도 몸이 겹치지 않고 설 자리가 없으면(살림 틈에 끼임) 가장 덜 막힌 쪽에 서서 코로 밀어
+    /// 둘레 살림에서 먼 쪽으로 12cm 옮김 — 정의서 검사(testFeedApproach)와 같은 규칙(Fit.nudge), 한 그릇에 세 번까지
+    private var bowlPush: (p: Prop, stand: SIMD2<Float>, from: SIMD2<Float>, to: SIMD2<Float>, t: Float)?
+    private var bowlPushN: [ObjectIdentifier: Int] = [:]
+    private func nudgeBowl(_ b: Prop, _ rim: Float) -> SIMD2<Float>? {
+        let id = ObjectIdentifier(b)
+        guard (bowlPushN[id] ?? 0) < 3, let pl = b.placed else { return nil }
+        let others = s.props.filter { $0 !== b && $0.heldBy == nil && !$0.inMouth && $0.kind != .toy && $0.kind != .tool }.compactMap { $0.placed }
+        guard let v = Fit.nudge(pl, others: others) else { return nil }
+        let to = pl.o + v * Fit.nudgeStep
+        let nav = s.room.nav
+        if nav.ready && !nav.open && !nav.walkable(to.x, to.y) { return nil }
+        // 밀 자리: 그릇 둘레에서 몸이 가장 덜 겹치는 쪽
+        var best: (q: SIMD2<Float>, pen: Float)?
+        for k in 0..<16 {
+            let a = Float(k) * .pi / 8, d = SIMD2<Float>(sin(a), cos(a))
+            let q = pl.o + d * rim
+            if nav.ready && !nav.open && !nav.walkable(q.x, q.y) { continue }
+            let pen = solidScan(at: q, yaw: atan2(-d.x, -d.y)).pen
+            if best == nil || pen < best!.pen { best = (q, pen) }
+        }
+        guard let st = best?.q else { return nil }
+        bowlPushN[id, default: 0] += 1
+        bowlPush = (b, st, pl.o, to, 0)
+        return st
+    }
     private func approachSpot(_ p: Prop, dist: (SIMD2<Float>) -> Float) -> SIMD2<Float>? {
         let c = SIMD2<Float>(p.pos.x, p.pos.z)
         if let q = apSpot, simd_distance(apFor, c) < 0.03 { return q }
@@ -1340,6 +1355,11 @@ final class Dog {
         here = simd_length(here) > 0.01 ? simd_normalize(here) : SIMD2<Float>(-fwd.x, -fwd.z)
         let a0 = atan2(here.x, here.y)
         var best: (q: SIMD2<Float>, sc: Float)?
+        // 0.13.90: 설 자리는 길찾기 원(물건 둘레 여유)이 아니라 몸과 물건 조각의 실제 겹침(Fit.overlap)으로 봄 — 원은 길을 낼 때만.
+        // 전엔 원 안이면 버려, 원이 넉넉한 물건(바구니) 곁엔 설 자리가 하나도 없거나 먼 쪽 모서리만 남았음
+        let exSaved = nav.extra
+        nav.extra = []
+        defer { nav.extra = exSaved }
         for k in 0..<16 {
             let a = a0 + Float(k) * .pi / 8
             let d = SIMD2<Float>(sin(a), cos(a))
@@ -1356,18 +1376,10 @@ final class Dog {
         apSpot = b.q; apFor = c
         return b.q
     }
-    /// 상자 모양 물건(바구니 등)의 d 방향 가장자리까지 거리 (물건 가운데에서)
-    private func edgeDist(_ p: Prop, _ d: SIMD2<Float>) -> Float {
-        guard let so = p.solids.first else { return 0.1 }
-        var ax3 = p.entity.convert(direction: SIMD3<Float>(1, 0, 0), to: nil); ax3.y = 0
-        let ax = simd_normalize(SIMD2<Float>(ax3.x, ax3.z) + SIMD2<Float>(1e-6, 0)), az = SIMD2<Float>(-ax.y, ax.x)
-        if so.round { return so.h.x }
-        let lx = abs(simd_dot(d, ax)), lz = abs(simd_dot(d, az))
-        return min(lx > 1e-4 ? so.h.x / lx : 9, lz > 1e-4 ? so.h.y / lz : 9)
-    }
-
     private func begin(_ a: Act, for dur: Double = 0) {
-        apSpot = nil
+        apSpot = nil; bowlPush = nil
+        plannedRim = 0; plannedVy = 0.8
+        if a != .perch { upPlan = nil }
         if a != .scratch { kibble?.isEnabled = false }
         // 0.13.80: 벌레를 보며 뒷발로 일어서 있다가 다른 일로 넘어가면 내려섬 (선 자세로 이어 감)
         if act == .prey && a != .prey && preyRear { preyRear = false; if anim.posture == "hind" { anim.setPosture(standName) } }
@@ -3269,12 +3281,34 @@ final class Dog {
         let bc = SIMD2<Float>(b.pos.x, b.pos.z)
         switch phase {
         case 0:
+            if let bp = bowlPush, bp.p === b {
+                // 그릇을 코로 밀어 빈 쪽으로 옮김 (0.13.90 — 둘레가 살림으로 막혀 설 자리가 없을 때)
+                if simd_distance(xz, bp.stand) > 0.05 {
+                    let r = travel(dt, to: bp.stand, reach: 0.04, fast: 0)
+                    if r == -1 { bowlPush = nil; begin(.idle, for: 3) }
+                    return
+                }
+                if !face(b.pos, dt, rate: 4) { return }
+                if bp.t == 0 { anim.play("nose_push", then: standName); fx("clink", gain: -16) }
+                let t = bp.t + dt
+                let k = max(0, min(1, (t - 0.25) / 0.5))
+                let e = k * k * (3 - 2 * k)
+                let w = bp.from + (bp.to - bp.from) * e
+                b.entity.setPosition(SIMD3<Float>(w.x, b.pos.y, w.y), relativeTo: nil)
+                bowlPush = (bp.p, bp.stand, bp.from, bp.to, t)
+                if t > 1.0 { bowlPush = nil; apSpot = nil }
+                return
+            }
             let d = b.pos - pos
             let l = max(1e-3, simd_length(SIMD2<Float>(d.x, d.z)))
             // 앞발(몸 가운데에서 0.10g 앞)이 그릇 테두리(반지름 7.5cm) 밖, 고개를 숙이면 입(0.185g 앞)이 그릇 안에 닿는 자리
             // 0.13.86: 둘레에서 몸이 다른 것과 겹치지 않는 쪽을 골라 (approachSpot) — 내 쪽이 막혔으면 비어 있는 쪽으로 돌아감
-            let rim: Float = (b.base == "fountain" ? 0.125 : 0.085) + 0.10 * g
-            let stand: SIMD2<Float> = approachSpot(b, dist: { _ in rim }) ?? (bc - SIMD2<Float>(d.x, d.z) / l * rim)
+            // 0.13.90: 설 거리는 정의서(feedStand — 검사가 입이 그릇 안에 닿는지 봄). 둘레 어디에도 설 자리가 없으면(그릇이 살림 틈에 끼임)
+            // 그릇을 코로 밀어 빈 쪽으로 옮긴 뒤(nudgeBowl) 다시
+            let rim: Float = b.placed?.spec.feedStand(petBody) ?? ((b.base == "fountain" ? 0.125 : 0.085) + 0.10 * g)
+            let found = approachSpot(b, dist: { _ in rim })
+            if found == nil, nudgeBowl(b, rim) != nil { return }
+            let stand = found ?? (bc - SIMD2<Float>(d.x, d.z) / l * rim)
             let r = travel(dt, to: stand, reach: 0.05, fast: pet.food < 0.3 ? 1 : 0)
             if r == -1 { begin(.idle, for: 3); return }
             if r == 1 { phase = 1 }
@@ -4463,6 +4497,21 @@ final class Dog {
         let fy = s.room.floorY ?? pos.y
         switch phase {
         case 0:
+            // 0.13.90: 방에 놓은 물건의 면(캣타워 발판·해먹 천)은 정의서 공통 단계 '오르기'(Fit.planUp)로 — 뛰는 길이 위 발판·틀 막대·천 가장자리를
+            // 뚫지 않는 뛸 자리와 더 띄울 높이를 검사와 같은 식으로 골라 둠 (0.13.88 까지는 해먹만 '20cm 더 띄움'처럼 물건마다 따로 맞춰 왔음)
+            if pc.prop && pc.stair == 0 {
+                let nav = s.room.nav
+                let exSaved = nav.extra
+                nav.extra = []
+                let plan = Fit.planUp(petBody, items: propItems(), land: pc.center, from: xz, floorY: fy) { q in
+                    (!nav.ready || nav.open || nav.walkable(q.x, q.y)) && !self.intoUser(q)
+                }
+                nav.extra = exSaved
+                guard let pl = plan else { badPerches.append((pc.center, s.now + 120)); perchGoal = nil; perchAim = nil; begin(.idle, for: 1); return }
+                perchSpot = pl.takeoff; upPlan = (pc.center, pl.rim)
+                phase = 1
+                return
+            }
             // 면 가장자리 앞 바닥으로 — 오를 자리(내 곁)가 있으면 그 자리에서 가장 가까운 가장자리 앞
             var want: SIMD2<Float>
             if let a = perchAim {
@@ -4522,6 +4571,17 @@ final class Dog {
                     perchAim = nil
                     begin(.idle, for: Double.random(in: 4...7))
                 } else { perchAim = nil; anim.overlay("look_up"); begin(.idle, for: 2) }
+                return
+            }
+            if let up = upPlan, simd_distance(up.c, pc.center) < 0.01 {
+                // 정의서로 고른 뛸 자리에 왔음 — 지금 선 자리에서 다시 재어(몇 cm 비켜 섰을 수 있음) 뚫지 않는 높이로
+                if others.contains(where: { simd_distance($0.pos, pc.center) < 0.16 * $0.size + 0.14 * g }) {
+                    upPlan = nil; perchGoal = nil; perchAim = nil; begin(.idle, for: 2); return       // 다른 팸이 그 면에 있음
+                }
+                fromP = pos; toP = pc.center
+                plannedRim = Fit.hopRim(petBody, from: pos, to: toP, items: propItems()) ?? up.rim
+                upPlan = nil
+                phase = 10; actT = 0
                 return
             }
             fromP = pos
@@ -4588,10 +4648,13 @@ final class Dog {
             // 내려갈 땐 거꾸로 위에서 머물다 나중에 떨어짐 (위 면 가장자리를 뚫지 않게)
             let dh = toP.y - fromP.y
             let e: Float = dh >= 0 ? 1 - (1 - u) * (1 - u) * (1 - u) : u * u * u
-            // 0.13.88: 해먹에 오를 땐 틀 막대(47cm)·천 가장자리 위로 넘어 처진 가운데로 내려앉게 더 높이 (전엔 낮게 날아 막대·천을 뚫고 들어감)
-            let rim: Float = dh >= 0 && hammockAt(toP) != nil ? 0.2 : 0
+            // 0.13.90: 더 띄울 높이는 정의서 검사로 고른 값(plannedRim — 물건 면으로 뛸 때만, 그 밖엔 0). 0.13.88 해먹 '20cm' 따로 맞춤은 없앰
+            let rim: Float = plannedRim
             let arc: Float = ((dh >= 0 ? 0.05 + 0.12 * dh : 0.04) + rim) * sin(.pi * u)
-            pos = fromP + (toP - fromP) * u
+            // 0.13.90: 내릴 땐 앞으로 먼저 나간 뒤 떨어짐 (정의서 Fit.hopUp 과 같은 식) — 가로를 고르게 옮기면 엉덩이가 떠난 발판 위에 남은 채
+            // 내려가 그 발판을 뚫었음 (캣타워 위 발판 → 아래 발판)
+            let hz: Float = dh >= 0 ? u : 1 - (1 - u) * (1 - u)
+            pos = fromP + (toP - fromP) * hz
             pos.y = fromP.y + dh * e + arc
             // 0.13.64: 발이 닿는 순간(뛰는 길 끝 0.7초)에 쿵 — 전엔 0.9초(닿고 0.2초 뒤)에 나서 무게감이 덜했음
             if u >= 1 && !landThumped { landThumped = true; fx("thump", gain: pc.lap ? -32 : -26) }
@@ -4745,6 +4808,19 @@ final class Dog {
                 anim.setPosture(pc.window || s.explorePid == pid ? (Bool.random() ? "loaf" : "sit") : (["loaf", "sit", "curl", "down"].randomElement() ?? "loaf"))
             }
             phase = 4
+        case 12:
+            // 물건 면 위를 걸어 정의서로 고른 뛸 자리까지 (0.13.90) — 3초 넘으면 그 자리에서
+            let e2 = SIMD2<Float>(edgeP.x, edgeP.z), d = simd_distance(xz, e2)
+            if d > 0.03 && actT < 3 {
+                if !face(SIMD3<Float>(edgeP.x, pos.y, edgeP.z), dt, rate: 4) { return }
+                if !anim.moving { anim.setGait(gaitName(0)) }
+                let st = min(d, abs(anim.speed) * dt)
+                pos.x += (e2.x - xz.x) / d * st; pos.z += (e2.y - xz.y) / d * st
+                return
+            }
+            if anim.moving { anim.setGait(nil) }
+            fromP = pos
+            phase = 9; actT = 0
         case 9:
             // 선반 → 더 높은 선반 (0.13.40): 오를 쪽을 보고 뛰어오름
             if !turnTo(toP, dt, giveUp: actT > 8) { return }
@@ -4779,8 +4855,8 @@ final class Dog {
             phase = 6; actT = 0
         default:
             // 무게대로 떨어지는 포물선 (0.2초 웅크렸다 살짝 앞으로 뛰어 떨어짐). 가로는 고르게, 세로는 위로 0.8m/s 로 뜬 뒤 중력
-            // 0.13.88: 해먹에서는 천 가장자리·틀 막대 위로 넘어가게 더 높이 뛰어 나감 (전엔 처진 천 가운데 높이에서 낮게 뛰어 천을 뚫고 바닥으로)
-            let h = max(0.05, fromP.y - toP.y), vy0: Float = hammockAt(fromP) != nil ? 1.7 : 0.8
+            // 0.13.90: 위로 뜨는 빠르기는 정의서 검사로 고른 값(plannedVy — 물건 면에서 내릴 때, 그 밖엔 0.8). 0.13.88 해먹 '1.7' 따로 맞춤은 없앰
+            let h = max(0.05, fromP.y - toP.y), vy0: Float = plannedVy
             let air = (vy0 + (vy0 * vy0 + 2 * 9.8 * h).squareRoot()) / 9.8
             let t = max(0, actT - 0.38)     // 0.13.81: 내려다보며 웅크렸다(.25초) 밀어 나감 — jump_down 과 맞춤
             let u = min(1, t / air)
@@ -4792,6 +4868,13 @@ final class Dog {
         }
     }
     private var fromP = SIMD3<Float>(0, 0, 0), toP = SIMD3<Float>(0, 0, 0)
+    /// 정의서 공통 단계로 고른 뛰기 (0.13.90): 오를 면 · 더 띄울 높이 · 내릴 때 위로 뜨는 빠르기
+    private var upPlan: (c: SIMD3<Float>, rim: Float)?
+    private var plannedRim: Float = 0, plannedVy: Float = 0.8
+    /// 몸이 닿으면 안 되는 바닥 물건 전부의 정의서 (뛰는 길 검사용 — 쓰는 중인 물건도 넣음: 뛰는 길은 제 물건의 다른 발판·막대도 피해야)
+    private func propItems() -> [Placed] {
+        s.props.filter { $0.heldBy == nil && !$0.inMouth && $0.kind != .toy && $0.kind != .tool && $0.entity.isEnabled }.compactMap { $0.placed }
+    }
     /// 이 자리가 해먹 천 위인지 (그 해먹) — 0.13.88
     private func hammockAt(_ c: SIMD3<Float>) -> Prop? {
         s.props.first { p in
@@ -4892,12 +4975,24 @@ final class Dog {
     private var kibble: ModelEntity?, kibPos = SIMD3<Float>(0, 0, 0), kibVel = SIMD2<Float>(0, 0)
     /// 바구니 안에서 꺼내려는 장난감 · 꺼낸 뒤 이어 할 일 (0.13.86)
     private var boxWant: Prop?, boxThen: Act?
+    /// 이 몸으로 이 물건을 쓸 수 있는지 (0.13.90 — 정의서와 자동 검사의 같은 판정): 쓰는 팸 종류 · 모든 입구로 드나들고 안에서 돌아누움(Fit.fits) ·
+    /// 모든 면에 네 발로 섬(Fit.stands). 크기는 자라며 바뀌므로 크기별로 한 번 계산
+    private var fitCache: [String: (g: Float, ok: Bool)] = [:]
+    func fitsIn(_ base: String) -> Bool {
+        if let c = fitCache[base], abs(c.g - g) < 0.005 { return c.ok }
+        guard let sp = Specs.of(base) else { return false }
+        let pl = Placed(sp, at: .zero), b = petBody
+        let ok = (cat ? sp.forCat : sp.forDog) && sp.doors.allSatisfy { Fit.fits(b, pl, $0) } && sp.decks.allSatisfy { Fit.stands(b, pl, $0) }
+        fitCache[base] = (g, ok)
+        return ok
+    }
     /// 이 면(소파 등)에 붙여 둔 계단 — 윗칸 뒤 끝이 면 가장자리에서 30cm 안이고 면이 윗칸보다 높을 때
     private func stairPair(_ pc: Perch) -> (lo: Perch, hi: Perch)? {
         guard pc.stair == 0, !pc.prop, !pc.lap, !pc.body, !pc.shelf else { return nil }
         // 0.13.86: 네 발이 한 칸(깊이 25cm)에 다 올라서는 팸만 (앞뒤 발 사이 20cm × 크기) — 다 큰 코카는 발이 칸 밖으로 나가 몸이 계단에 박혀 보였음.
         // 큰 팸은 계단 없이 바로 뛰어오름
-        guard 0.20 * g <= 0.25 else { return nil }
+        // 0.13.90: 정의서 검사(Fit.stands — 몸을 8 방향으로 돌려 보며 네 발이 칸 안·몸이 윗칸에 안 박힘)와 같은 판정
+        guard fitsIn("steps") else { return nil }
         let sp = s.stairPerches
         var best: (lo: Perch, hi: Perch, gap: Float)?
         for hi in sp where hi.stair == 2 {
@@ -5064,10 +5159,28 @@ final class Dog {
             }
             perchSpot = found ?? want
         }
+        // 0.13.90: 방에 놓은 물건의 면(캣타워 발판·해먹)에서는 정의서 공통 단계 '내리기'(Fit.planDown)로 — 가장자리 자리·내려앉을 바닥·
+        // 위로 뜨는 빠르기를 뛰는 길이 아래 발판·틀 막대·천을 뚫지 않게 검사와 같은 식으로 고름
+        var downVy: Float = 0.8
+        if pc.prop && pc.stair == 0 {
+            let exSaved = nav.extra
+            nav.extra = []
+            let rect = Fit.Rect(c: SIMD2<Float>(pc.center.x, pc.center.z), ax: simd_normalize(SIMD2<Float>(pc.ax.x, pc.ax.z)), az: simd_normalize(SIMD2<Float>(pc.az.x, pc.az.z)), half: pc.half, y: pc.center.y)
+            let plan = Fit.planDown(petBody, items: propItems(), from: rect, floorY: fy, toward: q) { c in
+                (!nav.ready || nav.open || nav.walkable(c.x, c.y)) && !wall(c) && linked(c) && !self.others.contains(where: { simd_distance($0.xz, c) < 0.16 * $0.size + 0.14 * self.g })
+            }
+            nav.extra = exSaved
+            if let pl = plan {
+                edgeP = SIMD3<Float>(pl.takeoff.x, pos.y, pl.takeoff.z)
+                perchSpot = pl.land
+                downVy = pl.vy
+            }
+        }
         fromP = pos
         toP = SIMD3<Float>(perchSpot.x, fy, perchSpot.y)
         perchGoal = pc
         begin(.perch)
+        plannedVy = downVy
         phase = 7; actT = 0
         perchWhines = 0
         // 0.13.83: 붙여 둔 계단이 있으면 면 위를 걸어 계단 쪽 가장자리로 간 뒤 한 칸씩 내려옴 (강아지는 늘, 고양이는 노묘·어린 고양이·높을 때)
@@ -5621,7 +5734,7 @@ extension Dog {
             return act == .scratch
         }
         // 0.13.86: 몸이 들어가 돌아누울 수 있는 팸만 (다 큰 코카는 하우스보다 커서, 들어가면 몸이 벽·입구를 뚫고 나왔음)
-        if Prop.houseFits(g), let h = s.props.first(where: { $0.base == "house" && $0.heldBy == nil }), simd_distance(h.pos, pos) < 7, !others.contains(where: { $0.usingProp === h }) {
+        if fitsIn("house"), let h = s.props.first(where: { $0.base == "house" && $0.heldBy == nil }), simd_distance(h.pos, pos) < 7, !others.contains(where: { $0.usingProp === h }) {
             let w: Float = (cat ? 0.08 : 0.04) + (p.energy < 0.5 ? 0.1 : 0) + (p.ill.isEmpty ? 0 : 0.2) + (p.bond < 0.15 ? 0.12 : 0)
             if Float.random(in: 0...1) < w { target = h; houseStay = 0; begin(.scratch); return act == .scratch }
         }
@@ -5638,7 +5751,7 @@ extension Dog {
             target = n; nipPhase = 0; begin(.scratch); return act == .scratch
         }
         // 바스락 터널 (고양이): 어릴수록·기운 있을수록 자주 — 뛰어 지나가거나 숨었다 튀어나옴
-        if cat, let t = s.props.first(where: { $0.base == "tunnel" && free($0) }), p.energy > 0.35 {
+        if cat, fitsIn("tunnel"), let t = s.props.first(where: { $0.base == "tunnel" && free($0) }), p.energy > 0.35 {
             let young = stage.rawValue <= Stage.adolescent.rawValue
             if Float.random(in: 0...1) < (young ? 0.16 : (stage == .senior ? 0.02 : 0.06)) { target = t; begin(.scratch); return act == .scratch }
         }
@@ -5857,9 +5970,16 @@ extension Dog {
         let az = simd_normalize(SIMD2<Float>(az3.x, az3.z) + SIMD2<Float>(1e-5, 0))
         let c = SIMD2<Float>(t.pos.x, t.pos.z)
         let sg: Float = simd_dot(xz - c, az) >= 0 ? 1 : -1            // 가까운 입구 쪽
+        // 0.13.90: 입구 앞·반대쪽 입구 밖은 정의서 공통 단계 '드나들기'(Fit.passage — 검사가 이 길로 몸이 터널 벽·천장에 안 닿는지 봄)
+        guard let pl = t.placed else { begin(.idle, for: 1); return }
+        let way = { (side: Float) -> [SIMD2<Float>] in
+            guard let dw = pl.spec.doors.first(where: { $0.c.y * side > 0 }) ?? pl.spec.doors.first else { return [c, c, c, c] }
+            let w = Fit.passage(self.petBody, pl, dw)
+            return w.count >= 4 ? w : [w[0], w[0], c, c]
+        }
         switch phase {
         case 0:
-            let r = travel(dt, to: c + az * sg * (0.5 + 0.18 * g + 0.08), reach: 0.06, fast: 0)
+            let r = travel(dt, to: way(sg)[0], reach: 0.06, fast: 0)
             if r == -1 { begin(.idle, for: 1); return }
             if r == 1 { tunnelSide = sg; phase = 1 }
         case 1:
@@ -5871,7 +5991,7 @@ extension Dog {
             phase = 2; actT = 0
         case 2:
             // 안으로: 숨을 거면 가운데까지 살금, 아니면 반대쪽 입구 밖까지 뜀
-            let goal = tunnelHide ? c : c - az * tunnelSide * (0.5 + 0.18 * g + 0.08)
+            let goal = tunnelHide ? c : way(tunnelSide)[3]
             let d = simd_distance(xz, goal)
             if d > 0.04 && actT < 5 {
                 if !face(SIMD3<Float>(goal.x, pos.y, goal.y), dt, rate: 5) { return }
@@ -5917,7 +6037,7 @@ extension Dog {
         switch phase {
         case 0:
             // 0.13.86: 바구니 벽 바로 앞(앞발이 벽에 닿을 듯) — 머리만 바구니 위로. 전엔 가운데에서 같은 거리라 긴 쪽 벽 안으로 몸이 들어갔음
-            guard let st = approachSpot(bx, dist: { d in self.edgeDist(bx, d) + 0.12 * self.g + 0.03 }) else { begin(.idle, for: 1); return }
+            guard let pl = bx.placed, let st = approachSpot(bx, dist: { d in Fit.standOff(self.petBody, pl, d) }) else { begin(.idle, for: 1); return }
             let r = travel(dt, to: st, reach: 0.04, fast: 0)
             if r == -1 { begin(.idle, for: 1); return }
             if r == 1 { phase = 1 }
@@ -6086,12 +6206,12 @@ extension Dog {
     /// 하우스: 입구 앞으로 가서 머리부터 들어가 안쪽 끝까지 → 안에서 돌아 입구를 보고 엎드려(고양이는 식빵·웅크림) 쉼. 졸리면 잠듦.
     /// 다 쉬면 입구로 걸어 나옴. 안에 있는 동안은 지붕·벽에 가려 입구로만 보임
     private func houseStep(_ dt: Float, _ h: Prop) {
-        var az3 = h.entity.convert(direction: SIMD3<Float>(0, 0, 1), to: nil); az3.y = 0
-        let az = simd_normalize(SIMD2<Float>(az3.x, az3.z) + SIMD2<Float>(1e-5, 0))
-        let c = SIMD2<Float>(h.pos.x, h.pos.z)
-        let door = c + az * (0.30 + 0.16 * g + 0.08)          // 입구 앞 (몸 길이 반만큼 떨어져)
-        let inside = c - az * 0.02
-        let floorIn = h.pos.y + 0.035
+        // 0.13.90: 입구 앞·안 쉬는 자리·안 바닥 높이는 정의서 공통 단계 '드나들기'(Fit.passage — 검사가 이 길로 몸이 벽·문틀에 안 닿고 안에서 돌아눕는지 봄)
+        guard let pl = h.placed, let dw = pl.spec.doors.first else { begin(.idle, for: 1); return }
+        let way = Fit.passage(petBody, pl, dw)
+        let door = way[0]                                     // 입구 앞 (코끝이 입구에서 6cm)
+        let inside = way.last ?? way[0]
+        let floorIn = pl.y + dw.floor
         switch phase {
         case 0:
             let r = travel(dt, to: door, reach: 0.06, fast: 0)
@@ -6974,6 +7094,16 @@ extension Dog {
             guard let w = landing(to, near: q) else { badPerches.append((to.center, s.now + 120)); return false }
             q = w
         }
+        // 0.13.90: 물건 면 → 같은 물건의 다른 면(캣타워 발판끼리): 정의서 공통 단계 '이어 뛰기'(Fit.planHop) — 지금 발판 위 뛸 자리와 더 띄울 높이를
+        // 뛰는 길이 다른 발판·기둥을 뚫지 않게 골라, 그 자리로 걸어간 뒤 뜀
+        var hop: (takeoff: SIMD3<Float>, rim: Float)?
+        if to.prop && to.stair == 0, let cur = onPerch, cur.prop && cur.stair == 0 {
+            q = to.center
+            if others.contains(where: { simd_distance($0.pos, q) < 0.16 * $0.size + 0.14 * g }) { return false }
+            let rect = Fit.Rect(c: SIMD2<Float>(cur.center.x, cur.center.z), ax: simd_normalize(SIMD2<Float>(cur.ax.x, cur.ax.z)), az: simd_normalize(SIMD2<Float>(cur.az.x, cur.az.z)), half: cur.half, y: cur.center.y)
+            guard let h = Fit.planHop(petBody, items: propItems(), from: rect, land: q) else { badPerches.append((to.center, s.now + 120)); return false }
+            hop = h
+        }
         if jumpBlocked(pos, q) { return false }   // 벽 너머·사이의 높은 가구(기둥) 너머로는 안 뜀 (0.13.46, 0.13.72)
         let prev = onPerch
         fromP = pos
@@ -6984,6 +7114,11 @@ extension Dog {
         begin(.perch)
         guard act == .perch else { onPerch = prev; return false }       // 쉬기로 바뀌었으면 지금 면 그대로
         phase = 9
+        if let h = hop {
+            plannedRim = h.rim
+            edgeP = SIMD3<Float>(h.takeoff.x, pos.y, h.takeoff.z)
+            phase = 12
+        }
         actT = 0
         return true
     }

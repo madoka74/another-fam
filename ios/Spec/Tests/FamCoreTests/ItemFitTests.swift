@@ -112,14 +112,36 @@ final class ItemFitTests: XCTestCase {
         }
     }
 
-    /// [0.13.86] 장난감 바구니: 바구니 둘레 어디서든 벽 앞에 서면 몸이 바구니 벽에 묻히지 않음
-    func testToyboxStand() {
-        let bx = place("toybox", .zero, yaw: 0.5)
-        for b in PetBody.samples {
-            for k in 0..<16 {
-                let a = Float(k) * .pi / 8, d = SIMD2<Float>(sin(a), cos(a))
-                let q = bx.o + d * Fit.standOff(b, bx, d)
-                XCTAssertLessThanOrEqual(Fit.overlap(b, Fit.Pose(at: q, yaw: atan2(-d.x, -d.y), footY: 0), [bx]).pen, 0.002, "\(b) 바구니 벽 앞")
+    /// [0.13.86·0.13.90] 캣타워 발판끼리 이어 뛰기: 다 큰·어린 고양이가 어느 발판에서든 다른 발판으로(뛸 수 있는 높이면) 뛰는 길이
+    /// 다른 발판·기둥·떠난 발판을 뚫지 않음 — 위층을 가운데로 뚫고 올랐고, 내릴 땐 엉덩이가 떠난 발판을 뚫었음
+    func testTowerHops() {
+        for yaw: Float in [0, 0.3, 1.9] {
+            let it = place("cattower", SIMD2<Float>(-0.2, 0.3), yaw: yaw)
+            let ds = it.spec.decks
+            for b in users(it.spec) where b.g >= 0.75 {
+                for i in ds.indices { for j in ds.indices where i != j && abs(ds[j].y - ds[i].y) <= b.jumpUp {
+                    let w = it.world(ds[j].c)
+                    XCTAssertNotNil(Fit.planHop(b, items: [it], from: Fit.Rect(it, ds[i]), land: SIMD3<Float>(w.x, it.y + ds[j].y, w.y)), "\(b) 캣타워 발판 \(i)→\(j)")
+                } }
+            }
+        }
+    }
+
+    /// [0.13.86] 물건 곁에 서기 (모든 물건 · 쓰는 몸 · 둘레 16 방향 · 물건 방향 여러 가지): 물건을 바라보고 선 몸이 물건에 묻히지 않음.
+    /// 바구니 긴 쪽 벽 안으로 몸이 들어갔고, 비스듬히 서면 옆구리가 모서리에 걸렸음
+    func testStandBeside() {
+        for s in Specs.all where !s.blocks.isEmpty {
+            for yaw: Float in [0, 0.5, 1.3] {
+                let it = place(s.base, .zero, yaw: yaw)
+                for b in users(s) {
+                    for k in 0..<16 {
+                        let a = Float(k) * .pi / 8, d = SIMD2<Float>(sin(a), cos(a))
+                        let r = Fit.standOff(b, it, d)
+                        XCTAssertLessThan(r, Fit.edge(it, d) + 0.45, "\(b) \(s.base) 곁 자리가 너무 멂")
+                        let q = it.o + d * r
+                        XCTAssertLessThanOrEqual(Fit.overlap(b, Fit.Pose(at: q, yaw: atan2(-d.x, -d.y), footY: 0), [it]).pen, 0.002, "\(b) \(s.base) 곁")
+                    }
+                }
             }
         }
     }

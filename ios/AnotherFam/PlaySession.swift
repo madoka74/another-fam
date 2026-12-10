@@ -463,8 +463,10 @@ final class PlaySession {
             ax = simd_normalize(ax); az = simd_normalize(az)
             let w = { (l: SIMD3<Float>) in p.entity.convert(position: l, to: nil) }
             let front = w(SIMD3<Float>(0, 0, 0.25)), back = w(SIMD3<Float>(0, 0.28, -0.25))
-            out.append(Perch(center: w(SIMD3<Float>(0, 0.14, 0.135)), ax: ax, az: az, half: SIMD2<Float>(0.16, 0.10), prop: true, stair: 1, stairFront: front, stairBack: back))
-            out.append(Perch(center: w(SIMD3<Float>(0, 0.28, -0.125)), ax: ax, az: az, half: SIMD2<Float>(0.16, 0.10), prop: true, stair: 2, stairFront: front, stairBack: back))
+            // 0.13.90: 칸은 정의서(Specs steps decks — 검사가 네 발로 서는지·오르내리는지 봄) 그대로
+            for dk in Specs.of("steps")?.decks ?? [] {
+                out.append(Perch(center: w(SIMD3<Float>(dk.c.x, dk.y, dk.c.y)), ax: ax, az: az, half: dk.half, prop: true, stair: dk.stair, stairFront: front, stairBack: back))
+            }
         }
         return out
     }
@@ -479,18 +481,20 @@ final class PlaySession {
             var az = p.entity.convert(direction: SIMD3<Float>(0, 0, 1), to: nil); az.y = 0
             guard simd_length(ax) > 1e-3, simd_length(az) > 1e-3 else { continue }
             // 0.13.86: 처진 천 가운데 (누웠을 때 처짐) — 가운데 둘레에만 눕게 (천 가장자리는 높아 미끄러져 들어옴)
-            let c = p.entity.convert(position: SIMD3<Float>(0, Prop.hammockBed, 0), to: nil)
-            let win = room.windows.values.contains { simd_distance(SIMD2<Float>($0.x, $0.z), SIMD2<Float>(c.x, c.z)) < 1.3 }
-            out.append(Perch(center: c, ax: simd_normalize(ax), az: simd_normalize(az), half: SIMD2<Float>(0.12, 0.08), window: win, prop: true))
+            for dk in Specs.of("hammock")?.decks ?? [] {
+                let c = p.entity.convert(position: SIMD3<Float>(dk.c.x, dk.y, dk.c.y), to: nil)
+                let win = room.windows.values.contains { simd_distance(SIMD2<Float>($0.x, $0.z), SIMD2<Float>(c.x, c.z)) < 1.3 }
+                out.append(Perch(center: c, ax: simd_normalize(ax), az: simd_normalize(az), half: dk.half, window: win, prop: true))
+            }
         }
         for p in props where p.base == "cattower" && p.heldBy == nil && p.entity.isEnabled {
             var ax = p.entity.convert(direction: SIMD3<Float>(1, 0, 0), to: nil); ax.y = 0
             var az = p.entity.convert(direction: SIMD3<Float>(0, 0, 1), to: nil); az.y = 0
             guard simd_length(ax) > 1e-3, simd_length(az) > 1e-3 else { continue }
             ax = simd_normalize(ax); az = simd_normalize(az)
-            for d in Prop.towerDecks {
+            for d in Specs.of("cattower")?.decks ?? [] {
                 let c = p.entity.convert(position: SIMD3<Float>(d.c.x, d.y, d.c.y), to: nil)
-                out.append(Perch(center: c, ax: ax, az: az, half: d.size * 0.5 - 0.03, prop: true))
+                out.append(Perch(center: c, ax: ax, az: az, half: d.half, prop: true))
             }
         }
         return out
@@ -1889,29 +1893,13 @@ final class PlaySession {
         var ex: [(c: SIMD2<Float>, r: Float)] = []
         for p in props where p.heldBy == nil {
             // 길찾기에선 그릇 둘레 + 강아지 몸 반폭만큼 비켜 감 (0.10.3: 0.09 라 몸이 그릇을 걸치고 지나갔음 — 몸은 Dog.clearBody 가 마저 밀어냄)
-            if p.base == "bowl_food" || p.base == "bowl_water" { ex.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.11)) }
-            else if p.id == "poop" { ex.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.07)) }
-            else if p.id == "house" { ex.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.40)) }        // 0.13.83: 하우스는 둘러 감 (들어가기는 Dog.houseStep)
-            else if p.kind != .toy && p.kind != .tool && !p.inMouth && !["bed", "litterbox"].contains(p.base) {
-                // 0.13.88: 나머지 바닥 물건은 실제 모양(Prop.solids)을 몸 반폭 + 걸음 여유(12cm)만큼 넓힌 원들로 — 전엔 계단 0.28·터널 0.2 처럼
-                // 모양보다 작은 원이라 길이 물건 모서리에 바짝 붙어 났고, 걸음 판정(Dog.intoFixed)이 그 길을 막아 물건 곁에서 '섰다 걷다'를 되풀이했음
-                let az3 = p.entity.convert(direction: SIMD3<Float>(0, 0, 1), to: nil), ax3 = p.entity.convert(direction: SIMD3<Float>(1, 0, 0), to: nil)
-                let az = simd_normalize(SIMD2<Float>(az3.x, az3.z) + SIMD2<Float>(0, 1e-6)), ax = simd_normalize(SIMD2<Float>(ax3.x, ax3.z) + SIMD2<Float>(1e-6, 0))
-                let pc = SIMD2<Float>(p.pos.x, p.pos.z)
-                for so in p.solids {
-                    let c = pc + ax * so.c.x + az * so.c.y
-                    if so.round { ex.append((c, so.h.x + 0.12)); continue }
-                    let longX = so.h.x >= so.h.y
-                    let lh = max(so.h.x, so.h.y), sh = min(so.h.x, so.h.y)
-                    let n = max(1, min(8, Int(ceil(lh / max(sh, 0.06)))))
-                    let seg = 2 * lh / Float(n)
-                    let rr = (sh * sh + seg * seg / 4).squareRoot() + 0.12
-                    for k in 0..<n {
-                        let o = -lh + seg * (Float(k) + 0.5)
-                        ex.append((c + (longX ? ax : az) * o, rr))
-                    }
-                }
-            }
+            if p.id == "poop" { ex.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.07)); continue }
+            guard p.kind != .toy && p.kind != .tool && !p.inMouth, !["bed", "litterbox"].contains(p.base), let pl = p.placed else { continue }
+            // 0.13.90: 모든 바닥 물건은 정의서 조각을 몸 반폭 + 걸음 여유만큼 넓힌 원들로 (Fit.navCircles — 자동 검사가 이 원 밖을 걷는 몸이
+            // 물건에 묻히지 않는지 봄). 입구가 있는 물건(하우스·터널)은 바깥 둘레 전체 — 드나들기는 입구 길로만.
+            // 그릇·물그릇은 머리가 위로 넘어가므로 3cm 만 (몸은 Dog.clearBody 가 마저 밀어냄 — 0.10.3)
+            let small = ["bowl_food", "bowl_water", "fountain"].contains(p.base)
+            ex.append(contentsOf: Fit.navCircles(pl, pad: small ? 0.03 : 0.14))
         }
         // 내 몸 (0.12.8 다시 씀): 스캔 그물에 사람은 안 잡히므로 몸 캡슐(updateBody)을 길찾기에서 비켜 갈 원으로 (뿌리 자리 + 5cm)
         var bodyCircles: [(c: SIMD2<Float>, r: Float)] = []

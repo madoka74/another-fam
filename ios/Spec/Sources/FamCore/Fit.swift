@@ -81,7 +81,14 @@ enum Fit {
     static func edge(_ it: Placed, _ d: SIMD2<Float>) -> Float {
         let dl = simd_normalize(SIMD2<Float>(simd_dot(d, it.ax), simd_dot(d, it.az)))
         var far: Float = 0
-        for k in it.spec.blocks where k.y0 < 0.1 {
+        var blocks = it.spec.blocks.filter { $0.y0 < 0.1 }
+        // 입구가 있는 물건(하우스·터널)은 바깥 둘레 전체 — 입구 쪽으로 반직선이 빈 입구를 지나 가장자리를 0 으로 재지 않게
+        if !it.spec.doors.isEmpty, !blocks.isEmpty {
+            var lo = SIMD2<Float>(9, 9), hi = SIMD2<Float>(-9, -9)
+            for k in blocks { lo = simd_min(lo, k.c - k.h); hi = simd_max(hi, k.c + k.h) }
+            blocks = [Block(c: (lo + hi) / 2, h: (hi - lo) / 2, y0: 0, y1: 1)]
+        }
+        for k in blocks {
             // 반직선 c→dl 이 조각을 벗어나는 거리
             if k.round {
                 let oc = -k.c, bq = simd_dot(oc, dl), cq = simd_dot(oc, oc) - k.h.x * k.h.x
@@ -207,12 +214,15 @@ enum Fit {
         return true
     }
 
-    /// 뛰어오르는 길 (Dog 의 뛰기와 같은 식): u 0→1, 오를 땐 먼저 높이 오르고 면 높이보다 조금(높이 12% + 5cm + rim) 더 떴다 내려앉음
+    /// 뛰는 길 (Dog 의 뛰기 phase 3 과 같은 식): u 0→1, 오를 땐 먼저 높이 오르고 면 높이보다 조금(높이 12% + 5cm + rim) 더 떴다 내려앉음,
+    /// 내릴 땐 앞으로 먼저 나가 위에서 머물다 나중에 떨어짐
     static func hopUp(_ from: SIMD3<Float>, _ to: SIMD3<Float>, _ u: Float, rim: Float) -> SIMD3<Float> {
         let dh = to.y - from.y
         let e: Float = dh >= 0 ? 1 - (1 - u) * (1 - u) * (1 - u) : u * u * u
         let arc: Float = ((dh >= 0 ? 0.05 + 0.12 * dh : 0.04) + rim) * sin(.pi * u)
-        var p = from + (to - from) * u
+        // 내릴 땐 앞으로 먼저 나간 뒤 떨어짐 (가로는 빨리 나가 늦게 멈춤) — 가로를 고르게 옮기면 엉덩이가 떠난 면 위에 남은 채 내려가 그 면을 뚫었음
+        let h: Float = dh >= 0 ? u : 1 - (1 - u) * (1 - u)
+        var p = from + (to - from) * h
         p.y = from.y + dh * e + arc
         return p
     }
@@ -295,25 +305,19 @@ enum Fit {
         }
         return best.map { ($0.q, $0.r) }
     }
-    /// 면에서 다른 면으로 (공통 단계 '이어 뛰기'): 지금 면의 25 자리(가운데·가장자리) 중 뛰는 길이 물건을 뚫지 않는 곳.
-    /// 오르면 rim(더 띄울 높이), 내리면 vy(위로 뜨는 빠르기)
-    static func planHop(_ b: PetBody, items: [Placed], from r: Rect, land: SIMD3<Float>) -> (takeoff: SIMD3<Float>, rim: Float, vy: Float)? {
-        var best: (sc: Float, q: SIMD3<Float>, rim: Float, vy: Float)?
+    /// 면에서 다른 면으로 (공통 단계 '이어 뛰기'): 지금 면의 25 자리(가운데·가장자리) 중 뛰는 길이 물건을 뚫지 않는 곳과 더 띄울 높이.
+    /// 오르든 내리든 Dog 의 이어 뛰기(phase 9 → 3)와 같은 길(hopUp — 내릴 땐 위에서 머물다 나중에 떨어짐)
+    static func planHop(_ b: PetBody, items: [Placed], from r: Rect, land: SIMD3<Float>) -> (takeoff: SIMD3<Float>, rim: Float)? {
+        var best: (sc: Float, q: SIMD3<Float>, rim: Float)?
         for i: Float in [-1, -0.5, 0, 0.5, 1] {
             for j: Float in [-1, -0.5, 0, 0.5, 1] {
                 let q2 = r.at(i, j), q = SIMD3<Float>(q2.x, r.y, q2.y)
-                if land.y > q.y {
-                    guard let rim = hopRim(b, from: q, to: land, items: items) else { continue }
-                    let sc = rim + simd_distance(q2, r.c) * 0.3
-                    if best == nil || sc < best!.sc { best = (sc, q, rim, 0.8) }
-                } else {
-                    guard let v = dropVy(b, from: q, to: land, items: items) else { continue }
-                    let sc = v * 0.1 + simd_distance(q2, r.c) * 0.3
-                    if best == nil || sc < best!.sc { best = (sc, q, 0, v) }
-                }
+                guard let rim = hopRim(b, from: q, to: land, items: items) else { continue }
+                let sc = rim + simd_distance(q2, r.c) * 0.3
+                if best == nil || sc < best!.sc { best = (sc, q, rim) }
             }
         }
-        return best.map { ($0.q, $0.rim, $0.vy) }
+        return best.map { ($0.q, $0.rim) }
     }
     /// 면에서 바닥으로 (공통 단계 '내리기'): 선 자리 가장자리 16 방향 × 내려앉을 거리(25~65cm) 중 서 있을 수 있고(ok·겹침 없음)
     /// 뛰는 길이 물건을 뚫지 않는 곳 — toward 쪽에 가깝고 덜 띄우는 곳
