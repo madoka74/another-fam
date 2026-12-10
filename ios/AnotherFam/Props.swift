@@ -54,6 +54,21 @@ final class Prop {
     var thrownAt: Double = 0
     var kickAt: Double = 0                          // 팸 몸에 마지막으로 밀린 때 (0.13.55)
     var messBy = ""                                // 똥: 누가 싼 것인지 (0.13.55)
+    /// 노즈워크 매트에 숨긴 간식 수 (0.13.83) — 술 사이로 간식 조각이 살짝 보임
+    private(set) var hiddenTreats = 0
+    private var treatBits: [Entity] = []
+    func setHiddenTreats(_ n: Int) {
+        hiddenTreats = max(0, n)
+        while treatBits.count < min(8, hiddenTreats) {
+            let k = treatBits.count
+            let e = ModelEntity(mesh: .generateSphere(radius: 0.007), materials: [Geo.mat(SIMD3<Float>(0.55, 0.36, 0.20), rough: 0.8)])
+            let a = Float(k) * 2.4
+            e.position = SIMD3<Float>(cos(a) * (0.05 + 0.02 * Float(k)), 0.017, sin(a) * (0.04 + 0.015 * Float(k)))
+            entity.addChild(e)
+            treatBits.append(e)
+        }
+        for (k, e) in treatBits.enumerated() { e.isEnabled = k < hiddenTreats }
+    }
     /// 물어뜯은 자국 (0.13.55): 패드를 물어뜯을 때마다 한 군데씩 — 찢긴 구멍(속 솜이 보이는 짙은 자리) + 둘레에 흩어진 조각. 새 패드로 갈면 없어짐
     private var tearE: [Entity] = []
     func setTears(_ n: Int) {
@@ -202,6 +217,14 @@ final class Prop {
         entity.addChild(e)
         nameE = e
     }
+
+    /// 캣타워 기둥 (x, z, 아래, 위) · 발판 (가운데 x z, 윗면 높이, 크기) — 물건 기준 (0.13.83)
+    static let towerPosts: [(Float, Float, Float, Float)] = [(-0.15, -0.15, 0.03, 1.04), (0.16, 0.16, 0.03, 0.36), (0.05, -0.04, 0.40, 0.70)]
+    static let towerDecks: [(c: SIMD2<Float>, y: Float, size: SIMD2<Float>)] = [
+        (SIMD2<Float>(0.06, 0.08), 0.40, SIMD2<Float>(0.40, 0.34)),
+        (SIMD2<Float>(-0.06, -0.06), 0.74, SIMD2<Float>(0.38, 0.32)),
+        (SIMD2<Float>(-0.10, -0.10), 1.075, SIMD2<Float>(0.40, 0.36)),
+    ]
 
     /// 그릇 안쪽 반지름 (높이 y 에서) — 바닥 r 0.060(높이 0.008) → 입구 r 0.077(높이 0.044)
     static func bowlR(_ y: Float) -> Float { 0.060 + max(0, min(1, (y - 0.008) / 0.036)) * 0.017 }
@@ -494,7 +517,85 @@ final class Prop {
             add(.generateBox(width: 0.36, height: 0.14, depth: 0.50, cornerRadius: 0.012), m, at: SIMD3<Float>(0, 0.07, 0))
             add(.generateBox(width: 0.36, height: 0.14, depth: 0.25, cornerRadius: 0.012), m, at: SIMD3<Float>(0, 0.21, -0.125))
             r = 0.3
-            shape = ShapeResource.generateBox(size: SIMD3<Float>(0.36, 0.28, 0.5)).offsetBy(translation: SIMD3<Float>(0, 0.14, 0))
+            // 0.13.83: 두 칸 그대로 (전엔 통짜 28cm 상자라 아랫칸 위에 놓아도 윗칸 높이에 떴음)
+            shape = ShapeResource.generateBox(size: SIMD3<Float>(0.36, 0.14, 0.5)).offsetBy(translation: SIMD3<Float>(0, 0.07, 0))
+            shapes = [shape, ShapeResource.generateBox(size: SIMD3<Float>(0.36, 0.14, 0.25)).offsetBy(translation: SIMD3<Float>(0, 0.21, -0.125))]
+        case "snuffle":
+            // 노즈워크 매트 (0.13.83): 46×34cm 회색 펠트 판 위에 여러 빛깔 플리스 술(촘촘한 몽글몽글) — 간식을 놓으면 술 사이로 숨음
+            add(.generateBox(width: 0.46, height: 0.01, depth: 0.34, cornerRadius: 0.004), Geo.fabric("plush", SIMD3<Float>(0.42, 0.43, 0.45)), at: SIMD3<Float>(0, 0.005, 0))
+            let cols: [SIMD3<Float>] = [SIMD3<Float>(0.62, 0.74, 0.58), SIMD3<Float>(0.93, 0.88, 0.78), SIMD3<Float>(0.90, 0.58, 0.50), SIMD3<Float>(0.58, 0.72, 0.86)]
+            let mats = cols.map { Geo.fabric("fleece", $0) }
+            var h: UInt64 = 7
+            func rnd() -> Float { h = h &* 6364136223846793005 &+ 1442695040888963407; return Float((h >> 33) % 10000) / 10000 }
+            for i in 0..<10 {
+                for j in 0..<7 {
+                    let x = -0.205 + Float(i) * 0.0455 + (rnd() - 0.5) * 0.012, z = -0.144 + Float(j) * 0.048 + (rnd() - 0.5) * 0.012
+                    let rr = 0.016 + 0.005 * rnd()
+                    let e = ModelEntity(mesh: .generateSphere(radius: rr), materials: [mats[(i * 3 + j * 5 + Int(rnd() * 2)) % mats.count]])
+                    e.position = SIMD3<Float>(x, 0.01 + rr * 0.55, z)
+                    e.scale = SIMD3<Float>(1, 0.8 + 0.3 * rnd(), 1)
+                    entity.addChild(e)
+                }
+            }
+            r = 0.24
+            shape = ShapeResource.generateBox(size: SIMD3<Float>(0.46, 0.03, 0.34)).offsetBy(translation: SIMD3<Float>(0, 0.015, 0))
+        case "house":
+            // 하우스 (0.13.83): 62×56cm, 높이 52cm 천 집 — 바닥 방석, 뒤·옆 벽, 박공지붕, 앞은 둥근 입구(36×40cm). 앞(+z)이 입구
+            let wall = Geo.fabric("weave", SIMD3<Float>(0.86, 0.82, 0.74)), roof = Geo.fabric("weave", SIMD3<Float>(0.52, 0.58, 0.62))
+            let cush = Geo.fabric("plush", SIMD3<Float>(0.80, 0.70, 0.62))
+            add(.generateBox(width: 0.60, height: 0.04, depth: 0.54, cornerRadius: 0.015), cush, at: SIMD3<Float>(0, 0.02, 0))
+            add(.generateBox(width: 0.62, height: 0.42, depth: 0.03, cornerRadius: 0.01), wall, at: SIMD3<Float>(0, 0.21, -0.265))
+            for sx: Float in [-1, 1] { add(.generateBox(width: 0.03, height: 0.42, depth: 0.56, cornerRadius: 0.01), wall, at: SIMD3<Float>(sx * 0.295, 0.21, 0)) }
+            for sx: Float in [-1, 1] {
+                add(.generateBox(width: 0.13, height: 0.42, depth: 0.03, cornerRadius: 0.01), wall, at: SIMD3<Float>(sx * 0.245, 0.21, 0.265))
+            }
+            add(.generateBox(width: 0.36, height: 0.03, depth: 0.03, cornerRadius: 0.01), wall, at: SIMD3<Float>(0, 0.405, 0.265))
+            // 박공: 양쪽으로 기운 두 판 + 앞뒤 세모 벽 (상자 둘을 돌려 겹침)
+            for sx: Float in [-1, 1] {
+                let pl = ModelEntity(mesh: .generateBox(width: 0.38, height: 0.03, depth: 0.62, cornerRadius: 0.012), materials: [roof])
+                pl.position = SIMD3<Float>(sx * 0.15, 0.49, 0)
+                pl.orientation = simd_quatf(angle: -sx * 0.55, axis: SIMD3<Float>(0, 0, 1))
+                entity.addChild(pl)
+            }
+            for sz: Float in [-1, 1] {
+                let tri = ModelEntity(mesh: .generateBox(width: 0.30, height: 0.30, depth: 0.028), materials: [wall])
+                tri.position = SIMD3<Float>(0, 0.42, sz * 0.265)
+                tri.orientation = simd_quatf(angle: .pi / 4, axis: SIMD3<Float>(0, 0, 1))
+                tri.scale = SIMD3<Float>(1, 0.62, 1)
+                entity.addChild(tri)
+            }
+            r = 0.36; mass = 2; bounce = 0.05
+            shape = ShapeResource.generateBox(size: SIMD3<Float>(0.62, 0.04, 0.56)).offsetBy(translation: SIMD3<Float>(0, 0.02, 0))
+            var cs: [ShapeResource] = [shape, ShapeResource.generateBox(size: SIMD3<Float>(0.62, 0.42, 0.03)).offsetBy(translation: SIMD3<Float>(0, 0.21, -0.265))]
+            for sx: Float in [-1, 1] {
+                cs.append(ShapeResource.generateBox(size: SIMD3<Float>(0.03, 0.42, 0.56)).offsetBy(translation: SIMD3<Float>(sx * 0.295, 0.21, 0)))
+                cs.append(ShapeResource.generateBox(size: SIMD3<Float>(0.13, 0.42, 0.03)).offsetBy(translation: SIMD3<Float>(sx * 0.245, 0.21, 0.265)))
+            }
+            cs.append(ShapeResource.generateBox(size: SIMD3<Float>(0.64, 0.14, 0.60)).offsetBy(translation: SIMD3<Float>(0, 0.49, 0)))
+            shapes = cs
+        case "cattower":
+            // 캣타워 (0.13.83): 50×50cm 받침, 삼줄 감은 기둥 셋, 발판 둘(38·72cm) + 꼭대기 둥지(106cm, 둘레 턱). 첫 발판 끝에 매달린 방울 술
+            let carpet = Geo.fabric("plush", SIMD3<Float>(0.84, 0.78, 0.68)), sisal = Geo.fabric("rope", SIMD3<Float>(0.80, 0.70, 0.52))
+            add(.generateBox(width: 0.50, height: 0.03, depth: 0.50, cornerRadius: 0.01), carpet, at: SIMD3<Float>(0, 0.015, 0))
+            for (x, z, y0, y1) in Prop.towerPosts {
+                add(Geo.lathe([(0, 0), (0.045, 0), (0.045, y1 - y0), (0, y1 - y0)], seg: 16), sisal, at: SIMD3<Float>(x, y0, z))
+            }
+            for (k, pl) in Prop.towerDecks.enumerated() {
+                add(.generateBox(width: pl.size.x, height: 0.035, depth: pl.size.y, cornerRadius: 0.012), carpet, at: SIMD3<Float>(pl.c.x, pl.y - 0.0175, pl.c.y))
+                if k == Prop.towerDecks.count - 1 {
+                    // 꼭대기 둥지: 둘레 5cm 턱
+                    for sx: Float in [-1, 1] { add(.generateBox(width: 0.035, height: 0.05, depth: pl.size.y, cornerRadius: 0.012), carpet, at: SIMD3<Float>(pl.c.x + sx * (pl.size.x / 2 - 0.0175), pl.y + 0.025, pl.c.y)) }
+                    for sz: Float in [-1, 1] { add(.generateBox(width: pl.size.x, height: 0.05, depth: 0.035, cornerRadius: 0.012), carpet, at: SIMD3<Float>(pl.c.x, pl.y + 0.025, pl.c.y + sz * (pl.size.y / 2 - 0.0175))) }
+                }
+            }
+            add(.generateBox(width: 0.002, height: 0.12, depth: 0.002), Geo.mat(SIMD3<Float>(0.9, 0.9, 0.9), rough: 0.6), at: SIMD3<Float>(0.22, 0.30, 0.20))
+            add(.generateSphere(radius: 0.022), Geo.fabric("fleece", SIMD3<Float>(0.92, 0.50, 0.62)), at: SIMD3<Float>(0.22, 0.23, 0.20))
+            r = 0.34; mass = 8; bounce = 0.02
+            shape = ShapeResource.generateBox(size: SIMD3<Float>(0.5, 0.03, 0.5)).offsetBy(translation: SIMD3<Float>(0, 0.015, 0))
+            var cs: [ShapeResource] = [shape]
+            for (x, z, y0, y1) in Prop.towerPosts { cs.append(ShapeResource.generateBox(size: SIMD3<Float>(0.09, y1 - y0, 0.09)).offsetBy(translation: SIMD3<Float>(x, (y0 + y1) / 2, z))) }
+            for pl in Prop.towerDecks { cs.append(ShapeResource.generateBox(size: SIMD3<Float>(pl.size.x, 0.035, pl.size.y)).offsetBy(translation: SIMD3<Float>(pl.c.x, pl.y - 0.0175, pl.c.y))) }
+            shapes = cs
         case "ball":
             // 테니스공: 연둣빛 펠트 + 흰 곡선 솔기
             add(.generateSphere(radius: 0.027), Geo.fabric("tennis", SIMD3<Float>(0.84, 0.90, 0.28)))
@@ -1034,6 +1135,9 @@ final class Prop {
         case "litterbox": return SIMD3<Float>(0.23, 0.055, 0.18)
         case "scratcher": return SIMD3<Float>(0.11, 0.025, 0.225)
         case "steps": return SIMD3<Float>(0.18, 0.14, 0.25)
+        case "snuffle": return SIMD3<Float>(0.23, 0.015, 0.17)
+        case "house": return SIMD3<Float>(0.31, 0.26, 0.28)
+        case "cattower": return SIMD3<Float>(0.25, 0.53, 0.25)
         case "ball": return SIMD3<Float>(0.027, 0.027, 0.027)
         case "rope": return SIMD3<Float>(0.105, 0.02, 0.02)
         case "squeak", "chewbone": return SIMD3<Float>(0.06, 0.013, 0.022)
@@ -1090,6 +1194,8 @@ final class Prop {
         case "pad": return SIMD2<Float>(0.23, 0.17)
         case "litterbox": return SIMD2<Float>(0.21, 0.16)
         case "scratcher": return SIMD2<Float>(0.11, 0.225)
+        case "snuffle": return SIMD2<Float>(0.23, 0.17)
+        case "house": return SIMD2<Float>(0.27, 0.24)
         case "bed": return SIMD2<Float>(0.28, 0.28)
         default: return nil
         }
@@ -1103,6 +1209,12 @@ final class Prop {
         case "pad": return abs(l.x) < 0.23 && abs(l.z) < 0.17 ? 0.005 : nil
         case "litterbox": return abs(l.x) < 0.21 && abs(l.z) < 0.16 ? 0.04 : nil          // 모래 위 (고양이가 들어가 섬)
         case "scratcher": return abs(l.x) < 0.11 && abs(l.z) < 0.225 ? 0.05 : nil
+        case "snuffle": return abs(l.x) < 0.23 && abs(l.z) < 0.17 ? 0.022 : nil             // 술 위 (0.13.83)
+        case "house": return abs(l.x) < 0.27 && abs(l.z) < 0.25 ? 0.035 : nil              // 안쪽 방석 (0.13.83)
+        case "cattower": return abs(l.x) < 0.25 && abs(l.z) < 0.25 ? 0.03 : nil            // 받침만 — 발판은 오를 면(propPerches)으로
+        case "steps":                                                                       // 0.13.83: 앞(+z) 아랫칸 14cm · 뒤 윗칸 28cm
+            guard abs(l.x) < 0.18 && abs(l.z) < 0.25 else { return nil }
+            return l.z >= 0 ? 0.14 : 0.28
         case "bed":
             // 실제 모양대로: 가운데 방석 5.4cm, 둘레 도넛 쿠션은 가장 높은 곳 10cm (0.9 는 둘레를 7.5cm 로 봐 강아지 몸이 쿠션에 반쯤 묻혀 지나갔음)
             let r = (l.x * l.x + l.z * l.z).squareRoot()

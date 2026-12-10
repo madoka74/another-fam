@@ -783,7 +783,9 @@ enum Catalog {
         Item(id: "bed", name: "방석", cat: .living, price: 350, qty: 0, unit: "", icon: "bed.double.fill", note: "푹신한 잠자리"),
         Item(id: "cushion", name: "쿠션 매트", cat: .living, price: 280, qty: 0, unit: "", icon: "square.fill.on.square.fill", note: "도톰한 누빔 매트 · 잠자리"),
         Item(id: "leash", name: "하네스와 줄", cat: .living, price: 400, qty: 0, unit: "", icon: "figure.walk", note: "산책", ageMin: 70),
-        Item(id: "steps", name: "반려동물 계단", cat: .living, price: 450, qty: 0, unit: "", icon: "stairs", note: "소파 오르내리기 · 관절 보호", ageMin: 300),
+        Item(id: "steps", name: "반려동물 계단", cat: .living, price: 450, qty: 0, unit: "", icon: "stairs", note: "소파·침대 곁에 붙여 두면 한 칸씩 오르내림 · 관절 보호", ageMin: 56),
+        Item(id: "snuffle", name: "노즈워크 매트", cat: .living, price: 320, qty: 0, unit: "", icon: "leaf.fill", note: "매트 위에서 간식을 놓으면 털 속에 숨음 · 냄새로 찾아 먹으며 심심함을 풂", ageMin: 56),
+        Item(id: "house", name: "하우스", cat: .living, price: 600, qty: 0, unit: "", icon: "house.fill", note: "들어가 쉬는 아늑한 굴 · 낮잠·놀랐을 때 숨는 곳", ageMin: 21),
         Item(id: "ball", name: "공", cat: .toy, price: 120, qty: 0, unit: "", icon: "tennisball.fill", note: "던지면 물어 옴", ageMin: 28),
         Item(id: "ball_mini", name: "작은 고무공", cat: .toy, price: 90, qty: 0, unit: "", icon: "circle.fill", note: "잘 튀는 빨간 공 · 굴리기", ageMin: 28),
         Item(id: "frisbee", name: "말랑 원반", cat: .toy, price: 180, qty: 0, unit: "", icon: "circle.dashed", note: "던지면 날아감 · 물어 옴", ageMin: 120),
@@ -812,6 +814,7 @@ enum Catalog {
         Item(id: "litterbox", name: "모래 화장실", cat: .living, price: 300, qty: 0, unit: "", icon: "tray.fill", note: "고양이 화장실 · 모래를 부어 씀", ageMin: 21),
         Item(id: "litter", name: "고양이 모래", cat: .care, price: 120, qty: 3, unit: "포", icon: "aqi.medium", note: "화장실에 부으면 8번 · 더러워지면 새로", ageMin: 21),
         Item(id: "scratcher", name: "골판지 스크래처", cat: .living, price: 220, qty: 0, unit: "", icon: "rectangle.split.3x1.fill", note: "발톱 긁기 · 기분 전환", ageMin: 42),
+        Item(id: "cattower", name: "캣타워", cat: .living, price: 900, qty: 0, unit: "", icon: "building.2.fill", note: "층마다 뛰어 오르내리고 꼭대기에서 내려다보며 쉼 · 기둥 긁기", ageMin: 42),
         Item(id: "wand", name: "낚싯대 장난감", cat: .toy, price: 180, qty: 0, unit: "", icon: "wand.and.rays", note: "손에 들고 깃털을 흔들기", ageMin: 35),
     ]
     static func item(_ id: String) -> Item? { let i = Own.item(id); return items.first { $0.id == i } }
@@ -823,7 +826,7 @@ enum Catalog {
         var m: [String: [Kind]] = [:]
         for id in ["formula", "food_puppy", "food_adult", "food_adult_l", "food_senior", "food_salmon", "treat", "jerky", "cheese", "dental",
                    "chewbone", "antler", "leash", "heartworm"] { m[id] = [.dog] }
-        for id in ["formula_cat", "food_kitten", "food_cat", "food_cat_l", "food_cat_senior", "cat_treat", "cat_dental", "litterbox", "litter", "scratcher", "wand"] { m[id] = [.cat] }
+        for id in ["formula_cat", "food_kitten", "food_cat", "food_cat_l", "food_cat_senior", "cat_treat", "cat_dental", "litterbox", "litter", "scratcher", "wand", "cattower"] { m[id] = [.cat] }
         return m
     }()
     /// 그 종류의 분유
@@ -834,7 +837,8 @@ enum Catalog {
     static let weanAge: Double = 35
     /// 공간에 꺼내 놓는 것
     static let placeable: Set<String> = ["bowl_food", "bowl_water", "blanket", "bed", "pad", "ball", "rope", "squeak", "chewbone", "blanky", "steps",
-                                         "cushion", "ball_mini", "frisbee", "squeak_ball", "rope_ring", "antler", "litterbox", "scratcher", "wand"]   // 0.13.26: 낚싯대도 장난감이라 꺼내 둔 자리에 그대로
+                                         "cushion", "ball_mini", "frisbee", "squeak_ball", "rope_ring", "antler", "litterbox", "scratcher", "wand",
+                                         "snuffle", "house", "cattower"]      // 0.13.83   // 0.13.26: 낚싯대도 장난감이라 꺼내 둔 자리에 그대로
     static let toys: [String] = ["ball", "rope", "squeak", "chewbone", "blanky", "ball_mini", "frisbee", "squeak_ball", "rope_ring", "antler"]
     /// 같은 방식으로 쓰는 물건의 바탕 종류 (0.10.7 새 물건): 생김새는 저마다, 강아지와 노는 방식은 바탕 물건과 같음
     static let baseOf: [String: String] = ["jerky": "treat", "cheese": "treat", "ball_mini": "ball", "frisbee": "ball", "squeak_ball": "squeak",

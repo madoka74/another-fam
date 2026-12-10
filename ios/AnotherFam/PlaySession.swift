@@ -448,6 +448,41 @@ final class PlaySession {
 
     /// 산책·탐험 세계가 보이는 동안: 현실 면(소파·스툴)이 그 자리 가상 사물의 윗면 높이와 맞을 때만 (0.13.44) — 저장한 가구 높이와
     /// 다르면 팸이 가상 사물 속(윗면 아래)에 파묻혀 보였음. 가상 선반은 늘 됨
+    /// 방에 놓은 반려동물 계단의 두 칸 (0.13.83) — 팸이 한 칸씩 밟고 소파·침대로 오르내림. 가상 세계가 다 보이는 동안(VR)엔 방 물건이 안 보이니 없음.
+    /// [아랫칸, 윗칸] 순서로 계단마다 둘씩. 윗칸 뒤 끝(stairBack)을 소파 쪽에 붙여 두어야 그 소파로 이어짐
+    var stairPerches: [Perch] {
+        guard walkWorld?.hidesReal != true else { return [] }
+        var out: [Perch] = []
+        for p in props where p.base == "steps" && p.heldBy == nil && p.entity.isEnabled {
+            var ax = p.entity.convert(direction: SIMD3<Float>(1, 0, 0), to: nil); ax.y = 0
+            var az = p.entity.convert(direction: SIMD3<Float>(0, 0, 1), to: nil); az.y = 0
+            guard simd_length(ax) > 1e-3, simd_length(az) > 1e-3 else { continue }
+            ax = simd_normalize(ax); az = simd_normalize(az)
+            let w = { (l: SIMD3<Float>) in p.entity.convert(position: l, to: nil) }
+            let front = w(SIMD3<Float>(0, 0, 0.25)), back = w(SIMD3<Float>(0, 0.28, -0.25))
+            out.append(Perch(center: w(SIMD3<Float>(0, 0.14, 0.135)), ax: ax, az: az, half: SIMD2<Float>(0.16, 0.10), prop: true, stair: 1, stairFront: front, stairBack: back))
+            out.append(Perch(center: w(SIMD3<Float>(0, 0.28, -0.125)), ax: ax, az: az, half: SIMD2<Float>(0.16, 0.10), prop: true, stair: 2, stairFront: front, stairBack: back))
+        }
+        return out
+    }
+
+    /// 방에 놓은 물건의 오를 면 (0.13.83): 계단 두 칸 + 캣타워 발판·둥지. 방 물건이라 스캔 면 확인(roomOnly)엔 없으니 이것으로 따로 봄
+    var propPerches: [Perch] {
+        guard walkWorld?.hidesReal != true else { return [] }
+        var out = stairPerches
+        for p in props where p.base == "cattower" && p.heldBy == nil && p.entity.isEnabled {
+            var ax = p.entity.convert(direction: SIMD3<Float>(1, 0, 0), to: nil); ax.y = 0
+            var az = p.entity.convert(direction: SIMD3<Float>(0, 0, 1), to: nil); az.y = 0
+            guard simd_length(ax) > 1e-3, simd_length(az) > 1e-3 else { continue }
+            ax = simd_normalize(ax); az = simd_normalize(az)
+            for d in Prop.towerDecks {
+                let c = p.entity.convert(position: SIMD3<Float>(d.c.x, d.y, d.c.y), to: nil)
+                out.append(Perch(center: c, ax: ax, az: az, half: d.size * 0.5 - 0.03, prop: true))
+            }
+        }
+        return out
+    }
+
     func perchFitsWorld(_ pc: Perch) -> Bool {
         guard !pc.shelf, !pc.lap, let w = walkWorld, w.hidesReal, let f = w.fit, let m = w.map, let fy = room.floorY else { return true }
         // 0.13.45: 가운데 한 점만 보던 것을 → 가운데와 네 귀(8cm 안쪽) 모두 저장한 가구 높이와 7cm 안이어야 (스캔 면이 저장 가구보다 넓으면 걸친 쪽에 묻히거나 떴음)
@@ -691,6 +726,11 @@ final class PlaySession {
         if saved != nil { return best }
         for h in sc.raycast(from: a, to: b, query: .all, mask: .all, relativeTo: nil) {
             if saved != nil && under(h.entity, room.root) { continue }
+            // 0.13.83: 계단은 충돌 상자가 통짜(28cm)라 아랫칸 위에서도 윗칸 높이에 닿았음 → 칸 높이 그대로
+            if !roomOnly, let st = props.first(where: { $0.base == "steps" && $0.heldBy == nil && under(h.entity, $0.entity) }) {
+                if let t = st.top(at: h.position) { best = max(best ?? -999, st.entity.convert(position: SIMD3<Float>(0, t, 0), to: nil).y) }
+                continue
+            }
             if dogs.contains(where: { under(h.entity, $0.entity) }) { continue }
             if [card, toastE].contains(where: { $0 != nil && under(h.entity, $0!) }) { continue }
             // 손에 든 것은 빼고 (0.9: 패드를 들고 방석 위를 지나가면 강아지가 패드 위로 옮겨졌다 돌아왔음)
@@ -1247,7 +1287,7 @@ final class PlaySession {
 
     /// 바닥에 놓인 것들을 차례로 내려앉힘 (깔개 먼저, 그 위에 그릇·패드·치울 것)
     private func settleFixed() {
-        let flat: Set<String> = ["blanket", "pad", "bed", "litterbox", "scratcher"]
+        let flat: Set<String> = ["blanket", "pad", "bed", "litterbox", "scratcher", "steps", "snuffle", "house", "cattower"]
         let list = props.filter { ($0.kind == .fixed || $0.kind == .mess) && $0.heldBy == nil }
         for p in list.filter({ flat.contains($0.base) }) + list.filter({ !flat.contains($0.base) }) {
             let q = p.pos
@@ -1834,6 +1874,8 @@ final class PlaySession {
             if p.base == "bowl_food" || p.base == "bowl_water" { ex.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.11)) }
             else if p.id == "poop" { ex.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.07)) }
             else if p.id == "steps" { ex.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.28)) }
+            else if p.id == "house" { ex.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.40)) }        // 0.13.83: 하우스·캣타워는 둘러 감 (들어가기·오르기는 따로)
+            else if p.id == "cattower" { ex.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.36)) }
         }
         // 내 몸 (0.12.8 다시 씀): 스캔 그물에 사람은 안 잡히므로 몸 캡슐(updateBody)을 길찾기에서 비켜 갈 원으로 (뿌리 자리 + 5cm)
         var bodyCircles: [(c: SIMD2<Float>, r: Float)] = []
@@ -2187,6 +2229,18 @@ final class PlaySession {
             return
         }
         p.showStream(nil, nil, water: false)
+        // 노즈워크 매트 (0.13.83): 매트 위(높이 60cm 안)에서 간식을 놓으면 술 사이로 숨음 — 팸이 냄새로 찾아 먹음
+        if Catalog.isTreat(p.item), let mat = props.first(where: { m in
+            guard m.base == "snuffle", m.heldBy == nil, let t = m.top(at: p.pos) else { return false }
+            return p.pos.y - (m.pos.y + t) < 0.6
+        }), mat.hiddenTreats < 12 {
+            mat.setHiddenTreats(mat.hiddenTreats + 1)
+            SoundBank.shared.play("rustle", on: mat.entity, gain: -18)
+            vanish(p)
+            if mat.hiddenTreats == 1 { toast("노즈워크 매트에 간식을 숨겼어요 — 냄새를 맡고 찾아 먹을 거예요") }
+            publish()
+            return
+        }
         // 다 쓴 건강 관리 물건 (0.13.9): 주사기·물티슈는 쓴 봉투처럼 휴지통으로, 청진기·칫솔은 보관함으로 돌아가며 사라짐
         if Prop.careItems.contains(p.item) && p.used {
             if p.item == "vaccine" || p.item == "wipes" { discard(p) } else { vanish(p) }

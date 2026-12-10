@@ -665,6 +665,16 @@ seq("jump_down", [(0, STAND), (.25, S(CROUCH, pitch=.38, dy=-.06, nk=(-.4, 0, 0)
                   (.14, S(CROUCH, pitch=.25, dy=-.05, nk=(-.35, 0, 0))),
                   (.22, S(CROUCH, pitch=.06, dy=-.08, nk=(-.25, 0, 0), HL=(.01, 0, .03, 0), HR=(.01, 0, .03, 0))),
                   (.24, STAND)], events=[(.74, "thump"), (.96, "step")], tag="jump")
+# 0.13.83 계단 한 칸 (14cm) 디뎌 오르내리기 — 뛰어오르기처럼 깊게 웅크리지 않고, 앞발을 윗칸에 올린 뒤 뒷발로 밀어 올라섬 (.55초).
+# 앱(Dog.playHop): 몸 옮김 .10~.32초, .55초에 끝
+seq("step_up", [(0, STAND), (.10, S(dy=-.025, pitch=.06, nk=(-.15, 0, 0), HL=(.005, 0, .02, 0), HR=(.005, 0, .02, 0))),
+                (.12, S(dy=.0, pitch=-.38, FL=('a', -.55, .05, .5, .3), FR=('a', -.3, .05, .3, .2), nk=(-.25, 0, 0))),
+                (.12, S(dy=.01, pitch=-.12, HL=(0, .02, -.05, .5), HR=(0, .02, -.05, .5))),
+                (.21, STAND)], events=[(.22, "step"), (.34, "step")], tag="jump")
+seq("step_down", [(0, STAND), (.10, S(pitch=.22, dy=-.015, nk=(-.3, 0, 0), HL=(.005, 0, .02, 0), HR=(.005, 0, .02, 0))),
+                  (.12, S(pitch=.38, dy=-.01, FL=('a', -.5, .05, .2, .1), FR=('a', -.3, .05, .1, .1), nk=(-.35, 0, 0))),
+                  (.12, S(pitch=.12, dy=-.02, HL=('a', .2, .1, -.5, .2), HR=('a', .1, .1, -.3, .2))),
+                  (.21, STAND)], events=[(.22, "step"), (.34, "step")], tag="jump")
 def _gj(s, t): return dict(s, dy=s["dy"] + .03 * abs(np.sin(np.pi * t / .3)), FL=('a', -.7 + .5 * np.sin(2 * np.pi * t / .3), .05, 1.2, .8), FR=('a', -.7 + .5 * np.sin(2 * np.pi * t / .3 + 2.2), .05, 1.2, .8))
 clip("greet_jump", [(0, HIND), (.9, HIND)], loop=True, mod=chain(_gj, osc("sp", .08, 3.3, idx=1)),
      events=[(.3, "step"), (.6, "step"), (.89, "step")], tag="act")

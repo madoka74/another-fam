@@ -529,11 +529,23 @@ final class Dog {
         let d = simd_distance(xz, t)
         if d <= reach { stopMoving(); return 1 }
         if s.now < packWaitUntil { if anim.moving { anim.setGait(nil) }; return 0 }      // 다른 팸에게 길을 비켜 주는 중
+        if let ex = houseExit {
+            let d = simd_distance(xz, ex)
+            if d > 0.05 && act != .held && act != .fall {
+                if anim.posture != standName { anim.setPosture(standName); return 0 }
+                if !face(SIMD3<Float>(ex.x, pos.y, ex.y), dt, rate: 4) { return 0 }
+                if !anim.moving { anim.setGait(gaitName(0)) }
+                let st = min(d, abs(anim.speed) * dt)
+                pos.x += (ex.x - xz.x) / d * st; pos.z += (ex.y - xz.y) / d * st
+                return 0
+            }
+            houseExit = nil
+        }
         if let pc = onPerch {
             // 높은 곳 위에서 다른 데로 가려 할 때 (0.13.32): 꼭 가야 하는 일(볼일·밥·물·산책)이면 내려가고, 그 밖(부름·손뼉·놀이·돌아다니기)은
             // 쉬던 자리를 떠날 만큼 마음이 갈 때만 — 강아지는 유대만큼, 고양이는 더 드물게. 한 번 안 내려가기로 하면 20초는 그대로 (다시 묻지 않음).
             // 0.13.31 은 무엇이든 가려 하면 곧바로 뛰어내려, 손뼉 한 번·다른 팸 건드리기에도 올라가 있던 팸이 모두 내려왔음
-            let hi = (cat ? 1.1 : 0.62) * g + 0.25 + (mine.has("steps") ? 0.15 : 0)
+            let hi = (cat ? 1.1 : 0.62) * g + 0.25 + (stairDown(pc) != nil ? 0.3 : 0)
             guard !pc.lap && !baby && pos.y - (s.room.floorY ?? pos.y) <= hi, s.now > perchStayUntil else { return -1 }
             let must = [Act.potty, .eat, .drink, .heel].contains(act)
             let want: Float = must ? 1 : (act == .come || act == .greet ? (cat ? 0.15 + 0.3 * pet.bond : 0.3 + 0.45 * pet.bond) : (cat ? 0.25 : 0.4))
@@ -1283,6 +1295,8 @@ final class Dog {
         if a != .sleep { bedWaitUntil = 0; bedWhined = false; bedWaitSpot = nil }
         if [.sleep, .eat, .drink, .toy, .fetch, .trick, .petted, .held, .tug, .potty, .nurse].contains(a) { calmStreak = 0 }      // 가라앉기 셈 다시 (0.13.77)
         if a == .trick && act != .trick { approachDone = false }
+        if a == .held || a == .fall { houseExit = nil }            // 들어 올리면 하우스 밖 (0.13.83)
+        if act == .scratch && a != .scratch, target?.base == "snuffle" { anim.stop() }
         landThumped = false
         act = a
         actT = 0
@@ -1436,7 +1450,7 @@ final class Dog {
     }
     var dbgText: String {
         var l: [String] = []
-        l.append("\(pet.name) · \(String(describing: act)) \(phase)")
+        l.append("\(pet.name) · \(String(describing: act))\(act == .scratch ? "(\(target?.base ?? "-"))" : "") \(phase)")
         l.append("자세 \(anim.posture) · 동작 \(anim.current)")
         l.append("걸음 \(anim.gait ?? "-") · 길 \(path.count) · 막힘 \(stuckN)\(turning ? " · 도는 중" : "")"
                  + " · \(String(format: "%.2f", moveRate))/\(String(format: "%.2f", abs(anim.speed)))m/s\(hitchAt.isEmpty ? "" : " · 끊김 \(hitchAt.count)/5초")")
@@ -1689,7 +1703,12 @@ final class Dog {
         }
         // 0.13.44: 높은 면(소파·스툴) 위에 있는 동안 몸 밑에 실제 면(스캔 그물)이 있는지 0.3초마다 확인 — 없으면 떨어짐.
         // 인식된 면 사각형이 'ㄱ'자 소파처럼 빈 바닥 위까지 덮으면 그 사각형 안을 걸어 공중으로 나가 떠 있었음
-        if let pc = onPerch, !pc.lap, !pc.shelf, act != .held, act != .fall, !(act == .perch && [3, 5, 6, 9].contains(phase)), s.now > perchCheckAt {
+        if let pc = onPerch, pc.prop, act != .held, act != .fall, !(act == .perch && [3, 6, 9].contains(phase)),
+           !s.propPerches.contains(where: { simd_distance($0.center, pc.center) < 0.05 }) {
+            // 계단·캣타워를 들어 옮기거나 치웠으면 아래로 떨어짐 (방 물건의 면은 아래 스캔 면 확인에서 빠짐 — 0.13.83)
+            onPerch = nil; vy = 0; begin(.fall); anim.setPosture(standName)
+        }
+        if let pc = onPerch, !pc.lap, !pc.shelf, !pc.prop, act != .held, act != .fall, !(act == .perch && [3, 5, 6, 9].contains(phase)), s.now > perchCheckAt {
             perchCheckAt = s.now + 0.3
             // 0.13.60: 몸 가운데·앞·뒤 세 점 중 하나라도 면이 있으면 그대로 (스캔 그물 구멍·쿠션 굴곡 한 점 때문에 떨어지지 않게), 견주는 높이도 8cm
             let fw = SIMD3<Float>(fwd.x, 0, fwd.z) * (0.1 * g)
@@ -2192,7 +2211,8 @@ final class Dog {
             }
             if pos.y <= landY {
                 let hard = vy < -1.6
-                if landY > fy + 0.12, let q = wholeOn(SIMD3<Float>(pos.x, landY, pos.z), toward: nil) {
+                let onStair = s.propPerches.contains { abs($0.center.y - landY) < 0.05 && simd_distance(SIMD2<Float>($0.center.x, $0.center.z), xz) < 0.3 }
+                if landY > fy + 0.12, !onStair, let q = wholeOn(SIMD3<Float>(pos.x, landY, pos.z), toward: nil) {
                     // 0.13.31: 몸이 면 가장자리에 반쯤 걸치면 면 안쪽으로 (몸 네 귀가 다 면 위에 오게). 안쪽으로 못 들이면(면이 몸보다 좁음) 바깥으로 비켜 바닥까지
                     if q.y < 0 {
                         pos.x = q.x; pos.z = q.z; phase = 0; return
@@ -2367,6 +2387,7 @@ final class Dog {
         if p.water < 0.5, let b = s.own("bowl_water", pid), b.fill > 0.05, age >= 21 { target = b; begin(.drink); return }
         // 0.13.50: 사랑이 모자라 오는 문턱을 팸마다 다르게 (0.22~0.38) — 게이지가 같은 빠르기로 줄어 여럿이 같은 때 몰려왔음
         if (p.food < 0.25 || (p.water < 0.25 && age >= 21) || p.love < 0.22 + 0.16 * Float(nature)) && simd_distance(pos, s.userPos) > 0.9 { begin(.come); return }
+        if useHomeThings(p) { return }
         // ── 곁에 있고 싶은 마음 (0.12.3) ──────────────────────────────────────────────
         // 0.12.2 까지: 사람이 옮기면 85% 따라오고, 혼자 할 일 대부분이 '곁에서 1.5~4초 서성이기'였고, 떨어지면 24% 로 바로 돌아와
         // 깨어 있는 시간 대부분(사용자 관찰 90% 넘게)을 사람 곁에서 보냄. 실제 강아지는(사람을 좋아하는 말티즈도) 사람이 있어도
@@ -2420,8 +2441,8 @@ final class Dog {
         let opening = (Array(s.room.windows.values) + Array(s.room.doors.values)).filter { simd_distance($0, pos) < 6 }
         // 0.13.30: 어린 강아지(생후 9주~)부터, 오를 수 있는 높이의 면 중에서 (예전: 6개월부터·가장 가까운 면 하나만 — 그게 높으면 못 오름)
         let fyy = s.room.floorY ?? pos.y
-        let perchNear = stage.rawValue >= Stage.juvenile.rawValue && (stage != .senior || p.has("steps"))
-            ? goodPerches.filter { simd_distance($0.center, pos) < 4 && $0.center.y - fyy <= jumpUpMax() }.randomElement() : nil
+        let perchNear = stage.rawValue >= Stage.juvenile.rawValue
+            ? goodPerches.filter { simd_distance($0.center, pos) < 4 && canClimb($0, fyy) }.randomElement() : nil
         // 내가 소파·의자에 앉아 있으면 곁으로 (곁에 있고 싶을수록 자주)
         if joinSeat(0.25 + 0.5 * want) { return }
         if Float.random(in: 0...1) < (stage.rawValue <= Stage.adolescent.rawValue ? 0.4 : 0.32) && pickRoutine(dUser: dUser) { return }
@@ -4255,6 +4276,13 @@ final class Dog {
         case 2:
             if !face(perchAim ?? pc.center, dt, rate: 4) { return }
             let h = pc.center.y - fy
+            // 0.13.83: 붙여 둔 계단 — 뛰기엔 높거나 노견·강아지(계단이 있으면 늘)면 계단 앞으로 가서 한 칸씩
+            if pc.stair == 0, h > jumpUpMax() || !cat || stage == .senior, let st = stairUp(pc) {
+                stairQ = [st.hi, pc]
+                perchGoal = st.lo; perchAim = st.lo.center
+                phase = 0
+                return
+            }
             if h > jumpUpMax() {
                 perchGoal = nil
                 if perchAim != nil && !cat {
@@ -4287,7 +4315,9 @@ final class Dog {
                 var t = SIMD3<Float>(pos.x + dir.x * land, pc.center.y, pos.z + dir.y * land)
                 // 0.13.42: 실제로 디딜 면(스캔 그물)이 있고 다른 팸이 없는 자리에만 내려앉음. 면 사각형(인식된 평면의 둘레 사각형)은
                 // 소파+스툴처럼 'ㄱ'자 면이면 빈 바닥 위까지 덮어, 예전엔 디딜 곳을 못 찾아도 그대로 뛰어 허공에 섰음 (wholeOn 실패를 무시)
-                if pc.shelf {
+                if pc.stair > 0 {
+                    t = pc.center                                   // 계단 칸 가운데 (칸이 몸보다 짧아 네 발 확인은 하지 않음)
+                } else if pc.shelf {
                     if !landFree(t) { perchGoal = nil; perchAim = nil; begin(.idle, for: 2); return }
                 } else if let w = landing(pc, near: t) {
                     if simd_distance(SIMD2<Float>(w.x, w.z), xz) > 0.75 && perchAim == nil {
@@ -4318,10 +4348,10 @@ final class Dog {
             }
             if !turnTo(toP, dt, tol: 0.25, giveUp: actT > 6) { return }
             if pos.y - (s.room.floorY ?? pos.y) < 0.1 { floorRef = xz }     // 0.13.81: 바닥에서 뛰어오른 자리 — 내려앉을 바닥이 이어져 있는지 볼 기준
-            anim.play("jump_up", then: "stand")
+            playHop(toP.y - pos.y)
             phase = 3; actT = 0
         case 3:
-            let u = min(1, max(0, (actT - 0.34) / 0.44))     // 0.13.81: 웅크려 힘 모으는 .34초 뒤 떠서 .78초에 닿음 (jump_up·jump_down 과 맞춤)
+            let u = min(1, max(0, (actT - hopLift) / hopAir))     // 0.13.81: 웅크려 힘 모으는 .34초 뒤 떠서 .78초에 닿음 (jump_up·jump_down 과 맞춤). 0.13.83: 계단 한 칸은 짧게
             // 0.13.63 뛰는 길: 오를 땐 먼저 높이 오르고(빨리 올라 늦게 멈춤) 면 높이보다 조금(높이의 12% + 5cm) 더 떴다가 내려앉음 —
             // 전엔 높이를 고르게(smoothstep) 올려, 가로로 면 가장자리를 지날 때 아직 면 높이보다 낮아 가장자리를 뚫고 지나갔음.
             // 내려갈 땐 거꾸로 위에서 머물다 나중에 떨어짐 (위 면 가장자리를 뚫지 않게)
@@ -4332,8 +4362,23 @@ final class Dog {
             pos.y = fromP.y + dh * e + arc
             // 0.13.64: 발이 닿는 순간(뛰는 길 끝 0.7초)에 쿵 — 전엔 0.9초(닿고 0.2초 뒤)에 나서 무게감이 덜했음
             if u >= 1 && !landThumped { landThumped = true; fx("thump", gain: pc.lap ? -32 : -26) }
-            if actT > 1.2 {     // 0.13.81: 닿은 뒤 웅크려 힘 죽이고 일어설 때까지
+            if actT > hopEnd {     // 0.13.81: 닿은 뒤 웅크려 힘 죽이고 일어설 때까지
                 landThumped = false
+                // 계단 오르는 중: 다음 칸(또는 소파)으로 이어 오름 (0.13.83)
+                if !stairQ.isEmpty {
+                    onPerch = pc; perchAim = nil
+                    var q = stairQ
+                    let nx = q.removeFirst()
+                    stairQ = []
+                    if hopShelf(nx) { stairQ = q; return }
+                }
+                if pc.stair > 0 {
+                    // 계단 칸: 쉬지 않고 곧 다음 칸으로 (서서 잠깐)
+                    onPerch = pc; phase = 4; perchAim = nil
+                    anim.setPosture(standName)
+                    until = s.now + Double.random(in: 0.15...0.45)
+                    return
+                }
                 onPerch = pc; phase = 4; perchAim = nil
                 perchVisits.removeAll { s.now - $0.at > 300 }; perchVisits.append((pc.center, s.now))
                 if pc.shelf {
@@ -4392,6 +4437,7 @@ final class Dog {
                 if cat { purrUntil = max(purrUntil, s.now + 1.5) }
                 lapKneadTick()
             }
+            if pc.stair > 0 && s.now > until { stairStepOff(pc); return }
             if s.now > until || pet.potty < 0.25 || (pet.food < 0.3 && s.own("bowl_food", pid)?.fill ?? 0 > 0.05) {
                 // 0.13.60: 내려가기 전, 지금 선 면 기준으로 곁에 더 높은 면(한 번에 뛰는 높이 안)이 있으면 마음 내키는 만큼 이어 뛰어오름 —
                 // 탐험·현실, 선반·가구 모두. 내려올 땐 곁에 낮은 면이 있으면 계단처럼 한 칸씩 (뛰어내리기엔 높으면 꼭 그쪽으로)
@@ -4410,7 +4456,7 @@ final class Dog {
             // 0.13.70: '자리 잡힘'(settled)은 걸음이 없어야 참인데, 아래 face() 가 제자리 돌기 걸음을 거는 순간 다음 화면부터 거짓이 돼
             // 여기서 돌아가 버려, 도는 걸음만 남은 채 몸은 안 돌고 끝없이 발을 굴렀음(테스트 모드 'perch 5 · pivot_r · 도는 중')
             if !anim.settled && !turnGait { return }
-            let hi = (cat ? 1.1 : 0.62) * g + 0.25 + (mine.has("steps") ? 0.15 : 0)
+            let hi = (cat ? 1.1 : 0.62) * g + 0.25 + (stairDown(onPerch ?? pc) != nil ? 0.3 : 0)
             // 0.13.26: 너무 높아도 세 번 낑낑댄 뒤(약 1분)엔, 뛰어내릴 만한 높이(한도의 1.6배 안)면 조심스럽게 내려옴 —
             // 예전엔 안아 내려 줄 때까지 끝없이 기다려, 놓아 둔 지 오래돼도 아예 안 내려온다고 보였음
             // 0.13.45: 탐험 중엔 낑낑대며 기다리지 않음 (높은 가구에서 시작해 1분 넘게 안 내려왔음)
@@ -4466,7 +4512,7 @@ final class Dog {
         case 9:
             // 선반 → 더 높은 선반 (0.13.40): 오를 쪽을 보고 뛰어오름
             if !turnTo(toP, dt, giveUp: actT > 8) { return }
-            anim.play(toP.y < pos.y - 0.05 ? "jump_down" : "jump_up", then: "stand")     // 한 칸 아래 선반으로는 뛰어내리는 동작 (0.13.45)
+            playHop(toP.y - pos.y)     // 한 칸 아래 선반으로는 뛰어내리는 동작 (0.13.45), 계단 한 칸은 디뎌 오르내리기 (0.13.83)
             phase = 3; actT = 0
         case 7:
             // 면 위를 걸어 가장자리 안쪽까지 (걸음 빠르기만큼 — 미끄러지지 않게), 3초 넘으면 그 자리에서
@@ -4479,6 +4525,13 @@ final class Dog {
                 return
             }
             if anim.moving { anim.setGait(nil) }
+            // 계단 쪽 가장자리에 왔으면 윗칸으로 내려섬 (0.13.83)
+            if let h = stairPend {
+                stairPend = nil
+                onPerch = pc
+                if hopShelf(h) { stairQ = []; return }
+                onPerch = nil
+            }
             // 내려다보고 뛰어내릴 쪽으로
             // 0.13.63: 다 돌 때까지 (전엔 4.5초가 지나면 보던 쪽 그대로 — 옆·뒤로 뛰어내렸음)
             if !turnTo(SIMD3<Float>(perchSpot.x, pos.y, perchSpot.y), dt, tol: 0.25, giveUp: actT > 10) { return }
@@ -4501,6 +4554,18 @@ final class Dog {
         }
     }
     private var fromP = SIMD3<Float>(0, 0, 0), toP = SIMD3<Float>(0, 0, 0)
+    /// 뛰는 몸 옮김 시각 (뜨기 시작·공중·끝) — 뛰어오르기 .34/.44/1.2, 계단 한 칸 .10/.22/.55 (0.13.83)
+    private var hopLift: Float = 0.34, hopAir: Float = 0.44, hopEnd: Float = 1.2
+    /// 높이 차에 맞는 뛰기 동작: 20cm 안은 계단 한 칸 디디기, 그 위는 뛰어오르기·뛰어내리기
+    private func playHop(_ dy: Float) {
+        if abs(dy) < 0.2 {
+            anim.play(dy >= 0 ? "step_up" : "step_down", then: "stand")
+            hopLift = 0.10; hopAir = 0.22; hopEnd = 0.55
+        } else {
+            anim.play(dy >= 0 ? "jump_up" : "jump_down", then: "stand")
+            hopLift = 0.34; hopAir = 0.44; hopEnd = 1.2
+        }
+    }
     private var perchLook: SIMD3<Float>?
     private var perchSpot = SIMD2<Float>(0, 0)
     private var perchPullT: Float = 0
@@ -4552,6 +4617,51 @@ final class Dog {
         let now = s.now
         badPerches.removeAll { now > $0.until }
         return s.room.perches.values.filter { p in !badPerches.contains { simd_distance($0.c, p.center) < 0.25 } && s.perchFitsWorld(p) }
+            + s.propPerches.filter { cat || $0.stair > 0 }          // 캣타워는 고양이만
+    }
+
+    // MARK: 반려동물 계단 (0.13.83)
+    // 실제 모습대로: 소파·침대 곁에 계단을 붙여 두면, 한 번에 뛰어오르기엔 높은 팸(어린 강아지·노견·작은 몸)이 계단 앞으로 가서 아랫칸 → 윗칸 →
+    // 소파로 한 칸씩 올라가고, 내려올 땐 소파 위를 걸어 계단 쪽으로 가서 윗칸 → 아랫칸 → 바닥으로 내려옴. 강아지는 계단이 있으면 늘 계단으로
+    // (관절 보호 — 계단을 두는 까닭), 고양이는 노묘·어린 고양이·뛰기엔 높을 때 말고는 대개 그냥 뜀. 계단 칸은 지나가는 디딤돌이라 그 위에서 쉬지 않음.
+    // 전엔 계단을 '가지고 있으면 20cm 더 뛴다'는 숫자만 있었고 놓은 계단은 쓰이지 않았으며, 계단에 내려놓으면 충돌 상자(통짜 28cm) 위에 떠서
+    // 면 확인(방 물건을 빼고 봄)에 '면 없음'으로 떨어졌다가 다시 계단에 내려앉기를 0.3초마다 되풀이했음 ('stand>down' 끝없이)
+    private var stairQ: [Perch] = []
+    private var stairPend: Perch?
+    /// 이 면(소파 등)에 붙여 둔 계단 — 윗칸 뒤 끝이 면 가장자리에서 30cm 안이고 면이 윗칸보다 높을 때
+    private func stairPair(_ pc: Perch) -> (lo: Perch, hi: Perch)? {
+        guard pc.stair == 0, !pc.prop, !pc.lap, !pc.body, !pc.shelf else { return nil }
+        let sp = s.stairPerches
+        var best: (lo: Perch, hi: Perch, gap: Float)?
+        for hi in sp where hi.stair == 2 {
+            guard let lo = sp.first(where: { $0.stair == 1 && simd_distance($0.stairBack, hi.stairBack) < 0.02 }) else { continue }
+            let d = hi.stairBack - pc.center
+            let ex = max(0, abs(simd_dot(d, pc.ax)) - pc.half.x), ez = max(0, abs(simd_dot(d, pc.az)) - pc.half.y)
+            let gap = (ex * ex + ez * ez).squareRoot()
+            guard gap < 0.3, pc.center.y - hi.center.y > 0.04 else { continue }
+            if best == nil || gap < best!.gap { best = (lo, hi, gap) }
+        }
+        return best.map { ($0.lo, $0.hi) }
+    }
+    private func stairUp(_ pc: Perch) -> (lo: Perch, hi: Perch)? {
+        guard let p = stairPair(pc), pc.center.y - p.hi.center.y <= jumpUpMax() else { return nil }
+        return p
+    }
+    private func stairDown(_ pc: Perch) -> (lo: Perch, hi: Perch)? {
+        guard let p = stairPair(pc), pc.center.y - p.hi.center.y <= jumpDownMax() else { return nil }
+        return p
+    }
+    /// 오를 수 있는 면인지 (한 번에 뛰거나 붙여 둔 계단으로). 노견은 계단으로만 (관절)
+    private func canClimb(_ pc: Perch, _ fy: Float) -> Bool {
+        guard pc.stair == 0 else { return false }          // 계단 칸 자체를 가려고 오르지는 않음
+        if stage == .senior && !cat { return stairUp(pc) != nil }
+        return pc.center.y - fy <= jumpUpMax() || stairUp(pc) != nil
+    }
+    /// 계단 칸에서 내려섬: 윗칸이면 아랫칸으로, 아랫칸이면 계단 앞 바닥으로
+    private func stairStepOff(_ pc: Perch) {
+        if pc.stair == 2, let lo = s.stairPerches.first(where: { $0.stair == 1 && simd_distance($0.stairBack, pc.stairBack) < 0.02 }), hopShelf(lo) { return }
+        let f = SIMD2<Float>(pc.stairFront.x, pc.stairFront.z), az = SIMD2<Float>(pc.az.x, pc.az.z)
+        jumpDown(toward: f + az * 0.35)
     }
     /// 그 자리에 다른 팸이 없는지 (같은 높이 둘레)
     private func landFree(_ q: SIMD3<Float>) -> Bool {
@@ -4595,7 +4705,7 @@ final class Dog {
     /// 고양이는 몸 크기의 거의 두 배까지. 계단이 있으면 20cm 더
     /// 한 번에 뛰어오를 수 있는 높이 (0.13.55): 고양이는 몸길이의 몇 배(다 자라면 1.3m 남짓 — 탁자·선반·창턱), 강아지는 소파 높이까지
     /// (말티즈 0.5m · 코카 0.55m × 크기). 전엔 고양이 0.95m 라 셋 다 소파·낮은 탁자에만 올라 겉모습 말고는 구분이 안 갔음
-    private func jumpUpMax() -> Float { (cat ? 1.45 : (cocker ? 0.55 : 0.5)) * g + (mine.has("steps") ? 0.2 : 0) }
+    private func jumpUpMax() -> Float { (cat ? 1.45 : (cocker ? 0.55 : 0.5)) * g }     // 0.13.83: 계단은 놓인 자리에서 실제로 밟고 오름 (가진 것만으로 더 뛰지 않음)
     /// 높은 곳을 더 좋아하게 고름: 높이에 비례한 무게로
     private func pickHigh(_ list: [Perch], _ fy: Float) -> Perch? {
         guard !list.isEmpty else { return nil }
@@ -4606,7 +4716,7 @@ final class Dog {
     }
     /// 내가 소파·의자에 앉아 있으면 그 면 위 내 곁으로 (강아지·고양이 모두 — 곁에 있고 싶을 때)
     private func joinSeat(_ chance: Float) -> Bool {
-        guard s.now > joinNext, stage.rawValue >= Stage.juvenile.rawValue, stage != .senior || mine.has("steps"),
+        guard s.now > joinNext, stage.rawValue >= Stage.juvenile.rawValue, stage != .senior || !s.stairPerches.isEmpty,
               simd_distance(pos, s.userPos) < 5, let seat = s.seatBeside(xz) else { return false }
         let pc = seat.0, aim = seat.1
         joinNext = s.now + Double.random(in: 45...120)
@@ -4693,6 +4803,18 @@ final class Dog {
         begin(.perch)
         phase = 7; actT = 0
         perchWhines = 0
+        // 0.13.83: 붙여 둔 계단이 있으면 면 위를 걸어 계단 쪽 가장자리로 간 뒤 한 칸씩 내려옴 (강아지는 늘, 고양이는 노묘·어린 고양이·높을 때)
+        stairPend = nil
+        if let st = stairDown(pc), !cat || stage == .senior || stage.rawValue < Stage.adolescent.rawValue || pos.y - fy > jumpDownMax() || Float.random(in: 0...1) < 0.25 {
+            let inw = -SIMD3<Float>(st.hi.az.x, 0, st.hi.az.z)
+            var e = st.hi.stairBack + inw * (0.13 * g + 0.06)
+            let d = e - pc.center
+            let lx = max(-pc.half.x, min(pc.half.x, simd_dot(d, pc.ax))), lz = max(-pc.half.y, min(pc.half.y, simd_dot(d, pc.az)))
+            e = pc.center + pc.ax * lx + pc.az * lz
+            e.y = pos.y
+            edgeP = e
+            stairPend = st.hi
+        }
     }
     private var edgeP = SIMD3<Float>(0, 0, 0)
     /// 마지막으로 바닥에서 뛰어오른 자리 (0.13.81)
@@ -4764,10 +4886,12 @@ final class Dog {
     /// 소파·탁자 위에 내려놓임: 그 면 위에서 쉬다가, 뛰어내릴 만한 높이면 스스로 내려옴 (너무 높으면 낑낑대며 안아 주길 기다림)
     private func landUp(_ y: Float) {
         let c = SIMD3<Float>(pos.x, y, pos.z)
-        var pc = s.room.perches.values.first(where: { p in
+        let match = { (p: Perch) -> Bool in
             let d = c - p.center
             return abs(simd_dot(d, p.ax)) < p.half.x + 0.06 && abs(simd_dot(d, p.az)) < p.half.y + 0.06 && abs(d.y) < 0.12
-        }) ?? Perch(center: c, ax: SIMD3<Float>(1, 0, 0), az: SIMD3<Float>(0, 0, 1), half: SIMD2<Float>(0.15, 0.15))
+        }
+        var pc = s.propPerches.first(where: { match($0) && abs($0.center.y - y) < 0.04 }) ?? s.room.perches.values.first(where: match)
+            ?? Perch(center: c, ax: SIMD3<Float>(1, 0, 0), az: SIMD3<Float>(0, 0, 1), half: SIMD2<Float>(0.15, 0.15))
         pc.center.y = y
         onPerch = pc
         perchGoal = pc
@@ -4779,6 +4903,12 @@ final class Dog {
         }
         begin(.perch)
         phase = 4
+        if pc.stair > 0 && !baby {
+            // 계단에 내려놓음: 둘러보고(1~2초) 한 칸씩 내려옴 (0.13.83)
+            until = s.now + Double.random(in: 0.8...2)
+            anim.setPosture(standName)
+            return
+        }
         until = s.now + Double.random(in: 20...80)
         anim.setPosture(baby ? "newborn" : ((cat ? ["sit", "loaf", "down"] : ["sit", "down", "rest"]).randomElement() ?? "sit"))
     }
@@ -5188,8 +5318,158 @@ extension Dog {
     }
 
     /// 스크래처: 앞에 서서 앞발로 번갈아 긁음 (기분 전환·발톱 손질)
+    /// 지금 쓰고 있는 방 물건 (스크래처·노즈워크 매트·하우스) — 다른 팸이 같은 것을 고르지 않게
+    var usingProp: Prop? { act == .scratch || houseExit != nil ? target : nil }
+
+    // MARK: 방 살림 쓰기 (0.13.83)
+    /// 노즈워크 매트에 간식이 숨어 있으면 냄새로 찾아가 코를 박고 찾아 먹음 (강아지는 거의 늘, 고양이는 덜 — 음식 동기 차이),
+    /// 하우스는 쉬고 싶을 때(기운이 처지거나 아플 때, 아직 낯선 집이 무서울 때, 고양이는 숨고 싶을 때) 들어가 쉼. 한 물건은 한 팸씩
+    private func useHomeThings(_ p: PetState) -> Bool {
+        guard !baby, stage.rawValue >= Stage.social.rawValue, s.walkWorld?.hidesReal != true, s.explorePid != pid, onPerch == nil else { return false }
+        if let m = s.props.first(where: { $0.base == "snuffle" && $0.hiddenTreats > 0 && $0.heldBy == nil }), simd_distance(m.pos, pos) < 6,
+           !others.contains(where: { $0.usingProp === m }), Float.random(in: 0...1) < (cat ? 0.35 : 0.75) * (p.ill.isEmpty ? 1 : 0.4) {
+            target = m; begin(.scratch)
+            return act == .scratch
+        }
+        if let h = s.props.first(where: { $0.base == "house" && $0.heldBy == nil }), simd_distance(h.pos, pos) < 7, !others.contains(where: { $0.usingProp === h }) {
+            let w: Float = (cat ? 0.08 : 0.04) + (p.energy < 0.5 ? 0.1 : 0) + (p.ill.isEmpty ? 0 : 0.2) + (p.bond < 0.15 ? 0.12 : 0)
+            if Float.random(in: 0...1) < w { target = h; houseStay = 0; begin(.scratch); return act == .scratch }
+        }
+        return false
+    }
+    /// 하우스에서 머물 시간 (0 이면 들어가면서 정함)
+    private var houseStay: Double = 0
+    private var snuffleNext: Double = 0, snuffleFound = 0
+
+    /// 노즈워크 매트: 매트 곁으로 가서 코를 술 속에 박고 이리저리 킁킁 — 몇 초마다 간식 하나를 찾아 씹어 먹음(하나에 3~7초, 고양이·노견은 더 오래).
+    /// 다 찾으면 매트를 한 번 더 훑어 보고 입맛을 다시며 떠남. 찾을 때마다 놀이·사랑 조금, 머리 쓰는 놀이라 기운도 조금 씀
+    private func snuffleStep(_ dt: Float, _ m: Prop) {
+        let c = SIMD2<Float>(m.pos.x, m.pos.z)
+        switch phase {
+        case 0:
+            // 매트 가장자리(내 쪽)에서 머리가 매트 가운데쯤 오게: 가운데에서 몸 길이 반만큼 내 쪽
+            var d = xz - c
+            d = simd_length(d) > 0.01 ? simd_normalize(d) : SIMD2<Float>(fwd.x, fwd.z) * -1
+            let r = travel(dt, to: c + d * (0.10 + 0.13 * g), reach: 0.05, fast: 0)
+            if r == -1 { begin(.idle, for: 1); return }
+            if r == 1 { phase = 1 }
+        case 1:
+            if !face(SIMD3<Float>(m.pos.x, pos.y, m.pos.z), dt, rate: 3) { return }
+            anim.setPosture(standName)
+            anim.hold("sniff_ground")
+            snuffleFound = 0
+            snuffleNext = s.now + Double.random(in: 3...7) * (cat || stage == .senior ? 1.4 : 1)
+            phase = 2; until = s.now + 60
+        case 2:
+            pet.fun = min(1, pet.fun + 0.006 * dt)
+            pet.energy = max(0, pet.energy - 0.0008 * dt)
+            if s.now > snuffleNext {
+                if m.hiddenTreats > 0 {
+                    // 찾았다: 고개를 들어 씹어 먹고 다시 코를 박음
+                    m.setHiddenTreats(m.hiddenTreats - 1)
+                    snuffleFound += 1
+                    anim.stop()
+                    anim.play("eat_lift", then: standName)
+                    fx(cat ? "chew" : "chomp", gain: -16)
+                    pet.food = min(1, pet.food + 0.015)
+                    pet.love = min(1, pet.love + 0.01)
+                    pet.mood = min(1, pet.mood + 0.03)
+                    phase = 3; actT = 0
+                } else {
+                    // 다 먹음: 한 번 더 훑고 입맛 다시며 떠남
+                    anim.stop()
+                    anim.overlay("lick_lips")
+                    begin(.idle, for: Double.random(in: 1.5...3))
+                }
+            } else if Int(actT * 3) % 7 == 0 && Float.random(in: 0...1) < dt * 0.6 {
+                fx("sniff", gain: -20)
+            }
+            if s.now > until { anim.stop(); begin(.idle, for: 2) }
+        default:
+            // 씹은 뒤 다시 냄새 (남은 게 있으면 조금 다른 곳으로 코를 옮겨)
+            if actT < 1.2 { return }
+            anim.hold("sniff_ground")
+            snuffleNext = s.now + Double.random(in: 3...7) * (cat || stage == .senior ? 1.4 : 1)
+            phase = 2
+        }
+    }
+
+    /// 하우스: 입구 앞으로 가서 머리부터 들어가 안쪽 끝까지 → 안에서 돌아 입구를 보고 엎드려(고양이는 식빵·웅크림) 쉼. 졸리면 잠듦.
+    /// 다 쉬면 입구로 걸어 나옴. 안에 있는 동안은 지붕·벽에 가려 입구로만 보임
+    private func houseStep(_ dt: Float, _ h: Prop) {
+        var az3 = h.entity.convert(direction: SIMD3<Float>(0, 0, 1), to: nil); az3.y = 0
+        let az = simd_normalize(SIMD2<Float>(az3.x, az3.z) + SIMD2<Float>(1e-5, 0))
+        let c = SIMD2<Float>(h.pos.x, h.pos.z)
+        let door = c + az * (0.30 + 0.16 * g + 0.08)          // 입구 앞 (몸 길이 반만큼 떨어져)
+        let inside = c - az * 0.02
+        let floorIn = h.pos.y + 0.035
+        switch phase {
+        case 0:
+            let r = travel(dt, to: door, reach: 0.06, fast: 0)
+            if r == -1 { begin(.idle, for: 1); return }
+            if r == 1 { phase = 1 }
+        case 1:
+            if !face(SIMD3<Float>(inside.x, pos.y, inside.y), dt, rate: 3) { return }
+            anim.setPosture(standName)
+            phase = 2; actT = 0
+        case 2:
+            // 걸어 들어감 (길찾기 없이 — 하우스는 길찾기에서 비켜 가는 곳)
+            houseExit = door
+            let d = simd_distance(xz, inside)
+            if d > 0.03 && actT < 4 {
+                if !anim.moving { anim.setGait(gaitName(0)) }
+                let st = min(d, abs(anim.speed) * dt)
+                let u = (inside - xz) / max(1e-4, d)
+                pos.x += u.x * st; pos.z += u.y * st
+                pos.y += (floorIn - pos.y) * min(1, dt * 8)
+                return
+            }
+            if anim.moving { anim.setGait(nil) }
+            phase = 3; actT = 0
+        case 3:
+            // 안에서 돌아 입구 쪽을 봄
+            if !turnTo(SIMD3<Float>(door.x, pos.y, door.y), dt, giveUp: actT > 4) { return }
+            let tired = pet.energy < 0.4 || PetState.sleepy(hour: s.hour, stage: stage, energy: pet.energy)
+            anim.setPosture(cat ? (tired ? "curl" : (Bool.random() ? "loaf" : "down")) : (tired ? "curl" : (Bool.random() ? "down" : "rest")))
+            if houseStay == 0 { houseStay = Double.random(in: tired ? 120...420 : 30...120) }
+            until = s.now + houseStay
+            phase = 4
+        case 4:
+            pos.y = floorIn
+            pet.mood = min(1, pet.mood + 0.002 * dt)
+            pet.energy = min(1, pet.energy + (pet.ill.isEmpty ? 0.0008 : 0.0015) * dt)     // 아늑한 곳에서 쉬면 기운이 조금씩
+            if Float.random(in: 0...1) < dt * 0.08 { anim.overlay(Bool.random() ? "look_l" : (cat ? "blink_slow" : "sleepy")) }
+            // 부르거나(손뼉·이름은 come 으로 바뀜) 쉴 만큼 쉬었으면 나옴
+            if s.now > until || pet.potty < 0.25 || pet.food < 0.25 || pet.water < 0.25 {
+                anim.setPosture(standName)
+                phase = 5; actT = 0
+            }
+        default:
+            // 입구로 걸어 나옴
+            let out = door
+            let d = simd_distance(xz, out)
+            if !anim.settled && actT < 1 { return }
+            if d > 0.04 && actT < 5 {
+                if !face(SIMD3<Float>(out.x, pos.y, out.y), dt, rate: 3) { return }
+                if !anim.moving { anim.setGait(gaitName(0)) }
+                let st = min(d, abs(anim.speed) * dt)
+                let u = (out - xz) / max(1e-4, d)
+                pos.x += u.x * st; pos.z += u.y * st
+                return
+            }
+            if anim.moving { anim.setGait(nil) }
+            houseExit = nil
+            if Bool.random() { anim.play(cat ? "stretch_front" : "shake", then: standName) }
+            begin(.idle, for: 2)
+        }
+    }
+    /// 하우스 안에 있다가 다른 일(부름·밥 등)로 바뀌면 먼저 입구로 걸어 나옴 (벽을 뚫고 길찾기로 나가지 않게)
+    private var houseExit: SIMD2<Float>?
+
     func scratchStep(_ dt: Float) {
         guard let sc = target, s.props.contains(where: { $0 === sc }), sc.heldBy == nil else { begin(.idle, for: 1); return }
+        if sc.base == "snuffle" { snuffleStep(dt, sc); return }
+        if sc.base == "house" { houseStep(dt, sc); return }
         let ax = sc.entity.convert(direction: SIMD3<Float>(0, 0, 1), to: nil)
         let a2 = simd_normalize(SIMD2<Float>(ax.x, ax.z) + SIMD2<Float>(1e-4, 0))
         let c = SIMD2<Float>(sc.pos.x, sc.pos.z)
@@ -5296,6 +5576,7 @@ extension Dog {
         if p.water < 0.5, let b = s.own("bowl_water", pid), b.fill > 0.05, age >= 21 { target = b; begin(.drink); return }
         let dUser = simd_distance(pos, s.userPos)
         if (p.food < 0.25 || (p.water < 0.25 && age >= 21) || p.love < 0.22 + 0.16 * Float(nature)) && dUser > 0.9 { begin(.come); return }
+        if useHomeThings(p) { return }
         // 사람이 자리를 옮기면 가끔 따라감 (강아지보다 덜)
         let me = SIMD2<Float>(s.userPos.x, s.userPos.z)
         if simd_distance(me, userAnchor) > 0.6 { userAnchor = me; userMovedAt = now }
@@ -5335,8 +5616,8 @@ extension Dog {
         // 높은 곳(소파 등): 고양이는 높은 자리를 좋아함 — 오를 수 있는 높이의 면 중에서 (0.13.30: 예전엔 가장 가까운 면 하나만)
         let fyc = s.room.floorY ?? pos.y
         // 0.13.55: 고양이는 오르기가 일상 — 더 자주(30%), 더 높은 곳을 더 좋아함 (탁자·선반·창턱까지, 높을수록 고를 확률이 큼)
-        if r < 0.44, stage.rawValue >= Stage.juvenile.rawValue, stage != .senior || p.has("steps"),
-           let pc = pickHigh(goodPerches.filter({ simd_distance($0.center, pos) < 5 && $0.center.y - fyc <= jumpUpMax() }), fyc) {
+        if r < 0.44, stage.rawValue >= Stage.juvenile.rawValue,
+           let pc = pickHigh(goodPerches.filter({ simd_distance($0.center, pos) < 5 && canClimb($0, fyc) }), fyc) {
             onPerch = nil
             perchAim = nil
             perchGoal = pc
@@ -5735,7 +6016,7 @@ extension Dog {
         let dUser = simd_distance(xz, SIMD2<Float>(s.userPos.x, s.userPos.z))
         // 오를 곳: 온실 선반(낮은 계단부터 — 높은 칸은 선반 위에서 이어 뜀)·가구 위(VR 은 저장한 가구와 맞는 면만). 한 번에 뛸 수 있는 높이, 6m 안
         let climbs = stage.rawValue >= Stage.juvenile.rawValue
-            ? goodPerches.filter { !$0.lap && !$0.body && !$0.window && $0.center.y - fy > 0.2 && $0.center.y - fy <= jumpUpMax() && simd_distance($0.center, pos) < 6 } : []
+            ? goodPerches.filter { !$0.lap && !$0.body && !$0.window && $0.center.y - fy > 0.2 && canClimb($0, fy) && simd_distance($0.center, pos) < 6 } : []
         let sills = s.room.perches.values.filter { $0.window && simd_distance($0.center, pos) < 6 && $0.center.y - fy <= jumpUpMax() }
         let e = min(1, p.energy * 3)
         var opts: [(w: Float, k: Int)] = [
@@ -5946,7 +6227,7 @@ extension Dog {
         return (up, down)
     }
     /// 뛰어내릴 수 있는 높이 (바닥이든 아래 면이든 같은 기준)
-    private func jumpDownMax() -> Float { (cat ? 1.1 : 0.62) * g + 0.25 + (mine.has("steps") ? 0.15 : 0) }
+    private func jumpDownMax() -> Float { (cat ? 1.1 : 0.62) * g + 0.25 }
     /// 면 위에서 내 자리에 가장 가까운 점
     private func nearestOn(_ p: Perch) -> SIMD3<Float> {
         let d = pos - p.center
@@ -5970,7 +6251,9 @@ extension Dog {
     @discardableResult
     private func hopShelf(_ to: Perch) -> Bool {
         var q = nearestOn(to)
-        if to.shelf {
+        if to.stair > 0 {
+            q = to.center                    // 계단 칸 가운데 (0.13.83)
+        } else if to.shelf {
             let d = pos - to.center
             let m = max(0, to.half.x - 0.13 * g)
             let lx = max(-m, min(m, simd_dot(d, to.ax)))
