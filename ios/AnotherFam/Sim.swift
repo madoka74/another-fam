@@ -814,7 +814,7 @@ enum Catalog {
         Item(id: "litterbox", name: "모래 화장실", cat: .living, price: 300, qty: 0, unit: "", icon: "tray.fill", note: "고양이 화장실 · 모래를 부어 씀", ageMin: 21),
         Item(id: "litter", name: "고양이 모래", cat: .care, price: 120, qty: 3, unit: "포", icon: "aqi.medium", note: "화장실에 부으면 8번 · 더러워지면 새로", ageMin: 21),
         Item(id: "scratcher", name: "골판지 스크래처", cat: .living, price: 220, qty: 0, unit: "", icon: "rectangle.split.3x1.fill", note: "발톱 긁기 · 기분 전환", ageMin: 42),
-        Item(id: "cattower", name: "캣타워", cat: .living, price: 900, qty: 0, unit: "", icon: "building.2.fill", note: "층마다 뛰어 오르내리고 꼭대기에서 내려다보며 쉼 · 기둥 긁기", ageMin: 42),
+        Item(id: "cattower", name: "캣타워", cat: .living, price: 900, qty: 0, unit: "", icon: "building.2.fill", note: "층마다 뛰어 오르내리고 꼭대기 둥지에서 내려다보며 쉼", ageMin: 42),
         Item(id: "wand", name: "낚싯대 장난감", cat: .toy, price: 180, qty: 0, unit: "", icon: "wand.and.rays", note: "손에 들고 깃털을 흔들기", ageMin: 35),
     ]
     static func item(_ id: String) -> Item? { let i = Own.item(id); return items.first { $0.id == i } }
