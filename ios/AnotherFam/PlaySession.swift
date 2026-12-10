@@ -97,6 +97,9 @@ final class PlaySession {
     @ObservationIgnored private var makingHome = false
     @ObservationIgnored private var liveVerSeen = -1
     @ObservationIgnored private var held: [Prop?] = [nil, nil]
+    /// 손에 든 장난감 바구니 안의 장난감과 바구니 기준 자리 (0.13.86): 바구니를 들면 함께 들림.
+    /// 0.13.85 까지는 바구니만 손을 따라가고(물리 없이 옮겨져) 안의 장난감은 바닥이 뚫린 듯 그 자리에 떨어져 남았음
+    @ObservationIgnored private var boxLoad: [Int: [(p: Prop, rel: simd_float4x4)]] = [:]
     @ObservationIgnored private var wasGrab = [false, false]
     @ObservationIgnored private var openN = [0, 0]
     @ObservationIgnored private var grabStart: [(at: Double, pos: SIMD3<Float>)] = [(0, .zero), (0, .zero)]
@@ -475,9 +478,10 @@ final class PlaySession {
             var ax = p.entity.convert(direction: SIMD3<Float>(1, 0, 0), to: nil); ax.y = 0
             var az = p.entity.convert(direction: SIMD3<Float>(0, 0, 1), to: nil); az.y = 0
             guard simd_length(ax) > 1e-3, simd_length(az) > 1e-3 else { continue }
-            let c = p.entity.convert(position: SIMD3<Float>(0, 0.44, 0), to: nil)
+            // 0.13.86: 처진 천 가운데 (누웠을 때 처짐) — 가운데 둘레에만 눕게 (천 가장자리는 높아 미끄러져 들어옴)
+            let c = p.entity.convert(position: SIMD3<Float>(0, Prop.hammockTop - Prop.hammockSagFull + 0.004, 0), to: nil)
             let win = room.windows.values.contains { simd_distance(SIMD2<Float>($0.x, $0.z), SIMD2<Float>(c.x, c.z)) < 1.3 }
-            out.append(Perch(center: c, ax: simd_normalize(ax), az: simd_normalize(az), half: SIMD2<Float>(0.19, 0.14), window: win, prop: true))
+            out.append(Perch(center: c, ax: simd_normalize(ax), az: simd_normalize(az), half: SIMD2<Float>(0.12, 0.08), window: win, prop: true))
         }
         for p in props where p.base == "cattower" && p.heldBy == nil && p.entity.isEnabled {
             var ax = p.entity.convert(direction: SIMD3<Float>(1, 0, 0), to: nil); ax.y = 0
@@ -2167,6 +2171,7 @@ final class PlaySession {
                 if openN[i] >= 2 { release(i, p, h); continue }
                 let m = handFrame(h) * p.grabRel.matrix
                 p.entity.setTransformMatrix(m, relativeTo: nil)
+                if let load = boxLoad[i] { for t in load where t.p.heldBy == nil && !t.p.inMouth { t.p.entity.setTransformMatrix(m * t.rel, relativeTo: nil) } }
                 if p.id == "shampoo", let d = dogs.first(where: { $0.foam <= 0 && simd_distance(p.pos, $0.headWorld) < 0.22 * $0.entity.scale.x + 0.08 }) {
                     if home.use("shampoo") { d.foam = 1; toast("손으로 문질러 주세요"); SoundBank.shared.play("rustle", on: p.entity, gain: -14) }
                 }
@@ -2199,6 +2204,16 @@ final class PlaySession {
                     p.setMode(.kinematic)
                     let pm = p.entity.transformMatrix(relativeTo: nil)
                     p.grabRel = Transform(matrix: handFrame(h).inverse * pm)
+                    if p.base == "toybox" {
+                        var load: [(p: Prop, rel: simd_float4x4)] = []
+                        for t in props where t.kind == .toy && t.heldBy == nil && !t.inMouth {
+                            let l = p.entity.convert(position: t.pos, from: nil)
+                            guard abs(l.x) < 0.19 && abs(l.z) < 0.14 && l.y > -0.02 && l.y < 0.25 else { continue }
+                            t.setMode(.kinematic)
+                            load.append((t, pm.inverse * t.entity.transformMatrix(relativeTo: nil)))
+                        }
+                        boxLoad[i] = load
+                    }
                     grabStart[i] = (now, p.pos)
                     lastGrabAt = now
                     // 삑삑이를 손으로 쥐면 삑 — 강아지가 듣고 돌아봄·달려옴 (0.10.3)
@@ -2224,6 +2239,17 @@ final class PlaySession {
         p.heldBy = nil
         lastGrabAt = now
         let fy = room.floorY ?? p.pos.y
+        let load = boxLoad.removeValue(forKey: i) ?? []
+        // 바구니를 내려놓으면 안의 장난감도 바구니 안 제자리에 (내려놓은 뒤 물리로 가라앉음)
+        defer {
+            let bm = p.entity.transformMatrix(relativeTo: nil)
+            for t in load where t.p.heldBy == nil && !t.p.inMouth {
+                t.p.entity.setTransformMatrix(bm * t.rel, relativeTo: nil)
+                t.p.resting = false
+                t.p.setMode(.dynamic)
+                t.p.setVelocity(SIMD3<Float>(0, -0.01, 0))
+            }
+        }
         if p.kind == .fixed {
             // 바닥에 반듯하게 내려놓음. 거의 안 옮기고 바로 놓았으면 누른 것으로
             let moved = simd_distance(p.pos, grabStart[i].pos)
@@ -2256,7 +2282,7 @@ final class PlaySession {
             guard m.base == "snuffle", m.heldBy == nil, let t = m.top(at: p.pos) else { return false }
             return p.pos.y - (m.pos.y + t) < 0.6
         }), mat.hiddenTreats < 12 {
-            mat.setHiddenTreats(mat.hiddenTreats + 1)
+            mat.hideTreat(at: p.pos)                    // 0.13.86: 놓은 자리에 숨음 (팸은 냄새로 그 자리를 찾아 감)
             home.snuffle = mat.hiddenTreats
             SoundBank.shared.play("rustle", on: mat.entity, gain: -18)
             vanish(p)
@@ -2340,6 +2366,12 @@ final class PlaySession {
                 fountainSoundAt = now + Double.random(in: 1.6...2.2)
                 SoundBank.shared.play(SoundBank.shared.has("trickle") ? "trickle" : "pour", on: p.entity, gain: -30, speed: Double.random(in: 0.92...1.06))
             }
+        }
+        // 창가 해먹 (0.13.86): 누가 누워 있으면 천이 깊게 처지고, 올라타는 순간 출렁임
+        for p in props where p.base == "hammock" {
+            let c = p.entity.convert(position: SIMD3<Float>(0, Prop.hammockTop - Prop.hammockSagFull, 0), to: nil)
+            let loaded = dogs.contains { d in d.entity.isEnabled && (d.perchedAt.map { simd_distance($0, c) < 0.12 } ?? false) }
+            p.animateHammock(loaded: loaded, dt: dt)
         }
         laserWork(dt)
         frisbeeFly(dt, fy)

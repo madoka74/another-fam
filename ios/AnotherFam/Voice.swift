@@ -310,7 +310,7 @@ final class SpeechWorker: @unchecked Sendable {
     var onText: (@Sendable (Int, String, Bool) -> Void)?
     private let q = DispatchQueue(label: "af.speech", qos: .utility)
     private let lock = NSLock()
-    private let engine = AVAudioEngine()
+    private var engine = AVAudioEngine()
     private var recognizer: SFSpeechRecognizer?
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
@@ -361,13 +361,19 @@ final class SpeechWorker: @unchecked Sendable {
     private func startEngine() -> String? {
         if engine.isRunning { engine.stop() }
         if tapOn { engine.inputNode.removeTap(onBus: 0); tapOn = false }
+        // 0.13.86: 미러링(화면 공유)을 켜고 끄면 오디오 경로가 바뀌어 마이크 하드웨어 형식(샘플레이트)이 달라짐. 쓰던 엔진의 입력 노드는
+        // 옛 형식을 그대로 들고 있어 installTap 이 '형식이 맞지 않음' 예외(NSException)를 던져 앱이 죽었음 (충돌 기록 2건: af.speech 줄 installTap).
+        // → 다시 켤 때마다 엔진을 새로 만들어 지금 하드웨어 형식을 읽고, 입력 형식과 출력 형식이 다르면(경로가 바뀌는 중) 이번엔 건너뛰고 3초 뒤 다시
+        engine = AVAudioEngine()
         do {
             let ses = AVAudioSession.sharedInstance()
             try ses.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers])
             try ses.setActive(true)
             let input = engine.inputNode
+            let hw = input.inputFormat(forBus: 0)
             let fmt = input.outputFormat(forBus: 0)
-            guard fmt.sampleRate > 0, fmt.channelCount > 0 else { return "마이크 입력이 아직 없음" }
+            guard fmt.sampleRate > 0, fmt.channelCount > 0, hw.sampleRate > 0, hw.channelCount > 0 else { setLive(false); return "마이크 입력이 아직 없음" }
+            guard hw.sampleRate == fmt.sampleRate, hw.sampleRate == ses.sampleRate || ses.sampleRate <= 0 else { setLive(false); return "마이크 형식이 바뀌는 중" }
             input.installTap(onBus: 0, bufferSize: 2048, format: fmt) { [weak self] buf, _ in self?.feed(buf) }
             tapOn = true
             engine.prepare()
@@ -385,15 +391,20 @@ final class SpeechWorker: @unchecked Sendable {
     private func watch() {
         guard observers.isEmpty else { return }
         let nc = NotificationCenter.default
-        let again: @Sendable (Notification) -> Void = { [weak self] _ in
+        let again: @Sendable (Notification) -> Void = { [weak self] n in
+            // 엔진을 새로 만들므로 특정 엔진이 아니라 모든 구성 바뀜 소식을 받고, 지금 쓰는 엔진 것(또는 엔진과 상관없는 소식)만 처리
+            let oid = (n.object as AnyObject?).map { ObjectIdentifier($0) }
+            let isCfg = n.name == .AVAudioEngineConfigurationChange
             self?.q.asyncAfter(deadline: .now() + 0.5) {
+                guard let self else { return }
+                if isCfg, let oid, oid != ObjectIdentifier(self.engine) { return }
                 // 다시 켜면서 생기는 구성 바뀜 소식에 또 다시 켜는 되풀이를 막음 (2초 안엔 한 번만)
-                guard let self, !self.stopped, Date().timeIntervalSince(self.engineAt) > 2 || !self.engine.isRunning else { return }
+                guard !self.stopped, Date().timeIntervalSince(self.engineAt) > 2 || !self.engine.isRunning else { return }
                 self.setLive(false)
                 if self.startEngine() == nil { self.begin() }
             }
         }
-        observers.append(nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil, using: again))
+        observers.append(nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: nil, queue: nil, using: again))
         observers.append(nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: nil, queue: nil, using: again))
         observers.append(nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: nil) { [weak self] n in
             let t = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap { AVAudioSession.InterruptionType(rawValue: $0) }

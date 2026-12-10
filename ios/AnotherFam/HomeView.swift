@@ -402,8 +402,8 @@ struct ScopeBadge: View {
 /// 위: 공용 살림(상점과 같은 갈래). 아래: 팸마다 따로 쓰는 물건(이름 붙은 그릇·잠자리·줄·젖병) — 0.11.0
 struct StorageTab: View {
     private var model: AppModel { AppModel.shared }
-    private static let instant: Set<String> = ["vaccine", "checkup", "joint", "wipes", "toothpaste", "heartworm", "probiotic", "deworm"]
-    private static let handy: Set<String> = ["bottle", "brush", "treat", "dental", "shampoo", "wand"]
+    private static let instant: Set<String> = ["vaccine", "checkup", "joint", "wipes", "toothpaste", "heartworm", "probiotic", "deworm", "nailclip", "earclean"]   // 0.13.86 발톱깎이·귀 세정제도 단추가 없었음
+    private static let handy: Set<String> = ["bottle", "brush", "treat", "dental", "shampoo", "wand", "laser"]   // 0.13.86: 레이저 포인터가 빠져 꺼낼 단추가 없었음
 
     // 상점과 같은 갈래로 나눠 보여 줌 (0.10.7: 한 줄로 이어져 사료는 위·물병은 맨 아래라 오가기 번거로웠음)
     @State private var cat: ItemCat = .food
