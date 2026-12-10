@@ -190,8 +190,9 @@ struct Household: Codable, Equatable {
     var layout: [String: [Float]] = [:]
     var poops = 0
     var poopBy: [String] = []                                        // 0.13.55: 치울 똥마다 누구 것인지 (팸 id, 생긴 차례) — 문구는 그 팸에만
-    var padTears = 0                                                 // 0.13.55: 지금 깔린 패드를 물어뜯은 자국 수
+    var padTears = 0                                                 // 0.13.55: 지금 깔린 패드를 물어뜯은 자국 수 (0.13.91: 하나라도 있으면 못 씀 — 남은 번 수와 따로)
     var padUses = 0
+    var padLaidAt: Double = 0                                        // 0.13.91: 지금 패드를 깐 때 (갓 깐 패드는 코카가 바로 뜯지 않음)
     var litterUses = 0                                               // 모래 화장실에 남은 쓸 수 있는 번 (0.12.0 고양이)
     var fountain: Float = 0                                          // 흐르는 물그릇에 든 물 (0.13.84)
     var snuffle = 0                                                  // 노즈워크 매트에 숨긴 간식 수 (0.13.84 — 다시 켜도 남음)
@@ -209,6 +210,7 @@ struct Household: Codable, Equatable {
         litterUses = g(.litterUses, 0)
         poopBy = g(.poopBy, [])
         padTears = g(.padTears, 0)
+        padLaidAt = g(.padLaidAt, 0)
         fountain = g(.fountain, 0); snuffle = g(.snuffle, 0); treatball = g(.treatball, 0)
         snuffleAt = g(.snuffleAt, []); snuffleOf = g(.snuffleOf, []); treatballOf = g(.treatballOf, [])
     }
@@ -257,6 +259,7 @@ struct PetState: Codable, Equatable {
     var poops = 0
     var myPoops = 0                                                  // 그중 이 팸이 싼 것 (0.13.55, with(home) 으로 비춤)
     var padUses = 0
+    var padTears = 0                                                 // 0.13.91: 깔린 패드를 물어뜯은 자국 (with(home) 으로 비춤 — 있으면 못 씀)
     var litterUses = 0                                               // 가족 살림의 모래 화장실 (with(home) 으로 비춤)
     var vaccines = 0
     var checkupAge: Double = -1
@@ -300,6 +303,7 @@ struct PetState: Codable, Equatable {
         p.poops = h.poops
         p.myPoops = h.poopBy.isEmpty ? 0 : h.poopBy.filter { $0 == p.id }.count
         p.padUses = h.padUses
+        p.padTears = h.padTears
         p.litterUses = h.litterUses
         return p
     }
@@ -426,7 +430,7 @@ struct PetState: Codable, Equatable {
                     // 고양이: 깨끗한 모래 화장실이 있으면 거기, 없거나 더러우면 바닥에 실수 (패드는 쓰지 않음)
                     if placed.contains("litterbox") && litterUses > 0 { litterUses -= 1 }
                     else { poops = min(3, poops + 1); clean = PetState.clamp(clean - 0.05) }
-                } else if padUses > 0 { padUses -= 1; if padUses == 0, use("pad") { padUses = 3 } }
+                } else if padUses > 0 && padTears == 0 { padUses -= 1; if padUses == 0, use("pad") { padUses = 3 } }
                 else { poops = min(3, poops + 1); clean = PetState.clamp(clean - 0.05) }
             }
             if food < 0.08 || (water < 0.08 && d.water > 0) { health = max(0.25, health - 0.02 * h) }
@@ -470,9 +474,9 @@ struct Family: Codable, Equatable {
     /// 패드를 새로 갈아도 상태 고리·문구·폰은 '가득 찼어요'(갈기 전 값)를 보였음 (탐험·산책 다녀온 뒤에도 그대로 남아 보였던 까닭)
     var home = Household() {
         didSet {
-            guard home.padUses != oldValue.padUses || home.poops != oldValue.poops || home.litterUses != oldValue.litterUses || home.poopBy != oldValue.poopBy else { return }
+            guard home.padUses != oldValue.padUses || home.padTears != oldValue.padTears || home.poops != oldValue.poops || home.litterUses != oldValue.litterUses || home.poopBy != oldValue.poopBy else { return }
             for i in pets.indices {
-                pets[i].padUses = home.padUses; pets[i].poops = home.poops; pets[i].litterUses = home.litterUses
+                pets[i].padUses = home.padUses; pets[i].padTears = home.padTears; pets[i].poops = home.poops; pets[i].litterUses = home.litterUses
                 pets[i].myPoops = home.poopBy.filter { $0 == pets[i].id }.count
             }
         }
@@ -986,6 +990,7 @@ enum NeedInfo {
         case "potty":
             var a: [String] = []
             if !p.placed.contains("pad") { a.append(p.count("pad") > 0 ? "패드를 깔아 주세요" : "패드가 없어요 · 상점에서 살 수 있어요") }
+            else if p.padTears > 0 { a.append("패드가 물어뜯겨 못 써요 · 새 패드로 갈아 주세요") }
             else if p.padUses <= 0 { a.append("패드가 가득 찼어요 · 새 패드로 갈아 주세요") }
             if p.myPoops > 0 { a.append("바닥에 실수했어요 · 치워 주세요") }
             return a.isEmpty ? "괜찮아요" : a.joined(separator: " · ")

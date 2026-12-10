@@ -169,6 +169,31 @@ final class Prop {
     static var hammockSagEmpty: Float { Specs.hammockSagEmpty }
     static var hammockSagFull: Float { Specs.hammockSagFull }
     static var hammockBed: Float { Specs.hammockBed }
+    /// 캣타워 방울 (0.13.91): 매단 고리 · 흔들림 각(x축·z축) · 각속도
+    private var pomE: Entity?
+    private var pomA = SIMD2<Float>(0, 0), pomV = SIMD2<Float>(0, 0)
+    /// 방울 가운데 (세계)
+    var pomWorld: SIMD3<Float>? { pomE?.convert(position: SIMD3<Float>(0, -Specs.towerPomLen, 0), to: nil) }
+    var pomSwinging: Bool { simd_length(pomV) > 0.6 || simd_length(pomA) > 0.12 }
+    /// 앞발로 침: 세계 방향 d 쪽으로 빠르기 v(m/s)를 줌
+    func batPom(_ d: SIMD2<Float>, _ v: Float) {
+        guard let e = pomE else { return }
+        var l3 = e.parent?.convert(direction: SIMD3<Float>(d.x, 0, d.y), from: nil) ?? SIMD3<Float>(d.x, 0, d.y)
+        l3.y = 0
+        let l = simd_length(l3) > 1e-4 ? simd_normalize(l3) : SIMD3<Float>(1, 0, 0)
+        // z축으로 +a 돌면 방울이 +x 쪽으로, x축으로 +b 돌면 방울이 −z 쪽으로
+        pomV.y += l.x * v / Specs.towerPomLen
+        pomV.x -= l.z * v / Specs.towerPomLen
+    }
+    /// 매 화면: 줄에 매달린 진자 (주기 0.74초, 천천히 잦아듦)
+    func animatePom(dt: Float) {
+        guard let e = pomE else { return }
+        let h = min(dt, 0.05)
+        pomV += (-(9.8 / Specs.towerPomLen) * pomA - 1.1 * pomV) * h
+        pomA += pomV * h
+        pomA = simd_clamp(pomA, SIMD2<Float>(repeating: -1.0), SIMD2<Float>(repeating: 1.0))
+        e.orientation = simd_quatf(angle: pomA.x, axis: SIMD3<Float>(1, 0, 0)) * simd_quatf(angle: pomA.y, axis: SIMD3<Float>(0, 0, 1))
+    }
     private var slingE: ModelEntity?
     private var slingSag: Float = 0.04, slingVel: Float = 0
     private var slingLoaded = false
@@ -835,8 +860,17 @@ final class Prop {
                     for sz: Float in [-1, 1] { add(.generateBox(width: pl.size.x, height: 0.05, depth: 0.035, cornerRadius: 0.012), carpet, at: SIMD3<Float>(pl.c.x, pl.y + 0.025, pl.c.y + sz * (pl.size.y / 2 - 0.0175))) }
                 }
             }
-            add(.generateBox(width: 0.002, height: 0.12, depth: 0.002), Geo.mat(SIMD3<Float>(0.9, 0.9, 0.9), rough: 0.6), at: SIMD3<Float>(0.22, 0.30, 0.20))
-            add(.generateSphere(radius: 0.022), Geo.fabric("fleece", SIMD3<Float>(0.92, 0.50, 0.62)), at: SIMD3<Float>(0.22, 0.23, 0.20))
+            // 방울: 첫 발판 밑 고리에 줄로 매달려 흔들림 (고양이가 앞발로 침 — animatePom)
+            let piv = Entity()
+            piv.position = Specs.towerPom
+            entity.addChild(piv)
+            let str = ModelEntity(mesh: .generateBox(width: 0.002, height: Specs.towerPomLen - 0.02, depth: 0.002), materials: [Geo.mat(SIMD3<Float>(0.9, 0.9, 0.9), rough: 0.6)])
+            str.position = SIMD3<Float>(0, -(Specs.towerPomLen - 0.02) / 2, 0)
+            piv.addChild(str)
+            let ball = ModelEntity(mesh: .generateSphere(radius: 0.022), materials: [Geo.fabric("fleece", SIMD3<Float>(0.92, 0.50, 0.62))])
+            ball.position = SIMD3<Float>(0, -Specs.towerPomLen, 0)
+            piv.addChild(ball)
+            pomE = piv
             r = 0.34; mass = 8; bounce = 0.02
             shape = ShapeResource.generateBox(size: SIMD3<Float>(0.5, 0.03, 0.5)).offsetBy(translation: SIMD3<Float>(0, 0.015, 0))
             var cs: [ShapeResource] = [shape]

@@ -2143,6 +2143,7 @@ final class Dog {
             }
         }
         if act == .sleep { return }
+        if s.now > smellAt { smellAt = s.now + Double.random(in: 1.5...3); smellTreats() }
         // 손에 든 간식: 장난감을 갖고 놀거나 물어 오던 중이어도 간식이 먼저 (물고 있던 것은 내려놓음) — 0.12.8 까지는 물어 오기(fetch)
         // 중이면 간식을 아예 보지 않아, 장난감 놀이가 맴돌던 강아지는 간식을 들어도 반응하지 않았음(기어 영상)
         if !baby && act != .trick && act != .eat && act != .nurse && act != .petted && act != .tug,
@@ -2718,7 +2719,10 @@ final class Dog {
     private func mischief() -> Bool {
         // 0.13.72: 숨겨진(가상 공간 중) 물건엔 사고 치지 않음
         if s.hiddenForWalk { return false }
-        if let pad = s.props.first(where: { $0.base == "pad" && $0.entity.isEnabled && simd_distance($0.pos, pos) < 6 }) {
+        // 0.13.91: 이미 물어뜯은 패드는 또 뜯지 않고, 새로 간 패드는 3시간 안엔 뜯지 않음 (0.13.90 까지는 새 패드를 깔고 몇 분 만에도 뜯어,
+        // 다녀오면 갓 간 패드가 '다 쓴 패드'로 보였음 — 뜯긴 패드가 3번 다 쓴 것과 같게 보였음)
+        let padFresh = Date().timeIntervalSince1970 - s.home.padLaidAt < 3 * 3600
+        if s.home.padTears == 0, !padFresh, let pad = s.props.first(where: { $0.base == "pad" && $0.entity.isEnabled && simd_distance($0.pos, pos) < 6 }) {
             spot = SIMD2<Float>(pad.pos.x, pad.pos.z)
             mischiefPad = true
             begin(.wander); sniffy = false
@@ -3419,7 +3423,8 @@ final class Dog {
             // 패드를 아는 만큼(배변 훈련) 패드로, 아니면 가까운 구석으로
             // 0.13.72: 숨겨진 패드(가상 산책·탐험 중 집 물건을 숨긴 동안)는 쓰지 않음 — 전엔 보이지 않는 패드 자리에 가서 싸서
             // 갈아 끼운 지 얼마 안 된 패드가 쓴 적도 없이 '3번 다 썼어요'가 됐음
-            let pad = s.prop("pad").flatMap { $0.entity.isEnabled && !s.hiddenForWalk ? $0 : nil }
+            // 0.13.91: 물어뜯긴 패드는 쓰지 않음 (흡수가 안 됨 — 갈아 줄 때까지)
+            let pad = s.prop("pad").flatMap { $0.entity.isEnabled && !s.hiddenForWalk && s.home.padTears == 0 ? $0 : nil }
             // 배변 훈련(pet.train)만큼 패드로: 처음엔 25%, 패드에서 쌀 때마다 훈련 +0.06, 400일 넘으면 늘 패드 (사용자 확인: 원래대로)
             if let pad, Float.random(in: 0...1) < 0.25 + 0.75 * pet.train || age > 400 {
                 // 0.13.9: 패드 가운데에 엉덩이가 오게 — 들어온 쪽으로 몸 반 길이만큼 앞에 서서 바깥을 보고 앉음
@@ -5746,17 +5751,56 @@ extension Dog {
     // MARK: 방 살림 쓰기 (0.13.83)
     /// 노즈워크 매트에 간식이 숨어 있으면 냄새로 찾아가 코를 박고 찾아 먹음 (강아지는 거의 늘, 고양이는 덜 — 음식 동기 차이),
     /// 하우스는 쉬고 싶을 때(기운이 처지거나 아플 때, 아직 낯선 집이 무서울 때, 고양이는 숨고 싶을 때) 들어가 쉼. 한 물건은 한 팸씩
+    // MARK: 냄새 (0.13.91)
+    /// 숨긴 제 간식(노즈워크 매트·간식 공)의 냄새는 할 일을 고를 때만이 아니라 쉬거나 돌아다니는 동안에도 맡음 — 가까이(강아지 3m·고양이 2.2m) 있으면
+    /// 1.5~3초마다 맡아 보고 찾으러 감(높은 곳에서 쉬던 고양이는 내려와서). 0.13.90 까지는 '다음 할 일 고르기' 때 한 번 주사위만 굴려,
+    /// 고양이는 바로 앞 매트의 제 간식에도 한참 관심이 없었고(높은 곳·창가·쉬기가 길면 고를 때 자체가 드묾), 간식을 숨겨도 알아채지 못했음
+    private var smellAt: Double = 0
+    /// 사람이 간식을 숨긴 순간 (바스락 소리·냄새): 바로 맡아 봄
+    func smellNow() { smellAt = 0 }
+    /// 냄새가 나는 제 간식 자리 — 다른 팸이 쓰는 중이어도 내 간식이 그 팸 곁(30cm)이 아니면 같이 (간식 공은 한 팸씩)
+    private func treatSource(within r: Float) -> Prop? {
+        let list = s.props.filter { m in
+            guard m.base == "snuffle" || m.base == "treatball", m.heldBy == nil, !m.inMouth, m.entity.isEnabled, simd_distance(m.pos, pos) < r else { return false }
+            let mine = m.hiddenFor(kind)
+            guard !mine.isEmpty else { return false }
+            let users = others.filter { $0.usingProp === m }
+            if m.base == "treatball" { return users.isEmpty }
+            return users.count < 2 && users.allSatisfy { o in !mine.contains { i in let w = m.hiddenWorld(i); return simd_distance(SIMD2<Float>(w.x, w.z), o.xz) < 0.3 } }
+        }
+        return list.min { simd_distance($0.pos, pos) < simd_distance($1.pos, pos) }
+    }
+    private func goSniff(_ m: Prop) {
+        target = m
+        if m.base == "treatball" { ballPushes = 0 }
+        begin(.scratch)
+    }
+    private func smellTreats() {
+        guard !baby, stage.rawValue >= Stage.social.rawValue, s.walkWorld?.hidesReal != true, s.explorePid != pid else { return }
+        let resting = act == .perch && phase == 4 && onPerch.map { !$0.lap && !$0.body } == true
+        guard [Act.idle, .wander, .watch, .social].contains(act) || resting else { return }
+        if act == .wander && (mischiefPad || mischiefBed) { return }
+        let r: Float = (cat ? 2.2 : 3.0) * (stage == .senior ? 0.7 : 1)
+        guard let m = treatSource(within: r) else { return }
+        let want: Float = (cat ? 0.55 : 0.85) * (pet.ill.isEmpty ? 1 : 0.4) * (pet.food > 0.92 ? 0.6 : 1)
+        guard Float.random(in: 0...1) < want else { return }
+        anim.overlay("ear_perk")
+        fx("sniff", gain: -22)
+        if resting {
+            // 높은 곳에서: 그쪽으로 뛰어내림 → 내려와 서면(idle) 바로 다시 맡아 찾으러 감
+            jumpDown(toward: SIMD2<Float>(m.pos.x, m.pos.z))
+            smellAt = 0
+            return
+        }
+        goSniff(m)
+    }
+
     private func useHomeThings(_ p: PetState) -> Bool {
         guard !baby, stage.rawValue >= Stage.social.rawValue, s.walkWorld?.hidesReal != true, s.explorePid != pid, onPerch == nil else { return false }
-        // 0.13.91: 다른 팸이 매트를 쓰고 있어도 내 간식이 그 팸 곁(30cm)이 아니면 같이 찾음 (강아지가 매트 앞에 있으면 고양이는 제 간식이 바로 앞이어도
-        // 다가가지 않았음). 가까이(1.5m) 있으면 냄새를 더 잘 맡아 고양이도 자주 감
-        if let m = s.props.first(where: { $0.base == "snuffle" && !$0.hiddenFor(kind).isEmpty && $0.heldBy == nil }), simd_distance(m.pos, pos) < 6,
-           others.filter({ $0.usingProp === m }).allSatisfy({ o in
-               !m.hiddenFor(kind).contains { i in let w = m.hiddenWorld(i); return simd_distance(SIMD2<Float>(w.x, w.z), o.xz) < 0.3 }
-           }), others.filter({ $0.usingProp === m }).count < 2,
-           Float.random(in: 0...1) < (cat ? (simd_distance(m.pos, pos) < 1.5 ? 0.8 : 0.35) : 0.75) * (p.ill.isEmpty ? 1 : 0.4) {
-            target = m; begin(.scratch)
-            return act == .scratch
+        // 숨긴 간식 (노즈워크 매트·간식 공): 냄새 규칙 하나(treatSource) — 가까울수록 더 잘 맡음 (0.13.91)
+        if let m = treatSource(within: 6) {
+            let near = simd_distance(m.pos, pos) < (cat ? 2.2 : 3.0)
+            if Float.random(in: 0...1) < (near ? (cat ? 0.75 : 0.9) : (cat ? 0.3 : 0.65)) * (p.ill.isEmpty ? 1 : 0.4) { goSniff(m); return act == .scratch }
         }
         // 0.13.86: 몸이 들어가 돌아누울 수 있는 팸만 (다 큰 코카는 하우스보다 커서, 들어가면 몸이 벽·입구를 뚫고 나왔음)
         if fitsIn("house"), let h = s.props.first(where: { $0.base == "house" && $0.heldBy == nil }), simd_distance(h.pos, pos) < 7, !others.contains(where: { $0.usingProp === h }) {
@@ -5765,10 +5809,10 @@ extension Dog {
         }
         // ── 0.13.84 ──
         let free = { (q: Prop) -> Bool in q.heldBy == nil && !q.inMouth && !self.others.contains(where: { $0.usingProp === q }) && simd_distance(q.pos, self.pos) < 6 }
-        // 간식 굴리는 공: 간식이 들어 있으면 냄새로 알고 굴리러 감 (강아지가 더)
-        if let b = s.props.first(where: { $0.base == "treatball" && !$0.hiddenFor(kind).isEmpty && free($0) }), p.energy > 0.15,     // 0.13.86: 제 간식이 든 공만
-           Float.random(in: 0...1) < (cat ? 0.3 : 0.6) {
-            target = b; ballPushes = 0; begin(.scratch); return act == .scratch
+        // 캣타워 방울 (고양이, 0.13.91): 매달린 방울을 앞발로 치며 놂 — 어릴수록·기운 있을수록 자주
+        if cat, let t = s.props.first(where: { $0.base == "cattower" && free($0) && $0.pomWorld != nil }), p.energy > 0.25 {
+            let young = stage.rawValue <= Stage.adolescent.rawValue
+            if Float.random(in: 0...1) < (young ? 0.22 : (stage == .senior ? 0.03 : 0.1)) * (p.ill.isEmpty ? 1 : 0.3) { target = t; pomN = 0; begin(.scratch); return act == .scratch }
         }
         // 캣닢 쿠션 (고양이): 6개월 넘고 반응하는 고양이(열에 일곱)만, 한 번 하면 1~2시간 쉼. 어린 고양이는 냄새만 맡고 지나감
         if cat, let n = s.props.first(where: { $0.base == "catnip" && free($0) }), s.now > nipNext, Float.random(in: 0...1) < 0.18 {
@@ -6056,6 +6100,59 @@ extension Dog {
         }
     }
 
+    /// 캣타워 방울 (0.13.91): 방울 밑으로 가서 올려다보고 앞발로 톡톡 침 — 칠 때마다 방울이 줄에 매달려 흔들리고, 흔들리는 방울을 눈으로 좇다 또 침.
+    /// 설 자리는 앞발(입 자리)이 방울 밑에 닿는 몸 자리 — 정의서 공통 단계 '입 대기'(Fit.mouthStand), 기둥·발판에 몸이 묻히지 않는 쪽
+    private var pomN = 0, pomHits = 0, pomNext: Double = 0, pomStand: SIMD2<Float>?
+    private func pomStep(_ dt: Float, _ t: Prop) {
+        guard let pw = t.pomWorld else { begin(.idle, for: 1); return }
+        let p2 = SIMD2<Float>(pw.x, pw.z)
+        switch phase {
+        case 0:
+            if pomStand == nil || actT < 0.05 {
+                let nav = s.room.nav
+                let exSaved = nav.extra
+                nav.extra = []
+                let st = Fit.mouthStand(petBody, at: p2, items: solidItems(near: p2), from: xz, footY: pos.y) { q in
+                    (!nav.ready || nav.open || nav.walkable(q.x, q.y)) && !self.intoUser(q)
+                        && !self.others.contains(where: { $0.act != .held && simd_distance($0.xz, q) < 0.2 * $0.size + 0.15 * self.g })
+                }
+                nav.extra = exSaved
+                guard let st else { begin(.idle, for: 1); return }
+                pomStand = st.at
+            }
+            let r = travel(dt, to: pomStand!, reach: 0.03, fast: 0)
+            if r == -1 { pomStand = nil; begin(.idle, for: 1); return }
+            if r == 1 { pomStand = nil; phase = 1; actT = 0 }
+        case 1:
+            if !face(SIMD3<Float>(pw.x, pos.y, pw.z), dt, rate: 4) && actT < 3 { return }
+            anim.setPosture(standName)
+            anim.overlay("ear_perk")
+            pomHits = 0; pomN = Int.random(in: 3...7)
+            pomNext = s.now + Double.random(in: 0.4...1.0)
+            phase = 2; actT = 0
+        case 2:
+            // 방울이 흔들리는 동안 눈으로 좇음 (꼬리 끝 씰룩), 잦아들면 또 침
+            if s.now < pomNext || anim.busy { return }
+            if pomHits >= pomN || actT > 20 {
+                pet.fun = min(1, pet.fun + 0.06); pet.energy = max(0, pet.energy - 0.01)
+                begin(.idle, for: Double.random(in: 1...2)); return
+            }
+            anim.play("paw_at", then: standName)
+            phase = 3; actT = 0
+        default:
+            // 앞발이 닿는 순간 (동작 0.25초) 방울을 침
+            if actT < 0.25 { return }
+            var d = p2 - xz
+            d = simd_length(d) > 0.01 ? simd_normalize(d) : SIMD2<Float>(fwd.x, fwd.z)
+            let side = SIMD2<Float>(d.y, -d.x) * Float.random(in: -0.6...0.6)
+            t.batPom(simd_normalize(d + side), Float.random(in: 0.35...0.7))
+            fx("rustle", gain: -28)
+            pomHits += 1
+            pomNext = s.now + Double.random(in: 0.8...1.8)
+            phase = 2; actT = 0
+        }
+    }
+
     /// 장난감 바구니: 바구니 곁으로 가서 머리를 넣고 킁킁 고른 뒤 하나를 물고 나와(바구니에서 50cm) 내려놓고 갖고 놂
     private func toyboxStep(_ dt: Float, _ bx: Prop) {
         let c = SIMD2<Float>(bx.pos.x, bx.pos.z)
@@ -6335,6 +6432,7 @@ extension Dog {
         if sc.base == "catnip" { catnipStep(dt, sc); return }
         if sc.base == "tunnel" { tunnelStep(dt, sc); return }
         if sc.base == "toybox" { toyboxStep(dt, sc); return }
+        if sc.base == "cattower" { pomStep(dt, sc); return }
         let ax = sc.entity.convert(direction: SIMD3<Float>(0, 0, 1), to: nil)
         let a2 = simd_normalize(SIMD2<Float>(ax.x, ax.z) + SIMD2<Float>(1e-4, 0))
         let c = SIMD2<Float>(sc.pos.x, sc.pos.z)

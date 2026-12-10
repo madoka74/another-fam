@@ -1486,10 +1486,12 @@ final class PlaySession {
     }
 
     /// 코카가 패드를 물어뜯음 (0.13.8): 깔린 패드는 못 쓰게 됨(가득 찬 것처럼) — 새 패드로 갈아야 함
+    /// 0.13.91: 뜯긴 패드는 '못 씀'(padTears)으로만 — 남은 번 수(padUses)와 얼룩은 그대로. 0.13.90 까지는 남은 번 수를 0·얼룩을 가득으로 바꿔
+    /// 갓 간 패드도 '3번 다 썼어요'로 보였음(패드를 눌러도·상태 문구도). 뜯는 순간 곁에 있으면 알 수 있게 알림
     func tearPad(_ pid: String) {
-        home.padUses = 0
         home.padTears += 1                                 // 0.13.55: 물어뜯은 자국이 갈 때까지 쌓임
-        for p in props where p.base == "pad" { p.fill = 1; p.setTears(home.padTears) }
+        for p in props where p.base == "pad" { p.setTears(home.padTears) }
+        if let n = fam.pet(pid)?.name { toast("\(n)\(Josa.ga(n)) 패드를 물어뜯었어요 · 새 패드로 갈아 주세요") }
         saveLayout()
     }
 
@@ -1855,7 +1857,8 @@ final class PlaySession {
             // 몇 번 썼고 몇 번 남았는지 (패드 한 장 = 3번)
             let n = p.padUsed
             let new = home.count("pad") > 0 ? "보관함에서 새 패드를 꺼내 바닥에 깔면 갈아져요" : "새 패드가 없어요 · 상점에서 살 수 있어요"
-            if n >= 3 { toast("패드를 3번 다 썼어요 · " + new) }
+            if home.padTears > 0 { toast("물어뜯겨 못 쓰는 패드예요 · " + new) }
+            else if n >= 3 { toast("패드를 3번 다 썼어요 · " + new) }
             else if n == 0 { toast("새 패드예요 · 3번 쓸 수 있어요") }
             else { toast("패드를 \(n)번 썼어요 · \(3 - n)번 더 쓸 수 있어요") }
         case "litterbox":
@@ -2292,6 +2295,7 @@ final class PlaySession {
         }), mat.hiddenTreats < 12 {
             mat.hideTreat(at: p.pos, item: p.item)      // 0.13.86: 놓은 자리 곁 방울 위에 숨음 (팸은 냄새로 그 자리를 찾아 감)
             syncHidden(mat)
+            for d in dogs { d.smellNow() }             // 0.13.91: 숨기는 바스락 소리·냄새를 곧바로 맡음
             SoundBank.shared.play("rustle", on: mat.entity, gain: -18)
             vanish(p)
             if mat.hiddenTreats == 1 { toast("노즈워크 매트에 간식을 숨겼어요 — 냄새를 맡고 찾아 먹을 거예요") }
@@ -2304,6 +2308,7 @@ final class PlaySession {
                 && simd_distance(SIMD2<Float>(b.pos.x, b.pos.z), SIMD2<Float>(p.pos.x, p.pos.z)) < 0.12 && p.pos.y - b.pos.y < 0.4
         }), ball.hiddenTreats < 6 {
             ball.hideTreat(at: ball.pos, item: p.item)
+            for d in dogs { d.smellNow() }
             syncHidden(ball)
             SoundBank.shared.play("kibble", on: ball.entity, gain: -18)
             vanish(p)
@@ -2376,6 +2381,7 @@ final class PlaySession {
             }
         }
         // 창가 해먹 (0.13.86): 누가 누워 있으면 천이 깊게 처지고, 올라타는 순간 출렁임
+        for p in props where p.base == "cattower" && p.entity.isEnabled { p.animatePom(dt: dt) }
         for p in props where p.base == "hammock" {
             let c = p.entity.convert(position: SIMD3<Float>(0, Prop.hammockBed, 0), to: nil)
             // 해먹 위에 올라 있는 팸 (올라 있는 면 가운데가 이 해먹 둘레, 또는 몸이 천 위에 있음)
@@ -2927,6 +2933,7 @@ final class PlaySession {
         pad.fill = 0
         home.padUses = 3
         home.padTears = 0
+        home.padLaidAt = Date().timeIntervalSince1970
         settleFixed()
         pinProp(pad)
         SoundBank.shared.play("rustle", on: pad.entity, gain: -12)

@@ -47,6 +47,27 @@ final class CatalogTests: XCTestCase {
         XCTAssertEqual(Catalog.litterPer, 8)
     }
 
+    /// [0.13.91] 패드 번 수: 물어뜯긴 패드는 '못 씀'일 뿐 남은 번 수가 줄지 않고(갓 간 패드가 '3번 다 씀'으로 보였음),
+    /// 안 켠 동안에도 뜯긴 패드엔 싸지 않음. 멀쩡한 패드는 한 번 쌀 때 한 번만 줆
+    func testPadUses() {
+        func fam(tears: Int) -> Family {
+            var f = Family()
+            var p = PetState()
+            p.born = 1_000_000 - 200 * 86400; p.lastSim = 1_000_000; p.potty = 0.13; p.asleep = false
+            f.pets = [p]
+            f.home.padUses = 3; f.home.padTears = tears; f.home.placed = ["pad"]
+            return f
+        }
+        var a = fam(tears: 0)
+        a.catchUp(1_000_000 + 1800, risk: false)
+        XCTAssertEqual(a.home.padUses, 2, "30분 동안 한 번 쌌으면 한 번만 줄어야")
+        var b = fam(tears: 1)
+        b.catchUp(1_000_000 + 1800, risk: false)
+        XCTAssertEqual(b.home.padUses, 3, "뜯긴 패드엔 싸지 않음 (번 수 그대로)")
+        XCTAssertGreaterThan(b.home.poops, 0, "뜯긴 패드 대신 바닥에 실수")
+        XCTAssertEqual(PetState().with(b.home).padTears, 1, "팸 상태 문구도 뜯긴 패드를 앎")
+    }
+
     /// [0.13.91] 쉬는 곳·먹는 곳에는 볼일을 보지 않음 — 쿠션 위에 쌌음. 잠자리로 쓰는 살림은 모두 이 목록에 있어야, 볼일 보는 곳(패드·화장실)은 없어야
     func testNoPottyPlaces() {
         let ids = Set(Catalog.items.map { $0.id })

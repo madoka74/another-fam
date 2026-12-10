@@ -81,6 +81,8 @@ enum Specs {
         (SIMD2<Float>(0.13, -0.13), 1.42, SIMD2<Float>(0.24, 0.24)),
     ]
     static let towerPostR: Float = 0.045
+    /// 첫 발판 밑에 매단 방울 (0.13.91): 매단 자리(물건 기준) · 줄 길이(방울 가운데까지) — 고양이가 앞발로 쳐서 흔들며 놂
+    static let towerPom = SIMD3<Float>(0.22, 0.365, 0.20), towerPomLen: Float = 0.135
 
     /// 터널 단면: 반지름 16.5cm 원의 아래를 바닥(폭 22cm)에서 자른 모양, 바깥으로 grow 만큼 키움 (시계 반대 차례)
     static let tunnelHalfLen: Float = 0.5, tunnelFloorHalf: Float = 0.11, tunnelR: Float = 0.165
