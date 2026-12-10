@@ -171,6 +171,8 @@ final class WalkWorld {
     /// 곁에서 문틀이 비어 있음을 보면 열림, 다시 닫히면 닫힘 (현실 원 띄우기와 같은 판정 doorSt). 전엔 0.13.55 부터 저장 공간만 보고 길을 찾아
     /// 닫힌 문도 그냥 지나 옆방으로 들어갔음
     private var closedDoors: [(a: SIMD2<Float>, dir: SIMD2<Float>, nrm: SIMD2<Float>, len: Float, ht: Float)] = []
+    /// 모든 문 (지금 좌표 — 가운데·방향·두께 줄 법선·길이·팸이 지나갈 수 있나·판정 글) — 팸이 문을 건넌 자리를 기억하는 데 (0.13.88)
+    private(set) var doorLines: [(c: SIMD2<Float>, dir: SIMD2<Float>, nrm: SIMD2<Float>, len: Float, open: Bool, why: String)] = []
     private var doorBeyondSeen = Set<Int>()
     private var furnCache: [SIMD2<Int32>: Float] = [:]
     private var clearCache: [UInt8] = []
@@ -834,6 +836,8 @@ final class WalkWorld {
         var best: (Int, Float)?
         var cd: [(a: SIMD2<Float>, dir: SIMD2<Float>, nrm: SIMD2<Float>, len: Float, ht: Float)] = []
         defer { closedDoors = cd }
+        var dl: [(c: SIMD2<Float>, dir: SIMD2<Float>, nrm: SIMD2<Float>, len: Float, open: Bool, why: String)] = []
+        defer { doorLines = dl }
         var meshTris: [(SIMD3<Float>, SIMD3<Float>, SIMD3<Float>, UInt8, Double)]?     // 마지막 값 = 그 그물 조각이 새로 온 때
         var dbgBest: (Int, Float)?, dbgLine = ""
         for (i, d) in m.doors.enumerated() {
@@ -972,6 +976,7 @@ final class WalkWorld {
                 if ok { doorBeyondSeen.insert(i) } else { petOpen = false }
             }
             if !petOpen { cd.append((SIMD2<Float>(a.x, a.z), dir, nrm, len, ht)) }
+            dl.append((SIMD2<Float>(a.x, a.z) + dir * (len / 2), dir, nrm, len, petOpen, "문\(i) \(st.closed ? "닫힘" : "열림")(\(st.why))\(d.glass ? " 유리" : "")"))
             if dbgBest == nil || dist < dbgBest!.1 {
                 dbgBest = (i, dist)
                 dbgLine = "문\(i) \(st.closed ? "닫힘" : "열림")(\(st.why)) · 팸 \(petOpen ? "지나감" : "못 지나감")\(!st.closed && !petOpen ? "(너머 못 봄)" : "")"

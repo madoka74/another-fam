@@ -221,6 +221,15 @@ final class Prop {
         e.scale = SIMD3<Float>(1, slingSag, 1)
     }
 
+    /// 해먹 천 위 높이 (세계, 누웠을 때 처짐) — 가운데 둘레는 누운 팸이 딛는 높이(hammockBed), 가장자리로 갈수록 천을 따라 오름 (0.13.88)
+    func hammockSurface(_ w: SIMD2<Float>) -> Float {
+        let l = entity.convert(position: SIMD3<Float>(w.x, pos.y, w.y), from: nil)
+        let u = max(-1, min(1, l.x / 0.20)), v = max(-1, min(1, l.z / 0.15))
+        let f = (1 - u * u * v * v) * (1 - 0.35 * u * u * u * u) * (1 - 0.35 * v * v * v * v)
+        let y = Prop.hammockTop - Prop.hammockSagFull * min(f, 0.62)
+        return entity.convert(position: SIMD3<Float>(l.x, y, l.z), to: nil).y
+    }
+
     /// 하우스에 들어가 돌아누울 수 있는 몸인지 (안쪽 56×50cm, 입구 높이 39cm) — 몸 길이(코~엉덩이 0.46 × 크기)가 안쪽 깊이보다 짧아야
     static func houseFits(_ g: Float) -> Bool { 0.46 * g <= 0.49 }
     /// 물어뜯은 자국 (0.13.55): 패드를 물어뜯을 때마다 한 군데씩 — 찢긴 구멍(속 솜이 보이는 짙은 자리) + 둘레에 흩어진 조각. 새 패드로 갈면 없어짐

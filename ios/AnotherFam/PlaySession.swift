@@ -1891,16 +1891,26 @@ final class PlaySession {
             // 길찾기에선 그릇 둘레 + 강아지 몸 반폭만큼 비켜 감 (0.10.3: 0.09 라 몸이 그릇을 걸치고 지나갔음 — 몸은 Dog.clearBody 가 마저 밀어냄)
             if p.base == "bowl_food" || p.base == "bowl_water" { ex.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.11)) }
             else if p.id == "poop" { ex.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.07)) }
-            else if p.id == "steps" { ex.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.28)) }
-            else if p.id == "house" { ex.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.40)) }        // 0.13.83: 하우스·캣타워는 둘러 감 (들어가기·오르기는 따로)
-            else if p.id == "cattower" { ex.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.36)) }
-            else if p.id == "fountain" { ex.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.15)) }       // 0.13.84
-            else if p.id == "toybox" { ex.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.26)) }
-            else if p.id == "hammock" { ex.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.32)) }
-            else if p.id == "tunnel" {
-                // 터널: 길쭉하니 축을 따라 원 셋 (안을 지나가는 건 Dog.tunnelStep 이 길찾기 없이)
-                let az = p.entity.convert(direction: SIMD3<Float>(0, 0, 1), to: nil)
-                for k: Float in [-0.35, 0, 0.35] { ex.append((SIMD2<Float>(p.pos.x + az.x * k, p.pos.z + az.z * k), 0.2)) }
+            else if p.id == "house" { ex.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.40)) }        // 0.13.83: 하우스는 둘러 감 (들어가기는 Dog.houseStep)
+            else if p.kind != .toy && p.kind != .tool && !p.inMouth && !["bed", "litterbox"].contains(p.base) {
+                // 0.13.88: 나머지 바닥 물건은 실제 모양(Prop.solids)을 몸 반폭 + 걸음 여유(12cm)만큼 넓힌 원들로 — 전엔 계단 0.28·터널 0.2 처럼
+                // 모양보다 작은 원이라 길이 물건 모서리에 바짝 붙어 났고, 걸음 판정(Dog.intoFixed)이 그 길을 막아 물건 곁에서 '섰다 걷다'를 되풀이했음
+                let az3 = p.entity.convert(direction: SIMD3<Float>(0, 0, 1), to: nil), ax3 = p.entity.convert(direction: SIMD3<Float>(1, 0, 0), to: nil)
+                let az = simd_normalize(SIMD2<Float>(az3.x, az3.z) + SIMD2<Float>(0, 1e-6)), ax = simd_normalize(SIMD2<Float>(ax3.x, ax3.z) + SIMD2<Float>(1e-6, 0))
+                let pc = SIMD2<Float>(p.pos.x, p.pos.z)
+                for so in p.solids {
+                    let c = pc + ax * so.c.x + az * so.c.y
+                    if so.round { ex.append((c, so.h.x + 0.12)); continue }
+                    let longX = so.h.x >= so.h.y
+                    let lh = max(so.h.x, so.h.y), sh = min(so.h.x, so.h.y)
+                    let n = max(1, min(8, Int(ceil(lh / max(sh, 0.06)))))
+                    let seg = 2 * lh / Float(n)
+                    let rr = (sh * sh + seg * seg / 4).squareRoot() + 0.12
+                    for k in 0..<n {
+                        let o = -lh + seg * (Float(k) + 0.5)
+                        ex.append((c + (longX ? ax : az) * o, rr))
+                    }
+                }
             }
         }
         // 내 몸 (0.12.8 다시 씀): 스캔 그물에 사람은 안 잡히므로 몸 캡슐(updateBody)을 길찾기에서 비켜 갈 원으로 (뿌리 자리 + 5cm)
