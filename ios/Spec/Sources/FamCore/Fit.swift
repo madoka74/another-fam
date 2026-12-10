@@ -38,7 +38,8 @@ enum Fit {
     /// · 뒤 끝: 조각 꼭대기가 엉덩이 높이(키의 60%)보다 낮으면 엉덩이가 위로 넘어가 뒷발까지만 (계단 윗칸 앞에 선 몸)
     /// · 몸 끝은 잰 길이 그대로 (끝 원의 반지름만큼 안쪽에서 시작)
     /// noseCap: 코 대신 가슴까지만 (길찾기 검사 — 앞은 걸음 판정이 봄)
-    static func overlap(_ b: PetBody, _ p: Pose, _ items: [Placed], noseCap: Bool = false) -> (pen: Float, push: SIMD2<Float>) {
+    /// headDown: 고개를 숙여 입을 바닥에 댄 몸 — 앞 끝은 입 (코끝이 앞으로 나가지 않음)
+    static func overlap(_ b: PetBody, _ p: Pose, _ items: [Placed], noseCap: Bool = false, headDown: Bool = false) -> (pen: Float, push: SIMD2<Float>) {
         let f = SIMD2<Float>(sin(p.yaw), cos(p.yaw))
         let wid = p.lying ? b.lyingHalfW : b.halfW
         let top = p.footY + (p.lying ? b.lyingHeight : b.height)
@@ -48,7 +49,7 @@ enum Fit {
             for k in it.spec.blocks {
                 let y0 = it.y + k.y0, y1 = it.y + k.y1
                 if y1 <= p.footY + 0.04 || y0 >= top { continue }
-                let front = (y1 < p.footY + 0.75 * b.height || noseCap) ? b.chest : b.nose
+                let front = (y1 < p.footY + 0.75 * b.height || noseCap) ? b.chest : (headDown ? b.mouth : b.nose)
                 let back = y1 < p.footY + 0.6 * b.height ? 0.10 * b.g : b.rear
                 let r0 = max(0, back - wid), r1 = max(0, front - wid)
                 let lc = it.local(p.at) - k.c
@@ -157,6 +158,24 @@ enum Fit {
             r += 0.01
         }
         return r
+    }
+
+    // MARK: 입을 한 점에 대기 (공통 단계)
+    /// 고개 숙인 입(몸 가운데에서 mouth 앞)이 바닥의 한 점 p 에 닿게 서는 몸 자리와 방향: 둘레 16 방향 중 몸이 물건에 묻히지 않고(ok 도)
+    /// from 에서 가까운 곳 — 노즈워크 매트의 간식·바닥에 떨어진 간식처럼 몸이 그 위·곁 어디에 서도 되는 것. 없으면 nil
+    static func mouthStand(_ b: PetBody, at p: SIMD2<Float>, items: [Placed], from: SIMD2<Float>, footY: Float,
+                           ok: (SIMD2<Float>) -> Bool) -> (at: SIMD2<Float>, yaw: Float)? {
+        var best: (q: SIMD2<Float>, yaw: Float, sc: Float)?
+        for k in 0..<16 {
+            let a = Float(k) * .pi / 8
+            let f = SIMD2<Float>(sin(a), cos(a))
+            let q = p - f * b.mouth
+            if !ok(q) { continue }
+            if overlap(b, Pose(at: q, yaw: a, footY: footY), items, headDown: true).pen > 0.003 { continue }
+            let sc = simd_distance(q, from)
+            if best == nil || sc < best!.sc { best = (q, a, sc) }
+        }
+        return best.map { ($0.q, $0.yaw) }
     }
 
     // MARK: 입구로 드나들기 (공통 단계)

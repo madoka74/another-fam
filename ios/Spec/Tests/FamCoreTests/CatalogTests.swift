@@ -46,4 +46,12 @@ final class CatalogTests: XCTestCase {
     func testLitterCount() {
         XCTAssertEqual(Catalog.litterPer, 8)
     }
+
+    /// [0.13.91] 쉬는 곳·먹는 곳에는 볼일을 보지 않음 — 쿠션 위에 쌌음. 잠자리로 쓰는 살림은 모두 이 목록에 있어야, 볼일 보는 곳(패드·화장실)은 없어야
+    func testNoPottyPlaces() {
+        let ids = Set(Catalog.items.map { $0.id })
+        for id in Catalog.noPotty { XCTAssertTrue(ids.contains(id), "\(id) 상점에 없는 물건") }
+        for id in ["bed", "blanket", "cushion", "house", "bowl_food", "bowl_water"] { XCTAssertTrue(Catalog.noPotty.contains(id), "\(id) 위에 볼일을 볼 수 있음") }
+        for id in ["pad", "litterbox"] { XCTAssertFalse(Catalog.noPotty.contains(id), "\(id) 는 볼일 보는 곳") }
+    }
 }

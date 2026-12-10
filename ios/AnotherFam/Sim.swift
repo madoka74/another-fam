@@ -886,6 +886,9 @@ enum Catalog {
     }
     /// 모래 한 번 깔면 쓰는 번 (화장실 덩어리 수와 같음)
     static let litterPer = 8
+    /// 볼일을 보지 않는 곳 (0.13.91): 쉬는 곳(잠자리·담요·쿠션·하우스·캣타워·해먹)과 먹는 곳(그릇·물그릇·노즈워크) — 실제 개·고양이는 제 잠자리·밥자리를
+    /// 더럽히지 않음. 화장실·패드 위에서 쉬지 않는 것(0.13.x)과 짝
+    static let noPotty: Set<String> = ["bed", "blanket", "cushion", "house", "cattower", "hammock", "bowl_food", "bowl_water", "fountain", "snuffle", "toybox", "scratcher"]
     /// 공간에 꺼내 놓는 것
     static let placeable: Set<String> = ["bowl_food", "bowl_water", "blanket", "bed", "pad", "ball", "rope", "squeak", "chewbone", "blanky", "steps",
                                          "cushion", "ball_mini", "frisbee", "squeak_ball", "rope_ring", "antler", "litterbox", "scratcher", "wand",

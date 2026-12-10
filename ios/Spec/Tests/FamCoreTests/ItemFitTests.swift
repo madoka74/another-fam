@@ -112,17 +112,58 @@ final class ItemFitTests: XCTestCase {
         }
     }
 
-    /// [0.13.86·0.13.90] 캣타워 발판끼리 이어 뛰기: 다 큰·어린 고양이가 어느 발판에서든 다른 발판으로(뛸 수 있는 높이면) 뛰는 길이
-    /// 다른 발판·기둥·떠난 발판을 뚫지 않음 — 위층을 가운데로 뚫고 올랐고, 내릴 땐 엉덩이가 떠난 발판을 뚫었음
+    /// [0.13.86·0.13.90·0.13.91] 캣타워 발판끼리 이어 뛰기: 다 큰·어린 고양이가 뛰는 길이 다른 발판·기둥·떠난 발판을 뚫지 않는 이어 뛰기만으로
+    /// 모든 발판 사이를 오르내릴 수 있음 (위층을 가운데로 뚫고 올랐고, 내릴 땐 엉덩이가 떠난 발판을 뚫었음)
     func testTowerHops() {
         for yaw: Float in [0, 0.3, 1.9] {
             let it = place("cattower", SIMD2<Float>(-0.2, 0.3), yaw: yaw)
             let ds = it.spec.decks
             for b in users(it.spec) where b.g >= 0.75 {
+                var hop = Array(repeating: Array(repeating: false, count: ds.count), count: ds.count)
                 for i in ds.indices { for j in ds.indices where i != j && abs(ds[j].y - ds[i].y) <= b.jumpUp {
                     let w = it.world(ds[j].c)
-                    XCTAssertNotNil(Fit.planHop(b, items: [it], from: Fit.Rect(it, ds[i]), land: SIMD3<Float>(w.x, it.y + ds[j].y, w.y)), "\(b) 캣타워 발판 \(i)→\(j)")
+                    hop[i][j] = Fit.planHop(b, items: [it], from: Fit.Rect(it, ds[i]), land: SIMD3<Float>(w.x, it.y + ds[j].y, w.y)) != nil
                 } }
+                for s0 in ds.indices {
+                    var seen: Set<Int> = [s0], q = [s0]
+                    while let x = q.popLast() { for y in ds.indices where hop[x][y] && !seen.contains(y) { seen.insert(y); q.append(y) } }
+                    XCTAssertEqual(seen.count, ds.count, "\(b) 캣타워 발판 \(s0) 에서 이어 뛰어 닿지 못하는 발판")
+                }
+            }
+        }
+    }
+
+    /// [0.13.91] 노즈워크 매트: 매트를 살림(캣타워·바구니·하우스·계단·물그릇) 바로 곁에 두어도 매트 어느 자리의 간식이든 입이 닿는 몸 자리가 있음 —
+    /// 캣타워 곁 매트에서 강아지가 기둥 쪽 간식에 닿지 못하고 그 앞에서 킁킁만 되풀이했음
+    func testMouthReach() {
+        let matHalf = SIMD2<Float>(0.20, 0.14)
+        for nb in ["cattower", "toybox", "house", "steps", "fountain", "litterbox"] {
+            for side in 0..<4 {
+                let d = [SIMD2<Float>(1, 0), SIMD2<Float>(-1, 0), SIMD2<Float>(0, 1), SIMD2<Float>(0, -1)][side]
+                var it = place(nb, .zero, yaw: Float(side) * 0.7)
+                // 매트 가장자리에 물건(위에서 본 모든 조각 · 캣타워는 받침 50cm)을 3cm 띄워 붙여 둠
+                let matEdge = d.x != 0 ? matHalf.x + 0.03 : matHalf.y + 0.03
+                let u = -d
+                var sup: Float = nb == "cattower" ? 0.25 * (abs(simd_dot(it.ax, u)) + abs(simd_dot(it.az, u))) : 0
+                for k in it.spec.blocks {
+                    let cw = it.world(k.c) - it.o
+                    let ext = k.round ? k.h.x : abs(simd_dot(it.ax, u)) * k.h.x + abs(simd_dot(it.az, u)) * k.h.y
+                    sup = max(sup, simd_dot(cw, u) + ext)
+                }
+                it.o = d * (matEdge + sup)
+                for b in PetBody.samples {
+                    var i: Float = -1
+                    while i <= 1.001 {
+                        var j: Float = -1
+                        while j <= 1.001 {
+                            let p = SIMD2<Float>(matHalf.x * i, matHalf.y * j)
+                            XCTAssertNotNil(Fit.mouthStand(b, at: p, items: [it], from: SIMD2<Float>(0, -1.5), footY: 0, ok: { _ in true }),
+                                            "\(b) \(nb) 곁 매트 (\(i), \(j)) 간식에 입이 안 닿음")
+                            j += 0.5
+                        }
+                        i += 0.5
+                    }
+                }
             }
         }
     }

@@ -994,9 +994,10 @@ final class PlaySession {
     }
 
     /// 바닥에 물건을 둘 만한 자리: 길찾기 칸이 비어 있고, 가운데·네 모서리 위로 1.5m 안에 가구가 없음(탁자·소파 밑 아님)
-    func clearSpot(near want: SIMD2<Float>, half: Float, within: Float) -> SIMD2<Float>? {
+    func clearSpot(near want: SIMD2<Float>, half: Float, within: Float, also: ((SIMD2<Float>) -> Bool)? = nil) -> SIMD2<Float>? {
         guard let fy = room.floorY else { return nil }
         func clear(_ q: SIMD2<Float>) -> Bool {
+            if let f = also, !f(q) { return false }
             if !(room.nav.open || room.nav.walkable(q.x, q.y)) { return false }
             for (dx, dz) in [(Float(0), Float(0)), (half, half), (-half, half), (half, -half), (-half, -half)] {
                 let p = SIMD3<Float>(q.x + dx, fy, q.y + dz)
@@ -1021,6 +1022,15 @@ final class PlaySession {
             r += 0.12
         }
         return nil
+    }
+
+    /// 여기에 볼일을 봐도 되는지 (0.13.91): 쉬는 곳·먹는 곳(Catalog.noPotty) 둘레 margin 밖이어야 — 쿠션·하우스 위에 쌌음
+    func pottyOK(_ q: SIMD2<Float>, margin: Float) -> Bool {
+        for p in props where p.heldBy == nil && !p.inMouth && p.entity.isEnabled && (Catalog.noPotty.contains(p.base) || Catalog.noPotty.contains(p.item)) {
+            let b = p.entity.visualBounds(relativeTo: nil)
+            if q.x > b.min.x - margin && q.x < b.max.x + margin && q.y > b.min.z - margin && q.y < b.max.z + margin { return false }
+        }
+        return true
     }
 
     private func note(_ s: String) {

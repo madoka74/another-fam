@@ -1347,11 +1347,12 @@ final class Dog {
         bowlPush = (b, st, pl.o, to, 0)
         return st
     }
-    private func approachSpot(_ p: Prop, dist: (SIMD2<Float>) -> Float) -> SIMD2<Float>? {
+    private func approachSpot(_ p: Prop, dist: (SIMD2<Float>) -> Float, prefer: SIMD2<Float>? = nil) -> SIMD2<Float>? {
         let c = SIMD2<Float>(p.pos.x, p.pos.z)
         if let q = apSpot, simd_distance(apFor, c) < 0.03 { return q }
         let nav = s.room.nav
-        var here = xz - c
+        let from = prefer ?? xz                 // 0.13.91: 이쪽에 가까운 자리를 먼저 (노즈워크: 냄새 나는 간식 쪽)
+        var here = from - c
         here = simd_length(here) > 0.01 ? simd_normalize(here) : SIMD2<Float>(-fwd.x, -fwd.z)
         let a0 = atan2(here.x, here.y)
         var best: (q: SIMD2<Float>, sc: Float)?
@@ -1369,7 +1370,7 @@ final class Dog {
             if others.contains(where: { $0.act != .held && simd_distance($0.xz, q) < 0.2 * $0.size + 0.15 * g }) { continue }
             if intoUser(q) { continue }
             let turn = abs(Q.adiff(a, a0))
-            let sc = simd_distance(xz, q) + 0.12 * turn
+            let sc = simd_distance(from, q) + 0.12 * turn
             if best == nil || sc < best!.sc { best = (q, sc) }
         }
         guard let b = best else { return nil }
@@ -3397,6 +3398,19 @@ final class Dog {
     private var nextChewAt: Double = 0
 
     // MARK: 배변
+    /// 실수로 볼일 볼 바닥 (0.13.91): 위가 트인 빈 바닥 중 쉬는 곳·먹는 곳(잠자리·쿠션·담요·하우스·캣타워·해먹·그릇·노즈워크) 둘레 밖.
+    /// 가까운 데에 없으면 더 멀리
+    private var pottyRetry = 0
+    private func accidentSpot() -> SIMD2<Float> {
+        let m = 0.10 * g + 0.12
+        let ok = { (q: SIMD2<Float>) -> Bool in self.s.pottyOK(q, margin: m) }
+        for k in 0..<8 {
+            let r = s.room.nav.randomSpot(near: xz, rMin: 0.4, rMax: k < 4 ? 1.6 : 3.0) ?? xz
+            if let q = s.clearSpot(near: r, half: 0.08, within: 0.8, also: ok) { return q }
+        }
+        let r = s.room.nav.randomSpot(near: xz, rMin: 0.4, rMax: 1.6) ?? xz
+        return s.clearSpot(near: r, half: 0.08, within: 0.8) ?? r
+    }
     private func pottyStep(_ dt: Float) {
         if cat { pottyCatStep(dt); return }
         let now = s.now
@@ -3417,14 +3431,18 @@ final class Dog {
                 spot = c + out * (0.10 * g); target = pad
             } else {
                 target = nil
-                // 위가 트인 빈 바닥 (가구 밑에 싸서 보이지 않았음)
-                let r = s.room.nav.randomSpot(near: xz, rMin: 0.4, rMax: 1.6) ?? xz
-                spot = s.clearSpot(near: r, half: 0.08, within: 0.8) ?? r
+                // 위가 트인 빈 바닥 (가구 밑에 싸서 보이지 않았음) · 쉬는 곳·먹는 곳 둘레는 피함 (0.13.91)
+                spot = accidentSpot()
             }
+            pottyRetry = 0
             phase = 1
         case 1:
             let r = travel(dt, to: spot, reach: target != nil ? 0.05 : 0.09, fast: 1)
             if r == 0 { return }
+            // 다다른 곳이 쉬는 곳·먹는 곳 위·곁이면(길이 막혀 못 미침 등) 다른 빈 바닥으로 다시 (세 번까지)
+            if !(target != nil && r == 1), pottyRetry < 3, !s.pottyOK(SIMD2<Float>(pos.x - fwd.x * 0.10 * g, pos.z - fwd.z * 0.10 * g), margin: 0.04) {
+                pottyRetry += 1; target = nil; spot = accidentSpot(); return
+            }
             anim.play("sniff_ground", then: "stand")
             fx("sniff", gain: -22)
             phase = target != nil && r == 1 ? 5 : 2; until = now + 1.6
@@ -4968,6 +4986,8 @@ final class Dog {
     private var snuffleNext: Double = 0, snuffleFound = 0
     /// 노즈워크: 다음에 코를 댈 곳(세계 x z) · 이번에 몇 군데 맡았나 · 찾은 간식 번호 (0.13.86)
     private var sniffAt = SIMD2<Float>(0, 0), sniffN = 0, sniffHit = -1
+    /// 냄새 맡으며 설 몸 자리 · 입이 닿지 않아 두고 가는 간식 자리 · 그 자리로 못 간 수 (0.13.91)
+    private var sniffStand: SIMD2<Float>?, sniffSkip: [SIMD2<Float>] = [], sniffFails = 0
     /// 하우스 안에 있다가 다른 일(부름·밥 등)로 바뀌면 먼저 입구로 걸어 나옴 (벽을 뚫고 길찾기로 나가지 않게)
     private var houseExit: SIMD2<Float>?
     private var stairPend: Perch?
@@ -5728,8 +5748,13 @@ extension Dog {
     /// 하우스는 쉬고 싶을 때(기운이 처지거나 아플 때, 아직 낯선 집이 무서울 때, 고양이는 숨고 싶을 때) 들어가 쉼. 한 물건은 한 팸씩
     private func useHomeThings(_ p: PetState) -> Bool {
         guard !baby, stage.rawValue >= Stage.social.rawValue, s.walkWorld?.hidesReal != true, s.explorePid != pid, onPerch == nil else { return false }
+        // 0.13.91: 다른 팸이 매트를 쓰고 있어도 내 간식이 그 팸 곁(30cm)이 아니면 같이 찾음 (강아지가 매트 앞에 있으면 고양이는 제 간식이 바로 앞이어도
+        // 다가가지 않았음). 가까이(1.5m) 있으면 냄새를 더 잘 맡아 고양이도 자주 감
         if let m = s.props.first(where: { $0.base == "snuffle" && !$0.hiddenFor(kind).isEmpty && $0.heldBy == nil }), simd_distance(m.pos, pos) < 6,
-           !others.contains(where: { $0.usingProp === m }), Float.random(in: 0...1) < (cat ? 0.35 : 0.75) * (p.ill.isEmpty ? 1 : 0.4) {
+           others.filter({ $0.usingProp === m }).allSatisfy({ o in
+               !m.hiddenFor(kind).contains { i in let w = m.hiddenWorld(i); return simd_distance(SIMD2<Float>(w.x, w.z), o.xz) < 0.3 }
+           }), others.filter({ $0.usingProp === m }).count < 2,
+           Float.random(in: 0...1) < (cat ? (simd_distance(m.pos, pos) < 1.5 ? 0.8 : 0.35) : 0.75) * (p.ill.isEmpty ? 1 : 0.4) {
             target = m; begin(.scratch)
             return act == .scratch
         }
@@ -6101,6 +6126,7 @@ extension Dog {
             var b: (Int, SIMD2<Float>, Float)?
             for i in m.hiddenFor(kind) {
                 let w3 = m.hiddenWorld(i), w = SIMD2<Float>(w3.x, w3.z), d = simd_distance(q, w)
+                if sniffSkip.contains(where: { simd_distance($0, w) < 0.03 }) { continue }      // 입이 닿을 자리가 없는 간식 (0.13.91)
                 if b == nil || d < b!.2 { b = (i, w, d) }
             }
             return b.map { (i: $0.0, w: $0.1, d: $0.2) }
@@ -6108,7 +6134,8 @@ extension Dog {
         switch phase {
         case 0:
             // 매트 가장자리 바로 바깥(앞발이 매트 끝) — 내 쪽에서 가까운 빈 곳
-            guard let st = approachSpot(m, dist: { d in self.edgeDistMat(m, d) + 0.10 * self.g }) else { begin(.idle, for: 1); return }
+            if actT < 0.05 { sniffSkip = []; sniffStand = nil }
+            guard let st = approachSpot(m, dist: { d in self.edgeDistMat(m, d) + 0.10 * self.g }, prefer: nearest(c)?.w) else { begin(.idle, for: 1); return }
             let r = travel(dt, to: st, reach: 0.05, fast: 0)
             if r == -1 { begin(.idle, for: 1); return }
             if r == 1 { phase = 1 }
@@ -6153,20 +6180,47 @@ extension Dog {
             sniffAt = onMat(mouth + SIMD2<Float>(sin(a), cos(a)) * stp)
             phase = 3; actT = 0
         case 3:
-            // 코를 다음 곳으로: 몸을 그쪽으로 조금 옮김 (냄새 맡으며 걷기)
+            // 코를 다음 곳으로: 입이 그 자리에 닿게 서는 몸 자리(정의서 공통 단계 '입 대기' — Fit.mouthStand)로 냄새 맡으며 걸음.
+            // 0.13.90 까지는 몸을 코가 갈 만큼 그대로 옮기려 해, 그쪽이 캣타워 기둥·살림에 막히면 길을 못 찾고 그 앞에서 킁킁만 되풀이했음 —
+            // 이제 매트 둘레·위 어디든 몸이 들어갈 수 있는 쪽으로 돌아가 닿음. 어디에서도 입이 닿지 않는 간식은 두고 다른 것을 찾음
             sniffy = true
             if anim.busy && !anim.moving { anim.stop() }
-            let to = sniffAt - mouth
-            if simd_length(to) < 0.025 || actT > 4 {
-                stopMoving()
-                anim.hold("sniff_ground")
-                snuffleNext = s.now + Double.random(in: 0.9...1.9) * (cat || stage == .senior ? 1.3 : 1)
-                phase = 2
+            let settle = {
+                self.stopMoving()
+                self.anim.hold("sniff_ground")
+                self.snuffleNext = self.s.now + Double.random(in: 0.9...1.9) * (self.cat || self.stage == .senior ? 1.3 : 1)
+                self.sniffStand = nil
+                self.phase = 2
+            }
+            if simd_distance(mouth, sniffAt) < 0.025 || actT > 8 { settle(); return }
+            if sniffStand == nil {
+                let nav = s.room.nav
+                let exSaved = nav.extra
+                nav.extra = []
+                let ok = { (q: SIMD2<Float>) -> Bool in
+                    (!nav.ready || nav.open || nav.walkable(q.x, q.y)) && !self.intoUser(q)
+                        && !self.others.contains(where: { $0.act != .held && simd_distance($0.xz, q) < 0.2 * $0.size + 0.15 * self.g })
+                }
+                let items = solidItems(near: sniffAt)
+                let st = Fit.mouthStand(petBody, at: sniffAt, items: items, from: xz, footY: pos.y, ok: ok)
+                if st == nil, let n = nearest(sniffAt), Fit.mouthStand(petBody, at: n.w, items: items, from: xz, footY: pos.y, ok: ok) == nil {
+                    sniffSkip.append(n.w)
+                }
+                nav.extra = exSaved
+                guard let st else { settle(); return }
+                sniffStand = st.at
+            }
+            guard let stand = sniffStand else { settle(); return }
+            let r = travel(dt, to: stand, reach: 0.025, fast: 0)
+            if r == 1 {
+                if face(SIMD3<Float>(sniffAt.x, pos.y, sniffAt.y), dt, rate: 4) { settle() }
                 return
             }
-            let body = xz + to
-            let r = travel(dt, to: body, reach: 0.02, fast: 0)
-            if r == -1 { stopMoving(); anim.hold("sniff_ground"); snuffleNext = s.now + 1; phase = 2 }
+            if r == -1 {
+                sniffFails += 1
+                if sniffFails >= 3, let n = nearest(sniffAt) { sniffSkip.append(n.w); sniffFails = 0 }
+                settle()
+            }
         case 4:
             // 0.13.86 찾음: 코·앞발로 술을 헤집으면(.5초) 숨었던 간식이 술 위로 올라와 또렷이 보이고 → 팸이 그것을 보고(귀 쫑긋) → 고개를 숙여
             // 집어 먹음. 전엔 찾는 순간 바로 입에 들어가 무엇을 찾았는지 알 수 없었음
@@ -6539,13 +6593,16 @@ extension Dog {
             else {
                 target = nil
                 if let b = box, !clean, now > tellAt2 { tellAt2 = now + 60; s.toast("\(pet.name) 모래 화장실이 더러워요 · 모래를 갈아 주세요"); _ = b }
-                let r = s.room.nav.randomSpot(near: xz, rMin: 0.4, rMax: 1.6) ?? xz
-                spot = s.clearSpot(near: r, half: 0.08, within: 0.8) ?? r
+                spot = accidentSpot()
             }
+            pottyRetry = 0
             phase = 1
         case 1:
             let r = travel(dt, to: spot, reach: target != nil ? 0.04 : 0.09, fast: pet.potty < 0.1 ? 1 : 0)
             if r == 0 { return }
+            if !(target != nil && r == 1), pottyRetry < 3, !s.pottyOK(SIMD2<Float>(pos.x - fwd.x * 0.10 * g, pos.z - fwd.z * 0.10 * g), margin: 0.04) {
+                pottyRetry += 1; target = nil; spot = accidentSpot(); return
+            }
             if let b = target, r == 1 {
                 // 화장실을 보고 섬 → 앞 낮은 벽을 깡충 넘어 모래 위로
                 // 0.13.75: 4초 안에 다 못 돌면 그대로 넘어감 (화장실 앞에서 몇 분씩 제자리 돌기 걸음만 하다 그 자리에 볼일을 봤음 — 원인은 face 의 빠르기 0, 위에서 고침)
@@ -7101,7 +7158,7 @@ extension Dog {
             q = to.center
             if others.contains(where: { simd_distance($0.pos, q) < 0.16 * $0.size + 0.14 * g }) { return false }
             let rect = Fit.Rect(c: SIMD2<Float>(cur.center.x, cur.center.z), ax: simd_normalize(SIMD2<Float>(cur.ax.x, cur.ax.z)), az: simd_normalize(SIMD2<Float>(cur.az.x, cur.az.z)), half: cur.half, y: cur.center.y)
-            guard let h = Fit.planHop(petBody, items: propItems(), from: rect, land: q) else { badPerches.append((to.center, s.now + 120)); return false }
+            guard let h = Fit.planHop(petBody, items: propItems(), from: rect, land: q) else { return false }      // 이 두 발판 사이는 못 뜀 (다른 발판을 거쳐 감)
             hop = h
         }
         if jumpBlocked(pos, q) { return false }   // 벽 너머·사이의 높은 가구(기둥) 너머로는 안 뜀 (0.13.46, 0.13.72)

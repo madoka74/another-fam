@@ -821,7 +821,7 @@ final class Prop {
             cs.append(ShapeResource.generateBox(size: SIMD3<Float>(0.64, 0.14, 0.60)).offsetBy(translation: SIMD3<Float>(0, 0.49, 0)))
             shapes = cs
         case "cattower":
-            // 캣타워 (0.13.83): 50×50cm 받침, 삼줄 감은 기둥 셋, 발판 둘(38·72cm) + 꼭대기 둥지(106cm, 둘레 턱). 첫 발판 끝에 매달린 방울 술
+            // 캣타워 (0.13.83 · 0.13.91 한 층 더): 50×50cm 받침, 삼줄 감은 기둥 넷, 발판 셋(40·74·108cm) + 꼭대기 둥지(142cm, 둘레 턱). 첫 발판 끝에 매달린 방울 술
             let carpet = Geo.fabric("plush", SIMD3<Float>(0.84, 0.78, 0.68)), sisal = Geo.fabric("rope", SIMD3<Float>(0.80, 0.70, 0.52))
             add(.generateBox(width: 0.50, height: 0.03, depth: 0.50, cornerRadius: 0.01), carpet, at: SIMD3<Float>(0, 0.015, 0))
             for (x, z, y0, y1) in Prop.towerPosts {
@@ -1406,7 +1406,7 @@ final class Prop {
         case "treatball": return SIMD3<Float>(0.045, 0.045, 0.045)
         case "snuffle": return SIMD3<Float>(0.23, 0.015, 0.17)
         case "house": return SIMD3<Float>(0.31, 0.26, 0.28)
-        case "cattower": return SIMD3<Float>(0.25, 0.53, 0.25)
+        case "cattower": return SIMD3<Float>(0.25, 0.735, 0.25)
         case "ball": return SIMD3<Float>(0.027, 0.027, 0.027)
         case "rope": return SIMD3<Float>(0.105, 0.02, 0.02)
         case "squeak", "chewbone": return SIMD3<Float>(0.06, 0.013, 0.022)
