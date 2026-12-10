@@ -57,44 +57,101 @@ final class Prop {
     /// 노즈워크 매트에 숨긴 간식 수 (0.13.83) — 술 사이로 간식 조각이 살짝 보임
     private(set) var hiddenTreats = 0
     private var treatBits: [Entity] = []
-    /// 노즈워크 매트에 숨긴 간식 자리 (물건 기준 x z, 0.13.86) — 놓은 자리 그대로 숨고, 팸은 냄새로 그 자리를 찾아 감.
-    /// 0.13.85 까지는 개수만 세고 자리는 늘 가운데 둘레여서, 어디에 숨겨도 팸이 매트 앞에서 잠깐 냄새 맡고 바로 먹었음
+    /// 숨긴 간식 자리 (물건 기준 x z) · 간식 종류(아이템 id, 모르면 "") · 찾아서 겉으로 꺼낸 것 (0.13.86)
+    /// 노즈워크 매트: 놓은 자리에서 가장 가까운 술 방울 위에 간식이 살짝 얹혀 보임 — 몇 개를 어디에 숨겼는지, 팸이 어느 것을 찾았는지 보임.
+    /// 0.13.85 까지는 개수만 세고 자리는 늘 가운데 둘레였음
     private(set) var hideSpots: [SIMD2<Float>] = []
+    private(set) var hideItems: [String] = []
+    private(set) var hideUp: [Bool] = []
+    /// 노즈워크 매트 술 방울 (x, 꼭대기 높이, z)
+    private var balls: [SIMD3<Float>] = []
     func setHiddenTreats(_ n: Int) {
         hiddenTreats = max(0, n)
-        // 다시 켰을 때(개수만 저장됨)·공 안의 간식: 모자란 자리는 매트 안 아무 데나
+        // 공 안의 간식·옛 저장(개수만): 모자란 자리는 매트 안 아무 방울 / 공 안
         var h: UInt64 = UInt64(hideSpots.count) &* 2654435761 &+ 97
         func r() -> Float { h = h &* 6364136223846793005 &+ 1442695040888963407; return Float((h >> 33) % 10000) / 10000 }
-        while hideSpots.count < hiddenTreats { hideSpots.append(SIMD2<Float>((r() - 0.5) * 0.38, (r() - 0.5) * 0.26)) }
-        if hideSpots.count > hiddenTreats { hideSpots.removeLast(hideSpots.count - hiddenTreats) }
+        while hideSpots.count < hiddenTreats {
+            let q = SIMD2<Float>((r() - 0.5) * 0.38, (r() - 0.5) * 0.26)
+            hideSpots.append(base == "snuffle" ? freeBall(near: q) : q); hideItems.append(""); hideUp.append(false)
+        }
+        if hideSpots.count > hiddenTreats { hideSpots.removeLast(hideSpots.count - hiddenTreats); hideItems.removeLast(hideItems.count - hiddenTreats); hideUp.removeLast(hideUp.count - hiddenTreats) }
         layTreatBits()
     }
-    /// 매트 위 놓은 자리(세계)에 하나 숨김
-    func hideTreat(at w: SIMD3<Float>) {
+    /// 저장해 둔 자리·종류로 되살림
+    func restoreHidden(at flat: [Float], items: [String], count n: Int) {
+        hideSpots = []; hideItems = []; hideUp = []
+        var k = 0
+        while k + 1 < flat.count && hideSpots.count < n { hideSpots.append(SIMD2<Float>(flat[k], flat[k + 1])); hideItems.append(""); hideUp.append(false); k += 2 }
+        for (i, it) in items.enumerated() where i < hideItems.count { hideItems[i] = it }
+        setHiddenTreats(n)
+        for (i, it) in items.enumerated() where i < hideItems.count { hideItems[i] = it }
+    }
+    var hiddenFlat: [Float] { hideSpots.flatMap { [$0.x, $0.y] } }
+    /// 놓은 자리(세계)에 하나 숨김 — 매트는 가장 가까운 빈 방울 위, 공은 안
+    func hideTreat(at w: SIMD3<Float>, item: String) {
         let l = entity.convert(position: w, from: nil)
-        hideSpots.append(SIMD2<Float>(max(-0.20, min(0.20, l.x)), max(-0.14, min(0.14, l.z))))
+        let q = SIMD2<Float>(max(-0.20, min(0.20, l.x)), max(-0.14, min(0.14, l.z)))
+        hideSpots.append(base == "snuffle" ? freeBall(near: q) : q)
+        hideItems.append(item); hideUp.append(false)
         hiddenTreats = hideSpots.count
         layTreatBits()
     }
-    /// 숨긴 자리 하나를 꺼냄 (찾아 먹음)
+    private func freeBall(near q: SIMD2<Float>) -> SIMD2<Float> {
+        var best: SIMD2<Float> = q, bd: Float = 99
+        for b in balls {
+            let p = SIMD2<Float>(b.x, b.z)
+            if hideSpots.contains(where: { simd_distance($0, p) < 0.01 }) { continue }
+            let d = simd_distance(p, q)
+            if d < bd { bd = d; best = p }
+        }
+        return best
+    }
+    /// 숨긴 자리 하나를 꺼냄 (먹음)
     func takeHidden(_ i: Int) {
         guard hideSpots.indices.contains(i) else { return }
-        hideSpots.remove(at: i)
+        hideSpots.remove(at: i); hideItems.remove(at: i); hideUp.remove(at: i)
         hiddenTreats = hideSpots.count
         layTreatBits()
     }
-    /// 숨긴 자리 (세계)
-    func hiddenWorld(_ i: Int) -> SIMD3<Float> { entity.convert(position: SIMD3<Float>(hideSpots[i].x, 0.012, hideSpots[i].y), to: nil) }
+    /// 찾았음: 숨은 간식이 술 위로 올라와 또렷이 보임 (팸이 보고 집어 먹기 전)
+    func revealHidden(_ i: Int) {
+        guard hideUp.indices.contains(i) else { return }
+        hideUp[i] = true
+        layTreatBits()
+    }
+    /// 이 팸이 먹을 수 있는 간식이 든 자리 번호들 (종류를 모르는 옛 것은 누구나)
+    func hiddenFor(_ k: Kind) -> [Int] { hideItems.indices.filter { hideItems[$0].isEmpty || Catalog.forKind(hideItems[$0], k) } }
+    /// 숨긴 자리 (세계 — 간식 조각이 있는 곳)
+    func hiddenWorld(_ i: Int) -> SIMD3<Float> {
+        let b = treatBits.indices.contains(i) ? treatBits[i].position : SIMD3<Float>(hideSpots[i].x, 0.012, hideSpots[i].y)
+        return entity.convert(position: b, to: nil)
+    }
     private func layTreatBits() {
         while treatBits.count < min(12, hiddenTreats) {
-            let e = ModelEntity(mesh: .generateSphere(radius: 0.007), materials: [Geo.mat(SIMD3<Float>(0.55, 0.36, 0.20), rough: 0.8)])
+            let e = ModelEntity(mesh: .generateSphere(radius: 0.0085), materials: [Geo.mat(SIMD3<Float>(0.50, 0.30, 0.15), rough: 0.75)])
+            e.scale = SIMD3<Float>(1.15, 0.7, 1)
             entity.addChild(e)
             treatBits.append(e)
         }
         for (k, e) in treatBits.enumerated() {
             e.isEnabled = k < hiddenTreats
-            if base == "snuffle", k < hideSpots.count { e.position = SIMD3<Float>(hideSpots[k].x, 0.012, hideSpots[k].y) }      // 술 사이 바닥 쪽 (거의 안 보임)
-            else { let a = Float(k) * 2.4; e.position = SIMD3<Float>(cos(a) * (0.05 + 0.02 * Float(k)), 0.017, sin(a) * (0.04 + 0.015 * Float(k))) }
+            guard k < hideSpots.count else { continue }
+            if base == "snuffle" {
+                let q = hideSpots[k]
+                let top = balls.first(where: { simd_distance(SIMD2<Float>($0.x, $0.z), q) < 0.01 })?.y ?? 0.03
+                if hideUp[k] {
+                    // 꺼내진 간식: 방울 옆 술 위로 올라와 앉음 (크게, 또렷이)
+                    e.position = SIMD3<Float>(q.x + 0.012, top + 0.012, q.y + 0.01)
+                    e.scale = SIMD3<Float>(1.5, 1.0, 1.3)
+                } else {
+                    // 숨긴 간식: 방울 꼭대기에 반쯤 묻혀 살짝 보임
+                    e.position = SIMD3<Float>(q.x, top - 0.002, q.y)
+                    e.scale = SIMD3<Float>(1.15, 0.7, 1)
+                }
+            } else {
+                let a = Float(k) * 2.4
+                e.position = SIMD3<Float>(cos(a) * (0.05 + 0.02 * Float(k)), 0.017, sin(a) * (0.04 + 0.015 * Float(k)))
+            }
         }
     }
 
@@ -119,19 +176,37 @@ final class Prop {
                     Solid(c: SIMD2<Float>(-0.245, 0.265), h: SIMD2<Float>(0.065, 0.02), tall: true),
                     Solid(c: SIMD2<Float>(0.245, 0.265), h: SIMD2<Float>(0.065, 0.02), tall: true)]
         case "tunnel":
-            return [Solid(c: SIMD2<Float>(-0.165, 0), h: SIMD2<Float>(0.015, 0.5), tall: true), Solid(c: SIMD2<Float>(0.165, 0), h: SIMD2<Float>(0.015, 0.5), tall: true)]
+            return [Solid(c: SIMD2<Float>(-0.14, 0), h: SIMD2<Float>(0.02, 0.5), tall: true), Solid(c: SIMD2<Float>(0.14, 0), h: SIMD2<Float>(0.02, 0.5), tall: true)]
         case "cattower":
             return Prop.towerPosts.map { Solid(c: SIMD2<Float>($0.0, $0.1), h: SIMD2<Float>(0.05, 0.05), tall: true) }
         case "hammock":
-            // 다리 넷 + 천 아래(가운데 40cm 높이 — 작은 팸도 그 밑으로는 안 다님)
-            return [Solid(c: .zero, h: SIMD2<Float>(0.255, 0.205), tall: true)]
+            // 다리 넷 (천 아래 38cm 는 비어 작은 팸은 밑으로 지나감 — 고양이가 뛰어오를 자리는 해먹 가장자리 앞 22cm)
+            var o: [Solid] = []
+            for sx: Float in [-1, 1] { for sz: Float in [-1, 1] { o.append(Solid(c: SIMD2<Float>(sx * 0.245, sz * 0.195), h: SIMD2<Float>(0.02, 0.02), tall: true)) } }
+            return o
         default: return []
         }
     }
+    /// 터널 단면 (0.13.86): 반지름 16.5cm 원의 아래를 바닥(폭 22cm)에서 자른 모양, 바깥으로 grow 만큼 키움. 시계 반대 차례
+    static func tunnelProfile(_ grow: Float) -> [SIMD2<Float>] {
+        let R: Float = 0.165 + grow, w: Float = 0.11 + grow * 0.5
+        let cy = 0.002 - grow * 0.2 + (0.165 * 0.165 - 0.11 * 0.11).squareRoot()
+        let a0 = atan2(0.002 - grow * 0.2 - cy, w)                 // 오른쪽 바닥 모서리 각 (음수)
+        var out: [SIMD2<Float>] = []
+        let n = 30
+        for k in 0...n {
+            let a = a0 + (Float.pi - 2 * a0) * Float(k) / Float(n)
+            out.append(SIMD2<Float>(R * cos(a), cy + R * sin(a)))
+        }
+        out[0] = SIMD2<Float>(w, 0.002 - grow * 0.2); out[n] = SIMD2<Float>(-w, 0.002 - grow * 0.2)
+        return out                                                   // 마지막 → 처음 (바닥) 은 extrude 가 닫음
+    }
     /// 해먹 천 매단 높이 · 빈 채 처짐 · 누웠을 때 처짐 (0.13.86)
-    static let hammockTop: Float = 0.455, hammockSagEmpty: Float = 0.045, hammockSagFull: Float = 0.07
+    static let hammockTop: Float = 0.455, hammockSagEmpty: Float = 0.04, hammockSagFull: Float = 0.085
+    /// 누운 팸이 딛는 높이 (가장 깊은 곳보다 조금 위 — 발·배 둘레 천 높이)
+    static var hammockBed: Float { hammockTop - hammockSagFull * 0.62 }
     private var slingE: ModelEntity?
-    private var slingSag: Float = 0.045, slingVel: Float = 0
+    private var slingSag: Float = 0.04, slingVel: Float = 0
     private var slingLoaded = false
     /// 해먹 천 처짐 (매 화면): 누가 누워 있으면 깊게, 올라탄 순간(빈 → 누움)엔 아래로 툭 쳐서 몇 번 출렁이다 가라앉음 (용수철)
     func animateHammock(loaded: Bool, dt: Float) {
@@ -317,7 +392,7 @@ final class Prop {
         self.owner = Own.pet(id)
         self.base = Catalog.base(id)
         switch base {
-        case "ball", "rope", "squeak", "chewbone", "blanky", "treatball": kind = .toy
+        case "ball", "rope", "squeak", "chewbone", "blanky", "treatball", "catnip": kind = .toy      // 0.13.86 캣닢 쿠션도 물고 뒹구는 장난감
         case "laser": kind = .tool
         case "bottle", "brush", "treat", "shampoo", "dental", "foodbag", "jug", "padsheet", "bag", "litterbag", "wand": kind = .tool
         case _ where Prop.careItems.contains(Own.item(id)): kind = .tool
@@ -414,9 +489,10 @@ final class Prop {
             sand.position = SIMD3<Float>(0, 0.027, 0)
             entity.addChild(sand)
             content = sand
-            for k in 0..<5 {
+            // 0.13.86: 덩어리 = 쓴 번 수 그대로 (모래 한 번 = 8번 → 8개, 4×2 줄). 전엔 5개를 비율로 켜 8번 다 써도 5개까지만 보였음
+            for k in 0..<PlaySession.litterPer {
                 let e = ModelEntity(mesh: .generateSphere(radius: 0.012), materials: [Geo.mat(SIMD3<Float>(0.55, 0.48, 0.38), rough: 0.95)])
-                e.position = SIMD3<Float>(Float(k % 3) * 0.1 - 0.1, 0.044, Float(k / 3) * 0.1 - 0.05 + Float(k) * 0.01)
+                e.position = SIMD3<Float>(Float(k % 4) * 0.09 - 0.135 + Float(k / 4) * 0.02, 0.044, Float(k / 4) * 0.13 - 0.065 + Float(k % 2) * 0.012)
                 e.scale = SIMD3<Float>(1, 0.55, 1.2)
                 entity.addChild(e)
                 padStains.append(e)
@@ -599,24 +675,23 @@ final class Prop {
             r = 0.13; mass = 1.5; bounce = 0.05
             shape = ShapeResource.generateBox(size: SIMD3<Float>(0.24, 0.06, 0.24)).offsetBy(translation: SIMD3<Float>(0, 0.03, 0))
         case "tunnel":
-            // 바스락 터널: 길이 1m, 지름 32cm 부스럭 천 관 (철사 고리로 둥글게) — 축은 z
+            // 바스락 터널: 길이 1m 부스럭 천 관 (철사 고리로 둥글게) — 축은 z.
+            // 0.13.86: 바닥에 놓인 터널처럼 아래가 판판(바닥 폭 22cm)하고 위는 둥근 단면(높이 29cm). 전엔 완전한 원통이라 바닥이 한 줄로만 닿아,
+            // 안을 걷는 고양이 발(가운데서 양옆 4~6cm)이 둥근 바닥 천을 뚫고 터널 밖으로 비쳐 나왔음
             let cl = Geo.fabric("weave", SIMD3<Float>(0.42, 0.58, 0.80)), ring = Geo.mat(SIMD3<Float>(0.30, 0.42, 0.62), rough: 0.6)
-            let lay = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(1, 0, 0))
-            let rr: Float = 0.16
-            let tube = ModelEntity(mesh: Geo.lathe([(rr - 0.004, -0.5), (rr, -0.5), (rr, 0.5), (rr - 0.004, 0.5), (rr - 0.004, -0.5)], seg: 32) ?? .generateSphere(radius: 0.01), materials: [cl])
-            tube.orientation = lay; tube.position = SIMD3<Float>(0, rr, 0)
+            let prof = Prop.tunnelProfile(0)
+            let tube = ModelEntity(mesh: Geo.extrude(prof, z0: -0.5, z1: 0.5) ?? .generateSphere(radius: 0.01), materials: [cl])
             entity.addChild(tube)
             for k in 0..<6 {
                 let z = -0.5 + Float(k) * 0.2
-                let rg = ModelEntity(mesh: Geo.lathe([(rr - 0.002, z - 0.006), (rr + 0.006, z - 0.006), (rr + 0.006, z + 0.006), (rr - 0.002, z + 0.006), (rr - 0.002, z - 0.006)], seg: 32) ?? .generateSphere(radius: 0.01), materials: [ring])
-                rg.orientation = lay; rg.position = SIMD3<Float>(0, rr, 0)
+                let rg = ModelEntity(mesh: Geo.extrude(Prop.tunnelProfile(0.005), z0: z - 0.006, z1: z + 0.006) ?? .generateSphere(radius: 0.01), materials: [ring])
                 entity.addChild(rg)
             }
             r = 0.5; mass = 0.4; bounce = 0.05
-            shape = ShapeResource.generateBox(size: SIMD3<Float>(0.32, 0.01, 1.0)).offsetBy(translation: SIMD3<Float>(0, 0.005, 0))
+            shape = ShapeResource.generateBox(size: SIMD3<Float>(0.24, 0.01, 1.0)).offsetBy(translation: SIMD3<Float>(0, 0.005, 0))
             var cs: [ShapeResource] = [shape]
-            for sx: Float in [-1, 1] { cs.append(ShapeResource.generateBox(size: SIMD3<Float>(0.02, 0.24, 1.0)).offsetBy(translation: SIMD3<Float>(sx * 0.15, 0.16, 0))) }
-            cs.append(ShapeResource.generateBox(size: SIMD3<Float>(0.24, 0.02, 1.0)).offsetBy(translation: SIMD3<Float>(0, 0.31, 0)))
+            for sx: Float in [-1, 1] { cs.append(ShapeResource.generateBox(size: SIMD3<Float>(0.02, 0.22, 1.0)).offsetBy(translation: SIMD3<Float>(sx * 0.155, 0.13, 0))) }
+            cs.append(ShapeResource.generateBox(size: SIMD3<Float>(0.22, 0.02, 1.0)).offsetBy(translation: SIMD3<Float>(0, 0.28, 0)))
             shapes = cs
         case "hammock":
             // 창가 해먹 (0.13.86 다시 만듦): 나무 틀(52×42cm, 위 막대 47cm) 네 귀퉁이에 끈으로 매단 천이 가운데로 축 처짐(빈 채 4.5cm).
@@ -739,8 +814,10 @@ final class Prop {
                     let rr = 0.016 + 0.005 * rnd()
                     let e = ModelEntity(mesh: .generateSphere(radius: rr), materials: [mats[(i * 3 + j * 5 + Int(rnd() * 2)) % mats.count]])
                     e.position = SIMD3<Float>(x, 0.01 + rr * 0.55, z)
-                    e.scale = SIMD3<Float>(1, 0.8 + 0.3 * rnd(), 1)
+                    let sy = 0.8 + 0.3 * rnd()
+                    e.scale = SIMD3<Float>(1, sy, 1)
                     entity.addChild(e)
+                    balls.append(SIMD3<Float>(x, 0.01 + rr * 0.55 + rr * sy, z))
                 }
             }
             r = 0.24
@@ -1286,7 +1363,8 @@ final class Prop {
             let used = 1 - min(1, max(0, fill))
             let fresh = SIMD3<Float>(0.86, 0.80, 0.68), dirty = SIMD3<Float>(0.70, 0.62, 0.50)
             c.model?.materials = [Geo.fabric("plush", fresh + (dirty - fresh) * used)]
-            for (k, e) in padStains.enumerated() { e.isEnabled = used > Float(k + 1) * 0.17 }
+            let usedN = Int((used * Float(PlaySession.litterPer)).rounded())
+            for (k, e) in padStains.enumerated() { e.isEnabled = usedN > k }
         case "fountain":
             c.isEnabled = fill > 0.02
             c.position = SIMD3<Float>(0, contentY, 0)
@@ -1754,13 +1832,48 @@ enum Geo {
         return try? MeshResource.generate(from: [d])
     }
 
+    /// 닫힌 단면을 z 로 늘인 얇은 껍데기 (양면, 0.13.86 터널)
+    static func extrude(_ prof: [SIMD2<Float>], z0: Float, z1: Float) -> MeshResource? {
+        var pos: [SIMD3<Float>] = [], nrm: [SIMD3<Float>] = [], uv: [SIMD2<Float>] = [], idx: [UInt32] = []
+        let n = prof.count
+        var cx: Float = 0, cyy: Float = 0
+        for p in prof { cx += p.x; cyy += p.y }
+        let ctr = SIMD2<Float>(cx / Float(n), cyy / Float(n))
+        var acc: Float = 0
+        for side in 0..<2 {
+            let base = UInt32(pos.count)
+            acc = 0
+            for k in 0...n {
+                let p = prof[k % n], pp = prof[(k + n - 1) % n]
+                if k > 0 { acc += simd_distance(p, pp) }
+                var o = p - ctr
+                o = simd_length(o) > 1e-5 ? simd_normalize(o) : SIMD2<Float>(0, 1)
+                let nv = SIMD3<Float>(o.x, o.y, 0) * (side == 0 ? 1 : -1)
+                for z in [z0, z1] {
+                    pos.append(SIMD3<Float>(p.x, p.y, z)); nrm.append(nv); uv.append(SIMD2<Float>(acc * 6, (z - z0) * 6))
+                }
+            }
+            for k in 0..<n {
+                let a = base + UInt32(k * 2), b = a + 2
+                if side == 0 { idx.append(contentsOf: [a, b, a + 1, a + 1, b, b + 1]) } else { idx.append(contentsOf: [a, a + 1, b, a + 1, b + 1, b]) }
+            }
+        }
+        var d = MeshDescriptor(name: "extrude")
+        d.positions = MeshBuffers.Positions(pos)
+        d.normals = MeshBuffers.Normals(nrm)
+        d.textureCoordinates = MeshBuffers.TextureCoordinates(uv)
+        d.primitives = .triangles(idx)
+        return try? MeshResource.generate(from: [d])
+    }
+
     /// 해먹 천 (0.13.86): 네 귀퉁이를 매단 천 — 귀퉁이 높이 0, 가운데가 1 만큼 아래로 처진 면 (y 로 늘려 깊이를 정함). 두께 없이 양면
     static func sling(halfW hw: Float, halfD hd: Float, n: Int = 16) -> MeshResource? {
         var pos: [SIMD3<Float>] = [], nrm: [SIMD3<Float>] = [], uv: [SIMD2<Float>] = [], idx: [UInt32] = []
         func y(_ x: Float, _ z: Float) -> Float {
             let u = x / hw, v = z / hd
-            // 긴 쪽(x)으로 더 둥글게 처지고, 가장자리 가운데도 조금 처짐 (귀퉁이만 매달려 있으므로)
-            return -(1 - u * u * u * u * 0.15 - u * u * 0.85) * (1 - v * v * 0.75)
+            // 귀퉁이 넷만 매달려(0) 가장자리 가운데도 처지고(65%), 가운데가 가장 깊고 바닥이 넓게 둥긂 — 누운 팸의 발·배가 놓이는 곳(가운데에서
+            // 긴 쪽 60%·짧은 쪽 80% 까지)이 가장 깊은 곳과 3cm 안쪽 (0.13.86 고침: 전엔 가운데만 뾰족하게 처져 누운 고양이 발·몸이 천 아래로 뚫고 나왔음)
+            return -(1 - u * u * v * v) * (1 - 0.35 * u * u * u * u) * (1 - 0.35 * v * v * v * v)
         }
         for side in 0..<2 {
             let base = UInt32(pos.count)

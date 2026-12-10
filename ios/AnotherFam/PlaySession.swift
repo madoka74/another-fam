@@ -479,7 +479,7 @@ final class PlaySession {
             var az = p.entity.convert(direction: SIMD3<Float>(0, 0, 1), to: nil); az.y = 0
             guard simd_length(ax) > 1e-3, simd_length(az) > 1e-3 else { continue }
             // 0.13.86: 처진 천 가운데 (누웠을 때 처짐) — 가운데 둘레에만 눕게 (천 가장자리는 높아 미끄러져 들어옴)
-            let c = p.entity.convert(position: SIMD3<Float>(0, Prop.hammockTop - Prop.hammockSagFull + 0.004, 0), to: nil)
+            let c = p.entity.convert(position: SIMD3<Float>(0, Prop.hammockBed, 0), to: nil)
             let win = room.windows.values.contains { simd_distance(SIMD2<Float>($0.x, $0.z), SIMD2<Float>(c.x, c.z)) < 1.3 }
             out.append(Perch(center: c, ax: simd_normalize(ax), az: simd_normalize(az), half: SIMD2<Float>(0.12, 0.08), window: win, prop: true))
         }
@@ -1221,8 +1221,8 @@ final class PlaySession {
         if p.base == "pad" { p.fill = 1 - Float(min(3, home.padUses)) / 3; p.setTears(home.padTears) }
         if p.base == "litterbox" { p.fill = Float(min(PlaySession.litterPer, home.litterUses)) / Float(PlaySession.litterPer) }
         if p.base == "fountain" { p.fill = home.fountain }                  // 0.13.84: 흐르는 물그릇·숨긴 간식은 다시 켜도 그대로
-        if p.base == "snuffle" { p.setHiddenTreats(home.snuffle) }
-        if p.base == "treatball" { p.setHiddenTreats(home.treatball) }
+        if p.base == "snuffle" { p.restoreHidden(at: home.snuffleAt, items: home.snuffleOf, count: home.snuffle) }
+        if p.base == "treatball" { p.restoreHidden(at: [], items: home.treatballOf, count: home.treatball) }
     }
 
     /// 이 자리 둘레에 이미 놓인 바닥 물건이 있는지
@@ -2282,8 +2282,8 @@ final class PlaySession {
             guard m.base == "snuffle", m.heldBy == nil, let t = m.top(at: p.pos) else { return false }
             return p.pos.y - (m.pos.y + t) < 0.6
         }), mat.hiddenTreats < 12 {
-            mat.hideTreat(at: p.pos)                    // 0.13.86: 놓은 자리에 숨음 (팸은 냄새로 그 자리를 찾아 감)
-            home.snuffle = mat.hiddenTreats
+            mat.hideTreat(at: p.pos, item: p.item)      // 0.13.86: 놓은 자리 곁 방울 위에 숨음 (팸은 냄새로 그 자리를 찾아 감)
+            syncHidden(mat)
             SoundBank.shared.play("rustle", on: mat.entity, gain: -18)
             vanish(p)
             if mat.hiddenTreats == 1 { toast("노즈워크 매트에 간식을 숨겼어요 — 냄새를 맡고 찾아 먹을 거예요") }
@@ -2295,8 +2295,8 @@ final class PlaySession {
             b.base == "treatball" && b.heldBy == nil && !b.inMouth
                 && simd_distance(SIMD2<Float>(b.pos.x, b.pos.z), SIMD2<Float>(p.pos.x, p.pos.z)) < 0.12 && p.pos.y - b.pos.y < 0.4
         }), ball.hiddenTreats < 6 {
-            ball.setHiddenTreats(ball.hiddenTreats + 1)
-            home.treatball = ball.hiddenTreats
+            ball.hideTreat(at: ball.pos, item: p.item)
+            syncHidden(ball)
             SoundBank.shared.play("kibble", on: ball.entity, gain: -18)
             vanish(p)
             if ball.hiddenTreats == 1 { toast("간식 굴리는 공에 간식을 넣었어요 — 굴리다 보면 하나씩 떨어져요") }
@@ -2369,8 +2369,13 @@ final class PlaySession {
         }
         // 창가 해먹 (0.13.86): 누가 누워 있으면 천이 깊게 처지고, 올라타는 순간 출렁임
         for p in props where p.base == "hammock" {
-            let c = p.entity.convert(position: SIMD3<Float>(0, Prop.hammockTop - Prop.hammockSagFull, 0), to: nil)
-            let loaded = dogs.contains { d in d.entity.isEnabled && (d.perchedAt.map { simd_distance($0, c) < 0.12 } ?? false) }
+            let c = p.entity.convert(position: SIMD3<Float>(0, Prop.hammockBed, 0), to: nil)
+            // 해먹 위에 올라 있는 팸 (올라 있는 면 가운데가 이 해먹 둘레, 또는 몸이 천 위에 있음)
+            let loaded = dogs.contains { d in
+                guard d.entity.isEnabled else { return false }
+                if let q = d.perchedAt, simd_distance(SIMD2<Float>(q.x, q.z), SIMD2<Float>(c.x, c.z)) < 0.2, abs(q.y - c.y) < 0.08 { return true }
+                return simd_distance(SIMD2<Float>(d.pos.x, d.pos.z), SIMD2<Float>(c.x, c.z)) < 0.16 && abs(d.pos.y - c.y) < 0.06
+            }
             p.animateHammock(loaded: loaded, dt: dt)
         }
         laserWork(dt)
@@ -2529,6 +2534,12 @@ final class PlaySession {
         d.setPosition(p, relativeTo: nil)
         d.isEnabled = true
         laserOn = true
+    }
+
+    /// 숨긴 간식(노즈워크 매트·간식 굴리는 공)을 살림 기록에 맞춤 (0.13.86 — 자리·종류까지)
+    func syncHidden(_ p: Prop) {
+        if p.base == "snuffle" { home.snuffle = p.hiddenTreats; home.snuffleAt = p.hiddenFlat; home.snuffleOf = p.hideItems }
+        if p.base == "treatball" { home.treatball = p.hiddenTreats; home.treatballOf = p.hideItems }
     }
 
     /// 고양이가 모래 화장실을 한 번 씀

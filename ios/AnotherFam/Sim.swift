@@ -196,6 +196,9 @@ struct Household: Codable, Equatable {
     var fountain: Float = 0                                          // 흐르는 물그릇에 든 물 (0.13.84)
     var snuffle = 0                                                  // 노즈워크 매트에 숨긴 간식 수 (0.13.84 — 다시 켜도 남음)
     var treatball = 0                                                // 간식 굴리는 공에 든 간식 수 (0.13.84)
+    var snuffleAt: [Float] = []                                      // 0.13.86: 노즈워크 매트에 숨긴 자리 (매트 기준 x, z 차례로)
+    var snuffleOf: [String] = []                                     // 0.13.86: 숨긴 간식 종류 (강아지·고양이 간식 — 제 것만 찾아 먹음)
+    var treatballOf: [String] = []                                   // 0.13.86: 공에 든 간식 종류
 
     init() {}
     init(from d: Decoder) throws {
@@ -207,6 +210,7 @@ struct Household: Codable, Equatable {
         poopBy = g(.poopBy, [])
         padTears = g(.padTears, 0)
         fountain = g(.fountain, 0); snuffle = g(.snuffle, 0); treatball = g(.treatball, 0)
+        snuffleAt = g(.snuffleAt, []); snuffleOf = g(.snuffleOf, []); treatballOf = g(.treatballOf, [])
     }
 
     func has(_ k: String) -> Bool { (inv[k] ?? 0) > 0 }
@@ -835,7 +839,7 @@ enum Catalog {
         Item(id: "fountain", name: "흐르는 물그릇", cat: .living, price: 700, qty: 0, unit: "", icon: "drop.circle.fill", note: "물이 흘러 더 자주 마심(고양이는 특히) · 모두 함께 씀 · 물병으로 채움", ageMin: 35),
         Item(id: "toybox", name: "장난감 바구니", cat: .living, price: 280, qty: 0, unit: "", icon: "tray.full.fill", note: "장난감을 담아 두면 심심할 때 스스로 하나 골라 물고 나와 놂", ageMin: 56),
         Item(id: "treatball", name: "간식 굴리는 공", cat: .toy, price: 260, qty: 0, unit: "", icon: "circle.dotted", note: "공 위에서 간식을 놓으면 안에 들어감 · 코·앞발로 굴리면 하나씩 떨어짐", ageMin: 70),
-        Item(id: "catnip", name: "캣닢 쿠션", cat: .toy, price: 240, qty: 0, unit: "", icon: "leaf.circle.fill", note: "냄새 맡고 핥고 뒹굴다 신나게 뜀 · 한 번 하면 1~2시간 쉼 · 6개월 전엔 반응 없음", ageMin: 42),
+        Item(id: "catnip", name: "캣닢 쿠션", cat: .toy, price: 240, qty: 0, unit: "", icon: "leaf.circle.fill", note: "냄새 맡고 핥고 물고 뒹굴다 신나게 뜀 · 한 번 하면 1~2시간 쉼 · 6개월 전엔 장난감처럼 툭툭 침", ageMin: 42),
         Item(id: "tunnel", name: "바스락 터널", cat: .toy, price: 300, qty: 0, unit: "", icon: "capsule.fill", note: "뛰어 지나가고, 안에 숨었다 튀어나와 덮침 · 어릴수록 좋아함", ageMin: 42),
         Item(id: "hammock", name: "창가 해먹", cat: .living, price: 520, qty: 0, unit: "", icon: "sun.max.fill", note: "창가에 두면 낮에 올라가 햇볕을 쬐며 바깥 구경·낮잠", ageMin: 90),
         Item(id: "laser", name: "레이저 포인터", cat: .toy, price: 150, qty: 0, unit: "", icon: "smallcircle.filled.circle", note: "손에 들고 바닥을 비추면 쫓아감 · 끝엔 진짜 장난감을 잡게 해 줘야 개운해함", ageMin: 90),

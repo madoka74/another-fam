@@ -515,8 +515,8 @@ final class Dog {
         case "litterbox":
             let l = p.entity.convert(position: SIMD3<Float>(xz.x, p.pos.y, xz.y), from: nil)
             return (act == .potty && target === p) || (abs(l.x) < 0.23 && abs(l.z) < 0.18)
-        case "steps", "cattower", "hammock": return act == .perch || onPerch != nil
-        case "toybox": return act == .scratch && target === p
+        case "steps", "cattower", "hammock": return onPerch != nil || (act == .perch && ![0, 1, 2].contains(phase))     // 올라 있거나 뛰는 중
+        case "toybox": return act == .scratch && target === p        // 바구니에 머리를 넣어 고르는 중
         default: return false
         }
     }
@@ -1338,6 +1338,7 @@ final class Dog {
 
     private func begin(_ a: Act, for dur: Double = 0) {
         apSpot = nil
+        if a != .scratch { kibble?.isEnabled = false }
         // 0.13.80: 벌레를 보며 뒷발로 일어서 있다가 다른 일로 넘어가면 내려섬 (선 자세로 이어 감)
         if act == .prey && a != .prey && preyRear { preyRear = false; if anim.posture == "hind" { anim.setPosture(standName) } }
         // 스스로 고른 일이 요즘 계속 막혔으면 대신 그 자리에서 쉬며 다른 작은 행동 (사람이 시킨 일은 그대로)
@@ -2243,8 +2244,15 @@ final class Dog {
             if actT > 1.5 && phase == 0 { phase = 1; if pet.love < 0.4 || pet.food < 0.3 { whine() } else { anim.overlay(Bool.random() ? "tilt_l" : "tilt_r") } }
             if actT > 3.5 && phase == 1 { phase = 2; if !baby && anim.posture == "sit" { anim.play("paw_at", then: "sit") } }
             if now > until { anim.stop(); begin(.idle, for: 1) }
-        case .fetch: fetchStep(dt)
-        case .toy: toyStep(dt)
+        case .fetch, .toy:
+            // 0.13.86: 가지러 가는 장난감이 장난감 바구니 안에 있으면 — 바구니 벽 앞에 서서 머리를 넣어 그것을 물어 꺼냄(toyboxStep).
+            // 0.13.86 첫 판은 바구니를 몸이 못 들어가는 물건으로만 막아, 안의 장난감에 입이 닿지 않아 다가가다 멈춰 낑낑대기만 했음
+            if phase == 0, carry == nil, let t = target, let bx = s.props.first(where: { $0.base == "toybox" && $0.heldBy == nil && inBox(t, $0) }) {
+                boxWant = t; boxThen = act
+                begin(.scratch); target = bx
+                return
+            }
+            if act == .fetch { fetchStep(dt) } else { toyStep(dt) }
         case .tug: tugStep(dt)
         case .petted: pettedStep(dt)
         case .held:
@@ -4674,13 +4682,10 @@ final class Dog {
     private var hopLift: Float = 0.34, hopAir: Float = 0.44, hopEnd: Float = 1.2
     /// 높이 차에 맞는 뛰기 동작: 20cm 안은 계단 한 칸 디디기, 그 위는 뛰어오르기·뛰어내리기
     private func playHop(_ dy: Float) {
-        if abs(dy) < 0.2 {
-            anim.play(dy >= 0 ? "step_up" : "step_down", then: "stand")
-            hopLift = 0.10; hopAir = 0.22; hopEnd = 0.55
-        } else {
-            anim.play(dy >= 0 ? "jump_up" : "jump_down", then: "stand")
-            hopLift = 0.34; hopAir = 0.44; hopEnd = 1.2
-        }
+        // 0.13.86: 계단 한 칸도 보통 뛰어오르기·내리기 동작으로 (오르기·내리기가 다름). 0.13.83 의 '한 칸 딛기' 동작은 오를 때·내릴 때가 거의 같고
+        // 앞발을 옆으로 벌리며 디뎌 어색했음
+        anim.play(dy >= 0 ? "jump_up" : "jump_down", then: "stand")
+        hopLift = 0.34; hopAir = 0.44; hopEnd = 1.2
     }
     private var perchLook: SIMD3<Float>?
     private var perchSpot = SIMD2<Float>(0, 0)
@@ -4755,9 +4760,14 @@ final class Dog {
     /// 하우스 안에 있다가 다른 일(부름·밥 등)로 바뀌면 먼저 입구로 걸어 나옴 (벽을 뚫고 길찾기로 나가지 않게)
     private var houseExit: SIMD2<Float>?
     private var stairPend: Perch?
+    /// 바구니 안에서 꺼내려는 장난감 · 꺼낸 뒤 이어 할 일 (0.13.86)
+    private var boxWant: Prop?, boxThen: Act?
     /// 이 면(소파 등)에 붙여 둔 계단 — 윗칸 뒤 끝이 면 가장자리에서 30cm 안이고 면이 윗칸보다 높을 때
     private func stairPair(_ pc: Perch) -> (lo: Perch, hi: Perch)? {
         guard pc.stair == 0, !pc.prop, !pc.lap, !pc.body, !pc.shelf else { return nil }
+        // 0.13.86: 네 발이 한 칸(깊이 25cm)에 다 올라서는 팸만 (앞뒤 발 사이 20cm × 크기) — 다 큰 코카는 발이 칸 밖으로 나가 몸이 계단에 박혀 보였음.
+        // 큰 팸은 계단 없이 바로 뛰어오름
+        guard 0.20 * g <= 0.25 else { return nil }
         let sp = s.stairPerches
         var best: (lo: Perch, hi: Perch, gap: Float)?
         for hi in sp where hi.stair == 2 {
@@ -5475,7 +5485,7 @@ extension Dog {
     /// 하우스는 쉬고 싶을 때(기운이 처지거나 아플 때, 아직 낯선 집이 무서울 때, 고양이는 숨고 싶을 때) 들어가 쉼. 한 물건은 한 팸씩
     private func useHomeThings(_ p: PetState) -> Bool {
         guard !baby, stage.rawValue >= Stage.social.rawValue, s.walkWorld?.hidesReal != true, s.explorePid != pid, onPerch == nil else { return false }
-        if let m = s.props.first(where: { $0.base == "snuffle" && $0.hiddenTreats > 0 && $0.heldBy == nil }), simd_distance(m.pos, pos) < 6,
+        if let m = s.props.first(where: { $0.base == "snuffle" && !$0.hiddenFor(kind).isEmpty && $0.heldBy == nil }), simd_distance(m.pos, pos) < 6,
            !others.contains(where: { $0.usingProp === m }), Float.random(in: 0...1) < (cat ? 0.35 : 0.75) * (p.ill.isEmpty ? 1 : 0.4) {
             target = m; begin(.scratch)
             return act == .scratch
@@ -5488,7 +5498,7 @@ extension Dog {
         // ── 0.13.84 ──
         let free = { (q: Prop) -> Bool in q.heldBy == nil && !q.inMouth && !self.others.contains(where: { $0.usingProp === q }) && simd_distance(q.pos, self.pos) < 6 }
         // 간식 굴리는 공: 간식이 들어 있으면 냄새로 알고 굴리러 감 (강아지가 더)
-        if let b = s.props.first(where: { $0.base == "treatball" && $0.hiddenTreats > 0 && free($0) }), p.energy > 0.15,
+        if let b = s.props.first(where: { $0.base == "treatball" && !$0.hiddenFor(kind).isEmpty && free($0) }), p.energy > 0.15,     // 0.13.86: 제 간식이 든 공만
            Float.random(in: 0...1) < (cat ? 0.3 : 0.6) {
             target = b; ballPushes = 0; begin(.scratch); return act == .scratch
         }
@@ -5510,7 +5520,7 @@ extension Dog {
         }
         // 창가 해먹 (고양이): 낮(9~17시)엔 창가 해먹에 올라가 햇볕을 쬐며 바깥 구경·낮잠
         if cat, (9..<17).contains(Int(s.hour)), stage.rawValue >= Stage.juvenile.rawValue, Float.random(in: 0...1) < 0.12,
-           let hm = s.propPerches.first(where: { $0.prop && $0.window && $0.stair == 0 && abs($0.center.y - (s.room.floorY ?? 0) - (Prop.hammockTop - Prop.hammockSagFull)) < 0.05 }),
+           let hm = s.propPerches.first(where: { $0.prop && $0.window && $0.stair == 0 && abs($0.center.y - (s.room.floorY ?? 0) - Prop.hammockBed) < 0.05 }),
            simd_distance(hm.center, pos) < 7, !others.contains(where: { $0.onPerch.map { simd_distance($0.center, hm.center) < 0.1 } ?? false }) {
             onPerch = nil; perchAim = nil; perchGoal = hm
             begin(.perch)
@@ -5538,7 +5548,7 @@ extension Dog {
             if actT > 15 { begin(.idle, for: 1) }
         case 1:
             if !face(SIMD3<Float>(b.pos.x, pos.y, b.pos.z), dt, rate: 4) { return }
-            if b.hiddenTreats <= 0 { anim.play("sniff_ground", then: standName); begin(.idle, for: 2); return }
+            if b.hiddenFor(kind).isEmpty { anim.play("sniff_ground", then: standName); begin(.idle, for: 2); return }
             anim.play(cat || Bool.random() ? "paw_at" : "nose_push", then: standName)
             phase = 2; actT = 0
         case 2:
@@ -5554,83 +5564,160 @@ extension Dog {
                 ballPushes += 1
             }
             if actT < 1.1 { return }
-            // 세 번에 한 번쯤(처음 몇 번은 안 나옴) 간식이 툭 — 떨어진 자리로 가서 먹음
-            if ballPushes >= 2 && Float.random(in: 0...1) < 0.45 && b.hiddenTreats > 0 {
-                b.setHiddenTreats(b.hiddenTreats - 1)
-                s.home.treatball = b.hiddenTreats
-                fx("kibble", gain: -24)
-                ballDrop = xz + SIMD2<Float>(fwd.x, fwd.z) * (0.18 * g + 0.1)
+            // 세 번에 한 번쯤(처음 몇 번은 안 나옴) 간식이 공 구멍으로 툭 떨어져 바닥에 데굴데굴 (0.13.86: 보이는 간식 조각) →
+            // 팸이 소리에 귀를 쫑긋하고 그쪽을 본 뒤 → 다가가 → 고개를 숙여 집어 먹음. 전엔 나오는 순간 이미 입에 들어가 있었음
+            let mineIdx = b.hiddenFor(kind)
+            if ballPushes >= 2 && Float.random(in: 0...1) < 0.45, let i = mineIdx.first {
+                b.takeHidden(i)
+                s.syncHidden(b)
+                fx("kibble", gain: -22)
+                var v = SIMD2<Float>(b.pos.x, b.pos.z) - xz
+                v = simd_length(v) > 0.01 ? simd_normalize(v) : SIMD2<Float>(fwd.x, fwd.z)
+                v = simd_normalize(v + SIMD2<Float>(-v.y, v.x) * Float.random(in: -0.6...0.6))
+                let fy = s.room.floorY ?? pos.y
+                if kibble == nil {
+                    let e = ModelEntity(mesh: .generateSphere(radius: 0.0085), materials: [Geo.mat(SIMD3<Float>(0.50, 0.30, 0.15), rough: 0.75)])
+                    e.scale = SIMD3<Float>(1.2, 0.75, 1)
+                    s.root.addChild(e)
+                    kibble = e
+                }
+                guard let k = kibble else { return }
+                k.isEnabled = true
+                kibPos = SIMD3<Float>(b.pos.x, fy + 0.007, b.pos.z) + SIMD3<Float>(v.x, 0, v.y) * 0.05
+                kibVel = v * Float.random(in: 0.25...0.45)
+                k.position = kibPos
                 phase = 3; actT = 0
-            } else { phase = b.hiddenTreats > 0 ? 0 : 1; actT = 0 }
+            } else { phase = mineIdx.isEmpty ? 1 : 0; actT = 0 }
         case 3:
-            let r = travel(dt, to: ballDrop, reach: 0.15 * g + 0.04, fast: 0)
-            if r == 0 && actT < 4 { return }
+            // 떨어진 간식을 봄 (굴러가는 동안)
+            if actT < 0.15 { anim.overlay("ear_perk") }
+            _ = face(SIMD3<Float>(kibPos.x, pos.y, kibPos.z), dt, rate: 4)
+            if actT < 0.9 { return }
+            phase = 5; actT = 0
+        case 5:
+            // 간식 앞으로: 입이 간식에 닿는 자리
+            var d = SIMD2<Float>(kibPos.x, kibPos.z) - xz
+            let l = simd_length(d)
+            d = l > 0.01 ? d / l : SIMD2<Float>(fwd.x, fwd.z)
+            let stand = SIMD2<Float>(kibPos.x, kibPos.z) - d * (0.17 * g)
+            let r = travel(dt, to: stand, reach: 0.03, fast: 0)
+            if r == 0 && actT < 5 { return }
             stopMoving()
+            if !face(SIMD3<Float>(kibPos.x, pos.y, kibPos.z), dt, rate: 5) { return }
             anim.play("eat_lift", then: standName)
-            fx(cat ? "chew" : "chomp", gain: -18)
-            pet.food = min(1, pet.food + 0.015)
-            pet.fun = min(1, pet.fun + 0.06)
-            pet.love = min(1, pet.love + 0.005)
-            pet.energy = max(0, pet.energy - 0.01)
-            ballPushes = 0
+            phase = 6; actT = 0
+        case 6:
+            // 고개를 숙여 입이 닿는 순간 간식이 사라짐 → 씹음
+            if actT < 0.3 { return }
+            if kibble?.isEnabled == true {
+                kibble?.isEnabled = false
+                fx(cat ? "chew" : "chomp", gain: -18)
+                pet.food = min(1, pet.food + 0.015)
+                pet.fun = min(1, pet.fun + 0.06)
+                pet.love = min(1, pet.love + 0.005)
+                pet.energy = max(0, pet.energy - 0.01)
+                ballPushes = 0
+            }
+            if actT < 1.4 { return }
             phase = 4; actT = 0
         default:
-            if actT < 1.4 { return }
-            if b.hiddenTreats > 0 && actT < 60 { phase = 0; actT = 0 } else { anim.overlay("lick_lips"); begin(.idle, for: 2) }
+            if actT < 0.6 { return }
+            if !b.hiddenFor(kind).isEmpty && actT < 60 { phase = 0; actT = 0 } else { anim.overlay("lick_lips"); begin(.idle, for: 2) }
         }
     }
+    /// 공에서 떨어진 간식 조각 (0.13.86) — 바닥을 데굴데굴 구르다 멈춤
+    private var kibble: ModelEntity?, kibPos = SIMD3<Float>(0, 0, 0), kibVel = SIMD2<Float>(0, 0)
+    private func rollKibble(_ dt: Float) {
+        guard let k = kibble, k.isEnabled else { return }
+        if act != .scratch { k.isEnabled = false; return }       // 다른 일로 바뀌면(먹지 못함) 치움
+        guard simd_length(kibVel) > 0.005 else { return }
+        kibPos.x += kibVel.x * dt; kibPos.z += kibVel.y * dt
+        kibVel *= max(0, 1 - 3.2 * dt)
+        k.position = kibPos
+        k.orientation = simd_quatf(angle: simd_length(kibVel) * dt / 0.0085, axis: simd_normalize(SIMD3<Float>(kibVel.y, 0, -kibVel.x) + SIMD3<Float>(0, 1e-5, 0))) * k.orientation
+    }
 
-    /// 캣닢: 냄새 맡고(2~3초) → 핥고 씹기 → 볼을 비비고 → 옆으로 뒹굴며 몸을 비비 꼬기 → 갑자기 신나 방을 내달림(우다다). 7분쯤 지나면 차분해져
-    /// 1~2시간은 다시 반응 없음. 생후 6개월 전·반응 안 하는 고양이(열에 셋 — 실제로 유전)는 냄새만 맡고 지나감
+    /// 캣닢 쿠션 (0.13.86 다시 씀 — 전엔 쿠션 곁에서 제 앞발만 핥고 몸만 뒹굴어 쿠션은 건드리지 않았고, 열에 셋은 냄새만 맡고 지나가 아예 안 쓰는 것처럼 보였음):
+    /// 입이 쿠션에 닿게 다가가 → 코를 대고 킁킁(2~3초) → 쿠션을 핥고 씹음(쿠션이 들썩) → 볼을 쿠션에 비빔 → 쿠션을 물고 옆으로 벌렁 누워 끌어안고
+    /// 뒷발로 차며 뒹굶(6~10초, 그르렁) → 놓고 일어나 우다다. 한 번 하면 1~2시간은 냄새만 맡음(차분).
+    /// 생후 6개월 전 고양이는 취하지 않고 장난감처럼 앞발로 툭툭 치고 덮침
     private func catnipStep(_ dt: Float, _ n: Prop) {
         let c = SIMD2<Float>(n.pos.x, n.pos.z)
-        let responder = age >= 180 && (pid.unicodeScalars.reduce(0) { $0 &+ Int($1.value) } % 10) < 7
+        let grown = age >= 180
         switch phase {
         case 0:
             var d = xz - c
             d = simd_length(d) > 0.01 ? simd_normalize(d) : SIMD2<Float>(-fwd.x, -fwd.z)
-            let r = travel(dt, to: c + d * (0.05 + 0.15 * g), reach: 0.05, fast: 0)
+            // 고개를 숙이면 입(몸 가운데에서 0.185 × 크기 앞)이 쿠션 가운데에 닿는 자리
+            let r = travel(dt, to: c + d * (0.17 * g), reach: 0.04, fast: 0)
             if r == -1 { begin(.idle, for: 1); return }
             if r == 1 { phase = 1 }
+            if actT > 15 { begin(.idle, for: 1) }
         case 1:
             if !face(SIMD3<Float>(n.pos.x, pos.y, n.pos.z), dt, rate: 4) { return }
             anim.setPosture(standName)
             anim.hold("sniff_ground")
-            until = s.now + Double.random(in: 2...3.5)
+            fx("sniff", gain: -20)
+            until = s.now + Double.random(in: 2...3)
             phase = 2
         case 2:
             if s.now < until { return }
             anim.stop()
-            guard responder && s.now > nipCalmUntil else { anim.overlay("ear_perk"); begin(.idle, for: 1.5); return }     // 반응 없음
+            if !grown {
+                // 어린 고양이: 앞발로 툭툭 → 덮침 (쿠션이 밀려남)
+                anim.play("paw_at", then: standName)
+                phase = 10; actT = 0
+                return
+            }
+            guard s.now > nipCalmUntil else { anim.overlay("ear_perk"); begin(.idle, for: 1.5); return }     // 얼마 전에 취했음 — 냄새만
             nipCalmUntil = s.now + Double.random(in: 3600...7200)
-            anim.setPosture("sit")
-            anim.hold("lick_paw")                                                 // 핥고 씹기
+            // 핥고 씹기: 고개를 숙여 쿠션을 씹는 움직임 + 쿠션이 들썩
+            anim.hold("eat")
             fx("lick", gain: -22)
             until = s.now + Double.random(in: 3...5)
-            phase = 3
+            phase = 3; actT = 0
         case 3:
+            if Float.random(in: 0...1) < dt * 2 { fx(Bool.random() ? "lick" : "chew", gain: -24); n.setVelocity(SIMD3<Float>(Float.random(in: -0.04...0.04), 0.03, Float.random(in: -0.04...0.04))) }
             if s.now < until { return }
             anim.stop()
-            anim.setPosture(standName)
-            anim.overlay("nuzzle")                                                // 볼 비비기
+            anim.overlay("nuzzle")                                                // 볼을 쿠션에 비빔
             until = s.now + 2
             phase = 4
         case 4:
             if s.now < until { return }
-            anim.setPosture("belly")
-            anim.hold("belly_wriggle")                                            // 뒹굴며 몸 비비 꼬기
-            purrUntil = s.now + 8
-            until = s.now + Double.random(in: 6...10)
-            phase = 5
+            // 쿠션을 물고 벌렁 누워 끌어안고 뒷발로 참
+            if s.claim(n, pid) { anim.play("pick_up", then: standName); grab(n) }
+            phase = 5; actT = 0
         case 5:
+            if actT < 0.5 { return }
+            anim.setPosture("belly")
+            anim.hold("belly_wriggle")
+            purrUntil = s.now + 10
+            until = s.now + Double.random(in: 6...10)
+            phase = 6
+        case 6:
+            if Float.random(in: 0...1) < dt * 1.5 { fx("rustle", gain: -24) }
             if s.now < until { return }
             anim.stop()
+            dropCarry(soft: true)
             anim.setPosture(standName)
             pet.fun = min(1, pet.fun + 0.25)
             pet.love = min(1, pet.love + 0.03)
             // 신나서 우다다
             if let q = s.room.nav.randomSpot(near: xz, rMin: 1.0, rMax: 2.6) { spot = q; begin(.zoom); until = s.now + Double.random(in: 6...10) }
             else { begin(.idle, for: 2) }
+        case 10:
+            // 어린 고양이: 툭 친 순간 쿠션이 밀려나고, 한 번 더 덮침
+            if actT > 0.3 && actT - dt <= 0.3 {
+                var v = c - xz
+                v = simd_length(v) > 0.01 ? simd_normalize(v) : SIMD2<Float>(fwd.x, fwd.z)
+                n.setMode(.dynamic)
+                n.setVelocity(SIMD3<Float>(v.x * 0.35, 0.05, v.y * 0.35))
+                fx("thump", gain: -30)
+            }
+            if actT < 1.2 { return }
+            pet.fun = min(1, pet.fun + 0.08)
+            if Bool.random() { phase = 0; actT = 0 } else { begin(.idle, for: 1.5) }
         default: begin(.idle, for: 1)
         }
     }
@@ -5715,13 +5802,21 @@ extension Dog {
             if s.now < until { return }
             anim.stop()
             let mine = s.props.filter { inBox($0, bx) && Catalog.forKind($0.item, kind) }
-            // 좋아하는 것을 더 자주 (무게 = 이 장난감을 얼마나 좋아하나)
+            // 좋아하는 것을 더 자주 (무게 = 이 장난감을 얼마나 좋아하나) — 가지러 온 장난감이 있으면 그것
             let w = mine.map { max(0.05, toyInterest($0)) }
             var r = Float.random(in: 0...max(0.001, w.reduce(0, +))), pick: Prop?
             for (i, x) in w.enumerated() { r -= x; if r <= 0 { pick = mine[i]; break } }
+            if let want = boxWant, inBox(want, bx) { pick = want }
+            let then = boxThen
+            boxWant = nil; boxThen = nil
             guard let t = pick ?? mine.first, s.claim(t, pid) else { begin(.idle, for: 1); return }
             anim.play("pick_up", then: standName)
             grab(t)
+            if then == .fetch {
+                // 던져 준 장난감: 물고 나와 가져다줌 (물어 온 다음은 fetch 그대로)
+                target = t; begin(.fetch); phase = 5; until = s.now + 1.2
+                return
+            }
             var d = xz - c
             d = simd_length(d) > 0.01 ? simd_normalize(d) : SIMD2<Float>(-fwd.x, -fwd.z)
             spot = c + d * (0.6 + 0.16 * g)
@@ -5755,7 +5850,7 @@ extension Dog {
         // 가장 가까운 숨긴 간식 (번호·세계 자리)
         func nearest(_ q: SIMD2<Float>) -> (i: Int, w: SIMD2<Float>, d: Float)? {
             var b: (Int, SIMD2<Float>, Float)?
-            for i in 0..<m.hideSpots.count {
+            for i in m.hiddenFor(kind) {
                 let w3 = m.hiddenWorld(i), w = SIMD2<Float>(w3.x, w3.z), d = simd_distance(q, w)
                 if b == nil || d < b!.2 { b = (i, w, d) }
             }
@@ -5802,7 +5897,8 @@ extension Dog {
             }
             // 냄새 쪽으로 6~12cm (가까울수록 조금씩), 방향은 ±60° 헤맴 — 멀리서는 더 헤맴
             let to = n.w - mouth
-            let wob = Float.random(in: -1...1) * (n.d > 0.15 ? 1.05 : 0.6)
+            // 여러 번 헤맸으면(6번째부터) 냄새가 또렷해져 곧장 다가감
+            let wob = sniffN >= 6 ? 0 : Float.random(in: -1...1) * (n.d > 0.15 ? 1.05 : 0.6)
             let a = atan2(to.x, to.y) + wob
             let stp = min(n.d, Float.random(in: 0.06...0.12))
             sniffAt = onMat(mouth + SIMD2<Float>(sin(a), cos(a)) * stp)
@@ -5823,17 +5919,22 @@ extension Dog {
             let r = travel(dt, to: body, reach: 0.02, fast: 0)
             if r == -1 { stopMoving(); anim.hold("sniff_ground"); snuffleNext = s.now + 1; phase = 2 }
         case 4:
-            // 헤집어 꺼내 씹음
-            if actT < 0.9 { return }
-            if sniffHit >= 0 && sniffHit < m.hideSpots.count {
-                m.takeHidden(sniffHit)
-                s.home.snuffle = m.hiddenTreats
-                snuffleFound += 1
-                anim.play("eat_lift", then: standName)
-                fx(cat ? "chew" : "chomp", gain: -16)
-                pet.food = min(1, pet.food + 0.015)
-                pet.love = min(1, pet.love + 0.01)
-            }
+            // 0.13.86 찾음: 코·앞발로 술을 헤집으면(.5초) 숨었던 간식이 술 위로 올라와 또렷이 보이고 → 팸이 그것을 보고(귀 쫑긋) → 고개를 숙여
+            // 집어 먹음. 전엔 찾는 순간 바로 입에 들어가 무엇을 찾았는지 알 수 없었음
+            guard sniffHit >= 0 && sniffHit < m.hideSpots.count else { phase = 5; actT = 0; return }
+            if actT > 0.5 && !m.hideUp[sniffHit] { m.revealHidden(sniffHit); fx("rustle", gain: -18) }
+            if actT < 0.5 { return }
+            let w = m.hiddenWorld(sniffHit)
+            if actT < 1.4 { _ = face(SIMD3<Float>(w.x, pos.y, w.z), dt, rate: 3); if actT - Float(dt) < 0.6 { anim.overlay("ear_perk") }; return }
+            if anim.current != "eat_lift" && actT < 1.6 { anim.play("eat_lift", then: standName) }
+            if actT < 1.75 { return }
+            // 입이 간식에 닿는 순간 사라짐 (먹음)
+            m.takeHidden(sniffHit)
+            s.syncHidden(m)
+            snuffleFound += 1
+            fx(cat ? "chew" : "chomp", gain: -16)
+            pet.food = min(1, pet.food + 0.015)
+            pet.love = min(1, pet.love + 0.01)
             sniffHit = -1
             phase = 5; actT = 0
         default:
@@ -5927,7 +6028,7 @@ extension Dog {
         guard let sc = target, s.props.contains(where: { $0 === sc }), sc.heldBy == nil else { begin(.idle, for: 1); return }
         if sc.base == "snuffle" { snuffleStep(dt, sc); return }
         if sc.base == "house" { houseStep(dt, sc); return }
-        if sc.base == "treatball" { treatballStep(dt, sc); return }
+        if sc.base == "treatball" { treatballStep(dt, sc); rollKibble(dt); return }
         if sc.base == "catnip" { catnipStep(dt, sc); return }
         if sc.base == "tunnel" { tunnelStep(dt, sc); return }
         if sc.base == "toybox" { toyboxStep(dt, sc); return }
