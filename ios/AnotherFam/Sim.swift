@@ -447,7 +447,7 @@ struct PetState: Codable, Equatable {
     /// 전엔 공간에서는 시간당 0.004, 안 켠 동안은 강아지 0.0125·고양이 0.006 으로 달라, 아이폰이 비전 소식(공간 값)과 클라우드킷 소식(따라잡은 값)을
     /// 번갈아 받을 때마다 게이지가 저절로 올랐다 내렸다 했음
     static func cleanDecay(_ kd: Kind) -> Float { kd == .cat ? 0.006 : 0.0125 }
-    /// 청결 20단계 (0 = 가장 더러움 … 20 = 가장 깨끗함) — 털 빛깔·게이지 글이 같은 단계를 씀
+    /// 청결 20단계 (0 = 가장 더러움 … 20 = 가장 깨끗함) — 털 빛깔이 씀 (화면에 숫자로 보이지 않음)
     static func cleanStep(_ c: Float) -> Int { Int((max(0, min(1, c)) * 20).rounded()) }
 
     var mood: Float {
@@ -963,22 +963,15 @@ enum NeedInfo {
             return a.isEmpty ? "괜찮아요" : a.joined(separator: " · ")
         case "fun":
             if !grown { return "아직 놀기엔 어려요" }
-            if p.fun < 0.3 { return cat ? "심심해해요 · 식빵 자세로 멍하니 있어요 · 낚싯대로 놀아 주세요" : "심심해해요 · 엎드려 한숨을 쉬어요 · 장난감으로 놀아 주세요" }
+            if p.fun < 0.3 { return cat ? "심심해해요 · 낚싯대로 놀아 주세요" : "심심해해요 · 장난감으로 놀아 주세요" }
             return p.fun > 0.7 ? "신나요" : "괜찮아요"
         case "love":
             if p.love < 0.3 { return "보고 싶어 해요 · 쓰다듬거나 안아 주세요" }
             return p.love > 0.7 ? "사랑받고 있어요" : "괜찮아요"
         case "clean":
-            // 0.13.85: 털 빛깔과 같은 20단계를 다섯 마디로 (몇 단계인지도 함께) — 관리하지 않으면 저절로 나아지지 않음
-            let n = PetState.cleanStep(p.clean)
-            let tag = " (\(n)/20)"
-            if n >= 17 { return "반짝반짝 깨끗해요" + tag }
-            if n >= 13 { return "깨끗한 편이에요" + tag }
-            if age < 56 { return (n >= 7 ? "꼬질꼬질해요" : "많이 더러워요") + tag + " · 물티슈로 닦아 주세요" }
-            let itch = cat ? " · 그루밍을 자주 해요" : " · 몸을 자주 긁고 털어요"
-            if n >= 10 { return "조금 꼬질해요" + tag + " · 빗질해 주세요" }
-            if n >= 6 { return "꼬질꼬질해요" + tag + itch + " · 빗질하거나 물티슈로 닦아 주세요" }
-            return "많이 더러워요" + tag + itch + " · 거품 샴푸로 씻겨 주세요""
+            if p.clean > 0.7 { return "깨끗해요" }
+            if age < 56 { return "꼬질꼬질해요 · 물티슈로 닦아 주세요" }
+            return p.clean > 0.4 ? "꼬질꼬질해요 · 빗질해 주세요" : "많이 더러워요 · 거품 샴푸로 씻겨 주세요"
         default:
             // 0.13.8: 앓는 병·챙길 때가 된 것(늦은 것 먼저)을 모두 — 건강 고리를 누르지 않아도 알림·표시로 먼저 알려 줌
             var a: [String] = []
