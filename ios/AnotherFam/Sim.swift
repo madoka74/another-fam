@@ -865,6 +865,27 @@ enum Catalog {
     static let breedsOf: [String: [String]] = [:]
     /// 젖떼기: 이 나이(생후 5주)부터는 젖병을 먹지 않음 (분유는 4주까지, 3~5주는 젖병과 사료를 함께)
     static let weanAge: Double = 35
+
+    // MARK: 보관함 단추 규칙 (0.13.90 — 화면과 자동 검사가 같은 규칙을 씀)
+    /// 보관함에서 물건을 쓰는 길: 손에 들고 팸에게 직접(건강 관리) · 사료/모래 봉지 · 패드 · 봉투 · 꺼내 놓기(살림·장난감·손 도구) · 없음(줄·분유 — 다른 곳에서)
+    enum StorageRoute: Equatable { case instant, foodbag, litterbag, pad, bag, takeOut, elsewhere }
+    /// 손에 들고 팸에게 직접 쓰는 건강 관리 (0.13.86 발톱깎이·귀 세정제)
+    static let instantUse: Set<String> = ["vaccine", "checkup", "joint", "wipes", "toothpaste", "heartworm", "probiotic", "deworm", "nailclip", "earclean"]
+    /// 손에 꺼내 드는 도구·간식 (0.13.86 레이저 포인터)
+    static let handTools: Set<String> = ["bottle", "brush", "treat", "dental", "shampoo", "wand", "laser"]
+    static func storageRoute(_ id: String) -> StorageRoute? {
+        guard let it = item(id) else { return nil }
+        if instantUse.contains(it.id) { return .instant }
+        if it.id == "leash" || isFormula(it.id) { return .elsewhere }
+        if it.id == "litter" { return .litterbag }
+        if it.cat == .food && !isTreat(it.id) { return .foodbag }
+        if it.id == "pad" { return .pad }
+        if it.id == "bag" { return .bag }
+        if placeable.contains(it.id) || handTools.contains(base(it.id)) { return .takeOut }
+        return nil
+    }
+    /// 모래 한 번 깔면 쓰는 번 (화장실 덩어리 수와 같음)
+    static let litterPer = 8
     /// 공간에 꺼내 놓는 것
     static let placeable: Set<String> = ["bowl_food", "bowl_water", "blanket", "bed", "pad", "ball", "rope", "squeak", "chewbone", "blanky", "steps",
                                          "cushion", "ball_mini", "frisbee", "squeak_ball", "rope_ring", "antler", "litterbox", "scratcher", "wand",

@@ -402,8 +402,6 @@ struct ScopeBadge: View {
 /// 위: 공용 살림(상점과 같은 갈래). 아래: 팸마다 따로 쓰는 물건(이름 붙은 그릇·잠자리·줄·젖병) — 0.11.0
 struct StorageTab: View {
     private var model: AppModel { AppModel.shared }
-    private static let instant: Set<String> = ["vaccine", "checkup", "joint", "wipes", "toothpaste", "heartworm", "probiotic", "deworm", "nailclip", "earclean"]   // 0.13.86 발톱깎이·귀 세정제도 단추가 없었음
-    private static let handy: Set<String> = ["bottle", "brush", "treat", "dental", "shampoo", "wand", "laser"]   // 0.13.86: 레이저 포인터가 빠져 꺼낼 단추가 없었음
 
     // 상점과 같은 갈래로 나눠 보여 줌 (0.10.7: 한 줄로 이어져 사료는 위·물병은 맨 아래라 오가기 번거로웠음)
     @State private var cat: ItemCat = .food
@@ -491,38 +489,34 @@ extension StorageTab {
     func buttons(_ key: String, _ it: Item) -> (Act?, Act?) {
         let s = model.session
         let h = model.family.home
-        if StorageTab.instant.contains(it.id) {
-            // 건강 관리(접종·약·물티슈 등, 0.13.10): 다른 물건과 같은 자리의 꺼내기·넣기 — 손에 들고 필요한 팸에게 직접 씀
-            // (누구에게 쓸지는 대는 팸으로 정해짐, 필요 없는 팸에겐 아무 일도 없음). 0.13.9 는 팸 이름 단추로 먼저 골라야 했음
+        // 0.13.90: 어떤 단추를 보일지는 Catalog.storageRoute 하나로 (자동 검사가 모든 물건에 길이 있는지 봄 — 레이저·발톱깎이처럼 단추가 빠지지 않게)
+        switch Catalog.storageRoute(it.id) {
+        case .instant:
+            // 건강 관리(접종·약·물티슈 등, 0.13.10): 손에 들고 필요한 팸에게 직접 씀
             let out = s?.isOut(key) == true
             return (out ? nil : take(key, h.count(key) > 0), out ? put(key) : nil)
-        }
-        if it.id == "leash" || Catalog.isFormula(it.id) { return (nil, nil) }
-        if it.id == "litter" {
+        case .litterbag:
             // 고양이 모래: 모래 봉지를 손 앞에 꺼냄(화장실 위에서 기울여 부음) / 꺼낸 봉지를 넣음 (0.12.0)
             let out = s?.isOut("litterbag") == true
             return (out ? nil : take("litter", h.count("litter") > 0), out ? put("litter") : nil)
-        }
-        if it.cat == .food && !Catalog.isTreat(it.id) {
+        case .foodbag:
             // 사료: 사료 봉지를 손 앞에 꺼냄 / 꺼낸 봉지를 넣음
             let out = s?.isOut("foodbag") == true
             return (out ? nil : take(key, h.count(key) > 0), out ? put(key) : nil)
-        }
-        if it.id == "pad" {
+        case .pad:
             // 패드: 새 한 장을 손 앞에 꺼냄 / 깔린 패드(와 손에 든 패드)를 걷어 넣음
             let held = s?.isOut("padsheet") == true
             let out = s?.isOut("pad") == true || held
             return (take("pad", h.count("pad") > 0 && !held), out ? put("pad") : nil)
-        }
-        if it.id == "bag" {
+        case .bag:
             let out = s?.isOut("bag") == true
             return (out ? nil : take("bag", h.count("bag") > 0), out ? put("bag") : nil)
-        }
-        if Catalog.placeable.contains(it.id) || StorageTab.handy.contains(Catalog.base(it.id)) {
+        case .takeOut:
             let out = s?.isOut(key) == true
             return (out ? nil : take(key, true), out ? put(key) : nil)
+        case .elsewhere, nil:
+            return (nil, nil)
         }
-        return (nil, nil)
     }
 
     func take(_ key: String, _ on: Bool) -> Act? { Act(title: "꺼내기", on: on, run: { model.takeOut(key) }) }

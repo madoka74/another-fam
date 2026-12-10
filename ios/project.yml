@@ -12,6 +12,9 @@ targets:
     sources:
       - path: AnotherFam
         excludes: ["Model/**", "Sounds/**", "WalkAssets/**"]
+      # 물건·팸 정의서 (0.13.90 — 자동 검사 Spec 과 같은 파일)
+      - path: Spec/Sources/FamCore
+        excludes: ["_app/**"]
       # 말티즈 그물·움직임·털 무늬, 블랭키씨 인형 (tools/ 로 만들어 저장소에 둠 — 빌드 때 지우지 않음)
       - path: AnotherFam/Model
         type: folder

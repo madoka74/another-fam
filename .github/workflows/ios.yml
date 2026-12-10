@@ -5,11 +5,28 @@ name: visionOS TestFlight
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [main, 'spec-*']
     paths: ['ios/**', 'version.json', '.github/workflows/ios.yml', 'tools/as/**', 'tools/walk_assets.sh']
 concurrency: { group: ios, cancel-in-progress: true }
 jobs:
+  # 0.13.90 자동 검사: 물건 정의서 × 모든 몸 크기(겹침·드나들기·면 오르내리기·그릇 곁 서기·길찾기 여유), 보관함 단추, 저장.
+  # 실패하면 아래 두 빌드(TestFlight)를 하지 않음
+  spec:
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with: { xcode-version: latest-stable }
+      - name: 앱 규칙 파일 넣기 (Sim.swift + 검사용 빈 자리)
+        run: |
+          mkdir -p ios/Spec/Sources/FamCore/_app
+          cp ios/AnotherFam/Sim.swift ios/Spec/Stubs/*.swift ios/Spec/Sources/FamCore/_app/
+      - name: 자동 검사
+        run: swift test --package-path ios/Spec 2>&1 | tee spec.log; test ${PIPESTATUS[0]} -eq 0
   vision:
+    needs: spec
+    if: github.ref == 'refs/heads/main'
     runs-on: macos-26
     timeout-minutes: 70
     steps:
@@ -110,6 +127,8 @@ jobs:
 
   # 아이폰 짝 앱 (비전 앱과 같은 번들 ID — App Store Connect 의 '어나더 팸' 앱에 iOS 플랫폼을 한 번 추가해 둬야 올라감)
   phone:
+    needs: spec
+    if: github.ref == 'refs/heads/main'
     runs-on: macos-26
     timeout-minutes: 30
     steps:

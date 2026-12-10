@@ -2500,7 +2500,7 @@ final class PlaySession {
 
     // MARK: 고양이 살림 (0.12.0)
     /// 모래 한 포 = 화장실 8번
-    static let litterPer = 8
+    static let litterPer = Catalog.litterPer
 
     /// 손에 든 낚싯대 깃털 (세계 자리·빠르기) — 고양이가 노림. 레이저 포인터를 들고 있으면 비친 빨간 점 (0.13.84)
     func wandTip() -> (tip: SIMD3<Float>, speed: Float)? {

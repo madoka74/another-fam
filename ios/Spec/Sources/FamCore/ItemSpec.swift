@@ -1,0 +1,160 @@
+import Foundation
+import simd
+
+// MARK: 물건 정의서 (0.13.90 — 물건 모양에 관한 하나뿐인 기준)
+// 바닥에 놓는 살림마다 한 장: 몸이 들어가지 못하는 조각(Block), 오르는 면(Deck), 드나드는 입구(Doorway), 쓸 수 있는 팸.
+// 생김새(Props), 길찾기 원(PlaySession), 몸 겹침·다가설 자리·드나들기·뛰는 길(Dog), 자동 검사(Spec/Tests)가 모두 이것에서 계산함 —
+// 다른 곳에 크기 숫자를 따로 두지 않음. 새 살림은 여기에 한 장을 더하고, 쓰는 동작은 Fit 의 공통 단계(곁에 서기·입 대기·
+// 입구로 드나들기·면에 오르내리기)를 엮어 만듦. 검사(FamCoreTests)가 모든 몸 크기로 통과해야 배포됨
+
+/// 몸이 들어가지 못하는 조각 (물건 기준): 바닥면 가운데·반 크기(둥글면 반지름 = h.x), 높이 y0 ~ y1
+struct Block: Sendable {
+    var c: SIMD2<Float>
+    var h: SIMD2<Float>
+    var y0: Float
+    var y1: Float
+    var round = false
+}
+
+/// 오르는 면 (물건 기준): 가운데·높이·선 자리 반 크기(가장자리에서 안쪽), 판 실제 깊이(네 발이 서는지), 계단 칸 번호, 처지는 천
+struct Deck: Sendable {
+    var c: SIMD2<Float>
+    var y: Float
+    var half: SIMD2<Float>
+    var depth: Float
+    var stair = 0
+    var sling = false
+}
+
+/// 드나드는 입구 (물건 기준): 입구 바깥 면 가운데, 안쪽 방향, 폭, 문틀 높이, 안 바닥 높이.
+/// rest = 들어가 쉬는 몸 가운데 (막힌 집), exit = 반대쪽 입구 (꿰뚫린 터널 — 지나감)
+struct Doorway: Sendable {
+    var c: SIMD2<Float>
+    var inward: SIMD2<Float>
+    var width: Float
+    var height: Float
+    var floor: Float = 0
+    var rest: SIMD2<Float>?
+    var exit: SIMD2<Float>?
+}
+
+struct ItemSpec: Sendable {
+    let base: String
+    var blocks: [Block] = []
+    var decks: [Deck] = []
+    var doors: [Doorway] = []
+    var forCat = true
+    var forDog = true
+    /// 몸이 들어가 쓰는 동안(잠자리에 눕기·화장실 안) 겹침을 보지 않는 물건 — 그 밖엔 늘 막음
+    var useInside = false
+    /// 먹고 마시는 그릇: 앞발이 설 테두리 (가운데에서) — 몸 가운데는 여기 + 앞발(0.10 × 크기), 고개를 숙이면 입이 그릇 가운데 둘레
+    var feedRim: Float? = nil
+    /// 먹고 마시는 곳 반지름 (입이 이 안에 닿아야)
+    var feedR: Float = 0
+    func feedStand(_ b: PetBody) -> Float? { feedRim.map { $0 + 0.10 * b.g } }
+}
+
+enum Specs {
+    // 해먹 (0.13.86~): 매단 높이 · 빈 채 처짐 · 누웠을 때 처짐 · 천 반 크기
+    static let hammockTop: Float = 0.455, hammockSagEmpty: Float = 0.04, hammockSagFull: Float = 0.085
+    static let slingHalf = SIMD2<Float>(0.20, 0.15)
+    /// 누운 팸이 딛는 높이 (가장 깊은 곳보다 조금 위 — 발·배 둘레 천 높이)
+    static var hammockBed: Float { hammockTop - hammockSagFull * 0.62 }
+    /// 해먹 천 모양: 귀퉁이 0, 가운데 1 만큼 처짐 (u, v = 천 반 크기로 나눈 자리, -1…1)
+    static func slingDepth(_ u: Float, _ v: Float) -> Float {
+        let u = max(-1, min(1, u)), v = max(-1, min(1, v))
+        return (1 - u * u * v * v) * (1 - 0.35 * u * u * u * u) * (1 - 0.35 * v * v * v * v)
+    }
+    /// 천 위 높이 (물건 기준 x z, 누웠을 때 처짐): 가운데 둘레는 hammockBed, 가장자리로 갈수록 천을 따라 오름
+    static func slingTop(_ l: SIMD2<Float>) -> Float {
+        hammockTop - hammockSagFull * min(slingDepth(l.x / slingHalf.x, l.y / slingHalf.y), 0.62)
+    }
+
+    // 캣타워 (0.13.86 엇갈린 발판): 기둥 (x, z, 아래, 위) · 발판 (가운데, 높이, 크기)
+    // 0.13.90: 검사(뛰는 길이 위 발판에 부딪히지 않음)로 다시 잡음 — 발판끼리 옆으로 겹치지 않게(2cm 틈), 위아래 36cm (다 큰 고양이 키 28cm + 뛰는 여유)
+    static let towerPosts: [(Float, Float, Float, Float)] = [(0.15, 0.15, 0.03, 0.385), (-0.17, 0.07, 0.03, 0.745), (0.10, -0.18, 0.03, 1.085)]
+    static let towerDecks: [(c: SIMD2<Float>, y: Float, size: SIMD2<Float>)] = [
+        (SIMD2<Float>(0.13, 0.13), 0.40, SIMD2<Float>(0.24, 0.24)),
+        (SIMD2<Float>(-0.13, 0.05), 0.76, SIMD2<Float>(0.24, 0.26)),
+        (SIMD2<Float>(0.08, -0.15), 1.10, SIMD2<Float>(0.28, 0.20)),
+    ]
+    static let towerPostR: Float = 0.045
+
+    /// 터널 단면: 반지름 16.5cm 원의 아래를 바닥(폭 22cm)에서 자른 모양, 바깥으로 grow 만큼 키움 (시계 반대 차례)
+    static let tunnelHalfLen: Float = 0.5, tunnelFloorHalf: Float = 0.11, tunnelR: Float = 0.165
+    static var tunnelInnerTop: Float { 0.002 + (tunnelR * tunnelR - tunnelFloorHalf * tunnelFloorHalf).squareRoot() + tunnelR }
+    static func tunnelProfile(_ grow: Float) -> [SIMD2<Float>] {
+        let R = tunnelR + grow, w = tunnelFloorHalf + grow * 0.5
+        let cy = 0.002 - grow * 0.2 + (tunnelR * tunnelR - tunnelFloorHalf * tunnelFloorHalf).squareRoot()
+        let a0 = atan2(0.002 - grow * 0.2 - cy, w)
+        var out: [SIMD2<Float>] = []
+        let n = 30
+        for k in 0...n {
+            let a = a0 + (Float.pi - 2 * a0) * Float(k) / Float(n)
+            out.append(SIMD2<Float>(R * cos(a), cy + R * sin(a)))
+        }
+        out[0] = SIMD2<Float>(w, 0.002 - grow * 0.2); out[n] = SIMD2<Float>(-w, 0.002 - grow * 0.2)
+        return out
+    }
+    /// 터널 안에서 몸 가운데가 놓일 수 있는 높이 y 에서의 안쪽 반폭 (단면 원)
+    static func tunnelHalfWidth(at y: Float) -> Float {
+        let cy = 0.002 + (tunnelR * tunnelR - tunnelFloorHalf * tunnelFloorHalf).squareRoot()
+        let d = y - cy
+        guard abs(d) < tunnelR else { return 0 }
+        return (tunnelR * tunnelR - d * d).squareRoot() - 0.004
+    }
+
+    // 하우스 (0.13.83): 62×56cm, 벽 42cm, 박공지붕, 앞(+z) 입구 36×39cm, 안 방석 4cm
+    static let houseHalf = SIMD2<Float>(0.31, 0.28), houseWall: Float = 0.42, houseDoorHalf: Float = 0.18, houseDoorTop: Float = 0.39, houseFloor: Float = 0.04
+
+    static let all: [ItemSpec] = [
+        ItemSpec(base: "bowl_food", blocks: [Block(c: .zero, h: SIMD2<Float>(0.078, 0.078), y0: 0, y1: 0.045, round: true)], feedRim: 0.085, feedR: 0.07),
+        ItemSpec(base: "bowl_water", blocks: [Block(c: .zero, h: SIMD2<Float>(0.078, 0.078), y0: 0, y1: 0.045, round: true)], feedRim: 0.085, feedR: 0.07),
+        ItemSpec(base: "fountain", blocks: [Block(c: .zero, h: SIMD2<Float>(0.12, 0.12), y0: 0, y1: 0.09, round: true)], feedRim: 0.125, feedR: 0.11),
+        ItemSpec(base: "bed", blocks: [Block(c: .zero, h: SIMD2<Float>(0.28, 0.28), y0: 0, y1: 0.10, round: true)], useInside: true),
+        ItemSpec(base: "litterbox", blocks: [Block(c: .zero, h: SIMD2<Float>(0.23, 0.18), y0: 0, y1: 0.11)], forDog: false, useInside: true),
+        // 계단: 아랫칸(앞뒤 50cm 통짜, 14cm) 위 뒤쪽 반에 윗칸(25cm, 28cm). 앞(+z)으로 오름
+        ItemSpec(base: "steps",
+                 blocks: [Block(c: .zero, h: SIMD2<Float>(0.18, 0.25), y0: 0, y1: 0.14),
+                          Block(c: SIMD2<Float>(0, -0.125), h: SIMD2<Float>(0.18, 0.125), y0: 0.14, y1: 0.28)],
+                 decks: [Deck(c: SIMD2<Float>(0, 0.155), y: 0.14, half: SIMD2<Float>(0.16, 0.08), depth: 0.25, stair: 1),
+                         Deck(c: SIMD2<Float>(0, -0.125), y: 0.28, half: SIMD2<Float>(0.16, 0.10), depth: 0.25, stair: 2)]),
+        // 장난감 바구니: 40×30cm, 벽 18cm (머리는 넘어감 — 바구니 안 장난감은 벽 앞에서 머리를 넣어 꺼냄)
+        ItemSpec(base: "toybox", blocks: [Block(c: .zero, h: SIMD2<Float>(0.20, 0.15), y0: 0, y1: 0.18)]),
+        // 하우스: 뒤·옆 벽(지붕까지), 입구 양옆 벽, 입구 위 상인방, 지붕 (안은 비어 입구로만 드나듦)
+        ItemSpec(base: "house",
+                 blocks: [Block(c: SIMD2<Float>(0, -0.265), h: SIMD2<Float>(0.31, 0.015), y0: 0, y1: 0.6),
+                          Block(c: SIMD2<Float>(-0.295, 0), h: SIMD2<Float>(0.015, 0.28), y0: 0, y1: 0.6),
+                          Block(c: SIMD2<Float>(0.295, 0), h: SIMD2<Float>(0.015, 0.28), y0: 0, y1: 0.6),
+                          Block(c: SIMD2<Float>(-0.245, 0.265), h: SIMD2<Float>(0.065, 0.015), y0: 0, y1: 0.6),
+                          Block(c: SIMD2<Float>(0.245, 0.265), h: SIMD2<Float>(0.065, 0.015), y0: 0, y1: 0.6),
+                          Block(c: SIMD2<Float>(0, 0.265), h: SIMD2<Float>(0.18, 0.015), y0: houseDoorTop, y1: 0.6),
+                          Block(c: .zero, h: SIMD2<Float>(0.31, 0.28), y0: houseWall, y1: 0.6)],
+                 doors: [Doorway(c: SIMD2<Float>(0, 0.28), inward: SIMD2<Float>(0, -1), width: 2 * houseDoorHalf, height: houseDoorTop, floor: houseFloor, rest: SIMD2<Float>(0, 0))]),
+        // 바스락 터널 (고양이): 길이 1m, 판판한 바닥 22cm, 높이 29cm — 양쪽 입구로 꿰뚫림
+        ItemSpec(base: "tunnel",
+                 blocks: [Block(c: SIMD2<Float>(-(tunnelFloorHalf + 0.03), 0), h: SIMD2<Float>(0.03, tunnelHalfLen), y0: 0, y1: 0.3),
+                          Block(c: SIMD2<Float>(tunnelFloorHalf + 0.03, 0), h: SIMD2<Float>(0.03, tunnelHalfLen), y0: 0, y1: 0.3),
+                          Block(c: .zero, h: SIMD2<Float>(tunnelR, tunnelHalfLen), y0: tunnelInnerTop - 0.005, y1: 0.31)],
+                 doors: [Doorway(c: SIMD2<Float>(0, tunnelHalfLen), inward: SIMD2<Float>(0, -1), width: 2 * tunnelFloorHalf, height: tunnelInnerTop, exit: SIMD2<Float>(0, -tunnelHalfLen)),
+                         Doorway(c: SIMD2<Float>(0, -tunnelHalfLen), inward: SIMD2<Float>(0, 1), width: 2 * tunnelFloorHalf, height: tunnelInnerTop, exit: SIMD2<Float>(0, tunnelHalfLen))],
+                 forDog: false),
+        // 캣타워 (고양이): 기둥 셋(제 발판만 받침) + 엇갈린 발판 셋 (판 두께 3.5cm), 받침은 밟고 지나감
+        ItemSpec(base: "cattower",
+                 blocks: towerPosts.map { (p: (Float, Float, Float, Float)) -> Block in Block(c: SIMD2<Float>(p.0, p.1), h: SIMD2<Float>(towerPostR, towerPostR), y0: 0, y1: p.3, round: true) }
+                    + towerDecks.map { (d: (c: SIMD2<Float>, y: Float, size: SIMD2<Float>)) -> Block in Block(c: d.c, h: d.size * 0.5, y0: d.y - 0.035, y1: d.y) },
+                 decks: towerDecks.map { (d: (c: SIMD2<Float>, y: Float, size: SIMD2<Float>)) -> Deck in Deck(c: d.c, y: d.y, half: d.size * 0.5 - 0.03, depth: min(d.size.x, d.size.y)) },
+                 forDog: false),
+        // 창가 해먹 (고양이): 다리 넷·위 막대 넷 + 처진 천 밑(가장 깊은 곳 아래 7cm — 큰 몸은 그 밑으로 못 지나감)
+        ItemSpec(base: "hammock",
+                 blocks: [Float(-1), 1].flatMap { (sx: Float) -> [Block] in [Float(-1), 1].map { (sz: Float) -> Block in Block(c: SIMD2<Float>(sx * 0.245, sz * 0.195), h: SIMD2<Float>(0.015, 0.015), y0: 0, y1: 0.485) } }
+                    + [Float(-1), 1].map { (sz: Float) -> Block in Block(c: SIMD2<Float>(0, sz * 0.195), h: SIMD2<Float>(0.26, 0.0125), y0: 0.4575, y1: 0.4825) }
+                    + [Float(-1), 1].map { (sx: Float) -> Block in Block(c: SIMD2<Float>(sx * 0.245, 0), h: SIMD2<Float>(0.0125, 0.21), y0: 0.4575, y1: 0.4825) }
+                    + [Block(c: .zero, h: slingHalf, y0: hammockTop - hammockSagFull - 0.07, y1: hammockTop - hammockSagFull)],
+                 decks: [Deck(c: .zero, y: hammockBed, half: SIMD2<Float>(0.12, 0.08), depth: 2 * slingHalf.y, sling: true)],
+                 forDog: false),
+    ]
+
+    private static let byBase: [String: ItemSpec] = Dictionary(uniqueKeysWithValues: all.map { ($0.base, $0) })
+    static func of(_ base: String) -> ItemSpec? { byBase[base] }
+}
