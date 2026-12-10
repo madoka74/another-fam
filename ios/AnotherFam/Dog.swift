@@ -4891,6 +4891,9 @@ final class Dog {
         }
     }
     private var fromP = SIMD3<Float>(0, 0, 0), toP = SIMD3<Float>(0, 0, 0)
+    /// 냄새 맡을 때 (0.13.91 smellTreats) · 캣타워 방울 놀이 (pomStep)
+    private var smellAt: Double = 0
+    private var pomN = 0, pomHits = 0, pomNext: Double = 0, pomStand: SIMD2<Float>?
     /// 정의서 공통 단계로 고른 뛰기 (0.13.90): 오를 면 · 더 띄울 높이 · 내릴 때 위로 뜨는 빠르기
     private var upPlan: (c: SIMD3<Float>, rim: Float)?
     private var plannedRim: Float = 0, plannedVy: Float = 0.8
@@ -5755,7 +5758,6 @@ extension Dog {
     /// 숨긴 제 간식(노즈워크 매트·간식 공)의 냄새는 할 일을 고를 때만이 아니라 쉬거나 돌아다니는 동안에도 맡음 — 가까이(강아지 3m·고양이 2.2m) 있으면
     /// 1.5~3초마다 맡아 보고 찾으러 감(높은 곳에서 쉬던 고양이는 내려와서). 0.13.90 까지는 '다음 할 일 고르기' 때 한 번 주사위만 굴려,
     /// 고양이는 바로 앞 매트의 제 간식에도 한참 관심이 없었고(높은 곳·창가·쉬기가 길면 고를 때 자체가 드묾), 간식을 숨겨도 알아채지 못했음
-    private var smellAt: Double = 0
     /// 사람이 간식을 숨긴 순간 (바스락 소리·냄새): 바로 맡아 봄
     func smellNow() { smellAt = 0 }
     /// 냄새가 나는 제 간식 자리 — 다른 팸이 쓰는 중이어도 내 간식이 그 팸 곁(30cm)이 아니면 같이 (간식 공은 한 팸씩)
@@ -6102,7 +6104,6 @@ extension Dog {
 
     /// 캣타워 방울 (0.13.91): 방울 밑으로 가서 올려다보고 앞발로 톡톡 침 — 칠 때마다 방울이 줄에 매달려 흔들리고, 흔들리는 방울을 눈으로 좇다 또 침.
     /// 설 자리는 앞발(입 자리)이 방울 밑에 닿는 몸 자리 — 정의서 공통 단계 '입 대기'(Fit.mouthStand), 기둥·발판에 몸이 묻히지 않는 쪽
-    private var pomN = 0, pomHits = 0, pomNext: Double = 0, pomStand: SIMD2<Float>?
     private func pomStep(_ dt: Float, _ t: Prop) {
         guard let pw = t.pomWorld else { begin(.idle, for: 1); return }
         let p2 = SIMD2<Float>(pw.x, pw.z)
