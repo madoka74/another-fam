@@ -106,7 +106,7 @@ final class Prop {
     /// 붓는 입구 (물건 기준)
     private(set) var spout = SIMD3<Float>(0, 0.1, 0)
     /// 건강 관리 물건 (0.13.9): 보관함에서 그 팸 몫으로 하나 꺼내 손에 들고 팸에게 직접 씀 — 주사·청진기·물티슈는 몸에, 약·칫솔은 입에
-    static let careItems: Set<String> = ["vaccine", "checkup", "deworm", "heartworm", "joint", "probiotic", "toothpaste", "wipes"]
+    static let careItems: Set<String> = ["vaccine", "checkup", "deworm", "heartworm", "joint", "probiotic", "toothpaste", "wipes", "nailclip", "earclean"]
     static let careMouth: Set<String> = ["deworm", "heartworm", "joint", "probiotic", "toothpaste"]
     /// 팸에게 닿는 끝 (물건 좌표): 주삿바늘 끝·청진기 판·칫솔 머리 — 약·물티슈는 한가운데
     private(set) var careTip = SIMD3<Float>(0, 0, 0)
@@ -235,7 +235,8 @@ final class Prop {
         self.owner = Own.pet(id)
         self.base = Catalog.base(id)
         switch base {
-        case "ball", "rope", "squeak", "chewbone", "blanky": kind = .toy
+        case "ball", "rope", "squeak", "chewbone", "blanky", "treatball": kind = .toy
+        case "laser": kind = .tool
         case "bottle", "brush", "treat", "shampoo", "dental", "foodbag", "jug", "padsheet", "bag", "litterbag", "wand": kind = .tool
         case _ where Prop.careItems.contains(Own.item(id)): kind = .tool
         case "poop", "pee": kind = .mess
@@ -442,6 +443,113 @@ final class Prop {
             add(.generateBox(width: 0.07, height: 0.004, depth: 0.05, cornerRadius: 0.0015), Geo.mat(SIMD3<Float>(0.92, 0.96, 0.98), rough: 0.85))
             add(.generateBox(width: 0.07, height: 0.003, depth: 0.05, cornerRadius: 0.0015), Geo.mat(SIMD3<Float>(0.88, 0.93, 0.96), rough: 0.85), at: SIMD3<Float>(0.002, 0.0035, 0.002))
             r = 0.05; shape = .generateBox(size: SIMD3<Float>(0.07, 0.008, 0.05)); mass = 0.005; bounce = 0.05
+        // ---- 0.13.84 새 살림 ----
+        case "nailclip":
+            // 발톱깎이: 빨간 손잡이 둘 + 은빛 둥근 날 (앞 -z 가 날)
+            let red = Geo.mat(SIMD3<Float>(0.80, 0.22, 0.24), rough: 0.5), steel = Geo.mat(SIMD3<Float>(0.82, 0.83, 0.85), rough: 0.2, metal: 1)
+            for sx: Float in [-1, 1] {
+                let h = ModelEntity(mesh: .generateBox(width: 0.012, height: 0.008, depth: 0.075, cornerRadius: 0.004), materials: [red])
+                h.position = SIMD3<Float>(sx * 0.008, 0, 0.02); h.orientation = simd_quatf(angle: sx * 0.12, axis: SIMD3<Float>(0, 1, 0))
+                entity.addChild(h)
+            }
+            add(.generateBox(width: 0.016, height: 0.007, depth: 0.03, cornerRadius: 0.004), steel, at: SIMD3<Float>(0, 0, -0.028))
+            add(.generateSphere(radius: 0.005), steel, at: SIMD3<Float>(0, 0.004, -0.01))
+            careTip = SIMD3<Float>(0, 0, -0.045)
+            r = 0.06; shape = .generateBox(size: SIMD3<Float>(0.03, 0.012, 0.11)); mass = 0.03; bounce = 0.1
+        case "earclean":
+            // 귀 세정제: 흰 병 + 파란 띠 + 가는 주둥이 (앞 -z)
+            let lay = simd_quatf(angle: -.pi / 2, axis: SIMD3<Float>(1, 0, 0))
+            add(Geo.lathe([(0, 0.0), (0.019, 0.0), (0.02, 0.06), (0.012, 0.072), (0.004, 0.09), (0, 0.092)], seg: 20), Geo.mat(SIMD3<Float>(0.95, 0.95, 0.96), rough: 0.35), rot: lay)
+            add(.generateBox(width: 0.041, height: 0.041, depth: 0.018, cornerRadius: 0.02), Geo.mat(SIMD3<Float>(0.30, 0.58, 0.88), rough: 0.4), at: SIMD3<Float>(0, 0, -0.03))
+            careTip = SIMD3<Float>(0, 0, -0.092)
+            r = 0.06; shape = .generateBox(size: SIMD3<Float>(0.04, 0.04, 0.09)); mass = 0.05; bounce = 0.1
+        case "laser":
+            // 레이저 포인터: 은빛 펜 + 앞의 빨간 창 (앞 -z 로 비춤)
+            let lay = simd_quatf(angle: -.pi / 2, axis: SIMD3<Float>(1, 0, 0))
+            add(Geo.lathe([(0, 0.06), (0.0065, 0.058), (0.0065, -0.05), (0.005, -0.06), (0, -0.06)], seg: 16), Geo.mat(SIMD3<Float>(0.72, 0.74, 0.78), rough: 0.25, metal: 1), rot: lay)
+            add(.generateSphere(radius: 0.004), UnlitMaterial(color: UIColor(red: 1, green: 0.15, blue: 0.1, alpha: 1)), at: SIMD3<Float>(0, 0, -0.06))
+            add(.generateBox(width: 0.005, height: 0.003, depth: 0.012, cornerRadius: 0.001), Geo.mat(SIMD3<Float>(0.15, 0.15, 0.16), rough: 0.5), at: SIMD3<Float>(0, 0.0065, -0.01))
+            careTip = SIMD3<Float>(0, 0, -0.064)
+            r = 0.06; shape = .generateBox(size: SIMD3<Float>(0.014, 0.014, 0.12)); mass = 0.03; bounce = 0.1
+        case "treatball":
+            // 간식 굴리는 공: 반은 주황 반은 하양인 단단한 공(지름 9cm), 옆에 간식이 나오는 구멍 둘
+            add(.generateSphere(radius: 0.045), Geo.mat(SIMD3<Float>(0.95, 0.55, 0.20), rough: 0.35))
+            add(.generateBox(width: 0.092, height: 0.004, depth: 0.092, cornerRadius: 0.04), Geo.mat(SIMD3<Float>(0.96, 0.95, 0.92), rough: 0.35))
+            for a: Float in [0.6, 2.7] { add(.generateSphere(radius: 0.011), Geo.mat(SIMD3<Float>(0.18, 0.12, 0.08), rough: 0.9), at: SIMD3<Float>(cos(a) * 0.04, 0.012, sin(a) * 0.04)) }
+            r = 0.045; shape = .generateSphere(radius: 0.045); mass = 0.12; bounce = 0.25
+        case "catnip":
+            // 캣닢 쿠션: 연두 바탕 손바닥만 한 베개(16×11cm) + 짙은 잎 무늬
+            add(.generateBox(width: 0.16, height: 0.035, depth: 0.11, cornerRadius: 0.016), Geo.fabric("plush", SIMD3<Float>(0.62, 0.78, 0.46)), at: SIMD3<Float>(0, 0.0175, 0))
+            for (x, z, a) in [(Float(-0.04), Float(-0.02), Float(0.5)), (0.03, 0.025, -0.7), (0.05, -0.03, 1.4)] {
+                let lf = ModelEntity(mesh: .generateBox(width: 0.03, height: 0.002, depth: 0.012, cornerRadius: 0.005), materials: [Geo.mat(SIMD3<Float>(0.25, 0.48, 0.22), rough: 0.8)])
+                lf.position = SIMD3<Float>(x, 0.0355, z); lf.orientation = simd_quatf(angle: a, axis: SIMD3<Float>(0, 1, 0))
+                entity.addChild(lf)
+            }
+            r = 0.09; shape = ShapeResource.generateBox(size: SIMD3<Float>(0.16, 0.035, 0.11)).offsetBy(translation: SIMD3<Float>(0, 0.0175, 0)); mass = 0.05
+        case "toybox":
+            // 장난감 바구니: 40×30cm, 높이 18cm 짠 바구니(위가 열림)
+            let wv = Geo.fabric("weave", SIMD3<Float>(0.72, 0.58, 0.40))
+            add(.generateBox(width: 0.40, height: 0.015, depth: 0.30, cornerRadius: 0.006), wv, at: SIMD3<Float>(0, 0.0075, 0))
+            for sx: Float in [-1, 1] { add(.generateBox(width: 0.015, height: 0.18, depth: 0.30, cornerRadius: 0.006), wv, at: SIMD3<Float>(sx * 0.1925, 0.09, 0)) }
+            for sz: Float in [-1, 1] { add(.generateBox(width: 0.40, height: 0.18, depth: 0.015, cornerRadius: 0.006), wv, at: SIMD3<Float>(0, 0.09, sz * 0.1425)) }
+            r = 0.24; mass = 1
+            shape = ShapeResource.generateBox(size: SIMD3<Float>(0.40, 0.015, 0.30)).offsetBy(translation: SIMD3<Float>(0, 0.0075, 0))
+            var cs: [ShapeResource] = [shape]
+            for sx: Float in [-1, 1] { cs.append(ShapeResource.generateBox(size: SIMD3<Float>(0.015, 0.18, 0.30)).offsetBy(translation: SIMD3<Float>(sx * 0.1925, 0.09, 0))) }
+            for sz: Float in [-1, 1] { cs.append(ShapeResource.generateBox(size: SIMD3<Float>(0.40, 0.18, 0.015)).offsetBy(translation: SIMD3<Float>(0, 0.09, sz * 0.1425))) }
+            shapes = cs
+        case "fountain":
+            // 흐르는 물그릇: 흰 둥근 받침(지름 24cm, 높이 6cm) + 물 담긴 넓은 그릇 + 가운데 꽃잎 모양 꼭지에서 물이 퐁퐁 넘쳐 흐름
+            let wh = Geo.mat(SIMD3<Float>(0.94, 0.95, 0.96), rough: 0.3)
+            add(Geo.lathe([(0, 0), (0.12, 0), (0.12, 0.05), (0.112, 0.06), (0.10, 0.052), (0.03, 0.04), (0, 0.04)], seg: 40), wh)
+            add(Geo.lathe([(0, 0.04), (0.028, 0.04), (0.024, 0.075), (0.012, 0.085), (0, 0.086)], seg: 24), Geo.mat(SIMD3<Float>(0.70, 0.86, 0.92), rough: 0.25))
+            var wm = PhysicallyBasedMaterial()
+            wm.baseColor = .init(tint: UIColor(red: 0.55, green: 0.78, blue: 0.95, alpha: 1))
+            wm.roughness = .init(floatLiteral: 0.05)
+            wm.blending = .transparent(opacity: .init(floatLiteral: 0.55))
+            let w = ModelEntity(mesh: .generateCylinder(height: 0.004, radius: 0.098), materials: [wm])
+            w.position = SIMD3<Float>(0, 0.05, 0)
+            entity.addChild(w)
+            content = w
+            let fl = ModelEntity(mesh: Geo.lathe([(0, 0.086), (0.010, 0.088), (0.026, 0.072), (0.03, 0.05), (0.027, 0.05), (0.022, 0.07), (0, 0.083)], seg: 24) ?? .generateSphere(radius: 0.01), materials: [wm])
+            entity.addChild(fl)
+            flowE = fl
+            r = 0.13; mass = 1.5; bounce = 0.05
+            shape = ShapeResource.generateBox(size: SIMD3<Float>(0.24, 0.06, 0.24)).offsetBy(translation: SIMD3<Float>(0, 0.03, 0))
+        case "tunnel":
+            // 바스락 터널: 길이 1m, 지름 32cm 부스럭 천 관 (철사 고리로 둥글게) — 축은 z
+            let cl = Geo.fabric("weave", SIMD3<Float>(0.42, 0.58, 0.80)), ring = Geo.mat(SIMD3<Float>(0.30, 0.42, 0.62), rough: 0.6)
+            let lay = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(1, 0, 0))
+            let rr: Float = 0.16
+            let tube = ModelEntity(mesh: Geo.lathe([(rr - 0.004, -0.5), (rr, -0.5), (rr, 0.5), (rr - 0.004, 0.5), (rr - 0.004, -0.5)], seg: 32) ?? .generateSphere(radius: 0.01), materials: [cl])
+            tube.orientation = lay; tube.position = SIMD3<Float>(0, rr, 0)
+            entity.addChild(tube)
+            for k in 0..<6 {
+                let z = -0.5 + Float(k) * 0.2
+                let rg = ModelEntity(mesh: Geo.lathe([(rr - 0.002, z - 0.006), (rr + 0.006, z - 0.006), (rr + 0.006, z + 0.006), (rr - 0.002, z + 0.006), (rr - 0.002, z - 0.006)], seg: 32) ?? .generateSphere(radius: 0.01), materials: [ring])
+                rg.orientation = lay; rg.position = SIMD3<Float>(0, rr, 0)
+                entity.addChild(rg)
+            }
+            r = 0.5; mass = 0.4; bounce = 0.05
+            shape = ShapeResource.generateBox(size: SIMD3<Float>(0.32, 0.01, 1.0)).offsetBy(translation: SIMD3<Float>(0, 0.005, 0))
+            var cs: [ShapeResource] = [shape]
+            for sx: Float in [-1, 1] { cs.append(ShapeResource.generateBox(size: SIMD3<Float>(0.02, 0.24, 1.0)).offsetBy(translation: SIMD3<Float>(sx * 0.15, 0.16, 0))) }
+            cs.append(ShapeResource.generateBox(size: SIMD3<Float>(0.24, 0.02, 1.0)).offsetBy(translation: SIMD3<Float>(0, 0.31, 0)))
+            shapes = cs
+        case "hammock":
+            // 창가 해먹: 나무 틀(48×38cm) 네 다리 위에 천을 매단 침대, 천 윗면 높이 44cm
+            let wood = Geo.mat(SIMD3<Float>(0.62, 0.46, 0.30), rough: 0.7), cloth = Geo.fabric("plush", SIMD3<Float>(0.90, 0.86, 0.78))
+            for sx: Float in [-1, 1] { for sz: Float in [-1, 1] {
+                add(.generateBox(width: 0.03, height: 0.46, depth: 0.03, cornerRadius: 0.008), wood, at: SIMD3<Float>(sx * 0.24, 0.23, sz * 0.19))
+            } }
+            for sz: Float in [-1, 1] { add(.generateBox(width: 0.51, height: 0.025, depth: 0.025, cornerRadius: 0.008), wood, at: SIMD3<Float>(0, 0.45, sz * 0.19)) }
+            for sx: Float in [-1, 1] { add(.generateBox(width: 0.025, height: 0.025, depth: 0.41, cornerRadius: 0.008), wood, at: SIMD3<Float>(sx * 0.24, 0.45, 0)) }
+            add(.generateBox(width: 0.45, height: 0.02, depth: 0.35, cornerRadius: 0.01), cloth, at: SIMD3<Float>(0, 0.43, 0))
+            r = 0.3; mass = 3; bounce = 0.02
+            shape = ShapeResource.generateBox(size: SIMD3<Float>(0.48, 0.03, 0.38)).offsetBy(translation: SIMD3<Float>(0, 0.43, 0))
+            var cs: [ShapeResource] = [shape]
+            for sx: Float in [-1, 1] { for sz: Float in [-1, 1] { cs.append(ShapeResource.generateBox(size: SIMD3<Float>(0.03, 0.46, 0.03)).offsetBy(translation: SIMD3<Float>(sx * 0.24, 0.23, sz * 0.19))) } }
+            shapes = cs
         case "wand":
             // 낚싯대 장난감: 손잡이 + 가는 막대(앞으로 45cm). 끝의 줄·깃털은 swingWand 가 매단 채 흔듦
             let st = Geo.mat(SIMD3<Float>(0.92, 0.86, 0.55), rough: 0.5)
@@ -964,7 +1072,19 @@ final class Prop {
     }
 
     /// 그릇 속 내용물 윗면 높이 (그릇 밑면 기준)
-    var contentY: Float { 0.008 + 0.034 * min(1, fill) }
+    var contentY: Float { item == "fountain" ? 0.044 + 0.008 * min(1, fill) : 0.008 + 0.034 * min(1, fill) }
+    /// 흐르는 물그릇 꼭지에서 넘쳐 흐르는 물 (0.13.84)
+    private var flowE: ModelEntity?
+    /// 흐르는 물: 꼭지 물이 살짝 부풀었다 가라앉고, 물 면이 미세하게 일렁임 (물이 없으면 멈춤)
+    func animateFlow(_ t: Double) {
+        guard let f = flowE else { return }
+        let on = fill > 0.05
+        f.isEnabled = on
+        guard on else { return }
+        let k = Float(sin(t * 7.3) * 0.5 + sin(t * 11.1) * 0.3)
+        f.scale = SIMD3<Float>(1 + 0.04 * k, 1 + 0.06 * k, 1 + 0.04 * k)
+        if let c = content { c.scale = SIMD3<Float>(1 + 0.006 * k, 1, 1 + 0.006 * k) }
+    }
     /// 블랭키씨 인형: 어나더 스페이스의 블랭키씨 모델을 20cm 봉제 인형으로 (Model/blanky_toy.bin — tools/blanky_toy.py)
     private func buildBlanky() {
         let H: Float = 0.20
@@ -1069,6 +1189,9 @@ final class Prop {
             let fresh = SIMD3<Float>(0.86, 0.80, 0.68), dirty = SIMD3<Float>(0.70, 0.62, 0.50)
             c.model?.materials = [Geo.fabric("plush", fresh + (dirty - fresh) * used)]
             for (k, e) in padStains.enumerated() { e.isEnabled = used > Float(k + 1) * 0.17 }
+        case "fountain":
+            c.isEnabled = fill > 0.02
+            c.position = SIMD3<Float>(0, contentY, 0)
         case "pee":
             c.isEnabled = fill > 0.02
             c.scale = SIMD3<Float>(0.35 + 0.65 * fill, 1, 0.35 + 0.65 * fill)
@@ -1135,6 +1258,12 @@ final class Prop {
         case "litterbox": return SIMD3<Float>(0.23, 0.055, 0.18)
         case "scratcher": return SIMD3<Float>(0.11, 0.025, 0.225)
         case "steps": return SIMD3<Float>(0.18, 0.14, 0.25)
+        case "fountain": return SIMD3<Float>(0.12, 0.045, 0.12)
+        case "toybox": return SIMD3<Float>(0.20, 0.09, 0.15)
+        case "catnip": return SIMD3<Float>(0.08, 0.018, 0.055)
+        case "tunnel": return SIMD3<Float>(0.16, 0.16, 0.5)
+        case "hammock": return SIMD3<Float>(0.25, 0.23, 0.2)
+        case "treatball": return SIMD3<Float>(0.045, 0.045, 0.045)
         case "snuffle": return SIMD3<Float>(0.23, 0.015, 0.17)
         case "house": return SIMD3<Float>(0.31, 0.26, 0.28)
         case "cattower": return SIMD3<Float>(0.25, 0.53, 0.25)

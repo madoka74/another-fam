@@ -39,6 +39,24 @@ def lather(seed, dur=.42):
     return x / (np.abs(x).max() + 1e-9) * .5
 
 
+def trickle(seed, dur=2.0):
+    """흐르는 물그릇 (0.13.84): 꼭지에서 넘친 물이 그릇에 졸졸 — 맑은 물방울 울림(600~2400Hz, 짧게 높아짐) 여럿 + 아주 옅은 물 흐름 쉬익"""
+    rng = np.random.default_rng(seed)
+    n = int(dur * SR)
+    t = np.arange(n) / SR
+    x = band(rng.standard_normal(n), 900, 5000) * .06 * (1 + .3 * np.sin(2 * np.pi * 3.1 * t))
+    for _ in range(int(rng.integers(26, 38))):
+        t0 = rng.uniform(0, dur - .05)
+        f = rng.uniform(600, 2400)
+        m = int(.05 * SR); k = int(t0 * SR)
+        tt = np.arange(m) / SR
+        drop = np.sin(2 * np.pi * (f * tt + 2600 * tt * tt)) * np.exp(-tt / .012)
+        x[k:k + m] += drop[:max(0, min(m, n - k))] * rng.uniform(.1, .3)
+    fade = np.minimum(1, np.minimum(t / .05, (dur - t) / .08))
+    x *= fade
+    return x / (np.abs(x).max() + 1e-9) * .4
+
+
 def save(name, x):
     y = (np.clip(x, -1, 1) * 32767).astype(np.int16)
     with wave.open(os.path.join(OUT, name + '.wav'), 'wb') as w:
@@ -48,10 +66,12 @@ def save(name, x):
 if __name__ == '__main__':
     for i, sd in enumerate((31, 47, 83), 1):
         save(f'lather{i}', lather(sd))
+    for i, sd in enumerate((11, 29), 1):
+        save(f'trickle{i}', trickle(sd))
     idx = os.path.join(OUT, 'index.txt')
     names = open(idx).read().split()
-    for i in (1, 2, 3):
-        if f'lather{i}' not in names:
-            names.append(f'lather{i}')
+    for nm in ['lather1', 'lather2', 'lather3', 'trickle1', 'trickle2']:
+        if nm not in names:
+            names.append(nm)
     open(idx, 'w').write('\n'.join(names) + '\n')
     print('lather1~3.wav')

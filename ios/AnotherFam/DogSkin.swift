@@ -336,7 +336,7 @@ final class DogSkin {
                 holder.addChild(iris)
                 let pupil = ModelEntity(mesh: .generateSphere(radius: 1), materials: [DogSkin.plain(SIMD3<Float>(0.02, 0.02, 0.02), rough: 0.1)])
                 pupil.position = SIMD3<Float>(0, 0, D.eyeR * 0.52)
-                pupil.scale = SIMD3<Float>(D.eyeR * 0.40, D.eyeR * 0.50, D.eyeR * 0.16)      // 0.13.81: 사진처럼 둥글고 큰 동공 (실내)      // 0.13.26: 사진처럼 작은 동공 (밝은 곳의 고양이)      // 0.13.6: 실내 사진처럼 둥근 편 (가는 세로 동공은 뱀눈처럼 보였음)
+                pupil.scale = SIMD3<Float>(D.eyeR * 0.30, D.eyeR * 0.44, D.eyeR * 0.16)      // 0.13.84: 0.13.81 의 큰 동공(.40·.50)은 테가 얇게 남아 장난감 눈처럼 보였음 → 홍채가 더 보이게      // 0.13.26: 사진처럼 작은 동공 (밝은 곳의 고양이)      // 0.13.6: 실내 사진처럼 둥근 편 (가는 세로 동공은 뱀눈처럼 보였음)
                 holder.addChild(pupil)
                 let rim = ModelEntity(mesh: .generateSphere(radius: D.eyeR * 1.13), materials: [DogSkin.plain(SIMD3<Float>(0.08, 0.075, 0.075), rough: 0.5)])
                 rim.position = SIMD3<Float>(0, 0, -D.eyeR * 0.32)

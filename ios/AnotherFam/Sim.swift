@@ -193,6 +193,9 @@ struct Household: Codable, Equatable {
     var padTears = 0                                                 // 0.13.55: 지금 깔린 패드를 물어뜯은 자국 수
     var padUses = 0
     var litterUses = 0                                               // 모래 화장실에 남은 쓸 수 있는 번 (0.12.0 고양이)
+    var fountain: Float = 0                                          // 흐르는 물그릇에 든 물 (0.13.84)
+    var snuffle = 0                                                  // 노즈워크 매트에 숨긴 간식 수 (0.13.84 — 다시 켜도 남음)
+    var treatball = 0                                                // 간식 굴리는 공에 든 간식 수 (0.13.84)
 
     init() {}
     init(from d: Decoder) throws {
@@ -203,6 +206,7 @@ struct Household: Codable, Equatable {
         litterUses = g(.litterUses, 0)
         poopBy = g(.poopBy, [])
         padTears = g(.padTears, 0)
+        fountain = g(.fountain, 0); snuffle = g(.snuffle, 0); treatball = g(.treatball, 0)
     }
 
     func has(_ k: String) -> Bool { (inv[k] ?? 0) > 0 }
@@ -257,6 +261,8 @@ struct PetState: Codable, Equatable {
     var heartwormAge: Double = -1
     var dewormAge: Double = -1
     var teethAge: Double = -1
+    var nailAge: Double = -1                                         // 발톱 깎은 나이 (0.13.84)
+    var earAge: Double = -1                                          // 귀 닦은 나이 (0.13.84)
     var ill = ""
     var illSince: Double = 0
     var careFrom: Double = 0                                         // 건강 관리를 셈하기 시작한 나이 (0.13.8 전 팸은 업데이트한 날부터)
@@ -309,6 +315,7 @@ struct PetState: Codable, Equatable {
         poops = g(.poops, z.poops); padUses = g(.padUses, z.padUses); litterUses = g(.litterUses, z.litterUses); vaccines = g(.vaccines, z.vaccines)
         checkupAge = g(.checkupAge, z.checkupAge); jointUntil = g(.jointUntil, z.jointUntil); asleep = g(.asleep, z.asleep)
         heartwormAge = g(.heartwormAge, z.heartwormAge); dewormAge = g(.dewormAge, z.dewormAge); teethAge = g(.teethAge, z.teethAge)
+        nailAge = g(.nailAge, z.nailAge); earAge = g(.earAge, z.earAge)
         ill = g(.ill, z.ill); illSince = g(.illSince, z.illSince); careFrom = g(.careFrom, z.careFrom)
         walkM = g(.walkM, z.walkM); walkDay = g(.walkDay, z.walkDay); meals = g(.meals, z.meals)
         bottle = g(.bottle, z.bottle); together = g(.together, z.together)
@@ -327,6 +334,8 @@ struct PetState: Codable, Equatable {
             let a = age()
             heartwormAge = a; dewormAge = a; teethAge = a; careFrom = a
         }
+        // 0.13.84 전에 키우던 팸: 발톱·귀는 오늘 챙긴 것으로 (업데이트하자마자 늦었다고 하지 않게)
+        if (try? c.decodeIfPresent(Double.self, forKey: .nailAge)) == nil { nailAge = age(); earAge = age() }
     }
 
     // MARK: 나이 — 종마다 평균 수명이 현실 1년 (말티즈 13년 → 현실 하루에 13일)
@@ -775,6 +784,8 @@ enum Catalog {
         Item(id: "shampoo", name: "거품 샴푸", cat: .care, price: 200, qty: 5, unit: "회", icon: "bubbles.and.sparkles.fill", note: "물 없이 씻기기", ageMin: 56),
         Item(id: "brush", name: "빗", cat: .care, price: 150, qty: 0, unit: "", icon: "comb.fill", note: "손에 쥐고 빗겨 주기"),
         Item(id: "wipes", name: "반려동물 물티슈", cat: .care, price: 80, qty: 20, unit: "장", icon: "hand.raised.fill", note: "발·얼굴 닦기 · 청결 조금", ageMin: 21),
+        Item(id: "nailclip", name: "발톱깎이", cat: .care, price: 200, qty: 0, unit: "", icon: "scissors", note: "3주쯤마다 · 길면 걸을 때 딸깍딸깍 · 손에 들고 몸(발 쪽)에 대고 잠깐", ageMin: 56),
+        Item(id: "earclean", name: "귀 세정제", cat: .care, price: 150, qty: 10, unit: "회", icon: "ear", note: "손에 들고 머리(귀)에 대고 문지르기 · 코카는 한 주, 다른 팸은 한 달마다 · 안 하면 귀가 탐", ageMin: 56),
         Item(id: "toothpaste", name: "반려동물 치약", cat: .care, price: 120, qty: 10, unit: "회", icon: "mouth", note: "두 주에 한 번은 양치 · 안 하면 치주염", ageMin: 90),
         Item(id: "bottle", name: "젖병", cat: .living, price: 100, qty: 0, unit: "", icon: "waterbottle.fill", note: "분유 먹일 때", ageMax: 60),
         Item(id: "bowl_food", name: "밥그릇", cat: .living, price: 80, qty: 0, unit: "", icon: "circle.circle.fill", note: "사료를 담는 그릇"),
@@ -814,6 +825,13 @@ enum Catalog {
         Item(id: "litterbox", name: "모래 화장실", cat: .living, price: 300, qty: 0, unit: "", icon: "tray.fill", note: "고양이 화장실 · 모래를 부어 씀", ageMin: 21),
         Item(id: "litter", name: "고양이 모래", cat: .care, price: 120, qty: 3, unit: "포", icon: "aqi.medium", note: "화장실에 부으면 8번 · 더러워지면 새로", ageMin: 21),
         Item(id: "scratcher", name: "골판지 스크래처", cat: .living, price: 220, qty: 0, unit: "", icon: "rectangle.split.3x1.fill", note: "발톱 긁기 · 기분 전환", ageMin: 42),
+        Item(id: "fountain", name: "흐르는 물그릇", cat: .living, price: 700, qty: 0, unit: "", icon: "drop.circle.fill", note: "물이 흘러 더 자주 마심(고양이는 특히) · 모두 함께 씀 · 물병으로 채움", ageMin: 35),
+        Item(id: "toybox", name: "장난감 바구니", cat: .living, price: 280, qty: 0, unit: "", icon: "tray.full.fill", note: "장난감을 담아 두면 심심할 때 스스로 하나 골라 물고 나와 놂", ageMin: 56),
+        Item(id: "treatball", name: "간식 굴리는 공", cat: .toy, price: 260, qty: 0, unit: "", icon: "circle.dotted", note: "공 위에서 간식을 놓으면 안에 들어감 · 코·앞발로 굴리면 하나씩 떨어짐", ageMin: 70),
+        Item(id: "catnip", name: "캣닢 쿠션", cat: .toy, price: 240, qty: 0, unit: "", icon: "leaf.circle.fill", note: "냄새 맡고 핥고 뒹굴다 신나게 뜀 · 한 번 하면 1~2시간 쉼 · 6개월 전엔 반응 없음", ageMin: 42),
+        Item(id: "tunnel", name: "바스락 터널", cat: .toy, price: 300, qty: 0, unit: "", icon: "capsule.fill", note: "뛰어 지나가고, 안에 숨었다 튀어나와 덮침 · 어릴수록 좋아함", ageMin: 42),
+        Item(id: "hammock", name: "창가 해먹", cat: .living, price: 520, qty: 0, unit: "", icon: "sun.max.fill", note: "창가에 두면 낮에 올라가 햇볕을 쬐며 바깥 구경·낮잠", ageMin: 90),
+        Item(id: "laser", name: "레이저 포인터", cat: .toy, price: 150, qty: 0, unit: "", icon: "smallcircle.filled.circle", note: "손에 들고 바닥을 비추면 쫓아감 · 끝엔 진짜 장난감을 잡게 해 줘야 개운해함", ageMin: 90),
         Item(id: "cattower", name: "캣타워", cat: .living, price: 900, qty: 0, unit: "", icon: "building.2.fill", note: "층마다 뛰어 오르내리고 꼭대기 둥지에서 내려다보며 쉼", ageMin: 42),
         Item(id: "wand", name: "낚싯대 장난감", cat: .toy, price: 180, qty: 0, unit: "", icon: "wand.and.rays", note: "손에 들고 깃털을 흔들기", ageMin: 35),
     ]
@@ -826,7 +844,8 @@ enum Catalog {
         var m: [String: [Kind]] = [:]
         for id in ["formula", "food_puppy", "food_adult", "food_adult_l", "food_senior", "food_salmon", "treat", "jerky", "cheese", "dental",
                    "chewbone", "antler", "leash", "heartworm"] { m[id] = [.dog] }
-        for id in ["formula_cat", "food_kitten", "food_cat", "food_cat_l", "food_cat_senior", "cat_treat", "cat_dental", "litterbox", "litter", "scratcher", "wand", "cattower"] { m[id] = [.cat] }
+        for id in ["formula_cat", "food_kitten", "food_cat", "food_cat_l", "food_cat_senior", "cat_treat", "cat_dental", "litterbox", "litter", "scratcher", "wand", "cattower",
+                   "catnip", "tunnel", "hammock", "laser"] { m[id] = [.cat] }
         return m
     }()
     /// 그 종류의 분유
@@ -838,8 +857,9 @@ enum Catalog {
     /// 공간에 꺼내 놓는 것
     static let placeable: Set<String> = ["bowl_food", "bowl_water", "blanket", "bed", "pad", "ball", "rope", "squeak", "chewbone", "blanky", "steps",
                                          "cushion", "ball_mini", "frisbee", "squeak_ball", "rope_ring", "antler", "litterbox", "scratcher", "wand",
-                                         "snuffle", "house", "cattower"]      // 0.13.83   // 0.13.26: 낚싯대도 장난감이라 꺼내 둔 자리에 그대로
-    static let toys: [String] = ["ball", "rope", "squeak", "chewbone", "blanky", "ball_mini", "frisbee", "squeak_ball", "rope_ring", "antler"]
+                                         "snuffle", "house", "cattower",      // 0.13.83
+                                         "fountain", "toybox", "treatball", "catnip", "tunnel", "hammock"]    // 0.13.84   // 0.13.26: 낚싯대도 장난감이라 꺼내 둔 자리에 그대로
+    static let toys: [String] = ["ball", "rope", "squeak", "chewbone", "blanky", "ball_mini", "frisbee", "squeak_ball", "rope_ring", "antler", "treatball"]
     /// 같은 방식으로 쓰는 물건의 바탕 종류 (0.10.7 새 물건): 생김새는 저마다, 강아지와 노는 방식은 바탕 물건과 같음
     static let baseOf: [String: String] = ["jerky": "treat", "cheese": "treat", "ball_mini": "ball", "frisbee": "ball", "squeak_ball": "squeak",
                                            "rope_ring": "rope", "antler": "chewbone", "cushion": "blanket", "cat_treat": "treat", "cat_dental": "dental"]
@@ -971,7 +991,11 @@ enum Care {
         "heartworm": ("심장사상충", "조금만 움직여도 숨차 하고 기침을 하며 쉽게 지쳐요", "건강 검진(동물병원)에서 치료"),
         "worms": ("기생충", "밥을 먹어도 자꾸 배고파하고 배탈로 지저분해져요", "구충제"),
         "teeth": ("치주염", "입 냄새가 나고 딱딱한 걸 씹기 싫어해 밥을 덜 먹어요", "건강 검진(스케일링)"),
+        "ear": ("외이염", "머리를 자주 털고 뒷발로 귀를 긁어요", "귀 세정제나 건강 검진"),
     ]
+    /// 발톱 (0.13.84): 생후 60일부터 3주마다 · 귀: 코카(덮인 귀)는 한 주, 다른 팸은 한 달마다
+    static func nailAt(_ last: Double) -> Double { last < 0 ? 60 : max(60, last + 21) }
+    static func earAt(_ last: Double, cocker: Bool) -> Double { last < 0 ? 60 : max(60, last + (cocker ? 7 : 30)) }
 
     /// 다음 예방 접종 나이: 생후 6·9·12주(기초 접종 세 번), 그 뒤 해마다 추가 접종
     static func vaccineAt(_ n: Int) -> Double { n < 3 ? [42, 63, 84][n] : 84 + 365 * Double(n - 2) }
@@ -1002,6 +1026,9 @@ enum Care {
         if dog { add("heartworm", "heartworm", heartwormAt(p.heartwormAge), 15, "심장사상충 예방약을 먹일 때예요 (한 달에 한 번)") }
         add("teeth", "toothpaste", teethAt(p.teethAge), 14, dog ? "양치해 줄 때예요 (치약이나 덴탈 껌)" : "양치해 줄 때예요 (치약이나 고양이 덴탈 트릿)")
         add("checkup", "checkup", checkupAt(p.checkupAge), 30, "해마다 받는 건강 검진 때예요")
+        add("nails", "nailclip", nailAt(p.nailAge), 14, "발톱을 깎아 줄 때예요")
+        let ck = p.species == "cocker"
+        add("ears", "earclean", earAt(p.earAge, cocker: ck), ck ? 7 : 30, ck ? "귀를 닦아 줄 때예요 (덮인 귀라 한 주마다)" : "귀를 닦아 줄 때예요")
         if Stage.of(a, p.breed.kind) == .senior && p.jointUntil < Date().timeIntervalSince1970 {
             r.append(Due(id: "joint", item: "joint", text: "나이가 들어 관절 영양제가 필요해요", late: true))
         }
@@ -1022,6 +1049,9 @@ enum Care {
         if dog && ag >= max(heartwormAt(p.heartwormAge), p.careFrom, Catalog.item("heartworm")?.ageMin ?? 0) + 15 { c.append(("heartworm", 0.0005 * mosquito)) }
         if ag >= max(dewormAt(p.dewormAge), p.careFrom) + 14 { c.append(("worms", baby ? 0.0015 : 0.0007)) }
         if ag >= max(teethAt(p.teethAge), p.careFrom) + 30 && ag >= 365 { c.append(("teeth", 0.0004 * (ag > 2400 ? 2 : 1))) }
+        // 귀: 덮인 귀(코카)는 닦지 않으면 외이염이 잘 생김, 다른 팸은 드묾 (0.13.84)
+        let ck = p.species == "cocker"
+        if ag >= max(earAt(p.earAge, cocker: ck), p.careFrom) + 14 { c.append(("ear", ck ? 0.0008 : 0.0001)) }
         for (id, perH) in c where Float.random(in: 0...1) < perH * h {
             p.ill = id
             p.illSince = ag
@@ -1047,6 +1077,7 @@ enum Care {
         case "heartworm": e.drain = 1.8; e.energyCap = 0.7; e.healthLoss = 0.003; e.floor = 0.35
         case "worms": e.hunger = 1.5; e.healthLoss = 0.003; e.floor = 0.4; e.messy = 0.006
         case "teeth": e.appetite = 0.7; e.healthLoss = 0.002; e.floor = 0.5
+        case "ear": e.healthLoss = 0.0015; e.floor = 0.55
         default:
             // 제때 다 챙기면 건강이 더 잘 회복되고, 늦은 게 많을수록 덜
             let late = dues(p, ag: ag).filter { $0.late }.count
@@ -1070,9 +1101,12 @@ enum Care {
             p.checkupAge = a
             if p.ill == "worms" { p.dewormAge = a }
             if p.ill == "teeth" { p.teethAge = a }
+            if p.ill == "ear" { p.earAge = a }
             p.ill = ""
             p.health = min(1, p.health + 0.15)
         case "joint": p.jointUntil = Date().timeIntervalSince1970 + 30 / p.breed.rate * 86400; p.health = min(1, p.health + 0.05)
+        case "nailclip": p.nailAge = a; p.health = min(1, p.health + 0.01)
+        case "earclean": p.earAge = a; if p.ill == "ear" { p.ill = "" }; p.health = min(1, p.health + 0.02)
         default: break
         }
     }
@@ -1092,6 +1126,8 @@ enum Care {
         case "joint": return due.contains("joint")
         case "probiotic": return a >= 21
         case "wipes": return true
+        case "nailclip": return due.contains("nails")
+        case "earclean": return due.contains("ears") || p.ill == "ear"
         default: return false
         }
     }
