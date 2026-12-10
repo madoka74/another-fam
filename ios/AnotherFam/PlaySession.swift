@@ -2122,7 +2122,7 @@ final class PlaySession {
             pet.potty = c(pet.potty - d.potty * h * k)
             pet.energy = min(fx.energyCap, c(pet.energy + (sleeping ? 0.22 : -st.awakeDrain(kd) * active * fx.drain) * h))
             if !sleeping { pet.fun = c(pet.fun - d.fun * h); pet.love = c(pet.love - d.love * h * 0.5) }
-            pet.clean = c(pet.clean - (0.004 + fx.messy) * h)
+            pet.clean = c(pet.clean - (PetState.cleanDecay(kd) + fx.messy) * h)          // 0.13.85: 안 켠 동안과 같은 빠르기
             if pet.food < 0.08 || (pet.water < 0.08 && d.water > 0) { pet.health = max(0.25, pet.health - 0.02 * h) }
             else if fx.healthLoss > 0 { pet.health = max(fx.floor, pet.health - fx.healthLoss * h) }
             else { pet.health = min(1, pet.health + 0.012 * h * fx.recover) }

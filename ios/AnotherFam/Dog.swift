@@ -2404,6 +2404,9 @@ final class Dog {
         if p.water < (cat ? 0.62 : 0.55), age >= 21, let f = s.props.first(where: { $0.base == "fountain" && $0.heldBy == nil && $0.fill > 0.05 }),
            simd_distance(f.pos, pos) < 8, !others.contains(where: { $0.act == .drink && $0.drinkingFrom === f }) { target = f; begin(.drink); return }
         if p.water < 0.5, let b = s.own("bowl_water", pid), b.fill > 0.05, age >= 21 { target = b; begin(.drink); return }
+        // 0.13.85: 목마른데 물그릇이 비었으면 밥그릇처럼 빈 그릇 앞에 가서 코로 밀고 사람을 보며 조름 (전엔 그냥 사람에게 와서 낑낑만)
+        if p.water < 0.3, age >= 21, now > nextVoice, let b = s.own("bowl_water", pid), b.fill <= 0.05,
+           !s.props.contains(where: { $0.base == "fountain" && $0.fill > 0.05 }) { nextVoice = now + 25; target = b; begin(.drink); return }
         // 0.13.50: 사랑이 모자라 오는 문턱을 팸마다 다르게 (0.22~0.38) — 게이지가 같은 빠르기로 줄어 여럿이 같은 때 몰려왔음
         if (p.food < 0.25 || (p.water < 0.25 && age >= 21) || p.love < 0.22 + 0.16 * Float(nature)) && simd_distance(pos, s.userPos) > 0.9 { begin(.come); return }
         if useHomeThings(p) { return }
@@ -2659,6 +2662,9 @@ final class Dog {
         let wins = Array(s.room.windows.values).filter { simd_distance($0, pos) < 6 }
         var c: [(String, Float)] = []
         func add(_ k: String, _ w: Float, _ cool: Double) { if w > 0 { c.append((k, w * fresh(k, cool))) } }
+        // 0.13.85: 더러울수록(청결 15/20 단계 아래) 몸을 긁고 터는 일과·그루밍이 잦아짐, 외로우면 사람을 바라보는 일과가 잦아짐
+        let dirty = max(0, 0.75 - p.clean) / 0.75
+        let lonely: Float = 1 + 2 * max(0, 0.5 - p.love) / 0.5
         if cat {
             add("sniff", 0.8, 60)
             if !doors.isEmpty { add("door", 0.35, 180) }
@@ -2667,8 +2673,8 @@ final class Dog {
             if kid && e > 0.5 { add("chase", 0.35, 240) }
             if p.mood > 0.55 && s.bed(pid) != nil { add("knead", 0.35, 300) }
             if p.mood > 0.6 && p.bond > 0.35 && dUser < 3 && !senior { add("roll", 0.35, 240) }
-            if p.bond > 0.3 && dUser < 3.5 { add("eyes", 0.5, 90) }
-            add("groom", 0.6, 120)
+            if p.bond > 0.3 && dUser < 3.5 { add("eyes", 0.5 * lonely, 90) }
+            add("groom", 0.6 * (1 + 3 * dirty), dirty > 0.3 ? 45 : 120)
             add("stretch", senior ? 0.5 : 0.35, 180)
             if day && !wins.isEmpty { add("nap", senior ? 0.6 : 0.35, 300) }
             if e > 0.35 { add("patrol", 0.3, 150) }
@@ -2683,7 +2689,8 @@ final class Dog {
             if (kid || (cocker && st == .adolescent)) && e > 0.5 { add("chase", kid ? 0.45 : 0.3, 200) }
             if p.mood > 0.55 && !senior { add("roll", maltese ? 0.45 : 0.35, 240) }
             add("stretch", senior ? 0.6 : 0.3, 150)
-            if dUser < 3 && p.bond > 0.2 { add("stare", maltese ? 0.5 : 0.3, 90) }
+            if dUser < 3 && p.bond > 0.2 { add("stare", (maltese ? 0.5 : 0.3) * lonely, 90) }
+            if dirty > 0.2 { add("itch", 1.4 * dirty, 60) }
             if day && e < 0.7 && !wins.isEmpty { add("nap", senior ? 0.6 : 0.3, 300) }
         }
         let total = c.reduce(Float(0)) { $0 + $1.1 }
@@ -2749,6 +2756,11 @@ final class Dog {
             runScript(["pose:loaf", "ov:blink_slow", "wait:2.5", "ov:blink_slow", "stay:8"], face: u)
         case "groom":
             runScript(["pose:sit", "play:groom_face:sit", "pose:down", "hold:groom_body:4", "hold:lick_paw:3"])
+        case "itch":
+            // 꼬질꼬질한 강아지: 앉아 뒷발로 양쪽을 긁고, 일어나 몸을 털고, 가끔 바닥에 등을 비빔 (0.13.85)
+            var cm = ["pose:sit", "play:scratch_l:sit", "fx:scratch", "play:scratch_r:sit", "pose:stand", "play:shake:stand"]
+            if p.clean < 0.35 && !senior { cm += ["pose:belly", "hold:belly_wriggle:2", "pose:stand", "play:shake:stand"] }
+            runScript(cm)
         case "hunt":
             // 보이지 않는 벌레를 노리듯: 몸을 낮춰 엉덩이를 씰룩이다 덮치고 앞발로 톡톡
             guard let q = s.room.nav.randomSpot(near: xz, rMin: 0.4, rMax: 1.0) else { return false }
@@ -2825,7 +2837,8 @@ final class Dog {
         let p = pet
         // 0.13.55: 품종마다 자주 하는 버릇이 다르게 (전엔 30가지 중 똑같은 확률이라 말티즈·코카가 구분이 안 갔음)
         // 코카: 냄새 맡기(후각 사냥개)·제자리 빙글·덮치기·털기 — 다 자라서도 장난스러움 / 말티즈: 앉기·고개 갸웃·핥기·느긋하게 앉기
-        var w = [Float](repeating: 1, count: 31)
+        var w = [Float](repeating: 1, count: 33)
+        w[31] = 0; w[32] = 0                                   // 31 헐떡임(목마름) · 32 엎드려 한숨(심심함) — 상태가 그럴 때만 (0.13.85)
         if cocker { for (k, x) in [(10, 3.5), (9, 2.0), (24, 2.0), (12, 2.5), (26, 2.5), (4, 1.8), (25, 1.5), (5, 1.5), (0, 0.6), (3, 0.6), (15, 0.6)] { w[k] = Float(x) } }
         else { for (k, x) in [(0, 2.2), (16, 2.5), (23, 1.8), (11, 1.8), (3, 1.8), (27, 1.5), (8, 1.5), (12, 0.6), (26, 0.5), (10, 0.7)] { w[k] = Float(x) } }
         let young = stage == .social || stage == .juvenile || (cocker && stage != .senior && stage != .mature)
@@ -2850,6 +2863,7 @@ final class Dog {
         for k in [12, 13, 14, 21, 26] { w[k] *= playK }
         if sick || p.energy < 0.3 { for k in [1, 2, 7, 15, 23] { w[k] *= 1.8 } }
         if p.ill == "ear" { w[25] *= 4; w[20] *= 4 }          // 외이염: 머리를 털고 귀를 긁음 (0.13.84)
+        stateWeights(&w, p)
         for h in fidgetHist where h / 100 == 0 && h < w.count { w[h] *= 0.15 }
         var r = 30
         for _ in 0..<6 {
@@ -2889,8 +2903,23 @@ final class Dog {
         case 27: anim.overlay("nod")
         case 28: if anim.posture == "stand" { anim.play("look_back", then: "stand") } else { anim.overlay("look_l") }
         case 29: anim.setPosture("stand")
+        case 31: anim.overlay("pant")
+        case 32: anim.setPosture(stage == .senior ? "rest" : "down"); fx("sigh", gain: -22); anim.overlay("look_down"); until = s.now + 5
         default: anim.overlay(Bool.random() ? "ear_perk" : "look_up")
         }
+    }
+
+    /// 0.13.85 상태가 몸짓에 드러나게 (강아지 몸짓 무게): 게이지를 보지 않아도 무엇이 필요한지 알 수 있게, 모자랄수록 더 자주
+    /// 더러움 → 긁기·몸 털기 / 배고픔 → 입맛 다시기·냄새 / 목마름 → 헐떡임·입맛 다시기 / 심심함 → 엎드려 한숨 / 외로움 → 사람 쪽 갸웃
+    private func stateWeights(_ w: inout [Float], _ p: PetState) {
+        let d = max(0, 0.75 - p.clean) / 0.75                       // 15/20 단계부터 조금씩, 가장 더러우면 가장 자주
+        if d > 0 { for k in [6, 20] { w[k] *= 1 + 5 * d }; for k in [4, 19, 25] { w[k] *= 1 + 3 * d } }
+        let hungry = max(0, 0.4 - p.food) / 0.4
+        if hungry > 0 && stage != .senior { w[15] *= 1 + 4 * hungry; w[9] *= 1 + 2 * hungry; w[10] *= 1 + 2 * hungry }
+        let thirsty = age >= 21 ? max(0, 0.4 - p.water) / 0.4 : 0
+        if thirsty > 0 { w[31] = 4 * thirsty; if stage != .senior { w[15] *= 1 + 2 * thirsty } }
+        if p.fun < 0.3 && p.ill.isEmpty && stage.rawValue >= Stage.social.rawValue { w[32] = 3 * (0.3 - p.fun) / 0.3 + 0.5 }
+        if p.love < 0.4 { w[16] *= 2; w[27] *= 0.5 }
     }
 
     // MARK: 잠
@@ -5880,6 +5909,9 @@ extension Dog {
         if p.water < (cat ? 0.62 : 0.55), age >= 21, let f = s.props.first(where: { $0.base == "fountain" && $0.heldBy == nil && $0.fill > 0.05 }),
            simd_distance(f.pos, pos) < 8, !others.contains(where: { $0.act == .drink && $0.drinkingFrom === f }) { target = f; begin(.drink); return }
         if p.water < 0.5, let b = s.own("bowl_water", pid), b.fill > 0.05, age >= 21 { target = b; begin(.drink); return }
+        // 0.13.85: 목마른데 물그릇이 비었으면 밥그릇처럼 빈 그릇 앞에 가서 코로 밀고 사람을 보며 조름 (전엔 그냥 사람에게 와서 낑낑만)
+        if p.water < 0.3, age >= 21, now > nextVoice, let b = s.own("bowl_water", pid), b.fill <= 0.05,
+           !s.props.contains(where: { $0.base == "fountain" && $0.fill > 0.05 }) { nextVoice = now + 25; target = b; begin(.drink); return }
         let dUser = simd_distance(pos, s.userPos)
         if (p.food < 0.25 || (p.water < 0.25 && age >= 21) || p.love < 0.22 + 0.16 * Float(nature)) && dUser > 0.9 { begin(.come); return }
         if useHomeThings(p) { return }
@@ -5978,6 +6010,14 @@ extension Dog {
         let playK: Float = sick ? 0.1 : (0.3 + min(1, p.energy * 1.4) * 0.7)
         cw[18] *= playK; cw[19] *= playK
         if sick || p.energy < 0.3 { for k in [2, 3, 4, 11, 12, 20] { cw[k] *= 1.8 } }
+        // 0.13.85 상태가 몸짓에 드러나게 (고양이): 더러울수록 그루밍·긁기가 잦고(그루밍으로 청결이 오르지는 않음 — 씻겨 줘야 함),
+        // 배고프거나 목마르면 입맛 다시기, 심심하면 식빵 자세로 멍하니
+        cw += [0, 0]                                                // 24 입맛 다시기 · 25 멍하니
+        let d = max(0, 0.75 - p.clean) / 0.75
+        if d > 0 { for k in [5, 6, 7, 8, 9] { cw[k] *= 1 + 3 * d }; cw[17] *= 1 + 3 * d }
+        let want = max(max(0, 0.4 - p.food), age >= 21 ? max(0, 0.4 - p.water) : 0) / 0.4
+        if want > 0 { cw[24] = 3 * want }
+        if p.fun < 0.3 && !sick && stage.rawValue >= Stage.social.rawValue { cw[25] = 2.5 * (0.3 - p.fun) / 0.3 + 0.5 }
         switch pickFidget(cw, set: 1) {
         case 0, 1: anim.setPosture("sit")
         case 2, 3: anim.setPosture("loaf")
@@ -5998,6 +6038,8 @@ extension Dog {
         case 20: if p.energy < 0.5 { anim.overlay("sleepy") } else { anim.overlay("tilt_r") }
         case 21: if anim.posture == "stand" { anim.play("look_back", then: "stand") } else { anim.overlay("look_l") }
         case 22: anim.overlay("sneeze")
+        case 24: anim.overlay("lick_lips")
+        case 25: anim.setPosture("loaf"); anim.overlay(Bool.random() ? "look_l" : "look_down"); until = s.now + 5
         default: anim.overlay("shake_head")
         }
     }

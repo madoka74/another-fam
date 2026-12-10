@@ -159,7 +159,10 @@ final class DogSkin {
 
     private static func shellMat(_ k: Int, clean: Float, thin: Float, kind: Kind = .dog, zone: Int = 0, dark: Float = 0, fur: String = "fur", look: String = "") -> RealityKit.Material {
         let t = Float(k) / Float(N - 1)
-        let dirt = SIMD3<Float>(0.80, 0.74, 0.62)
+        // 0.13.85 더러움 20단계 (clean 은 setTone 에서 0.05 단위로 맞춰 옴): 전엔 가장 더러워도 흰 털이 살짝 누레지는 정도(10단계)라 거의 구분이 안 갔음.
+        // 이제 더러울수록 ① 흙빛(회갈색)으로 어두워지고 ② 털끝이 뭉쳐 듬성해 보이며(가닥 문턱 ↑) ③ 끝으로 갈수록 덜 밝아짐(먼지가 앉은 끝털)
+        let dirty = max(0, min(1, 1 - clean))
+        let dirt = SIMD3<Float>(0.66, 0.60, 0.50)
         var base = SIMD3<Float>(0.80 + 0.20 * t, 0.75 + 0.24 * t, 0.70 + 0.27 * t)
         if kind == .cat {
             // 페르시안 털: 뿌리는 그늘진 크림, 끝으로 갈수록 밝은 흰색 (0.12.8: 뿌리를 조금 어둡게 해 털 속 깊이가 보이게)
@@ -180,7 +183,7 @@ final class DogSkin {
             }
         }
         if look == "cocker" { base = cockerZone[max(0, min(2, zone))] * (0.82 + 0.18 * t) }
-        let mixv: SIMD3<Float> = dirt + (SIMD3<Float>(1, 1, 1) - dirt) * clean
+        let mixv: SIMD3<Float> = SIMD3<Float>(1, 1, 1) - (SIMD3<Float>(1, 1, 1) - dirt) * (dirty * (0.75 + 0.25 * t))
         let c: SIMD3<Float> = base * mixv
         var m = PhysicallyBasedMaterial()
         m.roughness = .init(floatLiteral: 0.92)
@@ -195,7 +198,7 @@ final class DogSkin {
             pc.sampler = repeatSampler
             // 털 가닥 = 높이 무늬가 문턱을 넘는 곳. 그 자리는 완전히 불투명(0 아니면 1인 겹마다의 무늬)
             // 0.5.0 까지: 높이 무늬를 그대로 불투명도로 써서, 문턱을 넘은 가닥도 높이값(0.1~0.9)만큼 반투명 → 몸이 비쳐 보였음
-            let thr = min(0.95, 0.08 + 0.84 * t * t + thin * 0.12 * t)
+            let thr = min(0.95, 0.08 + 0.84 * t * t + thin * 0.12 * t + dirty * dirty * 0.10 * t)
             m.baseColor = .init(tint: color(c), texture: pc)
             if let mk = mask(thr, fur) {
                 var pm = MaterialParameters.Texture(mk)
@@ -300,11 +303,13 @@ final class DogSkin {
     /// 털 빛깔 (깨끗함·노견 성김·아기 고양이 끝털 짙음)
     func setTone(clean: Float, thin: Float, age: Double = 400) {
         let dk: Float = D.kind == .cat ? (Q.interp(Float(age), [0, 90, 365], [1, 0.5, 0]) * 4).rounded() / 4 : 0
-        let key = (clean * 10).rounded() + (thin * 4).rounded() * 100 + dk * 10000
+        let step = Float(PetState.cleanStep(clean))                 // 0.13.85: 게이지와 같은 20단계 (전엔 10단계)
+        let key = step + (thin * 4).rounded() * 100 + dk * 10000
         guard key != tone else { return }
+        let cq = step / 20
         tone = key
         dark = dk
-        for k in 0..<DogSkin.N { shells[k].model?.materials = mats(k, clean: clean, thin: thin) }
+        for k in 0..<DogSkin.N { shells[k].model?.materials = mats(k, clean: cq, thin: thin) }
     }
 
     // MARK: 얼굴 (눈·눈꺼풀·코·입 안·혀)
