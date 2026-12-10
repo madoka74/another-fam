@@ -4760,6 +4760,8 @@ final class Dog {
     /// 하우스 안에 있다가 다른 일(부름·밥 등)로 바뀌면 먼저 입구로 걸어 나옴 (벽을 뚫고 길찾기로 나가지 않게)
     private var houseExit: SIMD2<Float>?
     private var stairPend: Perch?
+    /// 공에서 떨어진 간식 조각 (0.13.87) — 바닥을 데굴데굴 구르다 멈춤
+    private var kibble: ModelEntity?, kibPos = SIMD3<Float>(0, 0, 0), kibVel = SIMD2<Float>(0, 0)
     /// 바구니 안에서 꺼내려는 장난감 · 꺼낸 뒤 이어 할 일 (0.13.86)
     private var boxWant: Prop?, boxThen: Act?
     /// 이 면(소파 등)에 붙여 둔 계단 — 윗칸 뒤 끝이 면 가장자리에서 30cm 안이고 면이 윗칸보다 높을 때
@@ -5625,8 +5627,6 @@ extension Dog {
             if !b.hiddenFor(kind).isEmpty && actT < 60 { phase = 0; actT = 0 } else { anim.overlay("lick_lips"); begin(.idle, for: 2) }
         }
     }
-    /// 공에서 떨어진 간식 조각 (0.13.86) — 바닥을 데굴데굴 구르다 멈춤
-    private var kibble: ModelEntity?, kibPos = SIMD3<Float>(0, 0, 0), kibVel = SIMD2<Float>(0, 0)
     private func rollKibble(_ dt: Float) {
         guard let k = kibble, k.isEnabled else { return }
         if act != .scratch { k.isEnabled = false; return }       // 다른 일로 바뀌면(먹지 못함) 치움
