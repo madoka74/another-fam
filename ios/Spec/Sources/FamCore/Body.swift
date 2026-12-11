@@ -30,6 +30,10 @@ struct PetBody: Sendable, Equatable, CustomStringConvertible {
     /// 앞발 ~ 뒷발 (네 발이 한 면에 서려면 그 면이 이만큼 깊어야)
     var pawSpan: Float { 0.20 * g }
     var length: Float { rear + nose }
+    /// 바구니에 고개 넣기 자세(box_reach — tools/dog_anim.py 의 뼈로 잰 값, 0.13.96): 몸 가운데에서 머리 관절·입까지 앞·높이.
+    /// 가슴을 벽에 대고 목을 빼 넘길 때 머리 관절이 벽 위를 넘고 입은 벽 안쪽 바닥 가까이로 내려감
+    var reachHead: SIMD2<Float> { SIMD2<Float>(cat ? 0.141 : 0.151, cat ? 0.117 : 0.122) * g }
+    var reachMouth: SIMD2<Float> { SIMD2<Float>(cat ? 0.154 : 0.159, cat ? 0.055 : 0.058) * g }
     /// 한 번에 뛰어오르는 높이 · 뛰어내리는 높이 (Dog.jumpUpMax · jumpDownMax 와 같은 값)
     var jumpUp: Float { (cat ? 1.45 : (cocker ? 0.55 : 0.5)) * g }
     var jumpDown: Float { (cat ? 1.1 : 0.62) * g + 0.25 }

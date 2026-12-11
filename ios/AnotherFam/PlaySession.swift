@@ -1923,9 +1923,9 @@ final class PlaySession {
             guard p.kind != .toy && p.kind != .tool && !p.inMouth, !["bed", "litterbox"].contains(p.base), let pl = p.placed else { continue }
             // 0.13.90: 모든 바닥 물건은 정의서 조각을 몸 반폭 + 걸음 여유만큼 넓힌 원들로 (Fit.navCircles — 자동 검사가 이 원 밖을 걷는 몸이
             // 물건에 묻히지 않는지 봄). 입구가 있는 물건(하우스·터널)은 바깥 둘레 전체 — 드나들기는 입구 길로만.
-            // 그릇·물그릇은 머리가 위로 넘어가므로 3cm 만 (몸은 Dog.clearBody 가 마저 밀어냄 — 0.10.3)
-            let small = ["bowl_food", "bowl_water", "fountain"].contains(p.base)
-            ex.append(contentsOf: Fit.navCircles(pl, pad: small ? 0.03 : 0.14))
+            // 0.13.96: 그릇·물그릇도 다른 물건과 같은 여유 — 전엔 '머리가 위로 넘어간다'며 3cm 만 둬, 길이 그릇 바로 곁(몸 반폭보다 가까이)을
+            // 지나 몸이 그릇을 걸치고 지나갔음. 먹으러 갈 땐 travel 이 목표가 든 원을 목표까지 줄여 그릇 앞에 섬
+            ex.append(contentsOf: Fit.navCircles(pl, pad: 0.14))
         }
         // 내 몸 (0.12.8 다시 씀): 스캔 그물에 사람은 안 잡히므로 몸 캡슐(updateBody)을 길찾기에서 비켜 갈 원으로 (뿌리 자리 + 5cm)
         var bodyCircles: [(c: SIMD2<Float>, r: Float)] = []
@@ -2580,12 +2580,20 @@ final class PlaySession {
         if laserOn, let d = laserDot { return (d.position(relativeTo: nil), laserSpeed) }
         return nil
     }
+    /// 깃털·빨간 점이 움직이는 빠르기 (세계, m/s) — 고양이가 갈 자리를 앞질러 봄 (0.13.96)
+    func wandVel() -> SIMD3<Float> {
+        if let w = props.first(where: { $0.item == "wand" && $0.heldBy != nil }) { return w.tipV }
+        return laserOn ? laserVel : .zero
+    }
+    /// 빨간 점이 처음 비친 때 (갑자기 나타난 점에 눈이 감 — 0.13.96)
+    @ObservationIgnored private(set) var laserOnAt: Double = 0
     @ObservationIgnored private var fountainSoundAt: Double = 0
     // MARK: 레이저 포인터 (0.13.84)
     /// 손에 든 포인터 앞(-z)으로 곧게 비춰 처음 닿는 면(바닥·가구·벽)에 빨간 점. 팸·손에 든 것은 지나감
     @ObservationIgnored private(set) var laserDot: ModelEntity?
     @ObservationIgnored private(set) var laserOn = false
     @ObservationIgnored private(set) var laserSpeed: Float = 0
+    @ObservationIgnored private(set) var laserVel = SIMD3<Float>(0, 0, 0)
     @ObservationIgnored private var laserPrev = SIMD3<Float>(0, 0, 0)
     /// 마지막으로 점이 있던 자리·때 (포인터를 내려놓은 뒤 고양이가 그 둘레를 찾아봄)
     @ObservationIgnored private(set) var laserLast: (p: SIMD3<Float>, at: Double)?
@@ -2611,7 +2619,12 @@ final class PlaySession {
         }
         guard let h = hit, let d = laserDot else { laserOn = false; laserDot?.isEnabled = false; return }
         let p = h.p + h.n * 0.003
-        laserSpeed = laserSpeed * 0.8 + 0.2 * (dt > 1e-4 ? simd_distance(p, laserPrev) / dt : 0)
+        if !laserOn { laserPrev = p; laserVel = .zero; laserSpeed = 0; laserOnAt = now }
+        // 0.13.96: 빠르기는 0.3초 남짓으로 고르게 (전엔 0.8 섞기라 한 화면 튐에 크게 흔들려, 바로 옆에서 살살 움직여도 '멈춘 점'으로 보고 반응하지 않았음)
+        let v = dt > 1e-4 ? (p - laserPrev) / dt : SIMD3<Float>(0, 0, 0)
+        let k = min(1, dt / 0.25)
+        laserVel += (v - laserVel) * k
+        laserSpeed = simd_length(laserVel)
         laserPrev = p
         d.setPosition(p, relativeTo: nil)
         d.isEnabled = true

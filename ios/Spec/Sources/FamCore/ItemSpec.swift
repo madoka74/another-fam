@@ -129,6 +129,10 @@ enum Specs {
     }
 
     // 하우스 (0.13.83): 62×56cm, 벽 42cm, 박공지붕, 앞(+z) 입구 36×39cm, 안 방석 4cm
+    /// 장난감 바구니 (0.13.96): 벽 높이 · 벽 두께 · 바닥 두께 · 바깥 반 크기
+    static let toyboxWall: Float = 0.09, toyboxWallT: Float = 0.015, toyboxFloor: Float = 0.015
+    static let toyboxHalf = SIMD2<Float>(0.20, 0.15)
+
     static let houseHalf = SIMD2<Float>(0.31, 0.28), houseWall: Float = 0.42, houseDoorHalf: Float = 0.18, houseDoorTop: Float = 0.39, houseFloor: Float = 0.04
 
     static let all: [ItemSpec] = [
@@ -143,8 +147,9 @@ enum Specs {
                           Block(c: SIMD2<Float>(0, -0.125), h: SIMD2<Float>(0.18, 0.125), y0: 0.14, y1: 0.28)],
                  decks: [Deck(c: SIMD2<Float>(0, 0.155), y: 0.14, half: SIMD2<Float>(0.16, 0.08), depth: 0.25, stair: 1),
                          Deck(c: SIMD2<Float>(0, -0.125), y: 0.28, half: SIMD2<Float>(0.16, 0.10), depth: 0.25, stair: 2)]),
-        // 장난감 바구니: 40×30cm, 벽 18cm (머리는 넘어감 — 바구니 안 장난감은 벽 앞에서 머리를 넣어 꺼냄)
-        ItemSpec(base: "toybox", blocks: [Block(c: .zero, h: SIMD2<Float>(0.20, 0.15), y0: 0, y1: 0.18)]),
+        // 장난감 바구니: 40×30cm, 벽 9cm (0.13.96: 18cm → 9cm) — 가슴을 벽에 대고 목을 넘겨 벽 곁 장난감을 물어 꺼냄 (Fit.boxReach).
+        // 몸이 작아 머리가 벽을 못 넘거나 장난감이 벽에서 멀면 꺼내 달라고 사람을 봄
+        ItemSpec(base: "toybox", blocks: [Block(c: .zero, h: SIMD2<Float>(0.20, 0.15), y0: 0, y1: toyboxWall)]),
         // 하우스: 뒤·옆 벽(지붕까지), 입구 양옆 벽, 입구 위 상인방, 지붕 (안은 비어 입구로만 드나듦)
         ItemSpec(base: "house",
                  blocks: [Block(c: SIMD2<Float>(0, -0.265), h: SIMD2<Float>(0.31, 0.015), y0: 0, y1: 0.6),

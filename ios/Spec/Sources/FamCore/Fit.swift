@@ -32,17 +32,20 @@ enum Fit {
     }
 
     /// 몸(엉덩이 ~ 가슴 또는 코, 반폭)이 물건 조각들에 들어간 깊이의 합과 밀어낼 쪽.
-    /// · 위아래: 몸(발 + 4cm ~ 키)과 높이가 겹치는 조각만 — 발 높이 4cm 아래 조각(받침·딛고 선 면)은 넘어감
+    /// · 위아래: 몸(발 + 5mm ~ 키)과 높이가 겹치는 조각만 — 발 높이 5mm 아래 조각(딛고 선 면)은 넘어감 (0.13.96: 4cm 였음)
     /// · 앞 끝: 조각 꼭대기가 키의 3/4 보다 낮으면 머리가 위로 넘어가 가슴까지만, 높으면 코끝까지
     /// · 밀어낼 쪽: 몸 가운데가 있는 쪽 (얇은 벽에서 끝점마다 반대로 밀려 벽을 넘거나 갇히지 않게)
     /// · 뒤 끝: 조각 꼭대기가 엉덩이 높이(키의 60%)보다 낮으면 엉덩이가 위로 넘어가 뒷발까지만 (계단 윗칸 앞에 선 몸)
     /// · 몸 끝은 잰 길이 그대로 (끝 원의 반지름만큼 안쪽에서 시작)
     /// noseCap: 코 대신 가슴까지만 (길찾기 검사 — 앞은 걸음 판정이 봄)
     /// headDown: 고개를 숙여 입을 바닥에 댄 몸 — 앞 끝은 입 (코끝이 앞으로 나가지 않음)
-    /// step: 발밑에서 이만큼 높이까지의 조각은 디디거나 넘는 것으로 봄 (걸을 땐 4cm — 그릇 테·문턱, 공중에선 2cm — 발을 접음)
+    /// step: 발밑에서 이만큼 높이까지의 조각은 디딘 면으로 봄 (걸을 땐 5mm — 올라선 판·발판, 공중에선 2cm — 발을 접음).
+    /// 0.13.96: 걸을 때 4cm → 5mm. 높이 4.5cm 그릇이 4cm 넘기와 5mm 차이뿐이라, 스캔 바닥이 자리마다 1~3cm 다른 곳에서 팸 발이 그릇 놓인 바닥보다
+    /// 5mm 만 높아도 그릇이 통째로 '넘는 것'이 되어 몸이 그릇을 뚫고 지나갔음. 실제 팸은 그릇을 넘어 다니지 않음 — 올라서는 면(발판·바퀴 받침)은
+    /// 발 높이가 그 면까지 오르므로(supportY) 그대로 디딤
     /// 머리·엉덩이 높이는 자세대로 (0.13.93): 서 있으면 턱이 키의 75%·엉덩이 60%, 누우면 턱이 누운 키의 30%·엉덩이 35% —
     /// 0.13.92 까지는 누워도 선 자세 높이로 봐, 낮은 계단 칸에 누운 코카의 머리가 칸 옆면에 묻혀도 겹침으로 세지 않았음
-    static func overlap(_ b: PetBody, _ p: Pose, _ items: [Placed], noseCap: Bool = false, headDown: Bool = false, step: Float = 0.04) -> (pen: Float, push: SIMD2<Float>) {
+    static func overlap(_ b: PetBody, _ p: Pose, _ items: [Placed], noseCap: Bool = false, headDown: Bool = false, step: Float = 0.005) -> (pen: Float, push: SIMD2<Float>) {
         let f = SIMD2<Float>(sin(p.yaw), cos(p.yaw))
         let wid = p.lying ? b.lyingHalfW : b.halfW
         let top = p.footY + (p.lying ? b.lyingHeight : b.height)
@@ -401,4 +404,34 @@ enum Fit {
         }
         return out
     }
+
+    // MARK: 바구니에서 꺼내기 (0.13.96)
+    /// 바구니 안 장난감(물 자리 p — 세계, 높이 포함)을 고개만 넣어 물 수 있는 선 자리·방향. 가슴을 벽 바깥 면에 대고(0.5cm) 목을 넘김.
+    /// 머리 관절이 벽 위(1.2cm 여유)를 넘어야 하고, 입이 닿는 자리(입 높이·벽 안쪽으로 들어간 거리)가 장난감과 3cm 안이어야 함 — 네 벽 중 가장 맞는 곳.
+    /// 몸이 작아 머리가 벽을 못 넘거나 장난감이 벽에서 멀면 nil (실제 팸처럼 못 꺼냄 — 사람에게 꺼내 달라고 함)
+    static func boxReach(_ b: PetBody, box: Placed, toy p: SIMD3<Float>, footY: Float, tol: Float = 0.03) -> (at: SIMD2<Float>, yaw: Float, err: Float)? {
+        let H = Specs.toyboxWall, T = Specs.toyboxWallT, hf = Specs.toyboxHalf
+        guard footY + b.reachHead.y >= box.y + H + 0.012 else { return nil }
+        let l = box.local(SIMD2<Float>(p.x, p.z))
+        let mouthIn = b.reachMouth.x - (b.chest + 0.005) - T          // 입이 벽 안쪽 면에서 들어간 거리
+        guard mouthIn > 0.005 else { return nil }
+        let dy = abs(p.y - (footY + b.reachMouth.y))
+        var best: (SIMD2<Float>, Float, Float)?
+        // 네 벽: 바깥 방향(물건 기준)과 그 벽의 반 길이·가운데까지 거리
+        for (n, half, off) in [(SIMD2<Float>(1, 0), hf.y, hf.x), (SIMD2<Float>(-1, 0), hf.y, hf.x), (SIMD2<Float>(0, 1), hf.x, hf.y), (SIMD2<Float>(0, -1), hf.x, hf.y)] {
+            let along = SIMD2<Float>(-n.y, n.x)
+            let tIn = off - T - simd_dot(l, n)                          // 장난감이 이 벽 안쪽 면에서 들어간 거리
+            let s = max(-(half - T - b.halfW * 0.5), min(half - T - b.halfW * 0.5, simd_dot(l, along)))
+            let side = abs(simd_dot(l, along) - s)
+            let e = ((tIn - mouthIn) * (tIn - mouthIn) + dy * dy + side * side).squareRoot()
+            guard e <= tol else { continue }
+            if best == nil || e < best!.2 {
+                let st = n * (off + b.chest + 0.005) + along * s          // 몸 가운데 (물건 기준)
+                let w = box.world(st), wn = box.worldDir(-n)
+                best = (w, atan2(wn.x, wn.y), e)
+            }
+        }
+        return best.map { (at: $0.0, yaw: $0.1, err: $0.2) }
+    }
+
 }

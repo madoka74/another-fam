@@ -688,6 +688,10 @@ clip("dig", [(0, S(BOW, pitch=.3, wag=.5, nk=(.2, 0, 0), hd=(.3, 0, 0))), (1.2, 
      mod=lambda s, t: dict(s, FL=(.0, .02 + .02 * max(0, np.sin(2 * np.pi * t / .24)), .05 + .04 * np.cos(2 * np.pi * t / .24), -.6), FR=(.0, .02 + .02 * max(0, np.sin(2 * np.pi * t / .24 + np.pi)), .05 + .04 * np.cos(2 * np.pi * t / .24 + np.pi), -.6)),
      events=[(i * .12, "scratch") for i in range(10)], tag="act")
 hold("sniff_ground", S(pitch=.12, nk=(.85, 0, 0), hd=(.55, 0, 0), tail=(-.2, 0), wag=.3), 2.4, mod=chain(osc("hd", .16, 1.25, idx=1), osc("nk", .05, 3.3, idx=0), osc("dz", .004, .8)), events=[(.3, "sniff"), (1.1, "sniff"), (1.9, "sniff")], tag="act")
+# 0.13.96 바구니에 고개 넣기: 앞가슴을 바구니 벽에 대고 목을 앞으로 길게 빼 벽 너머로 넘긴 뒤 코를 바구니 바닥 쪽으로 (머리는 말아 넣지 않음 —
+# sniff_ground·pick_up 처럼 머리를 말면 입이 가슴 밑으로 와 벽 너머에 닿지 않음). 앱이 입 높이를 장난감까지 더 숙임(dip) — 머리·목이 벽에 닿으면 멈춤
+hold("box_reach", S(pitch=.25, dy=-.01, nk=(.7, 0, 0), hd=(0., 0, 0), raw=1, tail=(-.1, 0), wag=.3) if CAT else S(pitch=.15, dy=-.025, nk=(1.0, 0, 0), hd=(.05, 0, 0), tail=(-.1, 0), wag=.3),
+     2.0, mod=osc("nk", .03, 1.6, idx=0), events=[(.5, "sniff"), (1.4, "sniff")], tag="act")
 EAT = S(pitch=.1, nk=(.8, 0, 0), hd=(.42, 0, 0), tail=(-.1, 0), wag=.5)
 # 0.12.8: 먹는 모습이 소리 말고는 거의 안 보였음(고개 끄덕임 ±5°·하나뿐이라 그릇 테두리·볼 털에 가려짐) →
 # 한 입마다 고개를 크게 숙였다 들고(±9°, 목도 함께), 씹을 땐 고개를 옆으로 기울이며(어금니 쪽으로 씹음) 귀·꼬리도 따라 움직임

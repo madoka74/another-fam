@@ -209,6 +209,43 @@ final class ItemFitTests: XCTestCase {
     }
 
     /// 겹침 판정 기본: 물건에서 멀면 0, 물건 위(면 높이)에 서면 그 면 조각은 넘어감, 낮은 물건엔 머리가 넘어감
+    /// [사용자 0.13.96] 밥그릇·물그릇을 몸이 뚫고 지나감: 스캔 바닥은 자리마다 1~3cm 달라, 팸 발이 물건 놓인 바닥보다 조금 높거나 낮아도
+    /// 바닥에 놓인 모든 조각(1.5cm 넘는 것)은 그 위에 선 몸과 겹침으로 세야 (넘어 다니는 물건 없음 — 올라선 면만 디딤)
+    func testUnevenFloor() {
+        for s in Specs.all {
+            let it = Placed(s, at: SIMD2<Float>(0.2, -0.1), yaw: 0.5, y: 0.01)
+            for k in s.blocks where k.y0 < 0.01 && k.y1 - k.y0 >= 0.015 {
+                let c = it.world(k.c)
+                for b in PetBody.samples {
+                    for dy: Float in [-0.02, 0, 0.015, 0.03] where it.y + dy < it.y + k.y1 - 0.01 {
+                        let pen = Fit.overlap(b, Fit.Pose(at: c, yaw: 0.3, footY: it.y + dy), [it]).pen
+                        XCTAssertGreaterThan(pen, 0, "\(s.base) 조각(높이 \(k.y1)) 위 \(b) 발 높이 \(dy) — 겹침으로 안 셈")
+                    }
+                }
+            }
+        }
+    }
+
+    /// [사용자 0.13.96] 장난감 바구니: 몸이 바구니를 뚫거나 테두리 곁에서 고개만 숙여도 장난감이 입에 들어오던 것 — 고개를 실제로 넘겨 입이 닿는
+    /// 자리에서만 꺼냄. 다 큰 팸은 벽 곁 장난감을 꺼내고(선 몸은 바구니에 묻히지 않음), 가운데 장난감·머리가 벽을 못 넘는 어린 몸은 못 꺼냄
+    func testToyboxReach() {
+        let box = place("toybox", SIMD2<Float>(0.3, -0.2), yaw: 0.4)
+        for b in [PetBody(cat: false, g: 1.0), PetBody(cat: true, g: 1.0), PetBody(cat: false, cocker: true, g: 1.55)] {
+            let mouthIn = b.reachMouth.x - (b.chest + 0.005) - Specs.toyboxWallT
+            let l = SIMD2<Float>(Specs.toyboxHalf.x - Specs.toyboxWallT - mouthIn, 0.03)
+            let w = box.world(l)
+            guard let r = Fit.boxReach(b, box: box, toy: SIMD3<Float>(w.x, b.reachMouth.y, w.y), footY: 0) else { XCTFail("\(b) 벽 곁 장난감을 못 꺼냄"); continue }
+            let pen = Fit.overlap(b, Fit.Pose(at: r.at, yaw: r.yaw, footY: 0), [box]).pen
+            XCTAssertLessThanOrEqual(pen, 0.002, "\(b) 꺼내려 선 몸이 바구니에 묻힘")
+            let c = box.world(.zero)
+            XCTAssertNil(Fit.boxReach(b, box: box, toy: SIMD3<Float>(c.x, 0.04, c.y), footY: 0), "\(b) 바구니 한가운데 장난감에 입이 닿으면 안 됨")
+        }
+        for b in [PetBody(cat: true, g: 0.45), PetBody(cat: false, g: 0.42)] {
+            let w = box.world(SIMD2<Float>(0.17, 0))
+            XCTAssertNil(Fit.boxReach(b, box: box, toy: SIMD3<Float>(w.x, 0.03, w.y), footY: 0), "\(b) 머리가 벽을 못 넘는 어린 몸이 꺼내면 안 됨")
+        }
+    }
+
     func testOverlapBasics() {
         let bowl = place("bowl_food", .zero)
         let b = PetBody(cat: false, g: 1.0)

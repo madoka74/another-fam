@@ -646,16 +646,17 @@ final class Prop {
             }
             r = 0.09; shape = ShapeResource.generateBox(size: SIMD3<Float>(0.16, 0.035, 0.11)).offsetBy(translation: SIMD3<Float>(0, 0.0175, 0)); mass = 0.05
         case "toybox":
-            // 장난감 바구니: 40×30cm, 높이 18cm 짠 바구니(위가 열림)
+            // 장난감 바구니: 40×30cm 짠 바구니(위가 열림). 0.13.96: 벽 18cm → 9cm (Specs.toyboxWall — 팸이 고개를 넘겨 꺼낼 수 있게)
             let wv = Geo.fabric("weave", SIMD3<Float>(0.72, 0.58, 0.40))
-            add(.generateBox(width: 0.40, height: 0.015, depth: 0.30, cornerRadius: 0.006), wv, at: SIMD3<Float>(0, 0.0075, 0))
-            for sx: Float in [-1, 1] { add(.generateBox(width: 0.015, height: 0.18, depth: 0.30, cornerRadius: 0.006), wv, at: SIMD3<Float>(sx * 0.1925, 0.09, 0)) }
-            for sz: Float in [-1, 1] { add(.generateBox(width: 0.40, height: 0.18, depth: 0.015, cornerRadius: 0.006), wv, at: SIMD3<Float>(0, 0.09, sz * 0.1425)) }
+            let H = Specs.toyboxWall, T = Specs.toyboxWallT
+            add(.generateBox(width: 0.40, height: Specs.toyboxFloor, depth: 0.30, cornerRadius: 0.006), wv, at: SIMD3<Float>(0, Specs.toyboxFloor / 2, 0))
+            for sx: Float in [-1, 1] { add(.generateBox(width: T, height: H, depth: 0.30, cornerRadius: 0.006), wv, at: SIMD3<Float>(sx * (0.20 - T / 2), H / 2, 0)) }
+            for sz: Float in [-1, 1] { add(.generateBox(width: 0.40, height: H, depth: T, cornerRadius: 0.006), wv, at: SIMD3<Float>(0, H / 2, sz * (0.15 - T / 2))) }
             r = 0.24; mass = 1
-            shape = ShapeResource.generateBox(size: SIMD3<Float>(0.40, 0.015, 0.30)).offsetBy(translation: SIMD3<Float>(0, 0.0075, 0))
+            shape = ShapeResource.generateBox(size: SIMD3<Float>(0.40, Specs.toyboxFloor, 0.30)).offsetBy(translation: SIMD3<Float>(0, Specs.toyboxFloor / 2, 0))
             var cs: [ShapeResource] = [shape]
-            for sx: Float in [-1, 1] { cs.append(ShapeResource.generateBox(size: SIMD3<Float>(0.015, 0.18, 0.30)).offsetBy(translation: SIMD3<Float>(sx * 0.1925, 0.09, 0))) }
-            for sz: Float in [-1, 1] { cs.append(ShapeResource.generateBox(size: SIMD3<Float>(0.40, 0.18, 0.015)).offsetBy(translation: SIMD3<Float>(0, 0.09, sz * 0.1425))) }
+            for sx: Float in [-1, 1] { cs.append(ShapeResource.generateBox(size: SIMD3<Float>(T, H, 0.30)).offsetBy(translation: SIMD3<Float>(sx * (0.20 - T / 2), H / 2, 0))) }
+            for sz: Float in [-1, 1] { cs.append(ShapeResource.generateBox(size: SIMD3<Float>(0.40, H, T)).offsetBy(translation: SIMD3<Float>(0, H / 2, sz * (0.15 - T / 2)))) }
             shapes = cs
         case "fountain":
             // 흐르는 물그릇: 흰 둥근 받침(지름 24cm, 높이 6cm) + 물 담긴 넓은 그릇 + 가운데 꽃잎 모양 꼭지에서 물이 퐁퐁 넘쳐 흐름
@@ -1488,7 +1489,7 @@ final class Prop {
         case "scratcher": return SIMD3<Float>(0.11, 0.025, 0.225)
         case "steps": return SIMD3<Float>(0.18, 0.14, 0.25)
         case "fountain": return SIMD3<Float>(0.12, 0.045, 0.12)
-        case "toybox": return SIMD3<Float>(0.20, 0.09, 0.15)
+        case "toybox": return SIMD3<Float>(0.20, Specs.toyboxWall / 2, 0.15)
         case "catnip": return SIMD3<Float>(0.08, 0.018, 0.055)
         case "tunnel": return SIMD3<Float>(0.16, 0.16, 0.5)
         case "hammock": return SIMD3<Float>(0.25, 0.23, 0.2)

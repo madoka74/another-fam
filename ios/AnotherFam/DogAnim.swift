@@ -86,6 +86,8 @@ final class DogAnimator {
     var speed: Float { gait != nil ? fromSpeed + (cur.speed * rate * growth.g * growth.legY - fromSpeed) * min(1, fade) : 0 }
     /// 실제로 몸이 바닥을 나간 빠르기 (Dog 가 매 화면 넣음) — 걸음 동작 박자를 여기에 맞춤
     var groundSpeed: Float = -1
+    /// 0.13.96: 발밑 바닥이 움직이는 곳(캣휠) — 걸음 박자를 바닥 빠르기에 그대로 묶음 (0.3~1.5배 한계 없음, 바닥이 서면 발도 섬)
+    var beltLock = false
     private var stepK: Float = 1
     /// 그 걸음의 제 빠르기 (m/s, 실제 크기 — 섞는 중 아님)
     /// 동작 한 번 길이 (초, 지금 빠르기로)
@@ -286,8 +288,13 @@ final class DogAnimator {
         if gait != nil, cur.tag == "loco", abs(cur.speed) > 0.01, groundSpeed >= 0 {
             let exp = abs(speed)                         // 지금 내야 할 빠르기 (섞는 중이면 섞인 만큼)
             // 0.13.66: 아래쪽 한계 0.5 → 0.3 — 몸이 거의 안 나가는데(막힘·느린 꺾기) 발은 절반 박자로 계속 디뎌 '제자리 발 동동'으로 보였음
-            let k = exp < 0.03 ? 1 : max(0.3, min(1.5, groundSpeed / exp))
-            stepK += (k - stepK) * min(1, dt * 8)
+            if beltLock {
+                // 캣휠: 디딘 발이 바퀴 바닥과 같은 빠르기로 뒤로 감 — 바퀴가 느리면 발도 느리게, 서면 발도 섬
+                stepK = exp < 0.01 ? 0 : max(0, min(2.5, groundSpeed / exp))
+            } else {
+                let k = exp < 0.03 ? 1 : max(0.3, min(1.5, groundSpeed / exp))
+                stepK += (k - stepK) * min(1, dt * 8)
+            }
             dc = d * stepK
         } else { stepK = 1 }
         let t0 = curT
