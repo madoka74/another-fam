@@ -5068,6 +5068,7 @@ final class Dog {
     private var fromP = SIMD3<Float>(0, 0, 0), toP = SIMD3<Float>(0, 0, 0)
     /// 냄새 맡을 때 (0.13.91 smellTreats) · 캣타워 방울 놀이 (pomStep)
     private var smellAt: Double = 0
+    private var wheelSign: Float = 1, wheelEnd: Double = 0, wheelLv = 0, wheelLvAt: Double = 0, wheelTO = SIMD3<Float>(0, 0, 0)
     /// 지금 하는 일 (다른 팸이 같은 일을 덜 고르게 — crowd) · 캣휠 다시 탈 때
     private(set) var doingKey = "", doingAt: Double = 0
     private var wheelCool: Double = 0
@@ -6459,7 +6460,6 @@ extension Dog {
     /// 캣휠 (0.13.93): 옆에서 뛰어 올라(정의서 공통 단계 '오르기' — 바퀴 테를 뚫지 않는 뛸 자리·높이) 안쪽 바닥에 서서 달리는 쪽(바퀴 축에 직각)으로
     /// 몸을 돌리고 걷거나 달림 — 몸은 제자리, 바퀴가 걸음 빠르기(다리 동작의 빠르기 그대로) ÷ 안쪽 반지름으로 돎(발밑 바닥이 뒤로 감).
     /// 이따금 빠르기를 바꾸거나 멈춰 둘러봄. 다 타면 옆으로 내려섬(정의서 '내리기'), 바퀴는 천천히 멈춤
-    private var wheelSign: Float = 1, wheelEnd: Double = 0, wheelLv = 0, wheelLvAt: Double = 0, wheelTO = SIMD3<Float>(0, 0, 0)
     private func wheelStep(_ dt: Float, _ w: Prop) {
         guard let pl = w.placed, let dk = pl.spec.decks.first else { begin(.idle, for: 1); return }
         let fy = s.room.floorY ?? pos.y
@@ -6474,7 +6474,7 @@ extension Dog {
             let plan = Fit.planUp(petBody, items: propItems(), land: deck, from: xz, floorY: fy, ok: walkOK)
             nav.extra = exSaved
             guard let up = plan else { leave(600); return }
-            wheelTO = up.takeoff; plannedRim = up.rim
+            wheelTO = SIMD3<Float>(up.takeoff.x, fy, up.takeoff.y); plannedRim = up.rim
             phase = 1; actT = 0
         case 1:
             let r = travel(dt, to: SIMD2<Float>(wheelTO.x, wheelTO.z), reach: 0.03, fast: 0)

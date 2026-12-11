@@ -2482,13 +2482,13 @@ final class PlaySession {
             // 0.13.93: 입이 닿는 곳인지는 정의서 공통 단계 '입 대기'(Fit.mouthStand)로 — 지금 있는 팸 중 누구든 장난감에 입이 닿는 몸 자리가 있으면 됨.
             // 0.13.90 까지는 길찾기 칸(살림 둘레 여유 원 포함)으로 봐, 0.13.90 에서 원이 넓어지자 바구니 안·캣타워·계단 곁 장난감이 모두
             // '닿지 않는 곳'이 되어 1.2초마다 위로 튕겨 굴러 나왔음 (바구니 안에서 끝없이 꿈틀·튐, 살림 곁 장난감이 저절로 움직임)
-            let q = SIMD2<Float>(p.pos.x, p.pos.z)
+            let tq = SIMD2<Float>(p.pos.x, p.pos.z)
             let items = props.filter { $0.heldBy == nil && !$0.inMouth && $0.kind != .toy && $0.kind != .tool && $0.entity.isEnabled }.compactMap { $0.placed }
             let exSaved = nav.extra
             nav.extra = []
             var ok = false
             for d in dogs where d.entity.isEnabled {
-                if Fit.mouthStand(d.petBody, at: q, items: items, from: q, footY: fy, ok: { c in nav.walkable(c.x, c.y, body: false) }) != nil { ok = true; break }
+                if Fit.mouthStand(d.petBody, at: tq, items: items, from: tq, footY: fy, ok: { c in nav.walkable(c.x, c.y, body: false) }) != nil { ok = true; break }
             }
             nav.extra = exSaved
             if ok { stuckTries[p.uid] = nil; continue }
