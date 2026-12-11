@@ -210,15 +210,15 @@ final class Prop {
     private var slingSag: Float = 0.04, slingVel: Float = 0
     private var slingLoaded = false
     /// 해먹 천 처짐 (매 화면): 누가 누워 있으면 깊게, 올라탄 순간(빈 → 누움)엔 아래로 툭 쳐서 몇 번 출렁이다 가라앉음 (용수철)
-    func animateHammock(loaded: Bool, dt: Float) {
+    func animateHammock(loaded: Bool, dt: Float, sag: Float? = nil) {
         guard let e = slingE else { return }
         if loaded && !slingLoaded { slingVel -= 0.22 }              // 내려앉는 무게
         if !loaded && slingLoaded { slingVel += 0.12 }              // 뛰어내릴 때 튀어 오름
         slingLoaded = loaded
-        let want = loaded ? Prop.hammockSagFull : Prop.hammockSagEmpty
+        let want = loaded ? (sag ?? Prop.hammockSagFull) : Prop.hammockSagEmpty
         let k: Float = 90, damp: Float = 7
         slingVel += (-(slingSag - want) * k - slingVel * damp) * min(dt, 0.05)
-        slingSag = max(0.02, min(0.11, slingSag - slingVel * min(dt, 0.05)))
+        slingSag = max(0.02, min(0.16, slingSag - slingVel * min(dt, 0.05)))
         e.scale = SIMD3<Float>(1, slingSag, 1)
     }
 

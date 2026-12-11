@@ -2586,6 +2586,18 @@ final class Dog {
                 return
             }
             if pos.y <= landY {
+                // 0.13.94: 캣휠 안에 내려놓으면 — 고양이는 그 자리에서 달릴 쪽으로 몸을 돌려 타고, 강아지는 옆으로 내려섬
+                // (전엔 바퀴 바닥을 소파 같은 '높은 면'으로 보고 그 위에서 놓인 방향 그대로 앉았다 섰다만 되풀이했음)
+                if let w = s.props.first(where: { $0.base == "catwheel" && $0.heldBy == nil && $0.entity.isEnabled
+                        && abs(($0.pos.y + Specs.wheelTrackY) - landY) < 0.04 && $0.top(at: pos).map { abs($0 - Specs.wheelTrackY) < 0.01 } == true }) {
+                    pos.y = landY
+                    fx("thump", gain: -28)
+                    onPerch = nil
+                    target = w
+                    begin(.scratch)
+                    phase = cat && fitsIn("catwheel") ? 4 : 6; actT = 0
+                    return
+                }
                 let hard = vy < -1.6
                 let onStair = s.propPerches.contains { abs($0.center.y - landY) < 0.05 && simd_distance(SIMD2<Float>($0.center.x, $0.center.z), xz) < 0.3 }
                 if landY > fy + 0.12, !onStair, let q = wholeOn(SIMD3<Float>(pos.x, landY, pos.z), toward: nil) {
@@ -6058,7 +6070,7 @@ extension Dog {
         // 캣휠 (고양이): 기운이 남을수록 — 어린·젊은 고양이, 저녁·밤에 더 (0.13.93)
         if cat, stage.rawValue >= Stage.juvenile.rawValue, !senior, p.energy > 0.45, s.now > wheelCool, let w = s.props.first(where: { $0.base == "catwheel" && free($0) }), fitsIn("catwheel") {
             let evening = s.hour >= 18 || s.hour < 1
-            add((young ? 0.12 : 0.07) * (evening ? 1.5 : 1) * (sick ? 0.2 : 1), "wheel", w.pos) { self.target = w; self.begin(.scratch) }
+            add((young ? 0.2 : 0.12) * (evening ? 1.5 : 1) * (sick ? 0.2 : 1), "wheel", w.pos) { self.target = w; self.begin(.scratch) }
         }
         guard !c.isEmpty else { return false }
         let total = c.reduce(Float(0)) { $0 + $1.w }
@@ -6492,8 +6504,8 @@ extension Dog {
             if u >= 1 && !landThumped { landThumped = true; fx("thump", gain: -30); w.wheelW += Float.random(in: -0.15...0.15) }
             if actT > hopEnd { landThumped = false; pos = deck; phase = 4; actT = 0 }
         case 4:
-            // 달릴 쪽 (바퀴 축에 직각인 두 쪽 중 지금 보는 쪽에 가까운 쪽)으로 돎
-            pos = deck
+            // 달릴 쪽 (바퀴 축에 직각인 두 쪽 중 지금 보는 쪽에 가까운 쪽)으로 돎 — 바닥 가운데로 천천히 (손으로 비껴 놓았어도)
+            pos += (deck - pos) * min(1, 4 * dt)
             let az = pl.az
             let d = simd_dot(SIMD2<Float>(fwd.x, fwd.z), az) >= 0 ? az : -az
             wheelSign = d == az ? 1 : -1
@@ -6504,7 +6516,7 @@ extension Dog {
             w.wheelDriven = true
             phase = 5; actT = 0
         case 5:
-            pos = deck
+            pos += (deck - pos) * min(1, 4 * dt)
             let young = stage.rawValue <= Stage.adolescent.rawValue
             if s.now > wheelLvAt {
                 // 빠르기 바꾸기: 걷기 ↔ 종종걸음 (어리면 가끔 달리기), 이따금 멈춰 둘러봄
@@ -6525,10 +6537,14 @@ extension Dog {
                 pet.fun = min(1, pet.fun + 0.004 * dt)
                 if wheelLv == 2 && Float.random(in: 0...1) < dt * 0.5 { fx("rustle", gain: -34) }
             } else { w.wheelDriven = false }
-            if s.now > wheelEnd || pet.energy < 0.2 { anim.setGait(nil); w.wheelDriven = false; phase = 6; actT = 0 }
+            if s.now > wheelEnd || pet.energy < 0.2 {
+                // 달리던 중이면 걸음으로 늦춘 뒤(2~3초) 멈춤 → 바퀴가 거의 서면 내려섬 (돌고 있는 바퀴에서 뛰어내리지 않음)
+                if wheelLv > 0 && pet.energy >= 0.2 { wheelLv = 0; wheelLvAt = s.now + 9; wheelEnd = s.now + Double.random(in: 2...3); return }
+                anim.setGait(nil); w.wheelDriven = false; phase = 6; actT = 0
+            }
         case 6:
             // 바퀴가 거의 멈추면 옆으로 내려섬 (정의서 '내리기')
-            pos = deck
+            pos += (deck - pos) * min(1, 4 * dt)
             if abs(w.wheelW) > 0.4 && actT < 3 { return }
             let exSaved = nav.extra
             nav.extra = []

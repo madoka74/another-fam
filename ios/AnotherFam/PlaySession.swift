@@ -1315,13 +1315,26 @@ final class PlaySession {
         return y
     }
 
+    /// 납작한 살림을 내려놓을 높이: 몸 네 귀·가운데 아래 실제 바닥 중 가장 높은 곳 (바닥 높이보다 2cm 넘게는 안 올림 — 가구 밑 그물 제외)
+    private func flatY(_ p: Prop) -> Float {
+        let fy = room.floorY ?? p.pos.y
+        let h = p.restHalf
+        var y = fy
+        for (sx, sz) in [(Float(0), Float(0)), (1, 1), (1, -1), (-1, 1), (-1, -1), (1, 0), (-1, 0), (0, 1), (0, -1)] {
+            let w = p.entity.convert(position: SIMD3<Float>(sx * h.x * 0.9, 0, sz * h.z * 0.9), to: nil)
+            if let f = surfaceBelow(SIMD3<Float>(w.x, fy, w.z), from: fy + 0.04, roomOnly: true), f < fy + 0.025 { y = max(y, f) }
+        }
+        return y + (["pad", "blanket", "cushion", "snuffle"].contains(p.base) ? 0.002 : 0)
+    }
     /// 바닥에 놓인 것들을 차례로 내려앉힘 (깔개 먼저, 그 위에 그릇·패드·치울 것)
     private func settleFixed() {
         let flat: Set<String> = ["blanket", "pad", "bed", "litterbox", "scratcher", "steps", "snuffle", "house", "cattower", "fountain", "toybox", "tunnel", "hammock", "catwheel"]
         let list = props.filter { ($0.kind == .fixed || $0.kind == .mess) && $0.heldBy == nil }
         for p in list.filter({ flat.contains($0.base) }) + list.filter({ !flat.contains($0.base) }) {
             let q = p.pos
-            let y = flat.contains(p.base) ? (room.floorY ?? q.y) : restY(p, q.x, q.z)
+            // 0.13.94: 깔개·패드 같은 납작한 것은 놓인 자리 실제 바닥(스캔 그물) 가장 높은 곳에 — 바닥 높이 하나(floorY)로 깔면 그물이 조금 높은
+            // 구석·벽 둘레에서 바닥 그물이 패드를 가려 대각선으로 잘려 보였음
+            let y = flat.contains(p.base) ? flatY(p) : restY(p, q.x, q.z)
             if abs(q.y - y) > 0.0005 { p.entity.setPosition(SIMD3<Float>(q.x, y, q.z), relativeTo: nil) }
         }
     }
@@ -2399,12 +2412,22 @@ final class PlaySession {
         for p in props where p.base == "hammock" {
             let c = p.entity.convert(position: SIMD3<Float>(0, Prop.hammockBed, 0), to: nil)
             // 해먹 위에 올라 있는 팸 (올라 있는 면 가운데가 이 해먹 둘레, 또는 몸이 천 위에 있음)
-            let loaded = dogs.contains { d in
+            let on = dogs.first { d in
                 guard d.entity.isEnabled else { return false }
                 if let q = d.perchedAt, simd_distance(SIMD2<Float>(q.x, q.z), SIMD2<Float>(c.x, c.z)) < 0.2, abs(q.y - c.y) < 0.08 { return true }
                 return simd_distance(SIMD2<Float>(d.pos.x, d.pos.z), SIMD2<Float>(c.x, c.z)) < 0.16 && abs(d.pos.y - c.y) < 0.06
             }
-            p.animateHammock(loaded: loaded, dt: dt)
+            // 0.13.94: 올라 있는 팸의 몸 아래 끝(누우면 배가 2cm 남짓 내려옴 + 털)까지 천이 처져 몸을 받침 — 전엔 처짐이 정해진 값(8.5cm)이라
+            // 털이 긴 고양이가 누우면 배·털이 천 밑으로 비쳐 나왔음(아래에서 보면 몸이 천을 뚫은 것처럼)
+            var sag: Float?
+            if let d = on {
+                let lying = ["side", "belly", "curl", "down", "rest", "sleep", "loaf", "sit"].contains(d.anim.posture)
+                let fur: Float = (d.cat ? 0.05 : 0.035) * d.anim.growth.coatBody * d.size
+                let bottomW = d.pos.y - (lying ? 0.022 * d.size : 0.004) - fur
+                let bottomL = p.entity.convert(position: SIMD3<Float>(d.pos.x, bottomW, d.pos.z), from: nil).y
+                sag = max(Prop.hammockSagFull, min(0.15, Prop.hammockTop - (bottomL - 0.004)))
+            }
+            p.animateHammock(loaded: on != nil, dt: dt, sag: sag)
         }
         laserWork(dt)
         frisbeeFly(dt, fy)
@@ -2416,6 +2439,8 @@ final class PlaySession {
             for p in props where p.kind == .toy && p.item != "wand" {
                 if p.heldBy != nil || p.inMouth { p.resting = false; p.stillT = 0; continue }
                 if p.resting {
+                    // 0.13.94: 받치던 것이 비키면(밑에 깔렸던 고리·로프를 팸이 물어 감) 재운 채 공중에 떠 있었음 — 밑이 비었으면 깨워 떨어지게
+                    if !supported(p, fy) { p.resting = false; p.stillT = 0; p.setMode(.dynamic); p.setVelocity(SIMD3<Float>(0, -0.05, 0)); continue }
                     // 0.13.75: 예전에 선 채 재워진 것도 깨워 넘어뜨림 (한 번 보고 다시는 안 봄)
                     if !p.tipChecked { p.tipChecked = true; if !inBox(p), let d = p.unstableTip() { p.resting = false; p.stillT = 0; tipOver(p, d) } }
                     continue
@@ -2462,6 +2487,21 @@ final class PlaySession {
     /// 전엔 구석에 멈춘 공에 팸이 가서 서성이다 포기했음 — 장난감은 늘 어떤 팸이든 입이 닿는 곳에 놓이게
     @ObservationIgnored private var stuckToyAt: Double = 0
     @ObservationIgnored private var stuckTries: [String: (n: Int, until: Double)] = [:]
+    /// 재운 장난감 밑이 받쳐져 있는지: 바닥(그 자리 실제 바닥 높이) 가까이거나, 밑에 다른 물건(장난감·살림)이 있음
+    func supported(_ p: Prop, _ fy: Float) -> Bool {
+        let hh = p.restHalf
+        let bottom = p.pos.y - min(hh.x, min(hh.y, hh.z))
+        let floor = max(fy, room.floorAt(p.pos.x, p.pos.z) ?? fy)
+        if bottom < floor + 0.02 { return true }
+        let q = SIMD2<Float>(p.pos.x, p.pos.z)
+        for o in props where o !== p && o.heldBy == nil && !o.inMouth && o.entity.isEnabled && o.kind != .mess {
+            if o.kind == .fixed { if let t = o.top(at: p.pos), o.pos.y + t > bottom - 0.03 { return true }; continue }
+            let oh = o.restHalf
+            let r = max(oh.x, oh.z) + max(hh.x, hh.z) * 0.6
+            if simd_distance(q, SIMD2<Float>(o.pos.x, o.pos.z)) < r && o.pos.y + max(oh.x, max(oh.y, oh.z)) > bottom - 0.02 && o.pos.y < p.pos.y { return true }
+        }
+        return false
+    }
     /// 장난감 바구니 안에 든 장난감인지 (바구니 안쪽 · 벽 높이 아래)
     func inBox(_ p: Prop) -> Bool {
         for b in props where b.base == "toybox" && b.heldBy == nil && b.entity.isEnabled {
