@@ -5896,7 +5896,7 @@ extension Dog {
         let fresh = t.item == "laser" && s.now - s.laserOnAt < 1.5
         guard w.speed > 0.05 || fresh else { return }
         var rate: Float = (d < 0.8 ? 3.5 : (d < 1.6 ? 1.6 : 0.7)) * min(1.8, 0.7 + w.speed) * (fresh ? 1.5 : 1)
-        rate *= stage.rawValue <= Stage.adolescent.rawValue ? 1.3 : (senior ? 0.45 : 1)
+        rate *= stage.rawValue <= Stage.adolescent.rawValue ? 1.3 : (stage == .senior ? 0.45 : 1)
         rate *= 0.6 + 0.8 * (1 - pet.fun)
         if pet.energy < 0.3 { rate *= 0.4 }
         if lightBusy { rate *= 0.35 }
