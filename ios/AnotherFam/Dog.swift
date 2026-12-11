@@ -2113,7 +2113,8 @@ final class Dog {
         earYawPrev = yaw
         moveRate = dt > 1e-4 ? min(2, simd_distance(xz, moveXZPrev) / dt) : 0          // 실제로 옮겨 간 빠르기 (장난감 밀기)
         moveXZPrev = xz
-        anim.groundSpeed = moveRate
+        anim.groundSpeed = beltSpeed ?? moveRate
+        beltSpeed = nil
         // 0.13.80 테스트 표시: 걸음·뛰기 동작 없이 몸이 바닥을 미끄러져 나가면 무슨 일 중이었는지 남김 (앉은 채 1m 미끄러진 것의 출처 찾기)
         if !anim.moving && act != .perch && act != .fall && act != .held && hopMove == nil && lunge == nil && moveRate > 0.12 && moveRate < 1.9 {
             slideAcc += moveRate * dt
@@ -5081,6 +5082,10 @@ final class Dog {
     /// 냄새 맡을 때 (0.13.91 smellTreats) · 캣타워 방울 놀이 (pomStep)
     private var smellAt: Double = 0
     private var wheelSign: Float = 1, wheelEnd: Double = 0, wheelLv = 0, wheelLvAt: Double = 0, wheelTO = SIMD3<Float>(0, 0, 0)
+    /// 캣휠 위 다리 빠르기 (m/s, 0.13.95) — 바퀴 바닥이 발밑으로 지나가는 빠르기와 같음. 걸음 단계 사이를 천천히 오르내림
+    private var wheelV: Float = 0, wheelGait: Int = -1
+    /// 발밑 바닥이 움직이는 빠르기 (캣휠) — 있으면 걸음 박자를 몸이 나간 빠르기 대신 여기에 맞춤 (매 화면 비움)
+    private var beltSpeed: Float?
     /// 지금 하는 일 (다른 팸이 같은 일을 덜 고르게 — crowd) · 캣휠 다시 탈 때
     private(set) var doingKey = "", doingAt: Double = 0
     private var wheelCool: Double = 0
@@ -6472,6 +6477,11 @@ extension Dog {
     /// 캣휠 (0.13.93): 옆에서 뛰어 올라(정의서 공통 단계 '오르기' — 바퀴 테를 뚫지 않는 뛸 자리·높이) 안쪽 바닥에 서서 달리는 쪽(바퀴 축에 직각)으로
     /// 몸을 돌리고 걷거나 달림 — 몸은 제자리, 바퀴가 걸음 빠르기(다리 동작의 빠르기 그대로) ÷ 안쪽 반지름으로 돎(발밑 바닥이 뒤로 감).
     /// 이따금 빠르기를 바꾸거나 멈춰 둘러봄. 다 타면 옆으로 내려섬(정의서 '내리기'), 바퀴는 천천히 멈춤
+    /// 캣휠 걸음 단계의 다리 빠르기 (m/s, 몸 크기·다리 길이까지) — 걸음 박자가 바퀴 바닥과 맞는 빠르기
+    private func lvSpeed(_ lv: Int) -> Float {
+        lv < 0 ? 0 : abs(anim.gaitSpeed(gaitName(lv))) * anim.growth.legY
+    }
+
     private func wheelStep(_ dt: Float, _ w: Prop) {
         guard let pl = w.placed, let dk = pl.spec.decks.first else { begin(.idle, for: 1); return }
         let fy = s.room.floorY ?? pos.y
@@ -6513,34 +6523,62 @@ extension Dog {
             let young = stage.rawValue <= Stage.adolescent.rawValue
             wheelEnd = s.now + (young ? Double.random(in: 20...60) : Double.random(in: 12...35))
             wheelLv = 0; wheelLvAt = s.now + Double.random(in: 3...7)
+            wheelV = abs(w.wheelW) * Specs.wheelR; wheelGait = -1          // 이미 돌고 있던 바퀴면 그 빠르기에서 이어 감
             w.wheelDriven = true
             phase = 5; actT = 0
         case 5:
+            // 0.13.95: 빠르기를 한 단계씩만, 천천히 바꿈 — 다리 빠르기(wheelV)가 가속 한계 안에서 목표로 다가가고, 바퀴는 그 빠르기로 발밑을 지나감.
+            // 걸음 모양(걷기·종종걸음·달리기)은 다리 빠르기가 그 걸음에 이르렀을 때 바뀌고, 그 사이엔 걸음 박자가 바퀴 빠르기를 따라 오르내림.
+            // 전엔 단계를 바꾸는 순간 걸음이 통째로 바뀌고 바퀴도 0.2초 만에 따라가 갑자기 내달리거나 뚝 섰음. 멈춤도 걷기로 늦춘 뒤에만
             pos += (deck - pos) * min(1, 4 * dt)
             let young = stage.rawValue <= Stage.adolescent.rawValue
-            if s.now > wheelLvAt {
-                // 빠르기 바꾸기: 걷기 ↔ 종종걸음 (어리면 가끔 달리기), 이따금 멈춰 둘러봄
-                let r = Float.random(in: 0...1)
-                wheelLv = r < 0.18 ? -1 : (r < 0.6 ? 0 : (young && r > 0.88 ? 2 : 1))
-                wheelLvAt = s.now + Double(wheelLv < 0 ? Float.random(in: 1.5...3.5) : Float.random(in: 3...8))
-                if wheelLv < 0 { anim.setGait(nil); anim.overlay(Bool.random() ? "look_l" : "look_r") }
-            }
-            if wheelLv >= 0 {
-                let gn = gaitName(wheelLv)
-                if anim.gait != gn { anim.setGait(gn) }
-                w.wheelDriven = true
-                // 발밑 바닥이 몸 반대쪽으로 감: 바퀴 각속도 = 다리 빠르기 / 안쪽 반지름 (+x 축으로 + 돌면 바닥이 −z 로)
-                let v = abs(anim.speed)
-                let want = wheelSign * v / Specs.wheelR
-                w.wheelW += (want - w.wheelW) * min(1, 6 * dt)
-                pet.energy = max(0, pet.energy - 0.0009 * dt * Float(1 + wheelLv))
-                pet.fun = min(1, pet.fun + 0.004 * dt)
-                if wheelLv == 2 && Float.random(in: 0...1) < dt * 0.5 { fx("rustle", gain: -34) }
-            } else { w.wheelDriven = false }
+            var ending = false
             if s.now > wheelEnd || pet.energy < 0.2 {
-                // 달리던 중이면 걸음으로 늦춘 뒤(2~3초) 멈춤 → 바퀴가 거의 서면 내려섬 (돌고 있는 바퀴에서 뛰어내리지 않음)
-                if wheelLv > 0 && pet.energy >= 0.2 { wheelLv = 0; wheelLvAt = s.now + 9; wheelEnd = s.now + Double.random(in: 2...3); return }
-                anim.setGait(nil); w.wheelDriven = false; phase = 6; actT = 0
+                // 그만할 때: 달리던 중이면 먼저 걷기로 늦춰 2~3초 걸은 뒤 멈춤 (기운이 바닥이면 바로 늦춰 멈춤)
+                if wheelLv > 0 && pet.energy >= 0.2 {
+                    wheelLv = 0; wheelLvAt = s.now + 99
+                    wheelEnd = s.now + Double(max(0, wheelV - lvSpeed(0)) / 0.45) + Double.random(in: 2...3)
+                } else { wheelLv = -1; ending = true }
+            }
+            if !ending && s.now > wheelLvAt && abs(wheelV - lvSpeed(wheelLv)) < 0.05 {
+                // 지금 단계에 다다른 뒤에야 다음 단계 — 한 칸씩 (멈춤은 걷기에서만, 달리기는 종종걸음에서만)
+                let r = Float.random(in: 0...1)
+                switch wheelLv {
+                case -1: wheelLv = 0
+                case 0: wheelLv = r < 0.22 ? -1 : (r < 0.55 ? 0 : 1)
+                case 1: wheelLv = young && r > 0.75 ? 2 : (r < 0.55 ? 0 : 1)
+                default: wheelLv = 1
+                }
+                wheelLvAt = s.now + Double(wheelLv < 0 ? Float.random(in: 1.5...3.5) : Float.random(in: 3...8))
+            }
+            // 다리 빠르기: 오를 땐 초당 0.35m/s, 내릴 땐 0.45m/s 까지만
+            let goal = lvSpeed(wheelLv)
+            wheelV += max(-0.45 * dt, min(0.35 * dt, goal - wheelV))
+            // 걸음 모양: 다리 빠르기에 맞는 가장 빠른 걸음 (다음 걸음 빠르기의 75% 를 넘으면 올리고, 지금 걸음의 60% 밑이면 내림)
+            var gl = wheelGait
+            if wheelV < 0.03 && goal <= 0 { gl = -1 }
+            else {
+                if gl < 0 { gl = 0 }
+                while gl < 2 && gl < max(0, wheelLv) && wheelV > 0.75 * lvSpeed(gl + 1) { gl += 1 }
+                while gl > 0 && wheelV < 0.6 * lvSpeed(gl) { gl -= 1 }
+            }
+            if gl != wheelGait {
+                wheelGait = gl
+                if gl < 0 { anim.setGait(nil); if !ending { anim.overlay(Bool.random() ? "look_l" : "look_r") } }
+                else { anim.setGait(gaitName(gl)) }
+            }
+            w.wheelDriven = true
+            // 발밑 바닥이 몸 반대쪽으로 감: 바퀴 각속도 = 다리 빠르기 / 안쪽 반지름 (+x 축으로 + 돌면 바닥이 −z 로). 발은 바닥에 붙어 있으니 그대로 따라감
+            w.wheelW = wheelSign * wheelV / Specs.wheelR
+            beltSpeed = wheelV
+            if wheelV > 0.05 {
+                pet.energy = max(0, pet.energy - 0.0009 * dt * (1 + wheelV))
+                pet.fun = min(1, pet.fun + 0.004 * dt)
+                if wheelGait == 2 && Float.random(in: 0...1) < dt * 0.5 { fx("rustle", gain: -34) }
+            }
+            if ending && wheelV < 0.03 {
+                // 다 멈춘 뒤에 내려섬 (돌고 있는 바퀴에서 뛰어내리지 않음)
+                anim.setGait(nil); wheelGait = -1; w.wheelDriven = false; w.wheelW = 0; phase = 6; actT = 0
             }
         case 6:
             // 바퀴가 거의 멈추면 옆으로 내려섬 (정의서 '내리기')

@@ -178,7 +178,7 @@ final class Prop {
     func animateWheel(dt: Float) {
         guard let e = wheelE else { return }
         let h = min(dt, 0.05)
-        if !wheelDriven { wheelW *= max(0, 1 - 1.4 * h); if abs(wheelW) < 0.02 { wheelW = 0 } }
+        if !wheelDriven { wheelW *= max(0, 1 - 0.8 * h); if abs(wheelW) < 0.02 { wheelW = 0 } }      // 0.13.95: 1.4 → 0.8 (혼자 돌 땐 천천히 섬)
         wheelA += wheelW * h
         e.orientation = simd_quatf(angle: wheelA, axis: SIMD3<Float>(1, 0, 0))
     }
@@ -725,46 +725,46 @@ final class Prop {
             for sx: Float in [-1, 1] { for sz: Float in [-1, 1] { cs.append(ShapeResource.generateBox(size: SIMD3<Float>(0.03, 0.48, 0.03)).offsetBy(translation: SIMD3<Float>(sx * 0.245, 0.24, sz * 0.195))) } }
             shapes = cs
         case "catwheel":
-            // 캣휠 (0.13.93): 지름 1m 남짓 바퀴(안쪽 반지름 48cm, 폭 30cm, 축 x)가 받침 위 바퀴 받이 둘에 얹혀 돎. 안쪽 바닥엔 미끄럼 막는
+            // 캣휠 (0.13.93, 0.13.95 크기): 바깥 지름 84cm 바퀴(안쪽 반지름 39cm, 폭 28cm, 축 x)가 받침 위 바퀴 받이 둘에 얹혀 돎. 안쪽 바닥엔 미끄럼 막는
             // 가로 띠가 촘촘히 붙어 있어 돌 때 보임. 옆(±x)이 트여 고양이가 옆에서 올라탐
             let shell = Geo.mat(SIMD3<Float>(0.93, 0.91, 0.87), rough: 0.45)
             let track = Geo.mat(SIMD3<Float>(0.42, 0.30, 0.22), rough: 0.9)
             let stand = Geo.mat(SIMD3<Float>(0.90, 0.88, 0.84), rough: 0.5)
-            add(.generateBox(width: 0.44, height: 0.06, depth: 0.72, cornerRadius: 0.02), stand, at: SIMD3<Float>(0, 0.03, 0))
-            for sz: Float in [-1, 1] { add(.generateBox(width: 0.34, height: 0.06, depth: 0.10, cornerRadius: 0.03), Geo.mat(SIMD3<Float>(0.85, 0.82, 0.76), rough: 0.6), at: SIMD3<Float>(0, 0.09, sz * 0.25)) }
+            add(.generateBox(width: 0.40, height: 0.05, depth: 2 * Specs.wheelR + 0.10, cornerRadius: 0.02), stand, at: SIMD3<Float>(0, 0.025, 0))
+            for sz: Float in [-1, 1] { add(.generateBox(width: 0.32, height: 0.035, depth: 0.08, cornerRadius: 0.015), Geo.mat(SIMD3<Float>(0.85, 0.82, 0.76), rough: 0.6), at: SIMD3<Float>(0, 0.068, sz * 0.3 * Specs.wheelR)) }
             let spin = Entity()
             spin.position = SIMD3<Float>(0, Specs.wheelCY, 0)
             entity.addChild(spin)
             let ri = Specs.wheelR, hw = Specs.wheelHalfW
-            if let m = Geo.lathe([(ri + 0.04, -hw), (ri + 0.04, hw), (ri, hw), (ri, -hw), (ri + 0.04, -hw)], seg: 64) {
+            if let m = Geo.lathe([(ri + 0.03, -hw), (ri + 0.03, hw), (ri, hw), (ri, -hw), (ri + 0.03, -hw)], seg: 64) {
                 let ring = ModelEntity(mesh: m, materials: [shell])
                 ring.orientation = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(0, 0, 1))
                 spin.addChild(ring)
             }
             // 바깥 테 (양옆 입술)
             for sx: Float in [-1, 1] {
-                if let m = Geo.lathe([(ri + 0.05, -0.006), (ri + 0.05, 0.006), (ri - 0.01, 0.006), (ri - 0.01, -0.006), (ri + 0.05, -0.006)], seg: 64) {
+                if let m = Geo.lathe([(ri + 0.04, -0.006), (ri + 0.04, 0.006), (ri - 0.01, 0.006), (ri - 0.01, -0.006), (ri + 0.04, -0.006)], seg: 64) {
                     let lip = ModelEntity(mesh: m, materials: [shell])
                     lip.orientation = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(0, 0, 1))
                     lip.position = SIMD3<Float>(sx * hw, 0, 0)
                     spin.addChild(lip)
                 }
             }
-            for k in 0..<36 {
-                let a = Float(k) / 36 * 2 * .pi
-                let sl = ModelEntity(mesh: .generateBox(width: 2 * hw - 0.03, height: 0.006, depth: 0.05, cornerRadius: 0.002), materials: [track])
+            for k in 0..<30 {
+                let a = Float(k) / 30 * 2 * .pi
+                let sl = ModelEntity(mesh: .generateBox(width: 2 * hw - 0.03, height: 0.006, depth: 0.045, cornerRadius: 0.002), materials: [track])
                 sl.position = SIMD3<Float>(0, -cos(a) * (ri - 0.003), sin(a) * (ri - 0.003))
                 sl.orientation = simd_quatf(angle: -a, axis: SIMD3<Float>(1, 0, 0))
                 spin.addChild(sl)
             }
             wheelE = spin
-            r = 0.55; mass = 9; bounce = 0.02
-            shape = ShapeResource.generateBox(size: SIMD3<Float>(0.44, 0.06, 0.72)).offsetBy(translation: SIMD3<Float>(0, 0.03, 0))
+            r = 0.46; mass = 7; bounce = 0.02
+            shape = ShapeResource.generateBox(size: SIMD3<Float>(0.40, 0.05, 2 * ri + 0.10)).offsetBy(translation: SIMD3<Float>(0, 0.025, 0))
             var cs: [ShapeResource] = [shape]
             for k in 0..<12 {
                 let a = Float(k) / 12 * 2 * .pi
-                cs.append(ShapeResource.generateBox(size: SIMD3<Float>(2 * hw, 0.04, 0.27))
-                    .offsetBy(rotation: simd_quatf(angle: -a, axis: SIMD3<Float>(1, 0, 0)), translation: SIMD3<Float>(0, Specs.wheelCY - cos(a) * (ri + 0.02), sin(a) * (ri + 0.02))))
+                cs.append(ShapeResource.generateBox(size: SIMD3<Float>(2 * hw, 0.03, 0.22))
+                    .offsetBy(rotation: simd_quatf(angle: -a, axis: SIMD3<Float>(1, 0, 0)), translation: SIMD3<Float>(0, Specs.wheelCY - cos(a) * (ri + 0.015), sin(a) * (ri + 0.015))))
             }
             shapes = cs
         case "wand":
@@ -1496,7 +1496,7 @@ final class Prop {
         case "snuffle": return SIMD3<Float>(0.23, 0.015, 0.17)
         case "house": return SIMD3<Float>(0.31, 0.26, 0.28)
         case "cattower": return SIMD3<Float>(0.25, 0.735, 0.25)
-        case "catwheel": return SIMD3<Float>(0.22, 0.56, 0.36)
+        case "catwheel": return SIMD3<Float>(0.20, 0.46, 0.44)
         case "ball": return SIMD3<Float>(0.027, 0.027, 0.027)
         case "rope": return SIMD3<Float>(0.105, 0.02, 0.02)
         case "squeak", "chewbone": return SIMD3<Float>(0.06, 0.013, 0.022)
@@ -1572,8 +1572,8 @@ final class Prop {
         case "house": return abs(l.x) < 0.27 && abs(l.z) < 0.25 ? 0.035 : nil              // 안쪽 방석 (0.13.83)
         case "cattower": return abs(l.x) < 0.25 && abs(l.z) < 0.25 ? 0.03 : nil            // 받침만 — 발판은 오를 면(propPerches)으로
         case "catwheel":                                                                    // 0.13.93: 바퀴 안쪽 바닥 · 받침
-            if abs(l.x) < Specs.wheelHalfW && abs(l.z) < 0.2 { return Specs.wheelTrackY }
-            return abs(l.x) < 0.22 && abs(l.z) < 0.36 ? 0.06 : nil
+            if abs(l.x) < Specs.wheelHalfW && abs(l.z) < 0.16 { return Specs.wheelTrackY }
+            return abs(l.x) < 0.20 && abs(l.z) < Specs.wheelR + 0.05 ? 0.05 : nil
         case "steps":                                                                       // 0.13.83: 앞(+z) 아랫칸 14cm · 뒤 윗칸 28cm
             guard abs(l.x) < 0.18 && abs(l.z) < 0.25 else { return nil }
             return l.z >= 0 ? 0.14 : 0.28

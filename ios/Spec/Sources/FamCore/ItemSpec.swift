@@ -81,8 +81,26 @@ enum Specs {
         (SIMD2<Float>(0.13, -0.13), 1.42, SIMD2<Float>(0.24, 0.24)),
     ]
     static let towerPostR: Float = 0.045
-    /// 캣휠 (0.13.93): 안쪽 바닥 높이 · 안쪽 반지름 · 바퀴 가운데 높이 · 폭 반
-    static let wheelTrackY: Float = 0.12, wheelR: Float = 0.48, wheelCY: Float = 0.60, wheelHalfW: Float = 0.15
+    /// 캣휠 (0.13.95): 안쪽 바닥 높이 · 안쪽 반지름 · 바퀴 가운데 높이 · 폭 반
+    static let wheelTrackY: Float = 0.10, wheelR: Float = 0.39, wheelCY: Float = 0.49, wheelHalfW: Float = 0.14
+    /// 캣휠 조각: 받침 · 바닥 밑 · 둥근 안쪽 벽(3cm 마다, 그 자리 안쪽 면 높이까지 — 옆까지 오르면 바퀴 꼭대기까지) · 바퀴 받이 · 윗부분
+    static var wheelBlocks: [Block] {
+        let R = wheelR, T = wheelTrackY, hw = wheelHalfW
+        var b = [Block(c: .zero, h: SIMD2<Float>(0.20, R + 0.05), y0: 0, y1: 0.05),
+                 Block(c: .zero, h: SIMD2<Float>(hw, 0.15), y0: T - 0.04, y1: T)]
+        var z: Float = 0.12
+        while z < R {
+            let rise = R - (max(0, R * R - z * z)).squareRoot()
+            for sz: Float in [-1, 1] {
+                b.append(Block(c: SIMD2<Float>(0, sz * (z + R + 0.04) / 2), h: SIMD2<Float>(hw, (R + 0.04 - z) / 2),
+                               y0: T - 0.03, y1: z < R * 0.93 ? T + rise : T + 2 * R + 0.04))
+            }
+            z += 0.03
+        }
+        for sz: Float in [-1, 1] { b.append(Block(c: SIMD2<Float>(0, sz * 0.3 * R), h: SIMD2<Float>(0.16, 0.05), y0: 0.05, y1: T)) }
+        b.append(Block(c: .zero, h: SIMD2<Float>(hw, R * 0.93), y0: T + R + R * 0.35, y1: T + 2 * R + 0.04))
+        return b
+    }
     /// 첫 발판 밑에 매단 방울 (0.13.91): 매단 자리(물건 기준) · 줄 길이(방울 가운데까지) — 고양이가 앞발로 쳐서 흔들며 놂
     static let towerPom = SIMD3<Float>(0.22, 0.365, 0.20), towerPomLen: Float = 0.135
 
@@ -159,18 +177,11 @@ enum Specs {
                     + [Block(c: .zero, h: slingHalf, y0: hammockTop - hammockSagFull - 0.07, y1: hammockTop - hammockSagFull)],
                  decks: [Deck(c: .zero, y: hammockBed, half: SIMD2<Float>(0.12, 0.08), depth: 2 * slingHalf.y, sling: true)],
                  forDog: false),
-        // 캣휠 (고양이, 0.13.93): 바퀴 축은 x — 옆(±x)이 트여 옆에서 뛰어 올라 바닥(안쪽 바닥 12cm)에 서고, 앞뒤(±z)로 달리면 바퀴가 돎.
-        // 안쪽 반지름 48cm(가운데 60cm 높이). 둥근 안쪽 벽은 높이별 띠로: 바닥 둘레(20~32cm)·더 위(32~42cm)·옆까지(42~52cm)·윗부분
-        ItemSpec(base: "catwheel",
-                 blocks: [Block(c: .zero, h: SIMD2<Float>(0.22, 0.36), y0: 0, y1: 0.06),
-                          Block(c: .zero, h: SIMD2<Float>(0.15, 0.20), y0: 0.08, y1: wheelTrackY),
-                          Block(c: .zero, h: SIMD2<Float>(0.15, 0.42), y0: 0.83, y1: 1.12)]
-                    + [Float(-1), 1].flatMap { (sz: Float) -> [Block] in [
-                        Block(c: SIMD2<Float>(0, sz * 0.25), h: SIMD2<Float>(0.17, 0.05), y0: 0.06, y1: wheelTrackY),
-                        Block(c: SIMD2<Float>(0, sz * 0.26), h: SIMD2<Float>(0.15, 0.06), y0: wheelTrackY, y1: 0.23),
-                        Block(c: SIMD2<Float>(0, sz * 0.37), h: SIMD2<Float>(0.15, 0.05), y0: wheelTrackY, y1: 0.37),
-                        Block(c: SIMD2<Float>(0, sz * 0.47), h: SIMD2<Float>(0.15, 0.05), y0: wheelTrackY, y1: 1.08)] },
-                 decks: [Deck(c: .zero, y: wheelTrackY, half: SIMD2<Float>(0.06, 0.08), depth: 0.30)],
+        // 캣휠 (고양이, 0.13.93 · 0.13.95 크기 다시): 바퀴 축은 x — 옆(±x)이 트여 옆에서 뛰어 올라 안쪽 바닥에 서고, 앞뒤(±z)로 달리면 바퀴가 돎.
+        // 안쪽 지름 78cm(바깥 84cm, 폭 28cm) — 다 큰 고양이 몸(코~엉덩이 32cm, 털까지 40cm 남짓)의 두 배 남짓 (참고 사진 비율).
+        // 0.13.93 은 안쪽 지름 96cm 라 고양이에 비해 너무 컸음. 둥근 안쪽 벽은 3cm 마다 그 자리 높이까지 차오르는 조각으로
+        ItemSpec(base: "catwheel", blocks: wheelBlocks,
+                 decks: [Deck(c: .zero, y: wheelTrackY, half: SIMD2<Float>(0.05, 0.07), depth: 0.30)],
                  forDog: false),
     ]
 
