@@ -848,6 +848,7 @@ enum Catalog {
         Item(id: "hammock", name: "창가 해먹", cat: .living, price: 520, qty: 0, unit: "", icon: "sun.max.fill", note: "창가에 두면 낮에 올라가 햇볕을 쬐며 바깥 구경·낮잠", ageMin: 90),
         Item(id: "laser", name: "레이저 포인터", cat: .toy, price: 150, qty: 0, unit: "", icon: "smallcircle.filled.circle", note: "손에 들고 바닥을 비추면 쫓아감 · 끝엔 진짜 장난감을 잡게 해 줘야 개운해함", ageMin: 90),
         Item(id: "cattower", name: "캣타워", cat: .living, price: 900, qty: 0, unit: "", icon: "building.2.fill", note: "층마다 뛰어 오르내리고 꼭대기 둥지에서 내려다보며 쉼", ageMin: 42),
+        Item(id: "catwheel", name: "캣휠", cat: .living, price: 1200, qty: 0, unit: "", icon: "circle.circle", note: "옆으로 올라타 걷거나 달리면 바퀴가 돎 · 기운 넘치는 어린·젊은 고양이, 저녁에 특히", ageMin: 120),
         Item(id: "wand", name: "낚싯대 장난감", cat: .toy, price: 180, qty: 0, unit: "", icon: "wand.and.rays", note: "손에 들고 깃털을 흔들기", ageMin: 35),
     ]
     static func item(_ id: String) -> Item? { let i = Own.item(id); return items.first { $0.id == i } }
@@ -860,7 +861,7 @@ enum Catalog {
         for id in ["formula", "food_puppy", "food_adult", "food_adult_l", "food_senior", "food_salmon", "treat", "jerky", "cheese", "dental",
                    "chewbone", "antler", "leash", "heartworm"] { m[id] = [.dog] }
         for id in ["formula_cat", "food_kitten", "food_cat", "food_cat_l", "food_cat_senior", "cat_treat", "cat_dental", "litterbox", "litter", "scratcher", "wand", "cattower",
-                   "catnip", "tunnel", "hammock", "laser"] { m[id] = [.cat] }
+                   "catnip", "tunnel", "hammock", "laser", "catwheel"] { m[id] = [.cat] }
         return m
     }()
     /// 그 종류의 분유
@@ -892,12 +893,12 @@ enum Catalog {
     static let litterPer = 8
     /// 볼일을 보지 않는 곳 (0.13.91): 쉬는 곳(잠자리·담요·쿠션·하우스·캣타워·해먹)과 먹는 곳(그릇·물그릇·노즈워크) — 실제 개·고양이는 제 잠자리·밥자리를
     /// 더럽히지 않음. 화장실·패드 위에서 쉬지 않는 것(0.13.x)과 짝
-    static let noPotty: Set<String> = ["bed", "blanket", "cushion", "house", "cattower", "hammock", "bowl_food", "bowl_water", "fountain", "snuffle", "toybox", "scratcher"]
+    static let noPotty: Set<String> = ["bed", "blanket", "cushion", "house", "cattower", "hammock", "bowl_food", "bowl_water", "fountain", "snuffle", "toybox", "scratcher", "catwheel"]
     /// 공간에 꺼내 놓는 것
     static let placeable: Set<String> = ["bowl_food", "bowl_water", "blanket", "bed", "pad", "ball", "rope", "squeak", "chewbone", "blanky", "steps",
                                          "cushion", "ball_mini", "frisbee", "squeak_ball", "rope_ring", "antler", "litterbox", "scratcher", "wand",
                                          "snuffle", "house", "cattower",      // 0.13.83
-                                         "fountain", "toybox", "treatball", "catnip", "tunnel", "hammock"]    // 0.13.84   // 0.13.26: 낚싯대도 장난감이라 꺼내 둔 자리에 그대로
+                                         "fountain", "toybox", "treatball", "catnip", "tunnel", "hammock", "catwheel"]    // 0.13.84   // 0.13.26: 낚싯대도 장난감이라 꺼내 둔 자리에 그대로
     static let toys: [String] = ["ball", "rope", "squeak", "chewbone", "blanky", "ball_mini", "frisbee", "squeak_ball", "rope_ring", "antler", "treatball"]
     /// 같은 방식으로 쓰는 물건의 바탕 종류 (0.10.7 새 물건): 생김새는 저마다, 강아지와 노는 방식은 바탕 물건과 같음
     static let baseOf: [String: String] = ["jerky": "treat", "cheese": "treat", "ball_mini": "ball", "frisbee": "ball", "squeak_ball": "squeak",

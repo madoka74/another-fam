@@ -39,7 +39,10 @@ enum Fit {
     /// · 몸 끝은 잰 길이 그대로 (끝 원의 반지름만큼 안쪽에서 시작)
     /// noseCap: 코 대신 가슴까지만 (길찾기 검사 — 앞은 걸음 판정이 봄)
     /// headDown: 고개를 숙여 입을 바닥에 댄 몸 — 앞 끝은 입 (코끝이 앞으로 나가지 않음)
-    static func overlap(_ b: PetBody, _ p: Pose, _ items: [Placed], noseCap: Bool = false, headDown: Bool = false) -> (pen: Float, push: SIMD2<Float>) {
+    /// step: 발밑에서 이만큼 높이까지의 조각은 디디거나 넘는 것으로 봄 (걸을 땐 4cm — 그릇 테·문턱, 공중에선 2cm — 발을 접음)
+    /// 머리·엉덩이 높이는 자세대로 (0.13.93): 서 있으면 턱이 키의 75%·엉덩이 60%, 누우면 턱이 누운 키의 30%·엉덩이 35% —
+    /// 0.13.92 까지는 누워도 선 자세 높이로 봐, 낮은 계단 칸에 누운 코카의 머리가 칸 옆면에 묻혀도 겹침으로 세지 않았음
+    static func overlap(_ b: PetBody, _ p: Pose, _ items: [Placed], noseCap: Bool = false, headDown: Bool = false, step: Float = 0.04) -> (pen: Float, push: SIMD2<Float>) {
         let f = SIMD2<Float>(sin(p.yaw), cos(p.yaw))
         let wid = p.lying ? b.lyingHalfW : b.halfW
         let top = p.footY + (p.lying ? b.lyingHeight : b.height)
@@ -48,9 +51,11 @@ enum Fit {
             if simd_distance(it.o, p.at) > 1.6 { continue }
             for k in it.spec.blocks {
                 let y0 = it.y + k.y0, y1 = it.y + k.y1
-                if y1 <= p.footY + 0.04 || y0 >= top { continue }
-                let front = (y1 < p.footY + 0.75 * b.height || noseCap) ? b.chest : (headDown ? b.mouth : b.nose)
-                let back = y1 < p.footY + 0.6 * b.height ? 0.10 * b.g : b.rear
+                if y1 <= p.footY + step || y0 >= top { continue }
+                let chin = p.lying ? 0.3 * b.lyingHeight : 0.75 * b.height
+                let hip = p.lying ? 0.35 * b.lyingHeight : 0.6 * b.height
+                let front = (y1 < p.footY + chin || noseCap) ? b.chest : (headDown ? b.mouth : b.nose)
+                let back = y1 < p.footY + hip ? 0.10 * b.g : b.rear
                 let r0 = max(0, back - wid), r1 = max(0, front - wid)
                 let lc = it.local(p.at) - k.c
                 var best: Float = 0, bdir = SIMD2<Float>(0, 0)
@@ -228,7 +233,8 @@ enum Fit {
         for k in 0..<8 {
             let y = y0 + Float(k) * .pi / 4
             if overlap(b, Pose(at: q, yaw: y, footY: it.y + dk.y), [it]).pen > 0.002 { return false }
-            if overlap(b, Pose(at: q, yaw: y, footY: it.y + dk.y, lying: true), [it]).pen > 0.002 { return false }
+            // 누워 쉬는 건 쉬는 면에서만 (계단 칸은 오르내리는 곳 — 큰 개가 아래 칸에 누우면 머리가 윗칸 옆면에 닿음)
+            if dk.stair == 0, overlap(b, Pose(at: q, yaw: y, footY: it.y + dk.y, lying: true), [it]).pen > 0.002 { return false }
         }
         return true
     }
@@ -265,7 +271,8 @@ enum Fit {
         let yaw = atan2(d.x, d.y)
         for s in 3...47 {
             let p = pos(Float(s) / 50)
-            if overlap(b, Pose(at: SIMD2<Float>(p.x, p.z), yaw: yaw, footY: p.y), items).pen > 0.012 { return false }     // 털·몸 휨 1.2cm 까지
+            // 공중: 발은 접으니 2cm 까지만 넘음, 털·몸 휨 1cm 까지 (0.13.93 — 걸을 때처럼 4cm 를 봐 줘, 해먹에서 나올 때 발이 틀 막대를 뚫었음)
+            if overlap(b, Pose(at: SIMD2<Float>(p.x, p.z), yaw: yaw, footY: p.y), items, step: 0.02).pen > 0.01 { return false }
         }
         return true
     }
@@ -347,16 +354,21 @@ enum Fit {
             let a = Float(k) * .pi / 8
             let d = SIMD2<Float>(sin(a), cos(a))
             let e = r.edge(d)
-            let q2 = r.c + d * e
-            for off: Float in [0.25, 0.35, 0.5, 0.65] {
-                let l = q2 + d * off
-                if !ok(l) { continue }
-                if overlap(b, Pose(at: l, yaw: atan2(d.x, d.y), footY: floorY), items).pen > 0.004 { continue }
-                let q = SIMD3<Float>(q2.x, r.y, q2.y)
-                guard let v = dropVy(b, from: q, to: SIMD3<Float>(l.x, floorY, l.y), items: items) else { continue }
-                let sc = v * 0.2 + (toward.map { simd_distance(l, $0) } ?? 0)
-                if best == nil || sc < best!.sc { best = (sc, q, l, v) }
-                break
+            let yaw = atan2(d.x, d.y)
+            // 뛸 자리: 가장자리부터 안쪽으로 — 거기 서서 바깥을 본 몸이 물건(해먹 틀 막대 등)에 묻히지 않는 곳 (0.13.93)
+            for f: Float in [1, 0.7, 0.4, 0] {
+                let q2 = r.c + d * (e * f)
+                if overlap(b, Pose(at: q2, yaw: yaw, footY: r.y), items).pen > 0.004 { continue }
+                for off: Float in [0.25, 0.35, 0.5, 0.65] {
+                    let l = r.c + d * (e + off)
+                    if !ok(l) { continue }
+                    if overlap(b, Pose(at: l, yaw: yaw, footY: floorY), items).pen > 0.004 { continue }
+                    let q = SIMD3<Float>(q2.x, r.y, q2.y)
+                    guard let v = dropVy(b, from: q, to: SIMD3<Float>(l.x, floorY, l.y), items: items) else { continue }
+                    let sc = v * 0.2 + (toward.map { simd_distance(l, $0) } ?? 0)
+                    if best == nil || sc < best!.sc { best = (sc, q, l, v) }
+                    break
+                }
             }
         }
         return best.map { ($0.q, $0.l, $0.v) }

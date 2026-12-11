@@ -81,6 +81,8 @@ enum Specs {
         (SIMD2<Float>(0.13, -0.13), 1.42, SIMD2<Float>(0.24, 0.24)),
     ]
     static let towerPostR: Float = 0.045
+    /// 캣휠 (0.13.93): 안쪽 바닥 높이 · 안쪽 반지름 · 바퀴 가운데 높이 · 폭 반
+    static let wheelTrackY: Float = 0.12, wheelR: Float = 0.48, wheelCY: Float = 0.60, wheelHalfW: Float = 0.15
     /// 첫 발판 밑에 매단 방울 (0.13.91): 매단 자리(물건 기준) · 줄 길이(방울 가운데까지) — 고양이가 앞발로 쳐서 흔들며 놂
     static let towerPom = SIMD3<Float>(0.22, 0.365, 0.20), towerPomLen: Float = 0.135
 
@@ -156,6 +158,19 @@ enum Specs {
                     + [Float(-1), 1].map { (sx: Float) -> Block in Block(c: SIMD2<Float>(sx * 0.245, 0), h: SIMD2<Float>(0.0125, 0.21), y0: 0.4575, y1: 0.4825) }
                     + [Block(c: .zero, h: slingHalf, y0: hammockTop - hammockSagFull - 0.07, y1: hammockTop - hammockSagFull)],
                  decks: [Deck(c: .zero, y: hammockBed, half: SIMD2<Float>(0.12, 0.08), depth: 2 * slingHalf.y, sling: true)],
+                 forDog: false),
+        // 캣휠 (고양이, 0.13.93): 바퀴 축은 x — 옆(±x)이 트여 옆에서 뛰어 올라 바닥(안쪽 바닥 12cm)에 서고, 앞뒤(±z)로 달리면 바퀴가 돎.
+        // 안쪽 반지름 48cm(가운데 60cm 높이). 둥근 안쪽 벽은 높이별 띠로: 바닥 둘레(20~32cm)·더 위(32~42cm)·옆까지(42~52cm)·윗부분
+        ItemSpec(base: "catwheel",
+                 blocks: [Block(c: .zero, h: SIMD2<Float>(0.22, 0.36), y0: 0, y1: 0.06),
+                          Block(c: .zero, h: SIMD2<Float>(0.15, 0.20), y0: 0.08, y1: wheelTrackY),
+                          Block(c: .zero, h: SIMD2<Float>(0.15, 0.42), y0: 0.83, y1: 1.12)]
+                    + [Float(-1), 1].flatMap { (sz: Float) -> [Block] in [
+                        Block(c: SIMD2<Float>(0, sz * 0.25), h: SIMD2<Float>(0.17, 0.05), y0: 0.06, y1: wheelTrackY),
+                        Block(c: SIMD2<Float>(0, sz * 0.26), h: SIMD2<Float>(0.15, 0.06), y0: wheelTrackY, y1: 0.23),
+                        Block(c: SIMD2<Float>(0, sz * 0.37), h: SIMD2<Float>(0.15, 0.05), y0: wheelTrackY, y1: 0.37),
+                        Block(c: SIMD2<Float>(0, sz * 0.47), h: SIMD2<Float>(0.15, 0.05), y0: wheelTrackY, y1: 1.08)] },
+                 decks: [Deck(c: .zero, y: wheelTrackY, half: SIMD2<Float>(0.06, 0.08), depth: 0.30)],
                  forDog: false),
     ]
 

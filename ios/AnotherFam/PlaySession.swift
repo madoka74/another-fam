@@ -1317,7 +1317,7 @@ final class PlaySession {
 
     /// 바닥에 놓인 것들을 차례로 내려앉힘 (깔개 먼저, 그 위에 그릇·패드·치울 것)
     private func settleFixed() {
-        let flat: Set<String> = ["blanket", "pad", "bed", "litterbox", "scratcher", "steps", "snuffle", "house", "cattower", "fountain", "toybox", "tunnel", "hammock"]
+        let flat: Set<String> = ["blanket", "pad", "bed", "litterbox", "scratcher", "steps", "snuffle", "house", "cattower", "fountain", "toybox", "tunnel", "hammock", "catwheel"]
         let list = props.filter { ($0.kind == .fixed || $0.kind == .mess) && $0.heldBy == nil }
         for p in list.filter({ flat.contains($0.base) }) + list.filter({ !flat.contains($0.base) }) {
             let q = p.pos
@@ -2206,6 +2206,19 @@ final class PlaySession {
                     let d = p.grabDist(gp)
                     if d < lim && d < bd { bd = d; best = p }
                 }
+                // 0.13.93: 바구니 안으로 손을 넣어 장난감 곁에서 집으면 그 장난감 (바구니 테두리를 집으면 바구니째). 전엔 바구니 안이 바구니와의
+                // 거리 0 으로 재져 늘 바구니가 통째로 들렸음
+                if let bx = best, bx.base == "toybox" {
+                    let l = bx.entity.convert(position: h.grip, from: nil)
+                    if abs(l.x) < 0.18 && abs(l.z) < 0.13 && l.y > 0 && l.y < 0.22 {
+                        var bt: Prop?, btd: Float = 9
+                        for t in props where t.kind == .toy && t.heldBy == nil && !t.inMouth && inBox(t) {
+                            let d = t.grabDist(h.grip)
+                            if d < 0.06 && d < btd { btd = d; bt = t }
+                        }
+                        if let t = bt { best = t }
+                    }
+                }
                 if let p = best {
                     if p.inMouth { continue }
                     held[i] = p
@@ -2382,6 +2395,7 @@ final class PlaySession {
         }
         // 창가 해먹 (0.13.86): 누가 누워 있으면 천이 깊게 처지고, 올라타는 순간 출렁임
         for p in props where p.base == "cattower" && p.entity.isEnabled { p.animatePom(dt: dt) }
+        for p in props where p.base == "catwheel" && p.entity.isEnabled { p.animateWheel(dt: dt) }
         for p in props where p.base == "hammock" {
             let c = p.entity.convert(position: SIMD3<Float>(0, Prop.hammockBed, 0), to: nil)
             // 해먹 위에 올라 있는 팸 (올라 있는 면 가운데가 이 해먹 둘레, 또는 몸이 천 위에 있음)
@@ -2403,14 +2417,15 @@ final class PlaySession {
                 if p.heldBy != nil || p.inMouth { p.resting = false; p.stillT = 0; continue }
                 if p.resting {
                     // 0.13.75: 예전에 선 채 재워진 것도 깨워 넘어뜨림 (한 번 보고 다시는 안 봄)
-                    if !p.tipChecked { p.tipChecked = true; if let d = p.unstableTip() { p.resting = false; p.stillT = 0; tipOver(p, d) } }
+                    if !p.tipChecked { p.tipChecked = true; if !inBox(p), let d = p.unstableTip() { p.resting = false; p.stillT = 0; tipOver(p, d) } }
                     continue
                 }
                 let v = p.velocity
                 if simd_length(v) < 0.03 && p.pos.y < fy + 0.6 && now - p.thrownAt > 1.5 {
                     p.stillT += dt
                     // 0.13.75: 길쭉한 것·납작한 것이 세워진 채 멈췄으면 재우지 않고 넘어뜨림 (고리·로프가 선 채 서 있었음)
-                    if p.stillT > 0.3, let d = p.unstableTip() { p.stillT = 0; tipOver(p, d); continue }
+                    // 바구니 안에 쌓인 것은 서로 기대 비스듬해도 그대로 (0.13.93 — 넘어뜨리기가 서로를 건드려 끝없이 꿈틀거렸음)
+                    if p.stillT > 0.3, !inBox(p), let d = p.unstableTip() { p.stillT = 0; tipOver(p, d); continue }
                     if p.stillT > 0.8 { p.setVelocity(.zero); p.setMode(.kinematic); p.resting = true; p.tipChecked = true }
                 } else { p.stillT = 0 }
             }
@@ -2447,6 +2462,14 @@ final class PlaySession {
     /// 전엔 구석에 멈춘 공에 팸이 가서 서성이다 포기했음 — 장난감은 늘 어떤 팸이든 입이 닿는 곳에 놓이게
     @ObservationIgnored private var stuckToyAt: Double = 0
     @ObservationIgnored private var stuckTries: [String: (n: Int, until: Double)] = [:]
+    /// 장난감 바구니 안에 든 장난감인지 (바구니 안쪽 · 벽 높이 아래)
+    func inBox(_ p: Prop) -> Bool {
+        for b in props where b.base == "toybox" && b.heldBy == nil && b.entity.isEnabled {
+            let l = b.entity.convert(position: p.pos, from: nil)
+            if abs(l.x) < 0.20 && abs(l.z) < 0.15 && l.y > -0.02 && l.y < 0.20 { return true }
+        }
+        return false
+    }
     private func freeStuckToys() {
         guard now > stuckToyAt, let fy = room.floorY else { return }
         stuckToyAt = now + 0.7
@@ -2455,14 +2478,19 @@ final class PlaySession {
         for p in props where p.kind == .toy && p.heldBy == nil && !p.inMouth && p.entity.isEnabled {
             guard p.pos.y < fy + 0.12, simd_length(p.velocity) < 0.15, now - p.thrownAt > 1 else { continue }
             if let t = stuckTries[p.uid], now < t.until { continue }
-            // 입이 닿는 곳: 장난감 둘레 12cm 안 어느 쪽에든 몸이 설 수 있는 칸이 있으면 됨
-            var ok = nav.walkable(p.pos.x, p.pos.z, body: false)
-            if !ok {
-                for k in 0..<8 {
-                    let a = Float(k) / 8 * 2 * .pi
-                    if nav.walkable(p.pos.x + 0.12 * cos(a), p.pos.z + 0.12 * sin(a), body: false) { ok = true; break }
-                }
+            if inBox(p) { continue }                    // 바구니 안은 놓아 둔 곳 (팸은 바구니에서 꺼내 감 — toyboxStep)
+            // 0.13.93: 입이 닿는 곳인지는 정의서 공통 단계 '입 대기'(Fit.mouthStand)로 — 지금 있는 팸 중 누구든 장난감에 입이 닿는 몸 자리가 있으면 됨.
+            // 0.13.90 까지는 길찾기 칸(살림 둘레 여유 원 포함)으로 봐, 0.13.90 에서 원이 넓어지자 바구니 안·캣타워·계단 곁 장난감이 모두
+            // '닿지 않는 곳'이 되어 1.2초마다 위로 튕겨 굴러 나왔음 (바구니 안에서 끝없이 꿈틀·튐, 살림 곁 장난감이 저절로 움직임)
+            let q = SIMD2<Float>(p.pos.x, p.pos.z)
+            let items = props.filter { $0.heldBy == nil && !$0.inMouth && $0.kind != .toy && $0.kind != .tool && $0.entity.isEnabled }.compactMap { $0.placed }
+            let exSaved = nav.extra
+            nav.extra = []
+            var ok = false
+            for d in dogs where d.entity.isEnabled {
+                if Fit.mouthStand(d.petBody, at: q, items: items, from: q, footY: fy, ok: { c in nav.walkable(c.x, c.y, body: false) }) != nil { ok = true; break }
             }
+            nav.extra = exSaved
             if ok { stuckTries[p.uid] = nil; continue }
             let n = (stuckTries[p.uid]?.n ?? 0) + 1
             stuckTries[p.uid] = (n, n >= 4 ? now + 30 : now + 1.2)
