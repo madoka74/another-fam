@@ -103,6 +103,8 @@ final class Dog {
     // 탐험 (0.13.40)
     var preyId = -1, preyPointed = false, preyStrikes = 0, preyStrikeAt: Double = 0, preyClip = "", wantPrey = -1
     /// 제 빠르기 — 어릴수록 빠르고(짧게), 나이 들수록·고양이는 느긋하게, 그리고 팸마다 타고난 몫(0.8~1.25) (0.13.46)
+    /// 0.13.99 사랑이 모자란 정도 (0~1): 사랑 45% 아래로 내려갈수록 덜 다가오고(반기기·무릎·따라오기) 와도 멀찍이 멈춤
+    var aloof: Float { max(0, 0.45 - pet.love) / 0.45 }
     private lazy var nature: Double = { Double(pid.unicodeScalars.reduce(UInt32(7)) { ($0 &* 31) &+ $1.value } % 1000) / 1000 }()
     private var tempo: Double {
         let st: Double = stage == .senior ? 1.3 : (stage.rawValue >= Stage.adult.rawValue ? 1.0 : 0.8)
@@ -162,6 +164,7 @@ final class Dog {
         get { s.idx(pid).map { s.fam.pets[$0] } ?? PetState() }
         set { if let i = s.idx(pid) { s.fam.pets[i] = newValue } }
     }
+    private var patHold: Double = 0
     /// 지금 정 (0.13.98 — 톡톡 부름에 누가 올지)
     var bondNow: Float { pet.bond }
     /// 공용 살림까지 보이는 내 상태 (보관함 수 등 읽기용)
@@ -1375,7 +1378,6 @@ final class Dog {
         case "probiotic": p.health = min(1, p.health + 0.03)
         default: Care.apply(item, to: &p)
         }
-        p.love = min(1, p.love + 0.01)
         pet = p
         if Prop.careMouth.contains(item) && item != "toothpaste" { fx("chomp", gain: -12); anim.overlay("chew_head") }
         else if item == "vaccine" { fx(cat ? "mewl" : "whimper", gain: -20) }     // 따끔해서 작게 낑
@@ -1805,7 +1807,11 @@ final class Dog {
         // 손뼉: 자고 있으면 깸, 깨어 있으면 쳐다보고 옴
         if baby { return }
         if act == .sleep {
-            if loud { begin(.idle, for: 1.5); anim.play("wake", then: "down"); pet.asleep = false }
+            // 0.13.99: 손뼉에 모두가 한 화면에 깨지 않음 — 강아지는 대개(노견은 귀가 어두워 덜), 고양이는 귀만 쫑긋하고 그냥 자기도 함.
+            // 깨는 팸도 저마다 0.2~1.4초 뒤에
+            guard loud, phase == 2 else { return }
+            let p: Float = cat ? 0.5 : (stage == .senior ? 0.55 : 0.88)
+            if Float.random(in: 0...1) < p { pendingWake = s.now + Double.random(in: 0.2...1.4) } else { anim.overlay("ear_perk") }
             return
         }
         if act == .eat || act == .potty || act == .held { return }
@@ -1884,6 +1890,15 @@ final class Dog {
     }
 
     /// 사람이 장난감을 놓음 (thrown: 손 빠르기로 던짐)
+    private var chaseGo: (p: Prop, at: Double)?
+    private func chaseGoCheck() {
+        guard let c = chaseGo, s.now >= c.at else { return }
+        chaseGo = nil
+        guard toyFree, c.p.heldBy == nil, !c.p.inMouth, c.p.entity.isEnabled else { return }
+        target = c.p
+        if cat { ballNudges = 0; pomMiss = 0; begin(.toy) } else { begin(.fetch) }
+        if !cat && Float.random(in: 0...1) < 0.5 { bark() }
+    }
     func toyLaunched(_ p: Prop, thrown: Bool) {
         guard let e = toyEye, e.uid == p.uid, e.until > s.now, toyFree, !(act == .fetch && target === p) else { return }
         toyEye = (p.uid, s.now + 8, e.eager)
@@ -1892,12 +1907,9 @@ final class Dog {
         let k = toyInterest(p) * (cat ? 0.75 : 1.2) + (e.eager ? 0.25 : 0)
         let go = Float.random(in: 0...1) < min(0.95, k)
         dbg("던짐 봄: \(go ? "쫓음" : "안 쫓음") (\(Int(min(0.95, k) * 100))%)")
-        if go {
-            target = p
-            if cat { ballNudges = 0; pomMiss = 0; begin(.toy) } else { begin(.fetch) }
-            anim.overlay("ear_perk")
-            if !cat && Float.random(in: 0...1) < 0.5 { bark() }
-        } else { anim.overlay("ear_perk") }
+        anim.overlay("ear_perk")
+        // 0.13.99: 쫓아 나서는 때를 팸마다 (눈으로 좇다 0.15~0.7초 뒤, 고양이는 엉덩이를 씰룩이느라 더 늦게) — 여럿이 한 화면에 함께 튀어 나갔음
+        if go { chaseGo = (p, s.now + Double.random(in: 0.15...0.7) * (cat ? 1.6 : 1) * (0.8 + 0.4 * nature)) }
     }
 
     /// 놓은 장난감이 바닥에 멈춤 — 떨어진 곳 둘레 팸이 확률로 반응
@@ -2049,6 +2061,7 @@ final class Dog {
         anim.age = pet.age(Date().timeIntervalSince1970)
         actT += dt
         senseHands(dt)
+        chaseGoCheck()
         let g0 = (xz, yaw, anim.posture)
         react(dt)
         step(dt)
@@ -2477,7 +2490,7 @@ final class Dog {
             }
         }
         // 내민 손: 낮게 가만히 내민 빈 손에 다가와 냄새 맡고 핥음
-        if !baby && (act == .idle || act == .wander || act == .watch) {
+        if !baby && (act == .idle || act == .wander || act == .watch) && s.now > patHold {
             var offered = false
             for h in s.room.hands where h.seen {
                 let low = h.palm.y - pos.y < 0.45 * max(0.6, g) + 0.2
@@ -2621,6 +2634,8 @@ final class Dog {
             if r != 0, let rt = routine {
                 routine = nil
                 if r == 1 { arrive(rt); return }
+                // 톡톡 부른 자리: 내 몸 곁이라 끝까지 못 가도 가까이(60cm) 왔으면 그 자리에서 앉음 (0.13.99)
+                if rt == "pat" && simd_distance(xz, spot) < 0.6 { arrive(rt); return }
             }
             if r != 0 {
                 begin(.idle, for: s.explorePid == pid ? Double.random(in: 0.6...2.0) : Double.random(in: 1.5...5))
@@ -2633,7 +2648,8 @@ final class Dog {
         case .greet: greetStep(dt)
         case .come:
             let u = SIMD2<Float>(s.userPos.x, s.userPos.z)
-            let r = travel(dt, to: u, reach: 0.55 + 0.25 * g, fast: 1)
+            // 0.13.99: 사랑이 모자라면 멀찍이(최대 80cm 더) 멈춤
+            let r = travel(dt, to: u, reach: 0.55 + 0.25 * g + 0.8 * aloof, fast: aloof > 0.5 ? 0 : 1)
             if r == 1 { begin(.ask, for: 6); anim.setPosture(baby ? "newborn" : "sit") }
             else if r == -1 { begin(.idle, for: 2); whine() }
         case .ask:
@@ -2664,7 +2680,7 @@ final class Dog {
                 return
             }
             _ = face(s.userPos, dt)
-            if actT > 1.5 && phase == 0 { phase = 1; if pet.love < 0.4 || pet.food < 0.3 { whine() } else { anim.overlay(Bool.random() ? "tilt_l" : "tilt_r") } }
+            if actT > 1.5 && phase == 0 { phase = 1; if pet.food < 0.3 { whine() } else { anim.overlay(Bool.random() ? "tilt_l" : "tilt_r") } }
             if actT > 3.5 && phase == 1 { phase = 2; if !baby && anim.posture == "sit" { anim.play("paw_at", then: "sit") } }
             if now > until { anim.stop(); begin(.idle, for: 1) }
         case .fetch, .toy:
@@ -2687,7 +2703,7 @@ final class Dog {
                 anim.hold(pet.bond > 0.3 || baby ? "held_calm" : "held_wiggle")
                 if baby { say("mewl", gain: -18) }
             }
-            pet.love = min(1, pet.love + 0.007 * dt)
+            pet.love = min(1, pet.love + 0.005 * dt)
             pet.bond = min(1, pet.bond + 0.0015 * dt)
             if actT > 2 && now > nextVoice {
                 nextVoice = now + Double.random(in: 3...7)
@@ -2897,7 +2913,7 @@ final class Dog {
         if !greeted {
             greeted = true
             // 0.13.64: 모두 늘 달려오지 않음 — 친한 정도·성격·나이·기운에 따라 (코카는 더 반기고 노견·기운 없는 팸은 덜)
-            let wantG = (cocker ? 0.85 : 0.65) * (0.5 + 0.5 * Double(p.bond)) * (stage == .senior ? 0.6 : 1) * (p.energy < 0.35 ? 0.5 : 1) * (0.75 + 0.5 * nature)
+            let wantG = (cocker ? 0.85 : 0.65) * (0.5 + 0.5 * Double(p.bond)) * (stage == .senior ? 0.6 : 1) * (p.energy < 0.35 ? 0.5 : 1) * (0.75 + 0.5 * nature) * Double(0.35 + 0.65 * (1 - aloof))
             if simd_distance(pos, s.userPos) < 6 && p.bond > 0.03 && Double.random(in: 0...1) < wantG { didNow("greet"); begin(.greet); return }
         }
         if p.potty < 0.22 || (needPoop && p.potty < 0.6) { begin(.potty); return }
@@ -2916,7 +2932,8 @@ final class Dog {
         if p.water < 0.3, age >= 21, now > nextVoice, let b = s.own("bowl_water", pid), b.fill <= 0.05,
            !s.props.contains(where: { $0.base == "fountain" && $0.fill > 0.05 }) { nextVoice = now + 25; target = b; begin(.drink); return }
         // 0.13.50: 사랑이 모자라 오는 문턱을 팸마다 다르게 (0.22~0.38) — 게이지가 같은 빠르기로 줄어 여럿이 같은 때 몰려왔음
-        if (p.food < 0.25 || (p.water < 0.25 && age >= 21) || p.love < 0.22 + 0.16 * Float(nature)) && simd_distance(pos, s.userPos) > 0.9 { begin(.come); return }
+        // 0.13.99 사랑이 모자라면 오지 않음 (전엔 사랑이 낮을수록 와서 조름 — 사랑은 산책·탐험·안기·쓰다듬기로만 차고, 낮으면 덜 다가오고 거리를 둠)
+        if (p.food < 0.25 || (p.water < 0.25 && age >= 21)) && simd_distance(pos, s.userPos) > 0.9 { begin(.come); return }
         if useHomeThings(p) { return }
         // ── 곁에 있고 싶은 마음 (0.12.3) ──────────────────────────────────────────────
         // 0.12.2 까지: 사람이 옮기면 85% 따라오고, 혼자 할 일 대부분이 '곁에서 1.5~4초 서성이기'였고, 떨어지면 24% 로 바로 돌아와
@@ -2929,7 +2946,7 @@ final class Dog {
         let ageNear: [Stage: Float] = [.social: 0.12, .juvenile: 0.05, .adolescent: -0.05, .adult: 0, .mature: 0.05, .senior: 0.1]
         // 코카(0.13.8 자료): 사람을 좋아하고 관심받기를 무척 좋아함 — 곁에 오려는 마음이 더 큼
         // 0.13.55 종마다 뚜렷하게: 말티즈 = 사람 껌딱지(곁에 오려는 마음 가장 큼), 코카 = 사람도 좋지만 돌아다니고 노는 게 먼저
-        let want = max(0.05, min(0.9, 0.32 + (cocker ? 0.04 : 0.16) + (ageNear[stage] ?? 0) + 0.5 * (1 - p.love) + 0.15 * p.bond
+        let want = max(0.05, min(0.9, 0.32 + (cocker ? 0.04 : 0.16) + (ageNear[stage] ?? 0) + 0.5 * (p.love - 0.55) + 0.15 * p.bond
                                       + min(0.35, awayT / 150) - min(0.45, nearT / 100)))
         // 내가 움직이면 따라옴 — 알아채는 때를 팸마다 다르게 (0.3~2.8초 뒤부터 4초 동안) (0.13.50: 다 같이 동시에 왔음)
         let noticeAt = 0.3 + 2.5 * nature
@@ -3184,6 +3201,8 @@ final class Dog {
         // 0.13.85: 더러울수록(청결 15/20 단계 아래) 몸을 긁고 터는 일과·그루밍이 잦아짐, 외로우면 사람을 바라보는 일과가 잦아짐
         let dirty = max(0, 0.75 - p.clean) / 0.75
         let lonely: Float = 1 + 2 * max(0, 0.5 - p.love) / 0.5
+        // 0.13.99: 사랑이 모자라면 사람 곁에서 하는 일(조르기·놀자 인사·배 보이기)은 줄고, 멀찍이서 바라보기만 늚
+        let warm: Float = 1 - 0.75 * aloof
         if cat {
             add("sniff", 0.8, 60)
             if !doors.isEmpty { add("door", 0.35, 180) }
@@ -3191,7 +3210,7 @@ final class Dog {
             if young && e > 0.5 { add("crab", 0.5, 200) }
             if kid && e > 0.5 { add("chase", 0.35, 240) }
             if p.mood > 0.55 && s.bed(pid) != nil { add("knead", 0.35, 300) }
-            if p.mood > 0.6 && p.bond > 0.35 && dUser < 3 && !senior { add("roll", 0.35, 240) }
+            if p.mood > 0.6 && p.bond > 0.35 && dUser < 3 && !senior { add("roll", 0.35 * warm, 240) }
             if p.bond > 0.3 && dUser < 3.5 { add("eyes", 0.5 * lonely, 90) }
             add("groom", 0.6 * (1 + 3 * dirty), dirty > 0.3 ? 45 : 120)
             add("stretch", senior ? 0.5 : 0.35, 180)
@@ -3203,10 +3222,10 @@ final class Dog {
             if !doors.isEmpty { add("door", cocker ? 0.4 : 0.3, 180) }
             if !senior && e > 0.35 { add("patrol", cocker && st.rawValue >= Stage.adolescent.rawValue ? 0.8 : 0.25, 150) }
             if !senior { add("dig", cocker ? 0.35 : 0.12, 240) }
-            if st.rawValue >= Stage.juvenile.rawValue && !senior && p.bond > 0.3 && dUser < 3 && p.mood > 0.35 { add("beg", maltese ? 0.55 : 0.15, 200) }
-            if (young || (cocker && st != .senior && st != .mature)) && e > 0.45 && dUser < 3.5 { add("bow", young ? 0.6 : 0.35, 120) }
+            if st.rawValue >= Stage.juvenile.rawValue && !senior && p.bond > 0.3 && dUser < 3 && p.mood > 0.35 { add("beg", (maltese ? 0.55 : 0.15) * warm, 200) }
+            if (young || (cocker && st != .senior && st != .mature)) && e > 0.45 && dUser < 3.5 { add("bow", (young ? 0.6 : 0.35) * warm, 120) }
             if (kid || (cocker && st == .adolescent)) && e > 0.5 { add("chase", kid ? 0.45 : 0.3, 200) }
-            if p.mood > 0.55 && !senior { add("roll", maltese ? 0.45 : 0.35, 240) }
+            if p.mood > 0.55 && !senior { add("roll", (maltese ? 0.45 : 0.35) * warm, 240) }
             add("stretch", senior ? 0.6 : 0.3, 150)
             if dUser < 3 && p.bond > 0.2 { add("stare", (maltese ? 0.5 : 0.3) * lonely, 90) }
             if dirty > 0.2 { add("itch", 1.4 * dirty, 60) }
@@ -3303,7 +3322,6 @@ final class Dog {
             stopMoving()
             begin(.ask, for: Double.random(in: 4...7))
             anim.setPosture(cat ? "sit" : (pet.bond > 0.5 && Bool.random() ? "down" : "sit"))
-            pet.love = min(1, pet.love + 0.03)
             return
         case "sniff":
             if cat {
@@ -3536,6 +3554,7 @@ final class Dog {
             until = now + 3
             bedCenterUntil = inRound ? now + 9 : 0
             pet.asleep = true
+            wakeAt = 0; pendingWake = 0
         case 2:
             if !baby && anim.settled && anim.current != sleepPose && now > until { anim.hold(sleepPose) }
             // 0.13.72: 둥근 방석 — 누운 몸의 가운데(뿌리가 아니라 몸통·머리·다리 뿌리의 평균)를 방석 가운데로 천천히 옮김.
@@ -3560,12 +3579,24 @@ final class Dog {
             let sleepy = PetState.sleepy(hour: s.hour, stage: stage, energy: p.energy)
             let hungryBaby = baby && p.food < 0.3
             // 배고프거나 목마르거나 급하면 깨어 그릇·패드로 (그릇에 있을 때) — 밤에도
-            let hungry = !baby && ((p.food < 0.3 && (s.own("bowl_food", pid)?.fill ?? 0) > 0.05) || (p.water < 0.25 && age >= 21 && (s.own("bowl_water", pid)?.fill ?? 0) > 0.05))
+            // 0.13.99: 문턱도 팸마다 조금씩 (함께 먹은 팸들이 같은 빠르기로 배고파져 밤에 동시에 깼음)
+            let hungry = !baby && ((p.food < 0.24 + 0.12 * Float(nature) && (s.own("bowl_food", pid)?.fill ?? 0) > 0.05) || (p.water < 0.2 + 0.1 * Float(nature) && age >= 21 && (s.own("bowl_water", pid)?.fill ?? 0) > 0.05))
             let urgent = !baby && p.potty < 0.15
             // 0.13.64: 깨는 때는 팸마다 다르게 — 앱을 켜면 모두 같은 때 자기 시작해, 기운이 찬 팸들이 20초에 한꺼번에 깨어 동시에 달려왔다
             // 동시에 돌아가 잤음. 성격(nature)·나이·종(고양이는 더 오래)·잠마다 흔들림으로 20초~2분 남짓
             if sleepMinFor == 0 { sleepMinFor = (15 + 45 * nature + Double.random(in: 0...40)) * tempo * (cat ? 1.4 : 1) }
-            if (!sleepy && p.energy > 0.85 && actT > Float(sleepMinFor)) || hungryBaby || ((hungry || urgent) && actT > 6) {
+            // 0.13.99: 깰 까닭이 생겨도 곧바로 깨지 않고 팸마다 따로 뒤척이다 깸 (잠 깊이 = 성격·나이·종·그때그때) — 깰 까닭이 같은 때 생긴
+            // 팸들(같이 먹은 밥, 아침 7시, 같은 기운)이 한 화면에 함께 눈을 떴음. 급한 것(배고픔·배변)은 짧게, 그냥 잠이 깨는 건 길게
+            let wakeWhy = (!sleepy && p.energy > 0.85 && actT > Float(sleepMinFor)) || hungryBaby || ((hungry || urgent) && actT > 6)
+            if !wakeWhy { wakeAt = 0 }
+            else if wakeAt == 0 {
+                let deep = (cat ? 1.4 : 1) * (stage == .senior ? 1.3 : 1) * (0.7 + 0.6 * nature)
+                wakeAt = now + (hungryBaby || urgent ? Double.random(in: 1...8) : (hungry ? Double.random(in: 3...20) : Double.random(in: 4...45))) * deep
+                if Float.random(in: 0...1) < 0.5 && !baby { anim.overlay(Bool.random() ? "ear_perk" : "blink_slow") }     // 먼저 뒤척임
+            }
+            if pendingWake > 0 && now >= pendingWake { pendingWake = 0; wakeAt = now }
+            if wakeAt > 0 && now >= wakeAt {
+                wakeAt = 0
                 sleepMinFor = 0
                 pet.asleep = false
                 anim.stop()
@@ -3583,6 +3614,8 @@ final class Dog {
     private var sleepPose = "sleep_curl"
     private var bedCenterUntil: Double = 0
     private var sleepMinFor: Double = 0
+    private var wakeAt: Double = 0
+    private var pendingWake: Double = 0
     private var vocalNext: Double = 0
     private var landThumped = false
 
@@ -3718,7 +3751,7 @@ final class Dog {
             }
         default:
             // 고양이(페르시안): 원하는 것이 있으면(배고픔·목마름·관심) 집사를 따라다니며 울어서 알림 (0.13.6)
-            if cat && !baby && (pet.food < 0.25 || (pet.water < 0.25 && age >= 21) || pet.love < 0.3) && simd_distance(pos, s.userPos) > 1.4 {
+            if cat && !baby && (pet.food < 0.25 || (pet.water < 0.25 && age >= 21)) && simd_distance(pos, s.userPos) > 1.4 {
                 whine(); begin(.come); return
             }
             _ = face(s.userPos, dt)
@@ -3856,7 +3889,6 @@ final class Dog {
             }
             if s.now > until {
                 anim.stop()
-                pet.love = min(1, pet.love + 0.1)
                 begin(.idle, for: 1)
             }
         }
@@ -4161,7 +4193,7 @@ final class Dog {
         if baby {
             // 갓난 강아지: 어른 동작(서서 기대기·배 보이기)은 못 함 — 엎드린 채 손 쪽으로 꼬물거리고 가늘게 욺
             if touching {
-                p.love = min(1, p.love + 0.035 * dt)
+                p.love = min(1, p.love + 0.012 * dt)
                 p.bond = min(1, p.bond + 0.0012 * dt)
                 pet = p
                 if anim.posture != "newborn" { anim.setPosture("newborn") }
@@ -4175,7 +4207,7 @@ final class Dog {
         }
         if touching {
             let brush = s.props.contains { $0.base == "brush" && $0.heldBy != nil && simd_distance($0.pos, pos) < 0.35 }
-            p.love = min(1, p.love + 0.035 * dt)
+            p.love = min(1, p.love + 0.012 * dt)
             p.bond = min(1, p.bond + 0.0012 * dt)
             strokes += dt
             if brush { p.clean = min(1, p.clean + 0.03 * dt); if s.now > nextVoice { nextVoice = s.now + 0.7; fx("brush", gain: -18) } }
@@ -4294,7 +4326,6 @@ final class Dog {
             }
         default:
             _ = face(h.palm, dt)
-            pet.love = min(1, pet.love + 0.007 * dt)
             pet.bond = min(1, pet.bond + 0.001 * dt)
             let gone = simd_distance(h.palm, mouthWorld) > 0.3
             if gone && actT < 20 && simd_length(h.vel) < 0.6 && h.palm.y - pos.y < 0.45 * max(0.6, g) + 0.25 && !h.fist {
@@ -4687,14 +4718,16 @@ final class Dog {
 
     /// 0.13.98 손바닥으로 곁을 톡톡 두드리며 부름 ('이리와' 또는 두 번 두드림): 가르치지 않아도 알아듣는 몸짓 — 강아지는 대개, 고양이는 가끔.
     /// 두드린 곳이 바닥이면 그 자리로 걸어와 앉고, 소파·스툴 위면 그 자리로 뛰어올라 앉음(오를 수 없는 높이면 내 곁으로 옴)
-    func patCall(at q: SIMD3<Float>) -> Bool {
+    func patCall(at q: SIMD3<Float>, onFloor: Bool) -> Bool {
         let busy: [Act] = [.sleep, .eat, .drink, .nurse, .potty, .held, .fall, .trick, .tug]
         guard !baby, stage.rawValue >= Stage.social.rawValue, !busy.contains(act), carry == nil else { anim.overlay("ear_perk"); return false }
         anim.overlay("ear_perk")
         let chance: Float = cat ? 0.25 + 0.4 * pet.bond : 0.6 + 0.35 * pet.bond
         guard Float.random(in: 0...1) < chance else { anim.overlay(Bool.random() ? "tilt_l" : "tilt_r"); return false }
-        let fy = s.room.floorY ?? pos.y
-        if q.y - fy > 0.12 {
+        let fy = s.room.floorAt(q.x, q.z) ?? s.room.floorY ?? pos.y
+        // 두드린 손이 곁에 있어도 '내민 손'으로 보고 냄새 맡으러 가지 않게 (0.13.99: 영상에서 부름을 받고도 내 손 냄새 맡기로 바뀌었음)
+        patHold = s.now + 8
+        if !onFloor {
             let inside = { (pc: Perch) -> Bool in
                 let d = q - pc.center
                 return abs(simd_dot(d, pc.ax)) < pc.half.x + 0.05 && abs(simd_dot(d, pc.az)) < pc.half.y + 0.05 && abs(d.y) < 0.12
@@ -4711,6 +4744,7 @@ final class Dog {
         }
         if onPerch != nil { perchSpot = SIMD2<Float>(q.x, q.z); until = s.now + 0.5; return true }
         goRoutine("pat", to: SIMD2<Float>(q.x, q.z))
+        if act != .wander { begin(.come); phase = 0 }
         dbg("톡톡: 바닥 그 자리로")
         return true
     }
@@ -5496,7 +5530,7 @@ final class Dog {
         let dUser = simd_distance(SIMD2<Float>(s.userPos.x, s.userPos.z), xz)
         guard dUser < 2.5, s.lapPerch != nil || s.seatBeside(xz) != nil else { return false }
         lapNext = s.now + Double.random(in: 20...45)
-        let want = 0.35 + 0.4 * p.bond + 0.3 * max(0, 0.6 - p.love)
+        let want = (0.2 + 0.4 * p.bond + 0.25 * p.love) * (0.3 + 0.7 * (1 - aloof))
         guard Float.random(in: 0...1) < want else { return false }
         if let lap = s.lapPerch, canClimb(lap, s.room.floorY ?? pos.y), Float.random(in: 0...1) < (cat ? 0.7 : 0.6) {
             lapNext = s.now + Double.random(in: 60...150)
@@ -5976,7 +6010,6 @@ extension Dog {
                     d.pet.fun = min(1, d.pet.fun + 0.18)
                     d.pet.energy = max(0, d.pet.energy - 0.05)
                 }
-                if k == .sniff { d.pet.love = min(1, d.pet.love + 0.02) }
             }
         }
         let tired = k == .chase || k == .wrestle
@@ -6013,7 +6046,7 @@ extension Dog {
         guard act != .sleep, act != .eat, act != .drink, act != .nurse, act != .potty, act != .fall, act != .hunt, act != .petted, act != .held else { return }
         let p = pet
         if baby { say("mewl", gain: -17, head: "meow"); return }
-        if p.food < 0.3 || (p.water < 0.3 && age >= 21) || p.love < 0.3 { say("meow", gain: -10, head: "meow"); return }      // 바라는 게 있으면 크게 야옹
+        if p.food < 0.3 || (p.water < 0.3 && age >= 21) { say("meow", gain: -10, head: "meow"); return }      // 바라는 게 있으면 크게 야옹
         let near = simd_distance(pos, s.userPos) < 2.2
         let r = Float.random(in: 0...1)
         if near && p.mood > 0.45 && r < 0.4 { say("trill", gain: -15, head: "meow") }
@@ -6439,7 +6472,6 @@ extension Dog {
                 fx(cat ? "chew" : "chomp", gain: -18)
                 pet.food = min(1, pet.food + 0.015)
                 pet.fun = min(1, pet.fun + 0.06)
-                pet.love = min(1, pet.love + 0.005)
                 pet.energy = max(0, pet.energy - 0.01)
                 ballPushes = 0
             }
@@ -6525,7 +6557,6 @@ extension Dog {
             dropCarry(soft: true)
             anim.setPosture(standName)
             pet.fun = min(1, pet.fun + 0.25)
-            pet.love = min(1, pet.love + 0.03)
             // 신나서 우다다
             if let q = s.room.nav.randomSpot(near: xz, rMin: 1.0, rMax: 2.6) { spot = q; begin(.zoom); until = s.now + Double.random(in: 6...10) }
             else { begin(.idle, for: 2) }
@@ -7204,7 +7235,6 @@ extension Dog {
             snuffleFound += 1
             fx(cat ? "chew" : "chomp", gain: -16)
             pet.food = min(1, pet.food + 0.015)
-            pet.love = min(1, pet.love + 0.01)
             sniffHit = -1
             phase = 5; actT = 0
         default:
@@ -7325,7 +7355,6 @@ extension Dog {
             pet.fun = min(1, pet.fun + 0.004 * dt)
             if s.now > until {
                 anim.stop()
-                pet.love = min(1, pet.love + 0.02)
                 begin(.idle, for: 2)
                 if Bool.random() { anim.play("stretch_front", then: standName) }
             }
@@ -7340,7 +7369,7 @@ extension Dog {
             anim.hold(pet.bond > 0.35 || baby ? "held_calm" : "held_wiggle")
             if baby { say("mewl", gain: -18) } else if pet.bond <= 0.35 { say("meow", gain: -14, head: "meow") }
         }
-        pet.love = min(1, pet.love + (pet.bond > 0.35 ? 0.007 : 0.002) * dt)
+        pet.love = min(1, pet.love + (pet.bond > 0.35 ? 0.005 : 0.002) * dt)
         pet.bond = min(1, pet.bond + 0.0012 * dt)
         if pet.bond > 0.35 && !baby { purrUntil = now + 1 }
         if actT > 2 && now > nextVoice {
@@ -7401,7 +7430,7 @@ extension Dog {
         if !greeted {
             greeted = true
             // 반기기: 고양이는 늘 달려오지 않음 — 친할수록 와서 몸을 비빔
-            if simd_distance(pos, s.userPos) < 6 && p.bond > 0.05 && Float.random(in: 0...1) < 0.3 + 0.6 * p.bond { didNow("greet"); begin(.greet); return }
+            if simd_distance(pos, s.userPos) < 6 && p.bond > 0.05 && Float.random(in: 0...1) < (0.3 + 0.6 * p.bond) * (0.35 + 0.65 * (1 - aloof)) { didNow("greet"); begin(.greet); return }
         }
         if p.potty < 0.22 || (needPoop && p.potty < 0.6) { begin(.potty); return }
         let foodThere = (s.own("bowl_food", pid)?.fill ?? 0) > 0.05, waterThere = (s.own("bowl_water", pid)?.fill ?? 0) > 0.05 && age >= 21
@@ -7418,7 +7447,7 @@ extension Dog {
         if p.water < 0.3, age >= 21, now > nextVoice, let b = s.own("bowl_water", pid), b.fill <= 0.05,
            !s.props.contains(where: { $0.base == "fountain" && $0.fill > 0.05 }) { nextVoice = now + 25; target = b; begin(.drink); return }
         let dUser = simd_distance(pos, s.userPos)
-        if (p.food < 0.25 || (p.water < 0.25 && age >= 21) || p.love < 0.22 + 0.16 * Float(nature)) && dUser > 0.9 { begin(.come); return }
+        if (p.food < 0.25 || (p.water < 0.25 && age >= 21)) && dUser > 0.9 { begin(.come); return }
         if useHomeThings(p) { return }
         // 사람이 자리를 옮기면 가끔 따라감 (강아지보다 덜)
         let me = SIMD2<Float>(s.userPos.x, s.userPos.z)
@@ -7652,7 +7681,6 @@ extension Dog {
             if pet.bond > 0.4 { purrUntil = s.now + 1 }                    // 0.13.55: 골골은 친한 고양이가 몸을 비빌 때만
             if s.now > until {
                 anim.stop()
-                pet.love = min(1, pet.love + 0.1)
                 begin(.idle, for: 1.5)
                 anim.setPosture("sit")
             }
@@ -7745,7 +7773,7 @@ extension Dog {
         var p = pet
         if touching {
             let brush = s.props.contains { $0.base == "brush" && $0.heldBy != nil && simd_distance($0.pos, pos) < 0.35 }
-            p.love = min(1, p.love + 0.03 * dt)
+            p.love = min(1, p.love + 0.011 * dt)
             p.bond = min(1, p.bond + 0.001 * dt)
             strokes += dt
             if brush { p.clean = min(1, p.clean + 0.04 * dt); if s.now > nextVoice { nextVoice = s.now + 0.7; fx("brush", gain: -18) } }     // 긴 털 고양이는 빗질이 더 중요
@@ -8180,6 +8208,7 @@ extension Dog {
 
     /// 매 화면 (탐험하는 고양이): 가리키기 받기 · 창턱 채터링
     func exploreTick(_ dt: Float) {
+        pet.love = min(1, pet.love + dt * 0.0008)         // 0.13.99: 함께 나간 탐험도 산책과 같은 빠르기로 사랑이 참
         guard let life = exLife else { return }
         let now = s.now
         // 가리킨 벌레: 이름을 듣고(나를 본 뒤) 8초 안이거나 곁(1.8m)에 있을 때만 알아챔

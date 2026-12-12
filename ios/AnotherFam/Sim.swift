@@ -14,8 +14,9 @@ enum Sim {
     static let startPoints = 1500
     /// 한 번에 키울 수 있는 팸 수 (성능 — 나중에 이 숫자만 바꾸면 됨)
     static let maxPets = 3
-    /// 포인트: 쓴 시간 6초에 1 (1분 10P, 15분 150P = 성견 이틀치 밥)
-    static let secPerPoint: Double = 6
+    /// 포인트: 쓴 시간 12초에 1 (0.13.99: 한 마리 30분 = 150P = 사료 한 봉지(이틀치 남짓). 전엔 6초 — 30분에 나흘치였음).
+    /// 하루 35분(산책·탐험 5분)이면 성견 한 마리 밥·패드(모래)·건강 관리를 다 하고 하루 70P 안팎이 남아 사흘에 한 번쯤 장난감을 삼
+    static let secPerPoint: Double = 12
 }
 
 enum Stage: Int, CaseIterable {
@@ -780,7 +781,9 @@ struct Item: Identifiable {
     }
 }
 
-/// 값 기준 (1분 = 10P): 하루 15분(150P)이면 성견 이틀치 밥. 물은 무료(물그릇은 입양 키트).
+/// 값 기준 (0.13.99, 1분 = 5P): 한 마리 30분(150P)이면 사료 한 봉지. 물은 무료(물그릇은 입양 키트).
+/// 건강 관리는 팸 시간(현실 하루 = 13일)으로 돌아오므로 한 번 값을 '현실 하루에 드는 값'으로 맞춤 — 심장사상충(팸 한 달 = 현실 2.3일) 30P,
+/// 구충 40P, 접종 120P, 검진 100P, 치약·귀 세정제 10회 60P, 관절 영양제 60P → 성견 하루 건강비 20~45P (전엔 하루 140P 남짓으로 밥값의 두 배였음)
 /// 처음 1,500P 로 젖병·분유·밥그릇·패드·봉투·방석·공·빗·이유식을 갖출 수 있음
 enum Catalog {
     static let items: [Item] = [
@@ -796,12 +799,12 @@ enum Catalog {
         Item(id: "dental", name: "덴탈 껌", cat: .food, price: 150, qty: 5, unit: "개", icon: "mouth.fill", note: "이갈이 · 치아 관리", ageMin: 90),
         Item(id: "pad", name: "배변 패드", cat: .care, price: 100, qty: 10, unit: "장", icon: "square.fill", note: "한 장에 세 번"),
         Item(id: "bag", name: "배변 봉투", cat: .care, price: 60, qty: 20, unit: "장", icon: "bag.fill", note: "치울 때 한 장"),
-        Item(id: "shampoo", name: "거품 샴푸", cat: .care, price: 200, qty: 5, unit: "회", icon: "bubbles.and.sparkles.fill", note: "물 없이 씻기기", ageMin: 56),
+        Item(id: "shampoo", name: "거품 샴푸", cat: .care, price: 150, qty: 5, unit: "회", icon: "bubbles.and.sparkles.fill", note: "물 없이 씻기기", ageMin: 56),
         Item(id: "brush", name: "빗", cat: .care, price: 150, qty: 0, unit: "", icon: "comb.fill", note: "손에 쥐고 빗겨 주기"),
         Item(id: "wipes", name: "반려동물 물티슈", cat: .care, price: 80, qty: 20, unit: "장", icon: "hand.raised.fill", note: "발·얼굴 닦기 · 청결 조금", ageMin: 21),
         Item(id: "nailclip", name: "발톱깎이", cat: .care, price: 200, qty: 0, unit: "", icon: "scissors", note: "3주쯤마다 · 길면 걸을 때 딸깍딸깍 · 손에 들고 몸(발 쪽)에 대고 잠깐", ageMin: 56),
-        Item(id: "earclean", name: "귀 세정제", cat: .care, price: 150, qty: 10, unit: "회", icon: "ear", note: "손에 들고 머리(귀)에 대고 문지르기 · 코카는 한 주, 다른 팸은 한 달마다 · 안 하면 귀가 탐", ageMin: 56),
-        Item(id: "toothpaste", name: "반려동물 치약", cat: .care, price: 120, qty: 10, unit: "회", icon: "mouth", note: "두 주에 한 번은 양치 · 안 하면 치주염", ageMin: 90),
+        Item(id: "earclean", name: "귀 세정제", cat: .care, price: 60, qty: 10, unit: "회", icon: "ear", note: "손에 들고 머리(귀)에 대고 문지르기 · 코카는 한 주, 다른 팸은 한 달마다 · 안 하면 귀가 탐", ageMin: 56),
+        Item(id: "toothpaste", name: "반려동물 치약", cat: .care, price: 60, qty: 10, unit: "회", icon: "mouth", note: "두 주에 한 번은 양치 · 안 하면 치주염", ageMin: 90),
         Item(id: "bottle", name: "젖병", cat: .living, price: 100, qty: 0, unit: "", icon: "waterbottle.fill", note: "분유 먹일 때", ageMax: 60),
         Item(id: "bowl_food", name: "밥그릇", cat: .living, price: 80, qty: 0, unit: "", icon: "circle.circle.fill", note: "사료를 담는 그릇"),
         Item(id: "bowl_water", name: "물그릇", cat: .living, price: 0, qty: 0, unit: "", icon: "drop.circle.fill", note: "입양 키트 · 물은 무료"),
@@ -811,7 +814,7 @@ enum Catalog {
         Item(id: "leash", name: "하네스와 줄", cat: .living, price: 400, qty: 0, unit: "", icon: "figure.walk", note: "산책", ageMin: 70),
         Item(id: "steps", name: "반려동물 계단", cat: .living, price: 450, qty: 0, unit: "", icon: "stairs", note: "소파·침대 곁에 붙여 두면 한 칸씩 오르내림 · 관절 보호", ageMin: 56),
         Item(id: "snuffle", name: "노즈워크 매트", cat: .living, price: 320, qty: 0, unit: "", icon: "leaf.fill", note: "매트 위에서 간식을 놓으면 털 속에 숨음 · 냄새로 찾아 먹으며 심심함을 풂", ageMin: 56),
-        Item(id: "house", name: "하우스", cat: .living, price: 600, qty: 0, unit: "", icon: "house.fill", note: "들어가 쉬는 아늑한 굴 · 낮잠·놀랐을 때 숨는 곳", ageMin: 21),
+        Item(id: "house", name: "하우스", cat: .living, price: 450, qty: 0, unit: "", icon: "house.fill", note: "들어가 쉬는 아늑한 굴 · 낮잠·놀랐을 때 숨는 곳", ageMin: 21),
         Item(id: "ball", name: "공", cat: .toy, price: 120, qty: 0, unit: "", icon: "tennisball.fill", note: "던지면 물어 옴", ageMin: 28),
         Item(id: "ball_mini", name: "작은 고무공", cat: .toy, price: 90, qty: 0, unit: "", icon: "circle.fill", note: "잘 튀는 빨간 공 · 굴리기", ageMin: 28),
         Item(id: "frisbee", name: "말랑 원반", cat: .toy, price: 180, qty: 0, unit: "", icon: "circle.dashed", note: "던지면 날아감 · 물어 옴", ageMin: 120),
@@ -822,11 +825,11 @@ enum Catalog {
         Item(id: "chewbone", name: "씹는 뼈", cat: .toy, price: 200, qty: 0, unit: "", icon: "capsule.fill", note: "오래 씹기", ageMin: 60),
         Item(id: "antler", name: "사슴뿔 개껌", cat: .toy, price: 260, qty: 0, unit: "", icon: "leaf.fill", note: "단단해 오래 씹음", ageMin: 180),
         Item(id: "blanky", name: "블랭키씨 인형", cat: .toy, price: 300, qty: 0, unit: "", icon: "figure.stand", note: "물고 다니는 애착 인형", ageMin: 21),
-        Item(id: "vaccine", name: "예방 접종", cat: .health, price: 250, qty: 1, unit: "회", icon: "syringe.fill", note: "6·9·12주, 그 뒤 해마다 · 놓치면 전염병", ageMin: 42),
-        Item(id: "checkup", name: "건강 검진", cat: .health, price: 200, qty: 1, unit: "회", icon: "stethoscope", note: "해마다 한 번 · 아플 때 치료", ageMin: 21),
-        Item(id: "joint", name: "관절 영양제", cat: .health, price: 300, qty: 1, unit: "달", icon: "pills.fill", note: "7살부터 · 한 달", ageMin: 2400),
-        Item(id: "heartworm", name: "심장사상충 예방약", cat: .health, price: 220, qty: 1, unit: "달", icon: "heart.text.square.fill", note: "한 달에 한 번 · 놓치면 모기 철에 감염", ageMin: 56),
-        Item(id: "deworm", name: "구충제", cat: .health, price: 150, qty: 1, unit: "회", icon: "cross.vial.fill", note: "4·8·12주, 그 뒤 석 달마다", ageMin: 21),
+        Item(id: "vaccine", name: "예방 접종", cat: .health, price: 120, qty: 1, unit: "회", icon: "syringe.fill", note: "6·9·12주, 그 뒤 해마다 · 놓치면 전염병", ageMin: 42),
+        Item(id: "checkup", name: "건강 검진", cat: .health, price: 100, qty: 1, unit: "회", icon: "stethoscope", note: "해마다 한 번 · 아플 때 치료", ageMin: 21),
+        Item(id: "joint", name: "관절 영양제", cat: .health, price: 60, qty: 1, unit: "달", icon: "pills.fill", note: "7살부터 · 한 달", ageMin: 2400),
+        Item(id: "heartworm", name: "심장사상충 예방약", cat: .health, price: 30, qty: 1, unit: "달", icon: "heart.text.square.fill", note: "한 달에 한 번 · 놓치면 모기 철에 감염", ageMin: 56),
+        Item(id: "deworm", name: "구충제", cat: .health, price: 40, qty: 1, unit: "회", icon: "cross.vial.fill", note: "4·8·12주, 그 뒤 석 달마다", ageMin: 21),
         Item(id: "probiotic", name: "유산균", cat: .health, price: 180, qty: 10, unit: "회", icon: "leaf.circle.fill", note: "장 건강 · 건강 조금", ageMin: 42),
         // ---- 고양이 (0.12.0) ----
         Item(id: "formula_cat", name: "고양이 분유", cat: .food, price: 80, qty: 8, unit: "회", icon: "drop.fill", note: "생후 4주까지 · 하루치", ageMax: 35),
@@ -840,15 +843,15 @@ enum Catalog {
         Item(id: "litterbox", name: "모래 화장실", cat: .living, price: 300, qty: 0, unit: "", icon: "tray.fill", note: "고양이 화장실 · 모래를 부어 씀", ageMin: 21),
         Item(id: "litter", name: "고양이 모래", cat: .care, price: 120, qty: 3, unit: "포", icon: "aqi.medium", note: "화장실에 부으면 8번 · 더러워지면 새로", ageMin: 21),
         Item(id: "scratcher", name: "골판지 스크래처", cat: .living, price: 220, qty: 0, unit: "", icon: "rectangle.split.3x1.fill", note: "발톱 긁기 · 기분 전환", ageMin: 42),
-        Item(id: "fountain", name: "흐르는 물그릇", cat: .living, price: 700, qty: 0, unit: "", icon: "drop.circle.fill", note: "물이 흘러 더 자주 마심(고양이는 특히) · 모두 함께 씀 · 물병으로 채움", ageMin: 35),
+        Item(id: "fountain", name: "흐르는 물그릇", cat: .living, price: 500, qty: 0, unit: "", icon: "drop.circle.fill", note: "물이 흘러 더 자주 마심(고양이는 특히) · 모두 함께 씀 · 물병으로 채움", ageMin: 35),
         Item(id: "toybox", name: "장난감 바구니", cat: .living, price: 280, qty: 0, unit: "", icon: "tray.full.fill", note: "장난감을 담아 두면 심심할 때 스스로 하나 골라 물고 나와 놂", ageMin: 56),
         Item(id: "treatball", name: "간식 굴리는 공", cat: .toy, price: 260, qty: 0, unit: "", icon: "circle.dotted", note: "공 위에서 간식을 놓으면 안에 들어감 · 코·앞발로 굴리면 하나씩 떨어짐", ageMin: 70),
         Item(id: "catnip", name: "캣닢 쿠션", cat: .toy, price: 240, qty: 0, unit: "", icon: "leaf.circle.fill", note: "냄새 맡고 핥고 물고 뒹굴다 신나게 뜀 · 한 번 하면 1~2시간 쉼 · 6개월 전엔 장난감처럼 툭툭 침", ageMin: 42),
         Item(id: "tunnel", name: "바스락 터널", cat: .toy, price: 300, qty: 0, unit: "", icon: "capsule.fill", note: "뛰어 지나가고, 안에 숨었다 튀어나와 덮침 · 어릴수록 좋아함", ageMin: 42),
-        Item(id: "hammock", name: "창가 해먹", cat: .living, price: 520, qty: 0, unit: "", icon: "sun.max.fill", note: "창가에 두면 낮에 올라가 햇볕을 쬐며 바깥 구경·낮잠", ageMin: 90),
+        Item(id: "hammock", name: "창가 해먹", cat: .living, price: 400, qty: 0, unit: "", icon: "sun.max.fill", note: "창가에 두면 낮에 올라가 햇볕을 쬐며 바깥 구경·낮잠", ageMin: 90),
         Item(id: "laser", name: "레이저 포인터", cat: .toy, price: 150, qty: 0, unit: "", icon: "smallcircle.filled.circle", note: "손에 들고 바닥을 비추면 쫓아감 · 끝엔 진짜 장난감을 잡게 해 줘야 개운해함", ageMin: 90),
-        Item(id: "cattower", name: "캣타워", cat: .living, price: 900, qty: 0, unit: "", icon: "building.2.fill", note: "층마다 뛰어 오르내리고 꼭대기 둥지에서 내려다보며 쉼", ageMin: 42),
-        Item(id: "catwheel", name: "캣휠", cat: .living, price: 1200, qty: 0, unit: "", icon: "circle.circle", note: "옆으로 올라타 걷거나 달리면 바퀴가 돎 · 기운 넘치는 어린·젊은 고양이, 저녁에 특히", ageMin: 120),
+        Item(id: "cattower", name: "캣타워", cat: .living, price: 700, qty: 0, unit: "", icon: "building.2.fill", note: "층마다 뛰어 오르내리고 꼭대기 둥지에서 내려다보며 쉼", ageMin: 42),
+        Item(id: "catwheel", name: "캣휠", cat: .living, price: 900, qty: 0, unit: "", icon: "circle.circle", note: "옆으로 올라타 걷거나 달리면 바퀴가 돎 · 기운 넘치는 어린·젊은 고양이, 저녁에 특히", ageMin: 120),
         Item(id: "wand", name: "낚싯대 장난감", cat: .toy, price: 180, qty: 0, unit: "", icon: "wand.and.rays", note: "손에 들고 깃털을 흔들기", ageMin: 35),
     ]
     static func item(_ id: String) -> Item? { let i = Own.item(id); return items.first { $0.id == i } }
@@ -888,6 +891,30 @@ enum Catalog {
         if it.id == "bag" { return .bag }
         if placeable.contains(it.id) || handTools.contains(base(it.id)) { return .takeOut }
         return nil
+    }
+    /// 0.13.99 꺼내고 넣을 때 나는 소리 (글 알림 대신) — 새 물건은 종류(cat)·바탕(base)으로 저절로 정해지고, 다르게 낼 것만 여기 적음.
+    /// 이름은 Sounds/<이름>1.wav (자동 검사가 모든 물건의 소리 파일이 있는지 봄). 공간 밖 물건 이름(사료 봉지·물병·패드 한 장·모래 봉지)도 받음
+    static func handleSound(_ id: String) -> (name: String, gain: Double) {
+        let i = Own.item(id)
+        switch i {
+        case "foodbag": return ("kibble", -14)
+        case "jug": return ("trickle", -14)
+        case "padsheet", "litterbag": return ("rustle", -14)
+        default: break
+        }
+        let b = base(i)
+        switch b {
+        case "bottle", "bowl_food", "bowl_water", "fountain", "nailclip", "earclean", "toothpaste", "vaccine", "checkup": return ("clink", -18)
+        case "brush": return ("brush", -16)
+        case "shampoo": return ("lather", -18)
+        case "squeak": return ("squeak", -20)
+        case "ball", "treatball": return ("bounce", -20)
+        case "pad", "bag", "litter", "wipes", "blanket", "bed", "catnip", "tunnel", "hammock", "blanky", "joint", "heartworm", "deworm", "probiotic": return ("rustle", -14)
+        default: break
+        }
+        guard let it = item(i) else { return ("thump", -20) }
+        if it.cat == .food { return isTreat(i) || isFormula(i) ? ("rustle", -16) : ("kibble", -14) }
+        return ("thump", -20)
     }
     /// 모래 한 번 깔면 쓰는 번 (화장실 덩어리 수와 같음)
     static let litterPer = 8
@@ -1001,7 +1028,7 @@ enum NeedInfo {
             if p.fun < 0.3 { return cat ? "심심해해요 · 낚싯대로 놀아 주세요" : "심심해해요 · 장난감으로 놀아 주세요" }
             return p.fun > 0.7 ? "신나요" : "괜찮아요"
         case "love":
-            if p.love < 0.3 { return "보고 싶어 해요 · 쓰다듬거나 안아 주세요" }
+            if p.love < 0.3 { return "서먹해해요 · 쓰다듬고 안아 주거나 함께 나가 주세요" }
             return p.love > 0.7 ? "사랑받고 있어요" : "괜찮아요"
         case "clean":
             if p.clean > 0.7 { return "깨끗해요" }

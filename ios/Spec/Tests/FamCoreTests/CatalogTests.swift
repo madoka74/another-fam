@@ -75,4 +75,40 @@ final class CatalogTests: XCTestCase {
         for id in ["bed", "blanket", "cushion", "house", "bowl_food", "bowl_water"] { XCTAssertTrue(Catalog.noPotty.contains(id), "\(id) 위에 볼일을 볼 수 있음") }
         for id in ["pad", "litterbox"] { XCTAssertFalse(Catalog.noPotty.contains(id), "\(id) 는 볼일 보는 곳") }
     }
+
+    /// [0.13.99] 꺼내고 넣을 때 소리: 모든 물건(과 사료 봉지·물병·패드 한 장·모래 봉지)의 소리 파일이 앱에 있어야 — 새 물건을 넣고 소리를 빠뜨려도
+    /// 종류로 정해지지만, 이름을 잘못 적으면 소리 없이 지나가므로
+    func testHandleSoundsExist() {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../AnotherFam/Sounds").standardized
+        for id in Catalog.items.map(\.id) + ["foodbag", "jug", "padsheet", "litterbag"] {
+            let n = Catalog.handleSound(id).name
+            XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent(n + "1.wav").path), "\(id) 소리 '\(n)' 파일이 없음")
+        }
+    }
+
+    /// [0.13.99] 살림 셈 (사용자 규칙): 한 마리 30분 = 사료 이틀치 남짓, 하루 35분(산책·탐험 5분)이면 성체 한 마리 밥·패드(모래)·건강 관리를
+    /// 다 하고도 사흘에 장난감 하나(150P)쯤 살 만큼 남아야. 값·빠르기·건강 관리 주기를 바꾸면 여기서 걸림
+    func testDailyBudgetOnePet() {
+        let perMin = 60 / Sim.secPerPoint
+        // 30분 벌이 = 어덜트 사료 한 봉지(4끼) 값 ±20%
+        let bag = Double(Catalog.item("food_adult")!.price)
+        XCTAssertEqual(30 * perMin, bag, accuracy: bag * 0.2, "30분 벌이가 사료 이틀치와 맞지 않음")
+        let income = 35 * perMin
+        let R = 13.0                                       // 현실 하루 = 팸 13일
+        func price(_ id: String) -> Double { Double(Catalog.item(id)!.price) / Double(max(1, Catalog.item(id)!.qty)) }
+        for (kind, cocker) in [(Kind.dog, false), (Kind.dog, true), (Kind.cat, false)] {
+            let d = Stage.adult.decay(kind)
+            let awake = 14.0, asleep = 10.0
+            let span = awake + asleep * 0.45
+            let meals = Double(d.food) * span / Double(Stage.adult.meal)
+            let elim = (Double(d.potty) * span + 0.2 * meals) / 0.88
+            let food = meals * min(price("food_adult"), price("food_adult_l"))
+            let potty = kind == .cat ? elim / Double(Catalog.litterPer) * Double(Catalog.item("litter")!.price) / Double(Catalog.item("litter")!.qty) : elim / 3 * price("pad")
+            var care = price("deworm") * R / 90 + price("vaccine") * R / 365 + price("checkup") * R / 365 + price("toothpaste") * R / 14
+            care += price("earclean") * R / (cocker ? 7 : 30)
+            if kind == .dog { care += price("heartworm") * R / 30 }
+            let left = income - food - potty - care
+            XCTAssertGreaterThan(left, 50, "\(kind)\(cocker ? " 코카" : "") 하루 남는 포인트 \(Int(left)) (밥 \(Int(food)) · 배변 \(Int(potty)) · 건강 \(Int(care)))")
+        }
+    }
 }

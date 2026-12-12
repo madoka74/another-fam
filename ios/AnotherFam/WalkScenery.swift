@@ -14,7 +14,7 @@ enum WalkPlace: String, CaseIterable, Identifiable, Sendable {
     case greenhouse
     var id: String { rawValue }
     /// 강아지 산책 장소 메뉴에 보이는 곳
-    static let dogPlaces: [WalkPlace] = [.real, .alley, .park, .beach]
+    static let dogPlaces: [WalkPlace] = [.alley, .park, .beach]       // 0.13.99: 현실 산책 뺌 (안 씀 — 저장된 값 호환을 위해 .real 은 남김)
     var title: String {
         switch self {
         case .real: return "현실"

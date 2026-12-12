@@ -679,8 +679,9 @@ final class PlaySession {
         room.stop()
         // 시작하지 못한 공간(팸 없음)은 저장하지 않음 — 빈 자리표 팸이 가족에 끼어들지 않게 (0.10.15)
         if begun {
-            // 꺼내 두고 쓰지 않은 건강 관리 물건은 보관함으로 (0.13.9)
-            for p in props where Prop.careItems.contains(p.item) && !p.used { home.inv[p.item] = home.count(p.item) + 1 }
+            // 꺼내 두고 쓰지 않은 일회용 건강 관리 물건은 보관함으로 (0.13.9) — 손에 드는 것이라 자리표에 남지 않아, 넣지 않고 앱을 닫으면
+            // 산 것이 사라지기 때문 (자동으로 넣는 까닭). 0.13.99: 계속 쓰는 것(발톱깎이 등)은 꺼낼 때 줄지 않으니 더하지 않음 (전엔 하나 더 생겼음)
+            for p in props where Prop.careItems.contains(p.item) && !p.used && Catalog.item(p.item)?.permanent != true { home.inv[p.item] = home.count(p.item) + 1 }
             saveLayout()
             let t = Date().timeIntervalSince1970
             for i in fam.pets.indices { fam.pets[i].lastSim = t; fam.pets[i].together = false }
@@ -1377,13 +1378,17 @@ final class PlaySession {
         pats.removeAll { now - $0.t > 3 }
         guard let last = pats.last else { return }
         let twice = pats.filter { simd_distance($0.p, last.p) < 0.25 }.count >= 2
-        let said = heardLog.contains { $0.w.contains("이리와") && abs($0.t - last.t) < 3.5 }
+        let said = heardLog.contains { $0.w.replacingOccurrences(of: " ", with: "").contains("이리와") && abs($0.t - last.t) < 3.5 }
         guard twice || said else { return }
         pats.removeAll()
         patNext = now + 3
         let cands = dogs.filter { $0.entity.isEnabled && simd_distance($0.pos, last.p) < 6 }
             .sorted { a, b in a.bondNow / (1 + simd_distance(a.pos, last.p)) > b.bondNow / (1 + simd_distance(b.pos, last.p)) }
-        for d in cands where d.patCall(at: last.p) { return }
+        // 0.13.99: 두드린 곳이 바닥인지는 그 자리 바닥 높이로 (전엔 방 전체 바닥 높이와 견줘, 바닥에 앉아 곁 바닥을 두드려도 '자리 위'로 보고
+        // 내 무릎으로 오르려다 그만뒀음 — 영상 표시 '톡톡: 자리 위로')
+        let fl = room.floorAt(last.p.x, last.p.z) ?? room.floorY ?? last.p.y
+        let onFloor = last.p.y - fl < 0.06
+        for d in cands where d.patCall(at: last.p, onFloor: onFloor) { return }
     }
 
     /// 손에 드는 놀잇감이지만 꺼내 둔 채로 남는 것 (0.13.98: 레이저 포인터도 — 전엔 낚싯대만 넣어, 앱을 다시 켜면 레이저 포인터만 보관함에 들어가 있었음)
@@ -1453,9 +1458,20 @@ final class PlaySession {
         if kindProbe.kind == .fixed { settleFixed(); pinProp(kindProbe) }
         if kindProbe.kind == .tool { kindProbe.setMode(.kinematic) }       // 손에 쥘 것은 집을 때까지 내 앞에 떠 있음
         fillFromState(kindProbe)
+        itemSound(kindProbe.item, at: kindProbe.pos)
         saveLayout()
         publish()
         return nil
+    }
+
+    /// 0.13.99 꺼내고 넣을 때 물건다운 소리 (글 알림 대신) — 어떤 소리인지는 Catalog.handleSound 한 곳에서
+    func itemSound(_ id: String, at q: SIMD3<Float>) {
+        let (name, gain) = Catalog.handleSound(id)
+        let e = Entity()
+        e.position = q
+        root.addChild(e)
+        SoundBank.shared.play(name, on: e, gain: gain)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { e.removeFromParent() }
     }
 
     func putBack(_ id: String) {
@@ -1467,6 +1483,7 @@ final class PlaySession {
         if item == "bag" { keys = ["bag"] }
         if item == "litter" { keys = ["litterbag"] }
         for p in props.filter({ keys.contains($0.id) }) {
+            itemSound(p.item, at: p.pos)
             if Catalog.isTreat(p.id) || (p.id == "padsheet" && !p.used) || (p.id == "bag" && !p.used) || (Prop.careItems.contains(p.item) && !p.used && Catalog.item(p.item)?.permanent != true) {
                 let inv = p.id == "padsheet" ? "pad" : p.item
                 home.inv[inv] = home.count(inv) + 1
@@ -1847,38 +1864,35 @@ final class PlaySession {
         let kd = pet.breed.kind
         // 꺼내 둔 사료 봉지는 먼저 넣음 (0.13.9 — 젖 떼는 시기에 사료를 다 부어 봉지가 빈 뒤 다시 누르면 봉지는 그대로 두고
         // 젖병이 나오고, 또 누르면 젖병이 들어가는 식으로 엇갈렸음)
-        if isOut("foodbag") { putBack("foodbag"); toast("사료 봉지를 넣었어요"); return }
+        if isOut("foodbag") { putBack("foodbag"); return }           // 0.13.99: 글 대신 소리 (itemSound)
         if age < Catalog.weanAge && !(age >= 21 && pet.has("bowl_food") && Catalog.foodFor(age, kd).contains(where: { !Catalog.isFormula($0) && pet.count($0) > 0 })) {
             guard pet.has("bottle"), pet.count(Catalog.formula(kd)) > 0 || pet.bottle > 0.01 else { AppModel.shared.showMain(tab: 2, note: "\(pet.name) 젖병과 분유가 필요해요"); return }
             let k = Own.key("bottle", pk)
             // 꺼낸 젖병은 다시 누르면 넣음 — 사료 봉지·물병과 같게 (0.12.0 까지: 꺼내 둔 젖병에도 계속 '집어 대 주세요'만 떴음)
-            if isOut(k) { putBack(k); toast("\(pet.name) 젖병을 넣었어요"); return }
+            if isOut(k) { putBack(k); return }
             if let why = takeOut(k) { toast(why); return }
-            toast("젖병을 집어 \(pet.name) 입에 대 주세요")
             return
         }
         // 사료로 바꾸는데 젖병이 나와 있으면 함께 넣음
         if isOut(Own.key("bottle", pk)) { putBack(Own.key("bottle", pk)) }
         guard pet.has("bowl_food") else { AppModel.shared.showMain(tab: 2, note: "\(pet.name) 밥그릇이 필요해요"); return }
         let bk = Own.key("bowl_food", pk)
-        if let b = prop(bk), b.fill > 0.95 { toast("\(pet.name) 밥그릇이 가득 차 있어요"); return }
+        if let b = prop(bk), b.fill > 0.95 { SoundBank.shared.play("clink", on: b.entity, gain: -16); return }      // 가득 찬 그릇이 달그락 (글 없음)
         guard Catalog.foodFor(age, kd).contains(where: { !Catalog.isFormula($0) && pet.count($0) > 0 }) else { AppModel.shared.showMain(tab: 2, note: "\(pet.name)에게 맞는 사료가 없어요"); return }
         if !isOut(bk), let why = takeOut(bk) { toast(why); return }
         if !isOut("foodbag"), let why = takeOut("foodbag") { toast(why); return }
-        toast("봉지를 집어 \(pet.name) 밥그릇 위에서 기울여 주세요")
     }
 
     func giveWater() {
         cardUntil = now + 12
         guard let pet = view(cardPid) else { return }
         if pet.age() < 21 { toast("아직 젖만 먹어요"); return }
-        if isOut("jug") { putBack("jug"); toast("물병을 넣었어요"); return }
+        if isOut("jug") { putBack("jug"); return }
         let bk = Own.key("bowl_water", pet.key)
         guard pet.has("bowl_water") else { AppModel.shared.showMain(tab: 2, note: "\(pet.name) 물그릇이 필요해요"); return }
-        if let b = prop(bk), b.fill > 0.95 { toast("\(pet.name) 물그릇이 가득 차 있어요"); return }
+        if let b = prop(bk), b.fill > 0.95 { SoundBank.shared.play("clink", on: b.entity, gain: -16); return }
         if !isOut(bk), let why = takeOut(bk) { toast(why); return }
         if !isOut("jug"), let why = takeOut("jug") { toast(why); return }
-        toast("물병을 집어 \(pet.name) 물그릇 위에서 기울여 주세요")
     }
 
     func tapProp(_ e: Entity, at w: SIMD3<Float>? = nil) {
@@ -2187,10 +2201,12 @@ final class PlaySession {
             else { pet.health = min(1, pet.health + 0.012 * h * fx.recover) }
             fam.pets[i] = pet
         }
-        // 포인트: 함께한 시간 6초에 1P × 팸 수 (1마리 1분 10P, 3마리 1분 30P)
+        // 포인트: 함께한 시간 12초에 1P (Sim.secPerPoint) × 팸 수 배율
         home.usedSec += Double(dt)
-        // 0.13.55: 포인트 배율 — 팸 수 그대로 곱하던 것을 한 마리 1 · 두 마리 1.3 · 세 마리 이상 1.5 로
-        let mult: Double = fam.pets.count >= 3 ? 1.5 : (fam.pets.count == 2 ? 1.3 : 1)
+        // 0.13.55: 포인트 배율 — 팸 수 그대로 곱하던 것을 한 마리 1 · 두 마리 1.3 · 세 마리 이상 1.5 로.
+        // 0.13.99: 산책·탐험은 한 마리만 나가므로 한 마리 배율
+        let out = walking || explorePid != nil
+        let mult: Double = out ? 1 : (fam.pets.count >= 3 ? 1.5 : (fam.pets.count == 2 ? 1.3 : 1))
         home.pointFrac += Double(dt) / Sim.secPerPoint * mult
         if home.pointFrac >= 1 { let n = Int(home.pointFrac); home.points += n; home.pointFrac -= Double(n) }
     }
@@ -2374,8 +2390,10 @@ final class PlaySession {
             return
         }
         // 다 쓴 건강 관리 물건 (0.13.9): 주사기·물티슈는 쓴 봉투처럼 휴지통으로, 청진기·칫솔은 보관함으로 돌아가며 사라짐
-        if Prop.careItems.contains(p.item) && p.used {
-            if p.item == "vaccine" || p.item == "wipes" { discard(p) } else { vanish(p) }
+        // 0.13.99 넣기는 손으로 (꺼내기와 같게): 다시 쓰는 도구(발톱깎이 등)는 놓으면 그 자리에 놓임 — 보관함에서 '넣기'. 다 써서 없어지는
+        // 소모품(주사기·물티슈·약·치약 짠 것·검진 일회용 도구)만 쓴 봉투처럼 휴지통으로 (빈 껍데기를 넣어 둘 까닭이 없음)
+        if Prop.careItems.contains(p.item) && p.used && Catalog.item(p.item)?.permanent != true {
+            discard(p)
             publish()
             return
         }
@@ -2687,7 +2705,7 @@ final class PlaySession {
         home.litterUses = max(0, home.litterUses - 1)
         fillFromState(box)
         for i in fam.pets.indices { fam.pets[i].litterUses = home.litterUses }
-        if home.litterUses == 0 { tell("모래 화장실이 더러워졌어요 · 모래를 갈아 주세요") }
+        // 0.13.99: 더러워진 모래는 덩어리로 보임 — 알림 없음
         publish()
     }
 
@@ -2717,7 +2735,7 @@ final class PlaySession {
             fillFromState(box)
             p.showStream(nil, nil, water: false)
             removeProp(p)
-            tell("모래를 새로 깔았어요 · \(PlaySession.litterPer)번 쓸 수 있어요")
+            SoundBank.shared.play("rustle", on: box.entity, gain: -14)
             saveLayout()
             publish()
         }
@@ -2779,7 +2797,7 @@ final class PlaySession {
             tools.soundAt = now + (water ? 1.1 : 0.55)
             SoundBank.shared.play(water ? "pour" : "kibble", on: b.entity, gain: water ? -12 : -10)
         }
-        if b.fill >= 0.999 && !tools.fullTold { tools.fullTold = true; tell(water ? "물을 가득 채웠어요" : "사료를 가득 담았어요") }
+        if b.fill >= 0.999 && !tools.fullTold { tools.fullTold = true; SoundBank.shared.play("clink", on: b.entity, gain: -14) }
         if let o = ownerPet(b) { dog(o.id)?.foodComing(b) }          // 그 그릇 주인 팸만 와서 기다림
     }
 
@@ -2808,7 +2826,7 @@ final class PlaySession {
             removeProp(pee)
             p.used = true
             // 0.13.55: 바닥 똥을 치워도 팸 몸이 깨끗해지지는 않음 (예전: 모든 팸 청결 +2%)
-            tell("깨끗이 닦았어요")
+            SoundBank.shared.play("rustle", on: p.entity, gain: -16)
             publish()
         }
     }
