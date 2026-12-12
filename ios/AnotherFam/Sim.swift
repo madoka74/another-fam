@@ -960,7 +960,8 @@ enum NeedInfo {
 
     static func text(_ p: PetState, _ key: String) -> String {
         // 그 팸 그 고리에 알릴 것(사고 등)이 있으면 맨 앞에 (0.13.9)
-        if let n = PetNote.get(p, key) { return n + " · " + body(p, key) }
+        // 0.13.97: 알릴 것만 (뒤에 '괜찮아요' 같은 평소 말을 붙이면 '산책이 부족해요 · 괜찮아요'처럼 앞뒤가 안 맞았음)
+        if let n = PetNote.get(p, key) { return n }
         return body(p, key)
     }
     private static func body(_ p: PetState, _ key: String) -> String {
@@ -991,7 +992,7 @@ enum NeedInfo {
         case "potty":
             var a: [String] = []
             if !p.placed.contains("pad") { a.append(p.count("pad") > 0 ? "패드를 깔아 주세요" : "패드가 없어요 · 상점에서 살 수 있어요") }
-            else if p.padTears > 0 { a.append("패드가 물어뜯겨 못 써요 · 새 패드로 갈아 주세요") }
+            else if p.padTears > 0 { a.append("새 패드로 갈아 주세요") }
             else if p.padUses <= 0 { a.append("패드가 가득 찼어요 · 새 패드로 갈아 주세요") }
             if p.myPoops > 0 { a.append("바닥에 실수했어요 · 치워 주세요") }
             return a.isEmpty ? "괜찮아요" : a.joined(separator: " · ")

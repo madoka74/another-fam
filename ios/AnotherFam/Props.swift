@@ -237,23 +237,65 @@ final class Prop {
         var h: UInt64 = 1469598103934665603
         for b in id.utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
         func r(_ a: Float, _ b: Float) -> Float { h = h &* 6364136223846793005 &+ 1442695040888963407; return a + (b - a) * Float(h >> 40) / Float(1 << 24) }
-        let hole = UnlitMaterial(color: UIColor(red: 0.62, green: 0.58, blue: 0.50, alpha: 1))
-        let fluff = UnlitMaterial(color: UIColor(red: 0.97, green: 0.97, blue: 0.95, alpha: 1))
-        for _ in 0..<min(n, 8) {
+        // 0.13.97: 한눈에 '물어뜯겨 못 씀'으로 보이게 — 겉 천이 크게 찢겨 속 흡수솜(잿빛 푸른 솜)이 드러나 부풀어 나오고, 찢긴 천 가장자리가
+        // 말려 들리고, 뜯겨 나간 천 조각과 솜뭉치가 패드 둘레 바닥에 흩어짐. 전엔 흰 패드 위 연한 베이지 작은 얼룩(4~6cm)과 흰 부스러기뿐이라
+        // 거의 보이지 않아 글로만 알 수 있었음
+        let core = Geo.mat(SIMD3<Float>(0.70, 0.76, 0.82), rough: 1)
+        let coreDark = Geo.mat(SIMD3<Float>(0.52, 0.58, 0.66), rough: 1)
+        let sheet = Geo.mat(SIMD3<Float>(0.96, 0.96, 0.94), rough: 0.85)
+        let rim = Geo.mat(SIMD3<Float>(0.36, 0.60, 0.86), rough: 0.8)
+        let holes = min(3, max(1, n + 1))
+        for k in 0..<holes {
             let g = Entity()
-            g.position = SIMD3<Float>(r(-0.17, 0.17), 0.0045, r(-0.12, 0.12))
+            // 한 곳은 가장자리를 물어 뜯어 낸 자리 (모서리 쪽), 나머지는 안쪽
+            let edge = k == 0
+            let px = edge ? (r(0, 1) > 0.5 ? 1 : -1) * r(0.13, 0.19) : r(-0.13, 0.13)
+            let pz = edge ? r(-0.11, 0.11) : r(-0.09, 0.09)
+            g.position = SIMD3<Float>(px, 0.0046, pz)
             g.orientation = simd_quatf(angle: r(0, 6.28), axis: SIMD3<Float>(0, 1, 0))
-            let w = r(0.035, 0.06), d = r(0.025, 0.045)
-            g.addChild(ModelEntity(mesh: .generatePlane(width: w, depth: d, cornerRadius: min(w, d) * 0.45), materials: [hole]))
-            for _ in 0..<4 {
-                let piece = ModelEntity(mesh: .generateBox(width: r(0.012, 0.024), height: 0.0015, depth: r(0.006, 0.012)), materials: [fluff])
-                piece.position = SIMD3<Float>(r(-0.06, 0.06), 0.001, r(-0.05, 0.05))
-                piece.orientation = simd_quatf(angle: r(0, 6.28), axis: SIMD3<Float>(0, 1, 0))
-                g.addChild(piece)
+            let w = r(0.10, 0.15), d = r(0.07, 0.11)
+            g.addChild(ModelEntity(mesh: .generatePlane(width: w, depth: d, cornerRadius: min(w, d) * 0.4), materials: [coreDark]))
+            // 부풀어 나온 솜뭉치
+            for _ in 0..<7 {
+                let lump = ModelEntity(mesh: .generateSphere(radius: 1), materials: [Bool.random() ? core : coreDark])
+                let rr = r(0.012, 0.024)
+                lump.scale = SIMD3<Float>(rr * r(1.0, 1.6), rr * 0.55, rr)
+                lump.position = SIMD3<Float>(r(-w * 0.38, w * 0.38), rr * 0.3, r(-d * 0.38, d * 0.38))
+                g.addChild(lump)
+            }
+            // 찢긴 겉 천 자락 — 가장자리에서 말려 들림
+            for j in 0..<5 {
+                let a = Float(j) / 5 * 6.28 + r(-0.3, 0.3)
+                let flap = ModelEntity(mesh: .generateBox(width: r(0.03, 0.05), height: 0.0012, depth: r(0.018, 0.03)), materials: [sheet])
+                flap.position = SIMD3<Float>(cos(a) * w * 0.5, 0.004, sin(a) * d * 0.5)
+                flap.orientation = simd_quatf(angle: -a, axis: SIMD3<Float>(0, 1, 0)) * simd_quatf(angle: r(0.35, 0.8), axis: SIMD3<Float>(1, 0, 0))
+                g.addChild(flap)
             }
             entity.addChild(g)
             tearE.append(g)
         }
+        // 뜯겨 나간 천 조각·솜뭉치가 패드 둘레 바닥에 흩어짐 (패드에 딸려 함께 치워짐)
+        let bits = Entity()
+        for j in 0..<10 {
+            let a = r(0, 6.28)
+            let rad = r(0.25, 0.42)
+            let q = SIMD3<Float>(cos(a) * rad, 0.0012, sin(a) * rad * 0.8)
+            if j % 3 == 0 {
+                let lump = ModelEntity(mesh: .generateSphere(radius: 1), materials: [core])
+                let rr = r(0.01, 0.018)
+                lump.scale = SIMD3<Float>(rr * 1.3, rr * 0.6, rr)
+                lump.position = q + SIMD3<Float>(0, rr * 0.3, 0)
+                bits.addChild(lump)
+            } else {
+                let piece = ModelEntity(mesh: .generateBox(width: r(0.025, 0.06), height: 0.0012, depth: r(0.015, 0.035)), materials: [j % 4 == 1 ? rim : sheet])
+                piece.position = q
+                piece.orientation = simd_quatf(angle: r(0, 6.28), axis: SIMD3<Float>(0, 1, 0)) * simd_quatf(angle: r(0, 0.4), axis: SIMD3<Float>(1, 0, 0))
+                bits.addChild(piece)
+            }
+        }
+        bits.position = SIMD3<Float>(0, 0.0005, 0)
+        entity.addChild(bits)
+        tearE.append(bits)
     }
     var releasePos = SIMD3<Float>(0, 0, 0)   // 놓은 자리 (0.13.42)
     var landPending = false                 // 놓은 뒤 아직 바닥에 멈추지 않음 — 멈추면 근처 팸에게 알림 (0.13.67)
@@ -661,19 +703,41 @@ final class Prop {
         case "fountain":
             // 흐르는 물그릇: 흰 둥근 받침(지름 24cm, 높이 6cm) + 물 담긴 넓은 그릇 + 가운데 꽃잎 모양 꼭지에서 물이 퐁퐁 넘쳐 흐름
             let wh = Geo.mat(SIMD3<Float>(0.94, 0.95, 0.96), rough: 0.3)
-            add(Geo.lathe([(0, 0), (0.12, 0), (0.12, 0.05), (0.112, 0.06), (0.10, 0.052), (0.03, 0.04), (0, 0.04)], seg: 40), wh)
-            add(Geo.lathe([(0, 0.04), (0.028, 0.04), (0.024, 0.075), (0.012, 0.085), (0, 0.086)], seg: 24), Geo.mat(SIMD3<Float>(0.70, 0.86, 0.92), rough: 0.25))
+            // 0.13.97: 물 담는 그릇을 3.6cm 깊이의 비탈 그릇으로 — 물이 줄면 물 면이 내려가며 좁아지고(흰 비탈이 드러남) 빛도 옅어짐.
+            // 전엔 얕은 접시(물 높이 8mm 차이)라 가득일 때와 거의 빈 때가 거의 같아 보였음
+            add(Geo.lathe([(0, 0), (0.12, 0), (0.12, 0.05), (0.112, 0.06), (0.104, 0.058), (0.045, 0.022), (0, 0.022)], seg: 48), wh)
+            add(Geo.lathe([(0, 0.022), (0.028, 0.022), (0.024, 0.075), (0.012, 0.085), (0, 0.086)], seg: 24), Geo.mat(SIMD3<Float>(0.70, 0.86, 0.92), rough: 0.25))
             var wm = PhysicallyBasedMaterial()
-            wm.baseColor = .init(tint: UIColor(red: 0.55, green: 0.78, blue: 0.95, alpha: 1))
-            wm.roughness = .init(floatLiteral: 0.05)
-            wm.blending = .transparent(opacity: .init(floatLiteral: 0.55))
-            let w = ModelEntity(mesh: .generateCylinder(height: 0.004, radius: 0.098), materials: [wm])
-            w.position = SIMD3<Float>(0, 0.05, 0)
+            wm.baseColor = .init(tint: UIColor(red: 0.62, green: 0.84, blue: 0.98, alpha: 1))
+            wm.roughness = .init(floatLiteral: 0.03)
+            wm.clearcoat = .init(floatLiteral: 1)
+            wm.blending = .transparent(opacity: .init(floatLiteral: 0.62))
+            let w = ModelEntity(mesh: .generateCylinder(height: 0.004, radius: 0.098), materials: [Prop.waterMat(1, line: false)])
             entity.addChild(w)
             content = w
+            let wl = ModelEntity(mesh: .generateSphere(radius: 0.001), materials: [Prop.waterMat(1, line: true)])
+            entity.addChild(wl)
+            waterLine = wl
+            // 꼭지에서 넘친 물이 물 면에 퍼지는 물결 고리 둘 (animateFlow)
+            var rm = UnlitMaterial(color: UIColor(white: 1, alpha: 1))
+            rm.blending = .transparent(opacity: .init(floatLiteral: 0.45))
+            for _ in 0..<2 {
+                let rg = ModelEntity(mesh: Geo.lathe([(0.96, -0.0006), (1.0, 0.0006), (1.04, -0.0006)], seg: 40) ?? .generateSphere(radius: 0.001), materials: [rm])
+                entity.addChild(rg)
+                ripples.append(rg)
+            }
             let fl = ModelEntity(mesh: Geo.lathe([(0, 0.086), (0.010, 0.088), (0.026, 0.072), (0.03, 0.05), (0.027, 0.05), (0.022, 0.07), (0, 0.083)], seg: 24) ?? .generateSphere(radius: 0.01), materials: [wm])
             entity.addChild(fl)
             flowE = fl
+            // 꼭지 위로 퐁퐁 솟는 물방울 머리 (흰 물보라 빛)
+            var dm = PhysicallyBasedMaterial()
+            dm.baseColor = .init(tint: UIColor(red: 0.86, green: 0.95, blue: 1, alpha: 1))
+            dm.roughness = .init(floatLiteral: 0.02)
+            dm.blending = .transparent(opacity: .init(floatLiteral: 0.75))
+            let dome = ModelEntity(mesh: .generateSphere(radius: 0.011), materials: [dm])
+            dome.position = SIMD3<Float>(0, 0.089, 0)
+            entity.addChild(dome)
+            flowDome = dome
             r = 0.13; mass = 1.5; bounce = 0.05
             shape = ShapeResource.generateBox(size: SIMD3<Float>(0.24, 0.06, 0.24)).offsetBy(translation: SIMD3<Float>(0, 0.03, 0))
         case "tunnel":
@@ -1301,18 +1365,39 @@ final class Prop {
     }
 
     /// 그릇 속 내용물 윗면 높이 (그릇 밑면 기준)
-    var contentY: Float { item == "fountain" ? 0.044 + 0.008 * min(1, fill) : 0.008 + 0.034 * min(1, fill) }
+    var contentY: Float { item == "fountain" ? 0.024 + 0.031 * min(1, fill) : 0.008 + 0.034 * min(1, fill) }
+    /// 흐르는 물그릇 비탈 그릇의 물 면 반지름 (0.13.97 — 바닥 4.5cm, 위 10.4cm)
+    static func fountainR(_ y: Float) -> Float { 0.045 + max(0, y - 0.022) * (0.059 / 0.036) }
+    private var ripples: [ModelEntity] = [], flowDome: ModelEntity?
     /// 흐르는 물그릇 꼭지에서 넘쳐 흐르는 물 (0.13.84)
     private var flowE: ModelEntity?
     /// 흐르는 물: 꼭지 물이 살짝 부풀었다 가라앉고, 물 면이 미세하게 일렁임 (물이 없으면 멈춤)
+    /// 0.13.97: 꼭지 위 물방울 머리가 퐁퐁 솟고(크게), 넘친 물이 물 면에 고리로 퍼짐. 물이 적으면(30% 아래) 펌프가 공기를 먹어 꿀럭꿀럭 끊기고
+    /// 약해짐, 없으면 멈춤. 전엔 꼭지 물이 4~6% 부푸는 것뿐이라 흐르는지 거의 안 보였음
     func animateFlow(_ t: Double) {
         guard let f = flowE else { return }
         let on = fill > 0.05
         f.isEnabled = on
+        flowDome?.isEnabled = on
+        for r in ripples { r.isEnabled = on }
         guard on else { return }
-        let k = Float(sin(t * 7.3) * 0.5 + sin(t * 11.1) * 0.3)
-        f.scale = SIMD3<Float>(1 + 0.04 * k, 1 + 0.06 * k, 1 + 0.04 * k)
-        if let c = content { c.scale = SIMD3<Float>(1 + 0.006 * k, 1, 1 + 0.006 * k) }
+        let weak = fill < 0.3
+        // 약할 땐 1.3초 중 0.5초는 거의 멎음
+        let gate: Float = weak ? (fmod(t, 1.3) < 0.5 ? 0.25 : 1) : 1
+        let k = Float(sin(t * 7.3) * 0.5 + sin(t * 11.1) * 0.3 + sin(t * 17.9) * 0.2)
+        f.scale = SIMD3<Float>(1 + 0.05 * k, 1 + 0.08 * k, 1 + 0.05 * k)
+        if let d = flowDome {
+            let h = (0.75 + 0.25 * k) * gate * (weak ? 0.6 : 1)
+            d.scale = SIMD3<Float>(1 + 0.12 * k, max(0.15, h * 1.25), 1 + 0.12 * k)
+            d.position = SIMD3<Float>(0, 0.086 + 0.004 * h, 0)
+        }
+        let y = contentY, rEdge = Prop.fountainR(y) - 0.002
+        for (i, r) in ripples.enumerated() {
+            let ph = Float(fmod(t * (weak ? 0.45 : 0.8) + Double(i) * 0.5, 1))
+            let rad = 0.03 + (rEdge - 0.03) * ph
+            r.position = SIMD3<Float>(0, y + 0.0008, 0)
+            r.scale = SIMD3<Float>(rad, 1, rad) * (gate < 1 && ph < 0.3 ? 0.001 : 1)
+        }
     }
     /// 블랭키씨 인형: 어나더 스페이스의 블랭키씨 모델을 20cm 봉제 인형으로 (Model/blanky_toy.bin — tools/blanky_toy.py)
     private func buildBlanky() {
@@ -1420,8 +1505,22 @@ final class Prop {
             let usedN = Int((used * Float(PlaySession.litterPer)).rounded())
             for (k, e) in padStains.enumerated() { e.isEnabled = usedN > k }
         case "fountain":
+            // 물 = 그릇 바닥부터 물 높이까지 찬 덩어리 (물그릇과 같은 방식): 줄면 면이 내려가며 좁아지고 옅어짐, 벽에 닿은 자리에 물 선
             c.isEnabled = fill > 0.02
-            c.position = SIMD3<Float>(0, contentY, 0)
+            waterLine?.isEnabled = c.isEnabled
+            guard c.isEnabled else { waterBuilt = -1; return }
+            guard waterBuilt < 0 || abs(fill - waterBuilt) > 0.012 else { return }
+            waterBuilt = fill
+            let f = min(1, fill)
+            let y = contentY, r = Prop.fountainR(y) - 0.0008
+            c.position = .zero
+            c.scale = SIMD3<Float>(repeating: 1)
+            if let m = Geo.lathe([(0, 0.0225), (0.044, 0.0225), (r, y), (0, y)], seg: 48) { c.model?.mesh = m }
+            c.model?.materials = [Prop.waterMat(0.35 + 0.65 * f, line: false)]
+            if let l = waterLine {
+                if let m = Geo.lathe([(r - 0.0004, y - 0.0022), (r + 0.0002, y + 0.0004)], seg: 48) { l.model?.mesh = m }
+                l.model?.materials = [Prop.waterMat(0.35 + 0.65 * f, line: true)]
+            }
         case "pee":
             c.isEnabled = fill > 0.02
             c.scale = SIMD3<Float>(0.35 + 0.65 * fill, 1, 0.35 + 0.65 * fill)

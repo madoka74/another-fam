@@ -162,7 +162,9 @@ final class DogSkin {
         // 0.13.85 더러움 20단계 (clean 은 setTone 에서 0.05 단위로 맞춰 옴): 전엔 가장 더러워도 흰 털이 살짝 누레지는 정도(10단계)라 거의 구분이 안 갔음.
         // 이제 더러울수록 ① 흙빛(회갈색)으로 어두워지고 ② 털끝이 뭉쳐 듬성해 보이며(가닥 문턱 ↑) ③ 끝으로 갈수록 덜 밝아짐(먼지가 앉은 끝털)
         let dirty = max(0, min(1, 1 - clean))
-        let dirt = SIMD3<Float>(0.66, 0.60, 0.50)
+        // 0.13.97 체감 곡선: 게이지가 초록(0.5 위)일 땐 거의 그대로, 주황(0.5~0.25)부터 뚜렷이 칙칙·누렇게, 빨강(0.25 아래)은 흙먼지에 절어
+        // 확 어둡고 뭉친 털. 전엔 더러움만큼 고르게(곱하기) 섞어, 빨강에 와도 흰 털이 조금 누레진 정도 · 갈색 코카는 거의 그대로였음
+        let grimeA = Q.interp(clean, [0, 0.25, 0.5, 0.75, 1], [0.86, 0.64, 0.34, 0.06, 0])
         var base = SIMD3<Float>(0.80 + 0.20 * t, 0.75 + 0.24 * t, 0.70 + 0.27 * t)
         if kind == .cat {
             // 페르시안 털: 뿌리는 그늘진 크림, 끝으로 갈수록 밝은 흰색 (0.12.8: 뿌리를 조금 어둡게 해 털 속 깊이가 보이게)
@@ -183,14 +185,19 @@ final class DogSkin {
             }
         }
         if look == "cocker" { base = cockerZone[max(0, min(2, zone))] * (0.82 + 0.18 * t) }
-        let mixv: SIMD3<Float> = SIMD3<Float>(1, 1, 1) - (SIMD3<Float>(1, 1, 1) - dirt) * (dirty * (0.75 + 0.25 * t))
-        let c: SIMD3<Float> = base * mixv
+        // 흙먼지 빛: 흰·밝은 털은 누런 잿빛 흙색으로 어두워지고, 짙은 털(코카)은 윤기가 빠져 잿빛으로 칙칙해짐 — 털 끝일수록 조금 더
+        func grimed(_ b: SIMD3<Float>, _ tt: Float) -> SIMD3<Float> {
+            let lum = simd_dot(b, SIMD3<Float>(0.3, 0.59, 0.11))
+            let grime: SIMD3<Float> = lum > 0.5 ? SIMD3<Float>(0.47, 0.40, 0.31) : SIMD3<Float>(0.36, 0.31, 0.26)
+            return b + (grime - b) * (grimeA * (0.85 + 0.15 * tt))
+        }
+        let c: SIMD3<Float> = grimed(base, t)
         var m = PhysicallyBasedMaterial()
         m.roughness = .init(floatLiteral: 0.92)
         m.metallic = .init(floatLiteral: 0)
         if k == 0 {
             let skin0: SIMD3<Float> = look == "cocker" ? cockerZone[max(0, min(2, zone))] * 0.82 : (kind == .cat ? SIMD3<Float>(0.80, 0.76, 0.71) : SIMD3<Float>(0.90, 0.86, 0.82))
-            m.baseColor = .init(tint: color(skin0 * mixv))
+            m.baseColor = .init(tint: color(grimed(skin0, 0)))
             return m
         }
         if let tc = texC[fur], let th = texH[fur] {
@@ -198,7 +205,9 @@ final class DogSkin {
             pc.sampler = repeatSampler
             // 털 가닥 = 높이 무늬가 문턱을 넘는 곳. 그 자리는 완전히 불투명(0 아니면 1인 겹마다의 무늬)
             // 0.5.0 까지: 높이 무늬를 그대로 불투명도로 써서, 문턱을 넘은 가닥도 높이값(0.1~0.9)만큼 반투명 → 몸이 비쳐 보였음
-            let thr = min(0.95, 0.08 + 0.84 * t * t + thin * 0.12 * t + dirty * dirty * 0.10 * t)
+            // 더러우면 털이 뭉쳐 가닥이 듬성해 보임 (빨강에선 뚜렷이 엉킨 털)
+            let thr = min(0.95, 0.08 + 0.84 * t * t + thin * 0.12 * t + grimeA * grimeA * 0.22 * t)
+            _ = dirty
             m.baseColor = .init(tint: color(c), texture: pc)
             if let mk = mask(thr, fur) {
                 var pm = MaterialParameters.Texture(mk)

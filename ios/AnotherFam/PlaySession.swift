@@ -1504,7 +1504,21 @@ final class PlaySession {
     func tearPad(_ pid: String) {
         home.padTears += 1                                 // 0.13.55: 물어뜯은 자국이 갈 때까지 쌓임
         for p in props where p.base == "pad" { p.setTears(home.padTears) }
-        if let n = fam.pet(pid)?.name { toast("\(n)\(Josa.ga(n)) 패드를 물어뜯었어요 · 새 패드로 갈아 주세요") }
+        saveLayout()
+    }
+    /// 잠자리를 헤집음 (0.13.97): 앞발로 긁고 물어 흔든 만큼 잠자리가 밀리고 돌아감 (손으로 다시 놓으면 됨). 전엔 글로만 알려
+    /// 무엇이 달라졌는지 알 수 없었음
+    func messBed(_ p: Prop, from q: SIMD3<Float>) {
+        guard ["bed", "blanket", "cushion"].contains(p.base), p.heldBy == nil else { return }
+        var d = SIMD2<Float>(p.pos.x - q.x, p.pos.z - q.z)
+        d = simd_length(d) > 1e-3 ? simd_normalize(d) : SIMD2<Float>(1, 0)
+        let shift = d * Float.random(in: 0.07...0.13)
+        let np = SIMD3<Float>(p.pos.x + shift.x, p.pos.y, p.pos.z + shift.y)
+        if room.nav.ready && !room.nav.open && !room.nav.walkable(np.x, np.z) { return }
+        let turn = Float.random(in: 0.25...0.45) * (Bool.random() ? 1 : -1)
+        p.entity.setPosition(np, relativeTo: nil)
+        p.entity.setOrientation(simd_quatf(angle: turn, axis: SIMD3<Float>(0, 1, 0)) * p.entity.orientation(relativeTo: nil), relativeTo: nil)
+        settleFixed()
         saveLayout()
     }
 
@@ -1870,7 +1884,7 @@ final class PlaySession {
             // 몇 번 썼고 몇 번 남았는지 (패드 한 장 = 3번)
             let n = p.padUsed
             let new = home.count("pad") > 0 ? "보관함에서 새 패드를 꺼내 바닥에 깔면 갈아져요" : "새 패드가 없어요 · 상점에서 살 수 있어요"
-            if home.padTears > 0 { toast("물어뜯겨 못 쓰는 패드예요 · " + new) }
+            if home.padTears > 0 { toast(home.count("pad") > 0 ? "새 패드로 갈아 주세요" : "새 패드가 없어요 · 상점에서 살 수 있어요") }
             else if n >= 3 { toast("패드를 3번 다 썼어요 · " + new) }
             else if n == 0 { toast("새 패드예요 · 3번 쓸 수 있어요") }
             else { toast("패드를 \(n)번 썼어요 · \(3 - n)번 더 쓸 수 있어요") }

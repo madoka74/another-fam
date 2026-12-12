@@ -1119,8 +1119,35 @@ final class Dog {
         escapeGoal = b.q
     }
 
+    /// 0.13.97 몸 막기 (모든 일 공통): 이 화면에 한 일(걷기·돌기·제자리 돌기·자리 맞추기·놀이 등 어떤 동작이든)이 몸을 물건 속으로
+    /// 더 들어가게 했으면 되돌림. 돌기가 막히면 앞발(가슴) 또는 엉덩이를 축으로 돌아 봄 (벽 곁 개·고양이처럼 엉덩이를 돌려 방향을 바꿈).
+    /// 전엔 걷는 길(travel)만 막아, 제자리 돌기·사람 쪽 보기·자리 맞추기가 몸을 바구니·계단 속으로 돌려 넣었고, 그 뒤 clearBody 가
+    /// 걸음 없이 옆으로 밀어내 게걸음처럼 미끄러지거나(옆으로 걷기) 막혔다 밀렸다를 되풀이했음(렉 걸린 듯한 떨림·머리부터 꼬리까지 들락날락)
+    /// 높은 곳으로 가는 일 중 아직 바닥을 걷는 단계 (0·1·2·10 — 뛰기 전) (0.13.97)
+    private var onGroundForPerch: Bool { act == .perch && onPerch == nil && [0, 1, 2, 10].contains(phase) }
+    private func poseGuard(_ x0: SIMD2<Float>, _ y0: Float, _ post0: String) {
+        guard act != .held, act != .fall, act != .perch || onGroundForPerch, onPerch == nil, hopMove == nil, post0 == anim.posture else { return }
+        if act == .scratch && target?.base == "catwheel" && phase >= 2 { return }
+        let moved = simd_distance(x0, xz) > 1e-5, turned = abs(Q.adiff(yaw, y0)) > 1e-5
+        guard moved || turned else { return }
+        let p1 = solidScan(at: xz, yaw: yaw).pen
+        guard p1 > 0.002 else { return }
+        let p0 = solidScan(at: x0, yaw: y0).pen
+        guard p1 > p0 + 0.0005 else { return }
+        if turned {
+            // 같은 돌기를 가슴 또는 엉덩이를 축으로 — 그 자리에서 덜 묻히면 그쪽으로
+            let f0 = SIMD2<Float>(sin(y0), cos(y0)), f1 = SIMD2<Float>(sin(yaw), cos(yaw))
+            let base = moved ? xz - x0 : .zero
+            for (k, r) in [(Float(1), 0.12 * g), (-1, 0.13 * g)] {
+                let q = x0 + base + (f0 - f1) * (k * r)
+                if solidScan(at: q, yaw: yaw).pen <= max(0.002, p0 + 0.0005) && !intoUser(q) { pos.x = q.x; pos.z = q.y; return }
+            }
+        }
+        pos.x = x0.x; pos.z = x0.y; yaw = y0
+    }
+
     private func clearBody() {
-        guard act != .held && act != .fall && act != .perch && onPerch == nil, s.walkWorld?.hidesReal != true else { return }
+        guard act != .held && act != .fall && (act != .perch || onGroundForPerch) && onPerch == nil, s.walkWorld?.hidesReal != true else { return }
         let f2 = SIMD2<Float>(fwd.x, fwd.z)
         let a = xz - f2 * (0.13 * g), b = xz + f2 * (0.14 * g)
         let wid: Float = 0.055 * g
@@ -1166,8 +1193,27 @@ final class Dog {
             push += n * (allow - gp) * 0.5            // 둘이 반씩
         }
         let pl = simd_length(push)
+        // 0.13.97: 선 채 한가할 때(서기·둘러보기·돌아다니다 멈춤)는 걸어서 비킴 — 밀 쪽이 앞이면 걸어 나가고, 뒤면 뒷걸음, 옆이면 먼저 그쪽으로
+        // 몸을 틂. 전엔 걸음 없이 옆으로 미끄러져 게걸음처럼 보였음. 다른 일 중엔 느리게(초당 15cm) 밀어냄
+        let calm: Set<Act> = [.idle, .watch]
+        if pl > 0.004, calm.contains(act), anim.posture == standName, !anim.busy, !anim.moving || clearWalking {
+            let u = push / pl, f = SIMD2<Float>(fwd.x, fwd.z)
+            let c = simd_dot(u, f)
+            if abs(c) < 0.5 && !clearWalking {
+                let want = atan2(c >= 0 ? u.x : -u.x, c >= 0 ? u.y : -u.y)
+                yaw += max(-1.6 * lastDt, min(1.6 * lastDt, Q.adiff(want, yaw)))
+                return
+            }
+            let gait = c >= 0 ? gaitName(0) : "backup"
+            if anim.gait != gait { anim.setGait(gait) }
+            clearWalking = true
+            let m = min(pl, max(0.04 * g, abs(anim.speed)) * lastDt)
+            pos.x += u.x * m; pos.z += u.y * m
+            return
+        }
+        if clearWalking { clearWalking = false; if anim.gait == gaitName(0) || anim.gait == "backup" { anim.setGait(nil) } }
         if pl > 1e-4 {
-            let m = min(pl, 0.35 * lastDt)                 // 조금씩만 (0.10.7 까지 한 화면에 25cm 까지 밀려 미끄러지듯 보였음)
+            let m = min(pl, 0.15 * lastDt)                 // 조금씩만 (0.10.7 까지 한 화면에 25cm 까지 밀려 미끄러지듯 보였음)
             pos.x += push.x / pl * m
             pos.z += push.y / pl * m
         }
@@ -1513,17 +1559,32 @@ final class Dog {
         pickTarget = p
         pickStarted = false
         pickAt = s.now + 99
-        pickGiveUp = s.now + 4
+        pickGiveUp = s.now + 8
         pickTries = 0; pickCorr = nil; pickFixGoal = nil
+        pickStand = nil; pickStandFor = nil
     }
     /// 물기 다시 하기 (0.13.93): 몇 번째 · 지난번 입이 어긋난 만큼
     private var pickTries = 0, pickCorr: SIMD2<Float>?, pickFixGoal: SIMD2<Float>?
     private var pickStarted = false, pickByClip = false, pickGiveUp: Double = 0
+    private var pickStand: SIMD2<Float>?, pickStandFor: Prop?, pickStandKey = SIMD2<Float>(0, 0)
+    /// 몸이 물건에 묻혀 걸어서 비키는 중 (0.13.97)
+    private var clearWalking = false
     /// 닿지 못한 물건 (uid → 이때까지 다시 노리지 않음) — 0.12.9: 내 다리 둘레에 놓인 장난감을 줍지 못한 채 다가가기·덮치기를 끝없이 되풀이했음
     private var unreachable: [String: Double] = [:]
+    /// 몸이 들어갈 자리가 없어 입이 닿지 않던 물건과 그때 자리 (0.13.97) — 그 물건이 5cm 넘게 옮겨지기 전(최대 15분)엔 다시 노리지 않음.
+    /// 0.13.96 까지: '20초 동안만' 안 노려, 계단에 붙은 공을 20초마다 다시 다가가 물기·냄새·덮치기를 끝없이 되풀이했음
+    private var noReach: [String: (at: SIMD3<Float>, until: Double)] = [:]
+    private func markNoReach(_ p: Prop) {
+        noReach[p.uid] = (p.pos, s.now + 900)
+        unreachable[p.uid] = s.now + 20
+    }
     /// 놀 수 있는 장난감: 닿지 못했던 것·내 몸 안(앉은 다리 위 등)에 있는 것은 뺌
     private func canReach(_ p: Prop) -> Bool {
         if let u = unreachable[p.uid], u > s.now { return false }
+        if let n = noReach[p.uid] {
+            if s.now < n.until && simd_distance(n.at, p.pos) < 0.05 { return false }
+            noReach[p.uid] = nil
+        }
         return s.userDepth(SIMD2<Float>(p.pos.x, p.pos.z), 0.02) <= 0
     }
     private var carryFrom = SIMD3<Float>(0, 0, 0), carryBlend: Float = 1
@@ -1602,7 +1663,7 @@ final class Dog {
     /// 물건 앞 자리 잡기 → 고개 숙여 물기. 이 동안은 다른 할 일을 멈춤
     private func pickApproach(_ dt: Float) {
         guard let t = pickTarget, s.props.contains(where: { $0 === t }), t.heldBy == nil, !t.inMouth || carry === t, s.now < pickGiveUp else {
-            if let t = pickTarget, s.now >= pickGiveUp { unreachable[t.uid] = s.now + 20 }
+            if let t = pickTarget, s.now >= pickGiveUp { markNoReach(t) }
             pickTarget = nil; return
         }
         let bp = t.bitePoint(from: pos)                                // 원반은 가장자리 (0.13.10)
@@ -1611,7 +1672,20 @@ final class Dog {
         let dl = simd_length(dv)
         if dl > 1e-3 { dv /= dl } else { dv = SIMD2<Float>(sin(yaw), cos(yaw)) }
         let reach: Float = 0.17 * g                                   // 고개를 숙였을 때 몸 가운데 → 입
-        let standAt = tp - dv * reach
+        // 0.13.97: 설 자리는 둘레 물건(계단·바구니·그릇 등)에 몸이 묻히지 않고 입이 닿는 곳 (Fit.mouthStand — 16 방향) — 처음 한 번 정함.
+        // 그런 자리가 없으면 물러남(그 물건이 옮겨지기 전엔 다시 노리지 않음). 전엔 물건 쪽 곧은 자리로만 가, 계단 곁 공 앞에서
+        // 몸을 계단에 묻은 채 물기·냄새·덮치기를 되풀이했음
+        if pickStand == nil || pickStandFor !== t || simd_distance(pickStandKey, tp) > 0.03 {
+            let nav = s.room.nav
+            let exSaved = nav.extra
+            nav.extra = []
+            let ok = { (q: SIMD2<Float>) -> Bool in (!nav.ready || nav.open || nav.walkable(q.x, q.y)) && !self.intoUser(q) }
+            let st = Fit.mouthStand(petBody, at: tp, items: solidItems(near: tp), from: xz, footY: pos.y, ok: ok)
+            nav.extra = exSaved
+            guard let st else { markNoReach(t); pickTarget = nil; stopMoving(); dbg("입 닿을 자리 없음"); return }
+            pickStand = st.at; pickStandFor = t; pickStandKey = tp
+        }
+        let standAt = pickStand ?? (tp - dv * reach)
         if baby || anim.posture != standName {
             pickStarted = true; pickByClip = false; pickAt = s.now + 0.1; return
         }
@@ -1620,7 +1694,7 @@ final class Dog {
             if pickFixGoal == nil { pickFixGoal = xz + c }
             let r = pickFixGoal.map { simd_distance(xz, $0) < 0.01 ? 1 : shuffle(dt, to: $0) } ?? 1
             if r == 0 { return }
-            if r == -1 { pickCorr = nil; pickFixGoal = nil; unreachable[t.uid] = s.now + 20; pickTarget = nil; return }
+            if r == -1 { pickCorr = nil; pickFixGoal = nil; markNoReach(t); pickTarget = nil; return }
             pickFixGoal = xz
             stopMoving()
             if !face(bp, dt, rate: 4) { return }
@@ -1635,8 +1709,10 @@ final class Dog {
             // 0.13.68: 길 칸(8cm)에 맞춰 멈추면 무는 자리에서 6cm 넘게 떨어지는 일이 흔해 '못 닿음'으로 포기했음(공 앞까지 가서 그냥 돌아옴) —
             // 14cm 안이면 그 자리에서 고개 숙여 묾 (무는 동작이 고개를 뻗어 닿음). 더 멀면 4초 동안 다시 다가감 (굴러간 공 따라가기)
             let r = travel(dt, to: standAt, reach: 0.02, fast: 0)
-            if r == -1 { unreachable[t.uid] = s.now + 20; pickTarget = nil; dbg("물러 못 감"); return }
-            if !(r == 1 && ds <= 0.14) { return }
+            if r == -1 { markNoReach(t); pickTarget = nil; dbg("물러 못 감"); return }
+            if r == 0 { return }
+            // 남은 몇 cm 는 걸음으로 (길 칸에 맞춰 멈춘 어긋남)
+            if ds > 0.012 { let q = shuffle(dt, to: standAt); if q == 0 { return }; if q == -1 && ds > 0.06 { markNoReach(t); pickTarget = nil; return } }
         }
         stopMoving()
         if !face(bp, dt, rate: 4) { return }
@@ -1935,8 +2011,10 @@ final class Dog {
         anim.age = pet.age(Date().timeIntervalSince1970)
         actT += dt
         senseHands(dt)
+        let g0 = (xz, yaw, anim.posture)
         react(dt)
         step(dt)
+        poseGuard(g0.0, g0.1, g0.2)
         leashPull(dt)
         // 심장사상충: 움직이다 이따금 기침 (0.13.8 — 재채기 소리로)
         if pet.ill == "heartworm" && act != .sleep && s.now > coughAt {
@@ -1999,7 +2077,10 @@ final class Dog {
         }
         var tilt: Float = 0
         let wheelAir = act == .scratch && target?.base == "catwheel" && (phase == 3 || phase >= 8)        // 캣휠 오르내리며 나는 중 (0.13.93)
-        if act != .held && act != .fall && act != .perch && hopMove == nil && !wheelAir {
+        // 0.13.97: 높은 곳으로 가는 일(perch)도 바닥을 걸어 뛸 자리로 가는 동안(0·1·2·10, 아직 면에 오르지 않음)은 발밑 높이를 따름 — 전엔 perch 일 전체를
+        // 빼, 잠자리 테두리(10cm) 위에서 일어나 소파 쪽으로 걸어 나가면 그 높이 그대로 공중을 걸었음(뛰어오를 때에야 내려옴)
+        let perchGround = onGroundForPerch
+        if act != .held && act != .fall && (act != .perch || perchGround) && hopMove == nil && !wheelAir {
             let L: Float = 0.12 * g
             let fp = pos + fwd * L, bp = pos - fwd * L
             let yf = supportY(fp.x, fp.z), yb = supportY(bp.x, bp.z), yc = supportY(pos.x, pos.z)
@@ -2052,7 +2133,7 @@ final class Dog {
                 pickAt = s.now + 99
             } else {
                 pickTarget = nil
-                if pickTries >= 3 { unreachable[t.uid] = s.now + 20 }
+                if pickTries >= 3 { markNoReach(t) }
             }
         }
         // 고개 높이 맞추기: 먹고 마실 땐 입을 그릇 속 사료·물 높이까지, 물 땐 물건 높이까지 (동작만으론 큰 강아지 입이 그릇 위 10cm 에 떠 있었음)
@@ -2485,11 +2566,16 @@ final class Dog {
                 begin(.idle, for: 4)
                 anim.play("dig", then: standName)
                 fx("rustle", gain: -12)
+                // 0.13.97: 한 일은 물건 모양으로 보이게(뜯긴 패드 조각·밀리고 돌아간 잠자리), 글은 해 줄 일만 짧게
                 if pad {
                     s.tearPad(pid)
-                    PetNote.set(pid, "fun", "\(nameGa) 패드를 물어뜯었어요 · " + (canWalkOut ? "산책이 필요해요" : "놀이가 더 필요해요"))
+                    PetNote.set(pid, "fun", canWalkOut ? "산책이 부족해요" : "놀이가 부족해요")
                 } else {
-                    PetNote.set(pid, "fun", "\(nameGa) 잠자리를 파헤쳤어요 — " + (canWalkOut ? "오늘 산책이 부족해요" : "오늘 놀이가 부족해요"))
+                    if let b = s.props.filter({ kinds.contains($0.base) && $0.entity.isEnabled }).min(by: { simd_distance($0.pos, pos) < simd_distance($1.pos, pos) }) {
+                        let from = pos
+                        let me = self; DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { me.s.messBed(b, from: from) }
+                    }
+                    PetNote.set(pid, "fun", canWalkOut ? "산책이 부족해요" : "놀이가 부족해요")
                 }
                 return
             }
@@ -6583,6 +6669,13 @@ extension Dog {
             // 바퀴 바닥 빠르기에 묶임(beltLock) — 그래서 바퀴가 발보다 먼저 돌거나, 발이 섰는데 바퀴만 도는 일이 없음.
             // 걸음 모양(걷기·종종걸음·달리기)은 지금 빠르기에 가장 맞는 것으로, 그 사이 빠르기는 박자로 이어짐
             pos += (deck - pos) * min(1, 4 * dt)
+            // 0.13.97: 다리가 실제로 걷고 있는지는 동작에서 직접 봄 — 다른 짧은 동작(소리에 놀람·두리번·털기 등 anim.play)이 걸음을 끊으면
+            // 0.13.96 은 '걷는 중'이라 기억한 채 다리 빠르기로 바퀴를 계속 돌려, 발은 서 있는데 바퀴만 몇십 초 돌았음.
+            // 이제 걸음이 끊기면 발이 바닥을 디딘 것 — 다리 빠르기 0(바퀴도 바로 섬), 끊긴 동작이 끝나면 걷기부터 다시
+            if wheelGait >= 0 && (anim.gait != gaitName(wheelGait) || anim.busy) {
+                wheelV = 0; wheelAcc = 0
+                if !anim.busy { wheelGait = -1 }
+            }
             let young = stage.rawValue <= Stage.adolescent.rawValue
             let walkV = lvSpeed(0), topLv = young ? 2 : 1
             let maxV = young ? lvSpeed(2) * 0.85 : lvSpeed(1) * 1.15
@@ -6620,15 +6713,18 @@ extension Dog {
                 for l in 0...topLv where miss(l) < miss(best) - 0.14 { best = l }
                 gl = best
             }
+            if anim.busy { gl = wheelGait }                 // 짧은 동작 중엔 걸음을 새로 걸지 않음 (끝나면 다시)
             if gl != wheelGait {
                 wheelGait = gl
                 if gl < 0 { anim.setGait(nil); if !ending { anim.overlay(Bool.random() ? "look_l" : "look_r") } }
                 else { anim.setGait(gaitName(gl)) }
             }
             w.wheelDriven = true
-            // 발밑 바닥이 몸 반대쪽으로 감: 바퀴 각속도 = 다리 빠르기 / 안쪽 반지름 (+x 축으로 + 돌면 바닥이 −z 로)
-            w.wheelW = wheelSign * wheelV / Specs.wheelR
-            beltSpeed = wheelV
+            // 발밑 바닥이 몸 반대쪽으로 감: 바퀴 각속도 = 실제로 굴리는 다리 빠르기 / 안쪽 반지름 (+x 축으로 + 돌면 바닥이 −z 로).
+            // 다리가 걷지 않으면(걸음 없음·짧은 동작 중) 발이 디디고 있으니 0 — 바퀴는 다리보다 앞서지도, 혼자 돌지도 않음
+            let foot: Float = anim.moving && !anim.busy ? wheelV : 0
+            w.wheelW = wheelSign * foot / Specs.wheelR
+            beltSpeed = foot
             if wheelV > 0.05 {
                 pet.energy = max(0, pet.energy - 0.0009 * dt * (1 + wheelV))
                 pet.fun = min(1, pet.fun + 0.004 * dt)
