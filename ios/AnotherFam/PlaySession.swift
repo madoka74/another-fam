@@ -1362,7 +1362,9 @@ final class PlaySession {
     /// 손에 쥐고 쓰는 것 (0.10.0: 사료 봉지·물병·새 패드·배변 봉투도 실제처럼 손에 들고 씀)
     /// 0.13.98 손바닥으로 바닥·자리 두드리기: 손바닥을 아래로 한 손이 빠르게 내려와 바로 밑 면(바닥·소파·스툴, 5cm 안)에 닿으면 한 번.
     /// 2.5초 안에 같은 곳(25cm)을 두 번 두드리거나, 두드리고 3초 안팎에 '이리와'라고 하면 → 가장 잘 따르는 가까운 팸 하나가 그 자리로 옴
-    @ObservationIgnored private var pats: [(p: SIMD3<Float>, t: Double)] = [], patAt2: [Double] = [0, 0], patNext: Double = 0
+    @ObservationIgnored private var pats: [(p: SIMD3<Float>, t: Double)] = []
+    @ObservationIgnored private var patAt2: [Double] = [0, 0]
+    @ObservationIgnored private var patNext: Double = 0
     private func patWatch() {
         guard room.handsOK, now > patNext, walkWorld?.hidesReal != true else { return }
         for i in 0..<2 {
