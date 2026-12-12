@@ -898,7 +898,7 @@ enum Catalog {
     static let placeable: Set<String> = ["bowl_food", "bowl_water", "blanket", "bed", "pad", "ball", "rope", "squeak", "chewbone", "blanky", "steps",
                                          "cushion", "ball_mini", "frisbee", "squeak_ball", "rope_ring", "antler", "litterbox", "scratcher", "wand",
                                          "snuffle", "house", "cattower",      // 0.13.83
-                                         "fountain", "toybox", "treatball", "catnip", "tunnel", "hammock", "catwheel"]    // 0.13.84   // 0.13.26: 낚싯대도 장난감이라 꺼내 둔 자리에 그대로
+                                         "fountain", "toybox", "treatball", "catnip", "tunnel", "hammock", "catwheel", "laser"]    // 0.13.84   // 0.13.26: 낚싯대도 장난감이라 꺼내 둔 자리에 그대로
     static let toys: [String] = ["ball", "rope", "squeak", "chewbone", "blanky", "ball_mini", "frisbee", "squeak_ball", "rope_ring", "antler", "treatball"]
     /// 같은 방식으로 쓰는 물건의 바탕 종류 (0.10.7 새 물건): 생김새는 저마다, 강아지와 노는 방식은 바탕 물건과 같음
     static let baseOf: [String: String] = ["jerky": "treat", "cheese": "treat", "ball_mini": "ball", "frisbee": "ball", "squeak_ball": "squeak",

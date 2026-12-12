@@ -237,6 +237,13 @@ final class ItemFitTests: XCTestCase {
             guard let r = Fit.boxReach(b, box: box, toy: SIMD3<Float>(w.x, b.reachMouth.y, w.y), footY: 0) else { XCTFail("\(b) 벽 곁 장난감을 못 꺼냄"); continue }
             let pen = Fit.overlap(b, Fit.Pose(at: r.at, yaw: r.yaw, footY: 0), [box]).pen
             XCTAssertLessThanOrEqual(pen, 0.002, "\(b) 꺼내려 선 몸이 바구니에 묻힘")
+            // 벽에서 먼 장난감 (목을 뻗는 자세 — 0.13.98)
+            let farIn = b.reachMouthFar.x - (b.chest + 0.005) - Specs.toyboxWallT
+            let wf = box.world(SIMD2<Float>(Specs.toyboxHalf.x - Specs.toyboxWallT - farIn, -0.02))
+            if let rf = Fit.boxReach(b, box: box, toy: SIMD3<Float>(wf.x, b.reachMouthFar.y, wf.y), footY: 0) {
+                XCTAssertTrue(rf.far, "\(b) 벽에서 먼 장난감은 목을 뻗는 자세로")
+                XCTAssertLessThanOrEqual(Fit.overlap(b, Fit.Pose(at: rf.at, yaw: rf.yaw, footY: 0), [box]).pen, 0.002)
+            } else { XCTFail("\(b) 벽에서 \(farIn)m 안쪽 장난감을 못 꺼냄") }
             let c = box.world(.zero)
             XCTAssertNil(Fit.boxReach(b, box: box, toy: SIMD3<Float>(c.x, 0.04, c.y), footY: 0), "\(b) 바구니 한가운데 장난감에 입이 닿으면 안 됨")
         }

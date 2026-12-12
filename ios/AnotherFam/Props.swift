@@ -218,7 +218,7 @@ final class Prop {
         let want = loaded ? (sag ?? Prop.hammockSagFull) : Prop.hammockSagEmpty
         let k: Float = 90, damp: Float = 7
         slingVel += (-(slingSag - want) * k - slingVel * damp) * min(dt, 0.05)
-        slingSag = max(0.02, min(0.16, slingSag - slingVel * min(dt, 0.05)))
+        slingSag = max(0.02, min(0.2, slingSag - slingVel * min(dt, 0.05)))
         e.scale = SIMD3<Float>(1, slingSag, 1)
     }
 

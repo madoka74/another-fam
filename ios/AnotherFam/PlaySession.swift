@@ -1080,7 +1080,7 @@ final class PlaySession {
         var out: [String: [Float]] = [:]
         let refs = props.filter { $0.kind == .fixed && $0.heldBy == nil && (propAnchor[$0.id].flatMap { anchorM[$0] } != nil) }
         guard !refs.isEmpty else { return out }
-        for p in props where (p.kind == .toy || p.item == "wand") && p.heldBy == nil && !p.inMouth {
+        for p in props where (p.kind == .toy || PlaySession.keepOut.contains(p.item)) && p.heldBy == nil && !p.inMouth {
             guard let r = refs.min(by: { simd_distance($0.pos, p.pos) < simd_distance($1.pos, p.pos) }) else { continue }
             let rm = PlaySession.pose(r.pos, yaw: PlaySession.yawOf(r.entity.transformMatrix(relativeTo: nil)))
             let l = rm.inverse * SIMD4<Float>(p.pos.x, p.pos.y, p.pos.z, 1)
@@ -1118,7 +1118,7 @@ final class PlaySession {
         let inv = m.inverse
         let hy = atan2(m.columns.2.x, m.columns.2.z)
         var lay: [String: [Float]] = [:]
-        for p in props where p.kind == .fixed || p.kind == .toy || p.item == "wand" {
+        for p in props where p.kind == .fixed || p.kind == .toy || PlaySession.keepOut.contains(p.item) {
             let w = p.pos
             let l = inv * SIMD4<Float>(w.x, w.y, w.z, 1)
             let f = p.entity.orientation(relativeTo: nil).act(SIMD3<Float>(0, 0, 1))
@@ -1157,11 +1157,11 @@ final class PlaySession {
                 // 자기 고정점을 이미 찾음: 그 자리 그대로
                 at = SIMD3<Float>(m.columns.3.x, fy, m.columns.3.z); yaw = PlaySession.yawOf(m)
                 anchorApplied[aid] = m
-            } else if p.kind == .toy || p.item == "wand", let w = relWorld(id) {
+            } else if p.kind == .toy || PlaySession.keepOut.contains(p.item), let w = relWorld(id) {
                 at = w.0; yaw = w.1
                 at.y = max(at.y, fy) + 0.03
             } else if let l = home.layout[id], let w = toWorld(l) {
-                if p.kind == .toy || p.item == "wand", let k = home.layout.keys.first(where: { $0.hasPrefix("_rel:" + id + "|") }) {
+                if p.kind == .toy || PlaySession.keepOut.contains(p.item), let k = home.layout.keys.first(where: { $0.hasPrefix("_rel:" + id + "|") }) {
                     relPending[id] = String(k.dropFirst(("_rel:" + id + "|").count)); relPendingUntil = now + 40
                 }
                 at = w.0; yaw = w.1
@@ -1360,6 +1360,32 @@ final class PlaySession {
 
     // MARK: 보관함에서 꺼내기·넣기
     /// 손에 쥐고 쓰는 것 (0.10.0: 사료 봉지·물병·새 패드·배변 봉투도 실제처럼 손에 들고 씀)
+    /// 0.13.98 손바닥으로 바닥·자리 두드리기: 손바닥을 아래로 한 손이 빠르게 내려와 바로 밑 면(바닥·소파·스툴, 5cm 안)에 닿으면 한 번.
+    /// 2.5초 안에 같은 곳(25cm)을 두 번 두드리거나, 두드리고 3초 안팎에 '이리와'라고 하면 → 가장 잘 따르는 가까운 팸 하나가 그 자리로 옴
+    @ObservationIgnored private var pats: [(p: SIMD3<Float>, t: Double)] = [], patAt2: [Double] = [0, 0], patNext: Double = 0
+    private func patWatch() {
+        guard room.handsOK, now > patNext, walkWorld?.hidesReal != true else { return }
+        for i in 0..<2 {
+            let h = room.hands[i]
+            guard h.seen, !h.fist, !h.pinch, h.palmN.y < -0.45, h.vel.y < -0.3, now - patAt2[i] > 0.25, !props.contains(where: { $0.heldBy == i }) else { continue }
+            guard let below = surfaceBelow(h.palm + SIMD3<Float>(0, 0.02, 0), from: h.palm.y + 0.02, roomOnly: true), h.palm.y - below < 0.05 else { continue }
+            patAt2[i] = now
+            pats.append((SIMD3<Float>(h.palm.x, below, h.palm.z), now))
+        }
+        pats.removeAll { now - $0.t > 3 }
+        guard let last = pats.last else { return }
+        let twice = pats.filter { simd_distance($0.p, last.p) < 0.25 }.count >= 2
+        let said = heardLog.contains { $0.w.contains("이리와") && abs($0.t - last.t) < 3.5 }
+        guard twice || said else { return }
+        pats.removeAll()
+        patNext = now + 3
+        let cands = dogs.filter { $0.entity.isEnabled && simd_distance($0.pos, last.p) < 6 }
+            .sorted { a, b in a.bondNow / (1 + simd_distance(a.pos, last.p)) > b.bondNow / (1 + simd_distance(b.pos, last.p)) }
+        for d in cands where d.patCall(at: last.p) { return }
+    }
+
+    /// 손에 드는 놀잇감이지만 꺼내 둔 채로 남는 것 (0.13.98: 레이저 포인터도 — 전엔 낚싯대만 넣어, 앱을 다시 켜면 레이저 포인터만 보관함에 들어가 있었음)
+    static let keepOut: Set<String> = ["wand", "laser"]
     static let handTools: Set<String> = ["bottle", "brush", "treat", "dental", "shampoo", "foodbag", "jug", "padsheet", "bag", "litterbag", "wand", "laser"]
 
     /// 반환: 안 될 때 까닭. id = 보관함 열쇠 (공용 물건 이름 · 따로 쓰는 물건은 '물건:팸')
@@ -1382,7 +1408,7 @@ final class PlaySession {
         let kindProbe = Prop(key)
         // 0.13.24: 산책 테마 동안엔 집 물건(바닥 물건·장난감)을 꺼내 둘 수 없음 — 예전엔 꺼내면 가상 환경 한가운데 현실 자리에 그대로 보였음
         // (테마가 켜질 때 한 번만 숨겨서, 그 뒤에 생긴 것은 숨겨지지 않았음). 손에 드는 것(간식·봉투·건강 관리)은 산책 중에도 씀
-        if hiddenForWalk && (kindProbe.kind == .fixed || kindProbe.kind == .toy || item == "wand") { return "산책 중엔 꺼내 둘 수 없어요 — 산책을 마친 뒤에 꺼내 주세요" }
+        if hiddenForWalk && (kindProbe.kind == .fixed || kindProbe.kind == .toy || PlaySession.keepOut.contains(item)) { return "산책 중엔 꺼내 둘 수 없어요 — 산책을 마친 뒤에 꺼내 주세요" }
         if key == "foodbag" {
             if let b = prop("foodbag") { if !foodId.isEmpty { b.foodId = foodId }; return nil }
             if foodId.isEmpty {
@@ -1395,7 +1421,7 @@ final class PlaySession {
             // 붓는 동안 한 포를 씀 (pourLitter)
         } else if key == "padsheet" || key == "bag" {
             guard home.use(item) else { return item == "bag" ? "배변 봉투가 없어요" : "패드가 없어요" }
-        } else if kindProbe.kind == .fixed || kindProbe.kind == .toy || item == "wand" {
+        } else if kindProbe.kind == .fixed || kindProbe.kind == .toy || PlaySession.keepOut.contains(item) {
             // 낚싯대(0.13.26): 손에 드는 것이지만 장난감 — 다른 장난감처럼 꺼내 둔 채로 남음 (예전엔 앱을 다시 켜면 보관함에 들어가 있었음)
             if home.placed.contains(id) { return "이미 꺼내 두었어요" }
             home.placed.append(id)
@@ -1751,7 +1777,7 @@ final class PlaySession {
         p.entity.setPosition(q, relativeTo: nil)
     }
 
-    func padFull(_ pad: Prop) { toast("패드를 갈아 주세요") }
+    func padFull(_ pad: Prop) { }      // 0.13.98: 다 쓴 패드는 얼룩 셋·모서리 점 셋으로 보임 — 알림 없음
 
     // MARK: 누르기 (멀리서 바라보고 집기)
     /// 강아지를 바라보고 집기 → 메뉴 카드.
@@ -1870,30 +1896,19 @@ final class PlaySession {
         let baby = (o?.age() ?? 99) < 21
         switch p.base {
         // 그릇 탭: 봉지·물병을 저절로 꺼내지 않고 하는 법만 알려 줌 (0.10.2 요청 — 도구는 보관함에서 꺼냄)
+        // 0.13.98: 양·쓴 횟수는 물건 모양(사료 더미·물 높이·패드 얼룩과 모서리 점·모래 덩어리)으로 보이므로 탭해도 알림을 띄우지 않음 —
+        // 모양으로 알 수 없는 것(아직 젖만 먹음 · 채울 것이 하나도 없음)만 짧게
         case "bowl_food":
-            if baby { toast("\(nm)아직 젖만 먹어요 · 보관함에서 젖병을 꺼내 주세요") }
-            else if p.fill > 0.95 { toast("\(nm)밥그릇이 가득 차 있어요") }
-            else if isOut("foodbag") { toast("사료 봉지를 집어 \(nm)밥그릇 위에서 기울여 주세요") }
-            else { toast("보관함에서 사료를 꺼내 \(nm)밥그릇 위에서 기울여 주세요") }
+            if baby { toast("\(nm)아직 젖만 먹어요") }
+            else if p.fill < 0.95 && !isOut("foodbag") && !Catalog.foodFor(o?.age() ?? 60, o?.breed.kind ?? .dog).contains(where: { !Catalog.isFormula($0) && home.count($0) > 0 }) { toast("사료가 없어요 · 상점에서 살 수 있어요") }
         case "bowl_water":
             if baby { toast("\(nm)아직 젖만 먹어요") }
-            else if p.fill > 0.95 { toast("\(nm)물그릇이 가득 차 있어요") }
-            else if isOut("jug") { toast("물병을 집어 \(nm)물그릇 위에서 기울여 주세요") }
-            else { toast("보관함에서 물병을 꺼내 \(nm)물그릇 위에서 기울여 주세요") }
         case "pad":
-            // 몇 번 썼고 몇 번 남았는지 (패드 한 장 = 3번)
-            let n = p.padUsed
-            let new = home.count("pad") > 0 ? "보관함에서 새 패드를 꺼내 바닥에 깔면 갈아져요" : "새 패드가 없어요 · 상점에서 살 수 있어요"
-            if home.padTears > 0 { toast(home.count("pad") > 0 ? "새 패드로 갈아 주세요" : "새 패드가 없어요 · 상점에서 살 수 있어요") }
-            else if n >= 3 { toast("패드를 3번 다 썼어요 · " + new) }
-            else if n == 0 { toast("새 패드예요 · 3번 쓸 수 있어요") }
-            else { toast("패드를 \(n)번 썼어요 · \(3 - n)번 더 쓸 수 있어요") }
+            if (home.padTears > 0 || p.padUsed >= 3) && home.count("pad") == 0 && !isOut("padsheet") { toast("새 패드가 없어요 · 상점에서 살 수 있어요") }
         case "litterbox":
-            let n = home.litterUses
-            if n > 0 { toast("모래 화장실이 깨끗해요 · \(n)번 더 쓸 수 있어요") }
-            else { toast(home.count("litter") > 0 || isOut("litterbag") ? "모래가 더러워요 · 모래 봉지를 화장실 위에서 기울여 주세요" : "모래가 더러워요 · 고양이 모래가 필요해요") }
-        case "poop": toast(home.count("bag") > 0 || isOut("bag") ? "배변 봉투를 들고 집어 주세요" : "배변 봉투가 필요해요")
-        case "pee": toast(home.count("pad") > 0 || isOut("padsheet") ? "패드를 한 장 꺼내 들고 닦아 주세요" : "닦을 패드가 필요해요")
+            if home.litterUses == 0 && home.count("litter") == 0 && !isOut("litterbag") { toast("고양이 모래가 없어요 · 상점에서 살 수 있어요") }
+        case "poop": if home.count("bag") == 0 && !isOut("bag") { toast("배변 봉투가 없어요 · 상점에서 살 수 있어요") }
+        case "pee": if home.count("pad") == 0 && !isOut("padsheet") { toast("닦을 패드가 없어요 · 상점에서 살 수 있어요") }
         default: break
         }
         publish()
@@ -2338,7 +2353,7 @@ final class PlaySession {
             for d in dogs { d.smellNow() }             // 0.13.91: 숨기는 바스락 소리·냄새를 곧바로 맡음
             SoundBank.shared.play("rustle", on: mat.entity, gain: -18)
             vanish(p)
-            if mat.hiddenTreats == 1 { toast("노즈워크 매트에 간식을 숨겼어요 — 냄새를 맡고 찾아 먹을 거예요") }
+            _ = mat
             publish()
             return
         }
@@ -2352,7 +2367,7 @@ final class PlaySession {
             syncHidden(ball)
             SoundBank.shared.play("kibble", on: ball.entity, gain: -18)
             vanish(p)
-            if ball.hiddenTreats == 1 { toast("간식 굴리는 공에 간식을 넣었어요 — 굴리다 보면 하나씩 떨어져요") }
+            _ = ball
             publish()
             return
         }
@@ -2439,11 +2454,25 @@ final class PlaySession {
                 let fur: Float = (d.cat ? 0.05 : 0.035) * d.anim.growth.coatBody * d.size
                 let bottomW = d.pos.y - (lying ? 0.022 * d.size : 0.004) - fur
                 let bottomL = p.entity.convert(position: SIMD3<Float>(d.pos.x, bottomW, d.pos.z), from: nil).y
-                sag = max(Prop.hammockSagFull, min(0.15, Prop.hammockTop - (bottomL - 0.004)))
+                // 0.13.98: 천은 가운데가 가장 깊고 가장자리로 갈수록 얕아, 가운데만 몸 아래 끝에 맞추면 몸 둘레(누운 몸 길이·폭의 70%)에서는
+                // 천이 몸보다 위에 있어 배·털이 천 밑으로 비쳐 나왔음(고친 뒤에도 되풀이된 까닭). 이제 몸 둘레 여러 점 중 천이 가장 얕은 곳까지
+                // 몸 아래 끝에 닿게 처짐을 정함 — 천이 몸을 감싸 받침
+                let f = SIMD3<Float>(d.fwd.x, 0, d.fwd.z), sd = SIMD3<Float>(-d.fwd.z, 0, d.fwd.x)
+                let hl: Float = (lying ? 0.16 : 0.12) * d.size * 0.7, hw: Float = 0.09 * d.size * 0.7
+                var dMin: Float = 1
+                for k in 0..<8 {
+                    let a = Float(k) * .pi / 4
+                    let w = d.pos + f * (cos(a) * hl) + sd * (sin(a) * hw)
+                    let l = p.entity.convert(position: w, from: nil)
+                    dMin = min(dMin, Specs.slingDepth(l.x / Specs.slingHalf.x, l.z / Specs.slingHalf.y))
+                }
+                let need = (Prop.hammockTop - (bottomL - 0.004)) / max(0.35, dMin)
+                sag = max(Prop.hammockSagFull, min(0.2, need))
             }
             p.animateHammock(loaded: on != nil, dt: dt, sag: sag)
         }
         laserWork(dt)
+        patWatch()
         frisbeeFly(dt, fy)
         // 0.13.42: '던짐'을 놓는 순간 손 빠르기(1.1m/s)로만 가려, 손을 놓을 때 손이 느려지면(손 추적 빠르기는 부드럽게 따라옴)
         // 멀리 날아간 원반·공에도 '곁에 내려놓음'(2.5m 안만 봄)으로 쳐서 팸들이 거의 반응하지 않았음 → 놓은 뒤 2.5초 안에

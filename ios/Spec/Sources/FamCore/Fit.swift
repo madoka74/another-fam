@@ -409,29 +409,32 @@ enum Fit {
     /// 바구니 안 장난감(물 자리 p — 세계, 높이 포함)을 고개만 넣어 물 수 있는 선 자리·방향. 가슴을 벽 바깥 면에 대고(0.5cm) 목을 넘김.
     /// 머리 관절이 벽 위(1.2cm 여유)를 넘어야 하고, 입이 닿는 자리(입 높이·벽 안쪽으로 들어간 거리)가 장난감과 3cm 안이어야 함 — 네 벽 중 가장 맞는 곳.
     /// 몸이 작아 머리가 벽을 못 넘거나 장난감이 벽에서 멀면 nil (실제 팸처럼 못 꺼냄 — 사람에게 꺼내 달라고 함)
-    static func boxReach(_ b: PetBody, box: Placed, toy p: SIMD3<Float>, footY: Float, tol: Float = 0.03) -> (at: SIMD2<Float>, yaw: Float, err: Float)? {
+    static func boxReach(_ b: PetBody, box: Placed, toy p: SIMD3<Float>, footY: Float, tol: Float = 0.03) -> (at: SIMD2<Float>, yaw: Float, err: Float, far: Bool)? {
         let H = Specs.toyboxWall, T = Specs.toyboxWallT, hf = Specs.toyboxHalf
-        guard footY + b.reachHead.y >= box.y + H + 0.012 else { return nil }
         let l = box.local(SIMD2<Float>(p.x, p.z))
-        let mouthIn = b.reachMouth.x - (b.chest + 0.005) - T          // 입이 벽 안쪽 면에서 들어간 거리
-        guard mouthIn > 0.005 else { return nil }
-        let dy = abs(p.y - (footY + b.reachMouth.y))
-        var best: (SIMD2<Float>, Float, Float)?
-        // 네 벽: 바깥 방향(물건 기준)과 그 벽의 반 길이·가운데까지 거리
-        for (n, half, off) in [(SIMD2<Float>(1, 0), hf.y, hf.x), (SIMD2<Float>(-1, 0), hf.y, hf.x), (SIMD2<Float>(0, 1), hf.x, hf.y), (SIMD2<Float>(0, -1), hf.x, hf.y)] {
-            let along = SIMD2<Float>(-n.y, n.x)
-            let tIn = off - T - simd_dot(l, n)                          // 장난감이 이 벽 안쪽 면에서 들어간 거리
-            let s = max(-(half - T - b.halfW * 0.5), min(half - T - b.halfW * 0.5, simd_dot(l, along)))
-            let side = abs(simd_dot(l, along) - s)
-            let e = ((tIn - mouthIn) * (tIn - mouthIn) + dy * dy + side * side).squareRoot()
-            guard e <= tol else { continue }
-            if best == nil || e < best!.2 {
-                let st = n * (off + b.chest + 0.005) + along * s          // 몸 가운데 (물건 기준)
-                let w = box.world(st), wn = box.worldDir(-n)
-                best = (w, atan2(wn.x, wn.y), e)
+        var best: (SIMD2<Float>, Float, Float, Bool)?
+        // 두 자세: 벽 곁 깊이 (box_reach — 목을 넘겨 코를 아래로) · 벽에서 먼 곳 (box_far — 목을 앞으로 뻗음, 0.13.98). 머리 관절·목이 벽 위를 넘는 자세만
+        for far in [false, true] {
+            let head = far ? b.reachHeadFar : b.reachHead, mouth = far ? b.reachMouthFar : b.reachMouth
+            guard footY + head.y >= box.y + H + 0.012 else { continue }
+            let mouthIn = mouth.x - (b.chest + 0.005) - T          // 입이 벽 안쪽 면에서 들어간 거리
+            guard mouthIn > 0.005 else { continue }
+            let dy = abs(p.y - (footY + mouth.y))
+            for (n, half, off) in [(SIMD2<Float>(1, 0), hf.y, hf.x), (SIMD2<Float>(-1, 0), hf.y, hf.x), (SIMD2<Float>(0, 1), hf.x, hf.y), (SIMD2<Float>(0, -1), hf.x, hf.y)] {
+                let along = SIMD2<Float>(-n.y, n.x)
+                let tIn = off - T - simd_dot(l, n)                          // 장난감이 이 벽 안쪽 면에서 들어간 거리
+                let s = max(-(half - T - b.halfW * 0.5), min(half - T - b.halfW * 0.5, simd_dot(l, along)))
+                let side = abs(simd_dot(l, along) - s)
+                let e = ((tIn - mouthIn) * (tIn - mouthIn) + dy * dy + side * side).squareRoot()
+                guard e <= tol else { continue }
+                if best == nil || e < best!.2 {
+                    let st = n * (off + b.chest + 0.005) + along * s          // 몸 가운데 (물건 기준)
+                    let w = box.world(st), wn = box.worldDir(-n)
+                    best = (w, atan2(wn.x, wn.y), e, far)
+                }
             }
         }
-        return best.map { (at: $0.0, yaw: $0.1, err: $0.2) }
+        return best.map { (at: $0.0, yaw: $0.1, err: $0.2, far: $0.3) }
     }
 
 }
