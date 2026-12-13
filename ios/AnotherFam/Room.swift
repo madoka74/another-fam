@@ -198,10 +198,15 @@ final class NavGrid {
     }
 
     /// 길 (세계 x·z 점들). 못 가면 nil
-    func path(from a: SIMD2<Float>, to b: SIMD2<Float>, body useBody: Bool = true) -> [SIMD2<Float>]? {
-        guard let s = nearest(a.x, a.y, r: 6), let g = nearest(b.x, b.y, r: 12) else { return nil }
-        if s == g { return [center(g)] }
-        if clearLine(center(s), center(g)) { return [center(g)] }
+    /// partial (0.14.3): 목표까지 이어진 길이 없으면 목표에 가장 가까이 갈 수 있는 칸까지의 길 (산책 따라가기만 씀). 그 칸이 지금 칸이면 nil
+    func path(from a: SIMD2<Float>, to b: SIMD2<Float>, body useBody: Bool = true, partial: Bool = false) -> [SIMD2<Float>]? {
+        guard let s = nearest(a.x, a.y, r: 6) else { return nil }
+        let gNear = nearest(b.x, b.y, r: 12)
+        guard let g = gNear ?? (partial ? index(b.x, b.y) : nil) else { return nil }
+        if gNear != nil {
+            if s == g { return [center(g)] }
+            if clearLine(center(s), center(g)) { return [center(g)] }
+        }
         let N = NavGrid.n
         var cost = [Float](repeating: .infinity, count: N * N)
         var prev = [Int32](repeating: -1, count: N * N)
@@ -241,10 +246,12 @@ final class NavGrid {
         push(hcost(s), s)
         var found = false
         var guardN = 0
+        var near = s, nearH = hcost(s)
         while !heap.isEmpty && guardN < 30000 {
             guardN += 1
             let (_, c) = pop()
             if c == g { found = true; break }
+            if partial { let h = hcost(c); if h < nearH { nearH = h; near = c } }
             let ci = c % N, cj = c / N
             for dj in -1...1 {
                 for di in -1...1 where di != 0 || dj != 0 {
@@ -259,9 +266,14 @@ final class NavGrid {
                 }
             }
         }
-        guard found else { return nil }
-        var cells: [Int] = [g]
-        var c = g
+        var end = g
+        if !found {
+            // 목표에 이어진 길이 없음: partial 이면 가장 가까이 간 칸(지금 칸보다 한 칸 넘게 가까울 때만)까지
+            guard partial, near != s, nearH < hcost(s) - 1 else { return nil }
+            end = near
+        }
+        var cells: [Int] = [end]
+        var c = end
         while c != s, prev[c] >= 0 { c = Int(prev[c]); cells.append(c) }
         cells.reverse()
         // 곧게 갈 수 있는 데까지 건너뛰어 길을 폄

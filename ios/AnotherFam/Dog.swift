@@ -27,6 +27,7 @@ final class Dog {
     private var pathGoal = SIMD2<Float>(9e9, 9e9)
     private var repathAt: Double = 0
     private var stuckN = 0
+    private var pathFailAt: Double = -9, pathFailFrom = SIMD2<Float>(0, 0), pathFailTo = SIMD2<Float>(0, 0)
     private var pathShort = false                    // 길이 목표에 못 미쳐 끝남 (목표 자리가 막힘)
     private var goalRef = SIMD2<Float>(9e9, 9e9), bestD: Float = 0, bestAt: Double = 0   // 다가가는지 감시
     private var clipName = "", clipSince: Double = 0                                       // 같은 되풀이 동작 감시
@@ -690,13 +691,21 @@ final class Dog {
             // 둥근 잠자리(둘레 쿠션 높이 10cm)도 비켜 감 — 그 잠자리로 가거나 이미 안에 있을 때만 들어감 (0.13.10: 길찾기가 잠자리를 몰라
             // 다른 팸이 누워 있는 잠자리를 그대로 겹쳐 지나갔음 — 몸 높이는 뿌리 한 점만 재서 쿠션 둘레를 뚫고 지나감)
             nav.extra += fixedRings(goal: t)
-            var found = nav.ready ? nav.path(from: xz, to: t) : nil
+            // 0.14.3: 바로 전(0.6초 안)에 같은 자리에서 같은 목표로 길을 못 찾았으면 다시 찾지 않음 — 길이 없을 때 길찾기는 갈 수 있는 칸을 다
+            // 뒤져(최대 3만 칸) 무거운데, 산책 따라가기는 못 감(-1)을 받고도 매 화면 다시 불러 화면마다 다 뒤졌음 (테스트 표시: 산책 중 막힘 수가
+            // 화면마다 1씩 늘어 200 넘게, 끊김 18/5초 — 그동안 제자리에 서 있었음 = '렉 걸린 듯')
+            let failFresh = s.now - pathFailAt < 0.6 && simd_distance(pathFailFrom, xz) < 0.05 && simd_distance(pathFailTo, t) < 0.2
+            var found = nav.ready && !failFresh ? nav.path(from: xz, to: t) : nil
             var tail = Int.max
-            if found == nil && nav.ready && !nav.open, let r = retrace(to: t) { found = r.path; tail = r.tail }
+            if found == nil && nav.ready && !nav.open && !failFresh, let r = retrace(to: t) { found = r.path; tail = r.tail }
             // 0.13.42: 이미 갈 수 없는 칸 안에 서 있으면(가구 기둥·저장 공간 밖으로 잡힌 자리 등) 길찾기 시작점(48cm 안)이 없어 늘 실패했음 —
             // 가장 가까운 갈 수 있는 칸(1.2m 안)으로 먼저 걸어 나옴 (어나더 스페이스 3-2: 이미 안에 들어간 경우 빠져나오는 길)
             if found == nil && nav.ready && !nav.open && !nav.walkable(pos.x, pos.z), let c = nav.nearest(pos.x, pos.z, r: 15) { found = [nav.center(c)] }
+            // 0.14.3: 산책 따라가기는 사람 곁 자리에 이어진 길이 없으면(사람이 저장 공간의 가구 자리·벽 너머에 섬) 가장 가까이 갈 수 있는 데까지 감 —
+            // 전엔 길 없음만 되풀이하며 그 자리에 서 있었음
+            if found == nil && nav.ready && !failFresh && act == .heel { found = nav.path(from: xz, to: t, partial: true) }
             nav.extra = saved
+            if found == nil && nav.ready && !failFresh { pathFailAt = s.now; pathFailFrom = xz; pathFailTo = t }
             guard let p = found else {
                 stuckN += 1
                 stopMoving()
