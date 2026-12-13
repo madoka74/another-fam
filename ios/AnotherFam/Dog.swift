@@ -4897,7 +4897,23 @@ final class Dog {
             }
             if let pc = (goodPerches + (s.lapPerch.map { [$0] } ?? [])).first(where: inside), canClimb(pc, fy) || onPerch.map({ simd_distance($0.center, pc.center) < 0.05 }) == true {
                 if let op = onPerch, simd_distance(op.center, pc.center) < 0.05 { anim.setPosture("sit"); return true }      // 이미 그 자리 위
-                onPerch = nil; perchGoal = pc; perchAim = SIMD3<Float>(q.x, pc.center.y, q.z)
+                // 0.14.2: 내 곁(앉은 엉덩이 둘레)을 두드렸으면 팸 몸이 들어갈 만큼 내게서 비킨 자리에 내려앉음 — 전엔 두드린 자리 그대로를 겨눠,
+                // 뛰기 직전 검사(내려앉을 자리가 내 몸과 겹치나)에 늘 걸려 아무 말 없이 그만뒀음 (영상: '톡톡: 자리 위로' 뒤 1초 안에 쉬기)
+                var aim = SIMD2<Float>(q.x, q.z)
+                if !pc.lap, s.userDepth(aim, 0.10 * g) > -0.03 {
+                    aim = s.outsideUser(aim, 0.10 * g + 0.04, side: xz)
+                    let d = SIMD3<Float>(aim.x, pc.center.y, aim.y) - pc.center
+                    let mx = max(0, pc.half.x - 0.08 * g), mz = max(0, pc.half.y - 0.08 * g)
+                    let lx = max(-mx, min(mx, simd_dot(d, pc.ax))), lz = max(-mz, min(mz, simd_dot(d, pc.az)))
+                    let w = pc.center + pc.ax * lx + pc.az * lz
+                    aim = SIMD2<Float>(w.x, w.z)
+                    if s.userDepth(aim, 0.10 * g) > -0.02 {
+                        dbg("톡톡: 자리 위 내 곁에 설 틈 없음 → 내게로")
+                        begin(.come); phase = 0
+                        return true
+                    }
+                }
+                onPerch = nil; perchGoal = pc; perchAim = SIMD3<Float>(aim.x, pc.center.y, aim.y)
                 begin(.perch)
                 dbg("톡톡: 자리 위로")
                 return true
@@ -5145,7 +5161,7 @@ final class Dog {
             phase = 1
         case 1:
             let r = travel(dt, to: perchSpot, reach: 0.08, fast: exFast(perchSpot))
-            if r == -1 { perchGoal = nil; perchAim = nil; begin(.idle, for: 1); return }
+            if r == -1 { dbg("오르기: 뛸 자리로 못 감"); perchGoal = nil; perchAim = nil; begin(.idle, for: 1); return }
             if r == 1 { phase = 2 }
         case 2:
             if !face(perchAim ?? pc.center, dt, rate: 4) { return }
@@ -5203,7 +5219,7 @@ final class Dog {
                 if pc.stair > 0 {
                     t = pc.center                                   // 계단 칸 가운데 (칸이 몸보다 짧아 네 발 확인은 하지 않음)
                 } else if pc.shelf {
-                    if !landFree(t) { perchGoal = nil; perchAim = nil; begin(.idle, for: 2); return }
+                    if !landFree(t) { dbg("오르기: 내려앉을 자리에 다른 팸·물건이 있어 그만둠"); perchGoal = nil; perchAim = nil; begin(.idle, for: 2); return }
                 } else if let w = landing(pc, near: t) {
                     if simd_distance(SIMD2<Float>(w.x, w.z), xz) > 0.75 && perchAim == nil {
                         // 디딜 곳이 멀면 그 곁 가장자리 앞으로 다시 걸어감 (한 번만)
@@ -5211,15 +5227,18 @@ final class Dog {
                     }
                     t = w
                 } else {
+                    dbg("오르기: 디딜 면을 못 찾아 그만둠")
                     badPerches.append((pc.center, s.now + 180))
                     perchGoal = nil; perchAim = nil; anim.overlay("look_up"); begin(.idle, for: 2); return
                 }
                 // 내 몸을 지나거나 내 몸 자리에 내려앉게 되면 오르지 않음 (0.13.31: 바닥에 앉은 내 뒤 스툴로 뛰어올라 내 몸 속 어깨 높이에 섰음)
                 let mid = (SIMD2<Float>(pos.x, pos.z) + SIMD2<Float>(t.x, t.z)) * 0.5
                 if s.userDepth(SIMD2<Float>(t.x, t.z), 0.10 * g) > -0.02 || s.userDepth(mid, 0.08 * g) > 0 {
+                    dbg("오르기: 내려앉을 자리·뛰는 길이 내 몸에 걸려 그만둠")
                     perchGoal = nil; perchAim = nil; begin(.idle, for: 2); return
                 }
                 if jumpBlocked(pos, t) {     // 벽·높은 가구를 뚫고 뛰지 않음 (0.13.46, 0.13.72 기둥)
+                    dbg("오르기: 뛰는 길이 벽·가구에 막혀 그만둠")
                     badPerches.append((pc.center, s.now + 120)); perchGoal = nil; perchAim = nil; begin(.idle, for: 1); return
                 }
                 toP = t
