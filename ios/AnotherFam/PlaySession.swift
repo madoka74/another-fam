@@ -2206,7 +2206,8 @@ final class PlaySession {
         // 0.13.55: 포인트 배율 — 팸 수 그대로 곱하던 것을 한 마리 1 · 두 마리 1.3 · 세 마리 이상 1.5 로.
         // 0.13.99: 산책·탐험은 한 마리만 나가므로 한 마리 배율
         let out = walking || explorePid != nil
-        let mult: Double = out ? 1 : (fam.pets.count >= 3 ? 1.5 : (fam.pets.count == 2 ? 1.3 : 1))
+        // 0.14.0: 두 마리 1.6 · 세 마리 이상 2.0 (사용자 정함 — 1.3·1.5 로는 하루 35분에 두 마리부터 살림이 모자랐음)
+        let mult: Double = out ? 1 : (fam.pets.count >= 3 ? 2.0 : (fam.pets.count == 2 ? 1.6 : 1))
         home.pointFrac += Double(dt) / Sim.secPerPoint * mult
         if home.pointFrac >= 1 { let n = Int(home.pointFrac); home.points += n; home.pointFrac -= Double(n) }
     }

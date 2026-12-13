@@ -197,8 +197,11 @@ final class DogAnimator {
     }
 
     /// 한 번 하는 동작. then = 끝난 뒤 자세 (없으면 지금 자세로 돌아감)
+    /// 0.14.0 동작을 틀어도 되는지 (Dog 가 정함 — 발이 뻗는 만큼 물건·벽에 닿으면 안 틈). 안 되면 한 번 하는 동작은 끝난 뒤 자세로 바로 감
+    var canPlay: ((String) -> Bool)?
     func play(_ name: String, then: String? = nil, fade f: Float = 0.2) {
         guard let c = D.clips[name] else { return }
+        if let ok = canPlay, !ok(name) { if let t = then, t != posture { setPosture(t) }; return }
         pendingHold = nil
         gaitStash = nil
         gait = nil
@@ -216,6 +219,7 @@ final class DogAnimator {
     /// 되풀이 동작을 자세처럼 유지 (먹기·핥기 등). stop 으로 끝냄
     func hold(_ name: String) {
         guard let c = D.clips[name], cur.name != name, pendingHold?.name != name else { return }
+        if let ok = canPlay, !ok(name) { return }
         let src = oneShot ? (after ?? posture) : posture
         let fromPosture = !oneShot && queue.isEmpty
         gaitStash = nil

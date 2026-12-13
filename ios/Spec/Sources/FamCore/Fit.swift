@@ -58,7 +58,9 @@ enum Fit {
                 let chin = p.lying ? 0.3 * b.lyingHeight : 0.75 * b.height
                 let hip = p.lying ? 0.35 * b.lyingHeight : 0.6 * b.height
                 let front = (y1 < p.footY + chin || noseCap) ? b.chest : (headDown ? b.mouth : b.nose)
-                let back = y1 < p.footY + hip ? 0.10 * b.g : b.rear
+                // 0.14.0: 낮은 물건(엉덩이 아래)에 닿는 뒤 끝은 뒷발 (전엔 몸 가운데에서 0.10 — 실제 뒷발끝은 0.124 라 뒷다리가
+                // 바구니·계단·그릇 속으로 2~4cm 들어가도 겹침으로 보지 않았음: 코카(크기 1.55)는 4cm 넘게)
+                let back = y1 < p.footY + hip ? b.hindPaw : b.rear
                 let r0 = max(0, back - wid), r1 = max(0, front - wid)
                 let lc = it.local(p.at) - k.c
                 var best: Float = 0, bdir = SIMD2<Float>(0, 0)

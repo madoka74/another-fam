@@ -134,10 +134,18 @@ def fur_fields(v, n, part):
         # 0.13.99: 뒷다리 바깥쪽에도 바지 털 (뒤에서 볼 때 다리 옆이 맨살처럼 짧은 털뿐이라 가늘어 보였음)
         side = leg & (z < -.07) & (np.abs(n[:, 0]) > .45) & ~back
         L = np.where(leg, .016, L); lg = np.where(leg, .2, lg)
-        L = np.where(back, .045 * ss(y, .03, .09) + .016, L); lg = np.where(back, .8, lg)
-        L = np.where(side, .022 * ss(y, .03, .09) + .016, L); lg = np.where(side, .55, lg)
-        L = np.where(y < .030, .011, L)
+        # 0.14.0 뒷다리 발목(비절~발등, 높이 1~7cm)이 가늘어 보인 까닭: 장식털이 높이 3cm 아래에선 없고(ss 3~9cm), 발목 털은 1.6cm 를
+        # 다리 결 그대로 아래로 눕혀(빗은 방향 = 다리 축) 굵기를 거의 더하지 않았음 — 그 위 바지 털·아래 둥근 발 사이가 잘록하게 보였고, 제자리 돌기에서
+        # 다리가 벌어지며 바지 털이 흔들려 그 잘록한 곳이 드러났음. 실제 코카는 비절 장식털이 발뒤꿈치까지 내려옴 → 장식털을 1cm 까지 내리고,
+        # 발목 털은 바깥(법선)으로 조금 세워 굵기를 줌
+        hindLow = leg & (z < -.07) & (y < .075)
+        L = np.where(back, .045 * ss(y, .012, .08) + .018, L); lg = np.where(back, .8, lg)
+        L = np.where(side, .024 * ss(y, .012, .08) + .018, L); lg = np.where(side, .55, lg)
+        L = np.where(hindLow & ~back & ~side, .019, L)
+        L = np.where((y < .030) & ~hindLow, .011, L)
+        L = np.where((y < .012), np.minimum(L, .011), L)
         comb[leg] = (0, -.75, -.25)
+        comb[hindLow] = np.array([0, -.6, -.2]) + n[hindLow] * .55
         # 머리: 위는 짧고 매끈(어릴 땐 보송), 얼굴·주둥이는 아주 짧게
         head = z > .108
         L = np.where(head, .013, L); lg = np.where(head, .1, lg)

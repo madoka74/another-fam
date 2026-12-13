@@ -17,6 +17,8 @@ struct PetBody: Sendable, Equatable, CustomStringConvertible {
     var nose: Float { (cat ? 0.178 : 0.222) * g }
     /// 몸 가운데 → 가슴·앞발 앞 (머리가 위로 넘어가는 낮은 물건에 닿는 앞 끝)
     var chest: Float { 0.12 * g }
+    /// 몸 가운데 → 뒷발 뒤끝 (낮은 물건에 닿는 뒤 끝 — 엉덩이는 넘어가도 뒷발은 바닥에 있음). 뼈로 잰 선 자세 뒷발끝 0.124 + 발·털 (0.14.0)
+    var hindPaw: Float { 0.14 * g }
     /// 몸 가운데 → 고개 숙인 입
     var mouth: Float { 0.185 * g }
     /// 선 몸 반폭 (털 포함)
