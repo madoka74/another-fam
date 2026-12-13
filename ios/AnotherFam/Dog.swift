@@ -1167,6 +1167,20 @@ final class Dog {
         defer { nav.extra = ex }
         return (!nav.ready || nav.open || nav.walkable(q.x, q.y)) && !intoUser(q)
     }
+    /// 이 움직임이 실제 방(스캔한 가구·벽·사람)의 설 수 없는 곳으로 더 들어가는지 (0.14.1 — 밀려남·걸어 비킴에 씀).
+    /// 지금 자리도 설 수 없는 곳이면(가구 곁에 누워 있음 등) 가장 가까운 설 수 있는 칸에서 멀어지는 움직임만 막음
+    func intoRoomSolid(_ from: SIMD2<Float>, _ to: SIMD2<Float>) -> Bool {
+        if roomStandOK(to) { return false }
+        if roomStandOK(from) { return true }
+        let nav = s.room.nav
+        guard nav.ready, !nav.open else { return false }
+        let ex = nav.extra
+        nav.extra = []
+        defer { nav.extra = ex }
+        guard let c = nav.nearest(from.x, from.y) else { return false }
+        let t = nav.center(c)
+        return simd_distance(to, t) > simd_distance(from, t) + 1e-5
+    }
     /// 높은 곳으로 가는 일 중 아직 바닥을 걷는 단계 (0·1·2·10 — 뛰기 전) (0.13.97)
     private var onGroundForPerch: Bool { act == .perch && onPerch == nil && [0, 1, 2, 10].contains(phase) }
     /// 0.14.0 동작 자리 (모든 팸 · 모든 한 번 하는 동작): 그 동작에서 발이 선 자세보다 뻗는 만큼(ClipReach — tools/clip_reach.py 가 뼈로 잼)
@@ -1272,6 +1286,9 @@ final class Dog {
             }
         }
         // 다른 팸과 몸이 겹쳐 있으면(둘 다 멈춰 있는 동안 자세가 바뀌어 커진 경우 등) 천천히 떼어 놓음 — 맞붙어 노는 짝은 조금 허용
+        // 0.14.1: 누운·앉은 팸은 선 팸에게 밀리지 않음 — 선(걷는) 쪽이 다 비킴. 전엔 둘이 반씩 밀려, 가운데서 자던 타샤가 곁을 지나가는
+        // 도카에게 걸음 없이 미끄러져 스캔한 가구 속까지 들어갔음
+        let lowPoses: Set<String> = ["side", "belly", "curl", "down", "rest", "sleep", "sit", "loaf"]
         for o in others where o.act != .held && o.act != .fall {
             let gp = gap(to: o)
             let allow: Float = (act == .social && mate === o && social == .wrestle) ? -0.025 * g : 0
@@ -1279,7 +1296,9 @@ final class Dog {
             var n = xz - o.xz
             let nl = simd_length(n)
             n = nl > 1e-4 ? n / nl : SIMD2<Float>(-f2.y, f2.x)
-            push += n * (allow - gp) * 0.5            // 둘이 반씩
+            let meLow = lowPose, oLow = lowPoses.contains(o.anim.posture)
+            let share: Float = meLow == oLow ? 0.5 : (meLow ? 0 : 1)
+            push += n * (allow - gp) * share            // 둘이 반씩 (누운 쪽은 그대로, 선 쪽이 다)
         }
         let pl = simd_length(push)
         // 0.13.97: 선 채 한가할 때(서기·둘러보기·돌아다니다 멈춤)는 걸어서 비킴 — 밀 쪽이 앞이면 걸어 나가고, 뒤면 뒷걸음, 옆이면 먼저 그쪽으로
@@ -1299,14 +1318,20 @@ final class Dog {
             // 0.14.0: 바라보는 쪽(앞·뒤)으로만 — 전엔 미는 쪽 그대로 옮겨 비스듬히 미끄러졌음
             let m = min(pl * abs(c), max(0.04 * g, abs(anim.speed)) * lastDt)
             let mv = f * (c >= 0 ? 1 : -1)
-            pos.x += mv.x * m; pos.z += mv.y * m
+            let q = xz + mv * m
+            if intoRoomSolid(xz, q) { return }        // 0.14.1: 가구·벽 속으로 걸어 비키지 않음
+            pos.x = q.x; pos.z = q.y
             return
         }
         if clearWalking { clearWalking = false; if anim.gait == gaitName(0) || anim.gait == "backup" { anim.setGait(nil) } }
         if pl > 1e-4 {
             let m = min(pl, 0.15 * lastDt)                 // 조금씩만 (0.10.7 까지 한 화면에 25cm 까지 밀려 미끄러지듯 보였음)
-            pos.x += push.x / pl * m
-            pos.z += push.y / pl * m
+            // 0.14.1: 밀려 가는 자리가 실제 방(스캔한 가구·벽·사람)에서 설 수 없는 곳이면 밀지 않음 — 전엔 물건·팸 겹침만 보고 밀어,
+            // 가구 속으로 들어갔음. 이미 가구 곁(설 수 없는 칸)이면 가장 가까운 설 수 있는 칸에서 멀어지는 쪽만 막음
+            let q = xz + push / pl * m
+            if intoRoomSolid(xz, q) { return }
+            pos.x = q.x
+            pos.z = q.y
         }
     }
 
