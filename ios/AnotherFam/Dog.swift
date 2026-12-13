@@ -2383,7 +2383,12 @@ final class Dog {
         // 그 면 높이로 눌려 허공에 납작한 판(맨살 같은 조각)이 보였음. 면 밖은 방 바닥에서 눌림
         if act != .held && act != .fall {
             var foot: (c: SIMD3<Float>, ax: SIMD3<Float>, az: SIMD3<Float>, half: SIMD2<Float>)?
-            if let pc = onPerch { foot = (pc.center, pc.ax, pc.az, pc.half) }
+            if let pc = onPerch {
+                foot = (pc.center, pc.ax, pc.az, pc.half)
+                // 0.14.1: 해먹은 천 전체(40×30cm)를 받치는 면으로 — 전엔 누울 자리(24×16cm)만 면으로 보고 그 밖은 방 바닥(45cm 아래)에서
+                // 눌러, 그 자리 밖으로 나간 몸 둘레 털이 처져 천 밑으로 비쳐 나왔음 (천 처짐만 고친 0.13.94·0.13.98 뒤에도 되풀이된 까닭)
+                if pc.prop, hammockAt(pc.center) != nil { foot = (pc.center, pc.ax, pc.az, Specs.slingHalf) }
+            }
             else if let fy = s.room.floorY, pos.y - fy > 0.003,
                     let p = s.props.first(where: { $0.kind == .fixed && $0.heldBy == nil && $0.footHalf != nil && $0.top(at: SIMD3<Float>(pos.x, fy, pos.z)) != nil }),
                     let h = p.footHalf {
