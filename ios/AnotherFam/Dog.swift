@@ -1154,6 +1154,33 @@ final class Dog {
         escapeGoal = b.q
     }
 
+    /// 0.14.2 멈춤 지킴이 (모든 팸 · 모든 일 · 모든 곳 — 매 화면 끝에 실제 몸 자리로 한 번에 봄): 걸음(걷기·자리 맞추기·제자리 돌기 무엇이든)이
+    /// 걸려 있는데 같은 일을 하는 4초 동안 몸이 처음 자리에서 몇 cm(6cm + 크기×4cm)도 못 벗어나고 20° 도 못 돌았으면, 그 일은 막힌 것 —
+    /// 걸음만 내리지 않고 하던 일을 그만둠(잠깐 쉬었다 다른 일을 고름).
+    /// 전엔 막힘 지킴이가 함수마다 따로였음: 걷기(travel) 3.5초 · 돌기(face)·몸 막기(poseGuard) 0.6초 · 제자리 걸음(watchLoops) 1.2초 ·
+    /// 갇힘(watchStuck) 12초(돌아다니기·부름만). 한 일 안에서 걷기 → 자리 맞추기(shuffle) → 돌기(face)를 오가거나, 지킴이가 걸음만 내리면
+    /// 다음 화면에 그 일이 걸음을 다시 걸어, 서로의 시계를 되돌리며 어느 지킴이도 끝나지 않았음 (영상: 도카 장난감 바구니 2단계에서
+    /// walk ↔ pivot_r 을 오가며 제자리). 걸음이 1초 넘게 내려가 있으면(정말 멈춤) 새로 셈
+    private var noProgP = SIMD2<Float>(0, 0), noProgYaw: Float = 0, noProgAt: Double = 0, noProgTry: Double = -9, noProgAct: Act = .idle
+    private func watchNoProgress() {
+        let now = s.now
+        let exempt: [Act] = [.held, .fall, .sleep, .heel, .hand, .trick, .tug, .social, .nurse, .petted]
+        let wheel = act == .scratch && target?.base == "catwheel"
+        let young = baby || stage.rawValue < Stage.social.rawValue
+        if anim.moving && !exempt.contains(act) && !wheel && !young && hopMove == nil && lunge == nil { noProgTry = now }
+        let reach: Float = 0.06 + 0.04 * g
+        if now - noProgTry > 1 || act != noProgAct || simd_distance(xz, noProgP) > reach || abs(Q.adiff(yaw, noProgYaw)) > 0.35 {
+            noProgP = xz; noProgYaw = yaw; noProgAt = now; noProgAct = act
+            return
+        }
+        guard now - noProgAt > 4 else { return }
+        dbg("멈춤 지킴이: \(String(describing: act)) \(phase) \(anim.gait ?? "-") 4초 제자리 → 그만둠")
+        noProgAt = now; noProgTry = -9
+        stopMoving()
+        turnGait = false; turning = false
+        begin(.idle, for: Double.random(in: 1...2))
+    }
+
     /// 0.13.97 몸 막기 (모든 일 공통): 이 화면에 한 일(걷기·돌기·제자리 돌기·자리 맞추기·놀이 등 어떤 동작이든)이 몸을 물건 속으로
     /// 더 들어가게 했으면 되돌림. 돌기가 막히면 앞발(가슴) 또는 엉덩이를 축으로 돌아 봄 (벽 곁 개·고양이처럼 엉덩이를 돌려 방향을 바꿈).
     /// 전엔 걷는 길(travel)만 막아, 제자리 돌기·사람 쪽 보기·자리 맞추기가 몸을 바구니·계단 속으로 돌려 넣었고, 그 뒤 clearBody 가
@@ -2256,6 +2283,7 @@ final class Dog {
         }
         velo = (pos - lastPos) / dt
         watchStuck()
+        watchNoProgress()
         watchDoors(SIMD2<Float>(lastPos.x, lastPos.z))
         lastPos = pos
         dropCrumb()
