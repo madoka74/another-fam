@@ -88,7 +88,10 @@ enum Specs {
         let R = wheelR, T = wheelTrackY, hw = wheelHalfW
         var b = [Block(c: .zero, h: SIMD2<Float>(0.20, R + 0.05), y0: 0, y1: 0.05),
                  Block(c: .zero, h: SIMD2<Float>(hw, 0.15), y0: T - 0.04, y1: T)]
-        var z: Float = 0.12
+        // 0.14.2: 둥근 벽은 15cm 부터 (안쪽 바닥 판 ±15cm 끝 — 바닥 높이 top(at:) 도 ±16cm 까지 평평). 0.14.0 에 뒷발끝을 0.10 → 0.14 로
+        // 바로잡자 12cm 부터 솟던 첫 조각(1.9cm)에 다 큰 고양이(크기 0.9 넘음) 뒷발이 닿아 '캣휠에 안 맞는 몸'이 되어, 올려놓으면 늘 바로
+        // 내려오고 스스로는 타지 않았음
+        var z: Float = 0.15
         while z < R {
             let rise = R - (max(0, R * R - z * z)).squareRoot()
             for sz: Float in [-1, 1] {

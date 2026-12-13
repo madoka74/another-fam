@@ -42,6 +42,15 @@ final class ItemFitTests: XCTestCase {
         }
     }
 
+    /// [사용자 0.14.1] 캣휠: 새끼 말고 고양이는 다 큰 몸까지 바퀴 안쪽 바닥에 서고 누울 수 있어야 (0.14.0 에 다 큰 고양이가 '안 맞는 몸'이 되어
+    /// 올려놓으면 늘 바로 뛰쳐나왔음)
+    func testCatwheel() {
+        let w = place("catwheel", SIMD2<Float>(0.2, -0.1), yaw: 0.5)
+        for b in users(w.spec) where b.g >= 0.7 {
+            XCTAssertTrue(w.spec.decks.allSatisfy { Fit.stands(b, w, $0) }, "\(b) 캣휠 안쪽 바닥에 서기")
+        }
+    }
+
     /// [0.13.83·0.13.86·0.13.87] 계단·캣타워·해먹: 쓸 수 있는 몸은 면에 서고·누워도 같은 물건의 다른 조각과 겹치지 않고,
     /// 바닥에서 오를 길·바닥으로 내릴 길이 물건을 뚫지 않으며(캣타워 위층을 가운데로 뚫고 오름 · 해먹 천을 뚫고 내려옴),
     /// 모든 면에 닿을 수 있음 (꼭대기가 뚫어야만 오르는 구조였음)
