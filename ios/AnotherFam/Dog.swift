@@ -988,23 +988,27 @@ final class Dog {
     /// 전엔 몸 가운데를 축으로 돌리기만 해서, 벽·가구·토분 곁에서 돌면 몸 앞이나 엉덩이 1/3 이 그 속으로 들어갔음.
     /// 비킬 자리도 막혀 있으면 그대로 둠(돌기를 막지는 않음 — 막으면 다 못 돌고 시간이 다 돼 옆·뒤로 뛰었음)
     private func turnClear(_ dt: Float) {
-        let f = SIMD2<Float>(sin(yaw), cos(yaw))
-        let front = 0.14 * g, rear = 0.16 * g
-        let fb = !bodyFree(xz + f * front), rb = !bodyFree(xz - f * rear)
-        guard fb != rb else { return }
-        let step = min(0.006, 0.25 * dt) * (fb ? -1 : 1)
-        let np = xz + f * step
-        guard bodyFree(np), bodyFree(np + f * (fb ? -rear : front)) else { return }
-        if let pc = onPerch {
-            let w = SIMD3<Float>(np.x, pc.center.y, np.y) - pc.center
-            if abs(simd_dot(w, pc.ax)) > pc.half.x - 0.04 || abs(simd_dot(w, pc.az)) > pc.half.y - 0.04 { return }
-        }
+        let sp = standSurface
+        guard let np = Fit.turnNudge(at: xz, yaw: yaw, g: g, dt: dt, free: { self.bodyFree($0) }, inside: { q in
+            guard let pc = sp else { return true }
+            let w = SIMD3<Float>(q.x, pc.center.y, q.y) - pc.center
+            return !(abs(simd_dot(w, pc.ax)) > pc.half.x - 0.04 || abs(simd_dot(w, pc.az)) > pc.half.y - 0.04)
+        }) else { return }
         pos.x = np.x; pos.z = np.y
+    }
+    /// 0.14.4: 이어 뛰기(hopShelf) 직전 서 있던 면 — hopShelf 가 뛰기 전에 onPerch 를 비워, 뛸 자리로 걷기(12)·뛸 쪽으로 돌기(9) 동안
+    /// 면 위에 서 있는데도 곁의 더 높은 면 검사(bodyFree·turnClear)가 꺼져 있었음 (영상: 낮은 블록에서 곁의 높은 블록 쪽으로 돌 때 몸이 블록에 묻힘)
+    private var hopFrom: Perch?
+    /// 지금 딛고 선 면: 올라 있는 면, 가상세계에선 이어 뛰기 직전(9·12 단계)의 떠날 면도 (현실 모드는 전과 같음)
+    private var standSurface: Perch? {
+        if let p = onPerch { return p }
+        guard act == .perch, phase == 9 || phase == 12, s.walkWorld?.hidesReal == true else { return nil }
+        return hopFrom
     }
     /// 몸 한 점이 물건 속이 아닌지: 바닥이면 갈 수 있는 칸·벽 안쪽, 온실 토분 밖, 다른 팸 몸 밖
     private func bodyFree(_ p: SIMD2<Float>) -> Bool {
         if s.walkWorld?.nearPot(SIMD3<Float>(p.x, pos.y, p.y), 0.02) ?? false { return false }
-        if onPerch != nil && tallerAt(p) { return false }          // 0.13.80: 가구 위에선 곁의 더 높은 면(벽처럼 솟은 기둥) 속으로 돌아 들어가지 않게
+        if standSurface != nil && tallerAt(p) { return false }     // 0.13.80: 가구 위에선 곁의 더 높은 면(벽처럼 솟은 기둥) 속으로 돌아 들어가지 않게
         let nav = s.room.nav
         if nav.mask?.crossesWall(xz, p) ?? false { return false }
         if onPerch == nil && nav.ready && !nav.open && !nav.walkable(p.x, p.y) && nav.walkable(pos.x, pos.z) { return false }
@@ -5489,6 +5493,7 @@ final class Dog {
         case 9:
             // 선반 → 더 높은 선반 (0.13.40): 오를 쪽을 보고 뛰어오름
             if !turnTo(toP, dt, giveUp: actT > 8) { return }
+            if s.walkWorld?.hidesReal == true { fromP = pos }     // 0.14.4: 돌며 곁의 높은 면에서 비켜 디딘 자리에서 뜀 (전 자리로 순간 이동하지 않게)
             playHop(toP.y - pos.y)     // 한 칸 아래 선반으로는 뛰어내리는 동작 (0.13.45), 계단 한 칸은 디뎌 오르내리기 (0.13.83)
             phase = 3; actT = 0
         case 7:
@@ -8459,6 +8464,7 @@ extension Dog {
         }
         if jumpBlocked(pos, q) { return false }   // 벽 너머·사이의 높은 가구(기둥) 너머로는 안 뜀 (0.13.46, 0.13.72)
         let prev = onPerch
+        hopFrom = prev
         fromP = pos
         toP = q
         onPerch = nil

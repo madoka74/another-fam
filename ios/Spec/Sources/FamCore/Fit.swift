@@ -440,3 +440,20 @@ enum Fit {
     }
 
 }
+
+extension Fit {
+    /// 제자리에서 돌 때 비켜 딛기 한 걸음 (0.13.70 Dog.turnClear 에서 옮겨 둠, 0.14.4 — 앱과 자동 검사가 같은 식을 씀).
+    /// 몸 앞(0.14g)·뒤(0.16g) 중 한쪽만 막혔으면 그 반대쪽으로 한 걸음(최대 6mm). 둘 다 막혔거나 둘 다 트였으면 그대로(nil).
+    /// 비킨 자리와 그 자리의 반대쪽 끝이 트였고 서 있는 면 안(inside)일 때만. 돌기 자체는 막지 않음
+    static func turnNudge(at c: SIMD2<Float>, yaw: Float, g: Float, dt: Float,
+                          free: (SIMD2<Float>) -> Bool, inside: (SIMD2<Float>) -> Bool) -> SIMD2<Float>? {
+        let f = SIMD2<Float>(sin(yaw), cos(yaw))
+        let front = 0.14 * g, rear = 0.16 * g
+        let fb = !free(c + f * front), rb = !free(c - f * rear)
+        guard fb != rb else { return nil }
+        let step = min(0.006, 0.25 * dt) * (fb ? -1 : 1)
+        let np = c + f * step
+        guard free(np), free(np + f * (fb ? -rear : front)), inside(np) else { return nil }
+        return np
+    }
+}
