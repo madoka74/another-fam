@@ -29,6 +29,11 @@ struct SkinJob: Sendable {
     var floorHalf = SIMD2<Float>(-1, -1)
     /// 그 면 밖의 바닥 높이 (개 기준, 방 바닥) — 방석·침대 가장자리 밖으로 나간 몸은 방 바닥에서 눌림
     var floorOut: Float = -9
+    /// 옆 벽 (0.14.1, 개 기준 xz): 이 직사각형(가운데·옆 방향·옆/앞뒤 반) 안에서는 털·몸이 옆 방향으로 반 넘게 나가지 않음 — 터널 안.
+    /// 반이 음수면 없음. 전엔 바닥만 눌러, 터널 안에 멈춘 긴 털 고양이의 옆구리·배 털이 터널 천 아래쪽 밖으로 비쳐 나왔음
+    var sideC = SIMD2<Float>(0, 0)
+    var sideAx = SIMD2<Float>(1, 0)
+    var sideHalf = SIMD2<Float>(-1, -1)
     var sway = SIMD3<Float>(0, 0, 0)               // 움직임에 뒤따르는 털 출렁임 (개 기준)
     var shells = 18
     var eyeOpen: Float = 1                         // 나이 (갓난 강아지는 감김)
@@ -539,6 +544,7 @@ final class DogSkin {
         let cb = job.growth.coatBody, cl = job.growth.coatLong, g = max(0.2, job.growth.g)
         let fn = job.floorN, fd = job.floorD
         let fc = job.floorC, fax = job.floorAx, faz = SIMD2<Float>(-job.floorAx.y, job.floorAx.x), fh = job.floorHalf, fo = job.floorOut
+        let sc = job.sideC, sax = job.sideAx, saz = SIMD2<Float>(-job.sideAx.y, job.sideAx.x), sh = job.sideHalf
         var lo = SIMD3<Float>(repeating: 9), hi = SIMD3<Float>(repeating: -9)
         for v in 0..<n {
             var p = SIMD3<Float>(0, 0, 0), nn = SIMD3<Float>(0, 0, 0), cc = SIMD3<Float>(0, 0, 0)
@@ -571,6 +577,16 @@ final class DogSkin {
                 var q: SIMD3<Float> = p + (d * t + droop * (t * t)) * L
                 let h: Float = simd_dot(q, fn) - (onFloor ? fd : fo) - 0.0015 * t
                 if h < 0 { q -= fn * h }
+                if sh.x > 0 {
+                    let dv = SIMD2<Float>(q.x, q.z) - sc
+                    if abs(simd_dot(dv, saz)) <= sh.y {
+                        let lat = simd_dot(dv, sax)
+                        if abs(lat) > sh.x {
+                            let m = lat - (lat > 0 ? sh.x : -sh.x)
+                            q.x -= sax.x * m; q.z -= sax.y * m
+                        }
+                    }
+                }
                 out[i * n + v] = DogVert(p: q, n: nn, uv: uv)
                 lo = simd_min(lo, q); hi = simd_max(hi, q)
             }

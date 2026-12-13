@@ -2403,6 +2403,24 @@ final class Dog {
                 }
             }
         }
+        // 0.14.1 터널 안: 털·몸이 터널 옆 천 밖으로 나오지 않게 옆 벽(바닥 반폭 11cm)까지로 누름
+        if act == .scratch, let t = target, t.base == "tunnel", t.heldBy == nil {
+            var ax = t.entity.convert(direction: SIMD3<Float>(1, 0, 0), to: nil); ax.y = 0
+            var az = t.entity.convert(direction: SIMD3<Float>(0, 0, 1), to: nil); az.y = 0
+            if simd_length(ax) > 1e-3, simd_length(az) > 1e-3 {
+                ax = simd_normalize(ax); az = simd_normalize(az)
+                let cw = SIMD3<Float>(t.pos.x, pos.y, t.pos.z)
+                let c = entity.convert(position: cw, from: nil)
+                let ex = entity.convert(position: cw + ax * (Specs.tunnelFloorHalf - 0.006), from: nil) - c
+                let ez = entity.convert(position: cw + az * Specs.tunnelHalfLen, from: nil) - c
+                let lx = simd_length(SIMD2<Float>(ex.x, ex.z)), lz = simd_length(SIMD2<Float>(ez.x, ez.z))
+                if lx > 1e-4 && lz > 1e-4 {
+                    job.sideC = SIMD2<Float>(c.x, c.z)
+                    job.sideAx = SIMD2<Float>(ex.x, ex.z) / lx
+                    job.sideHalf = SIMD2<Float>(lx, lz)
+                }
+            }
+        }
         skin.update(job)
         let old = Growth.old(Float(age), kind)
         skin.setTone(clean: p.clean, thin: old, age: age)
