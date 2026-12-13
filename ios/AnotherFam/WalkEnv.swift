@@ -304,12 +304,34 @@ final class WalkEnv {
             let e = min(simd_distance(v.a, p), simd_distance(v.b, p))
             if e < 0.06, best == nil || e < best!.0 { best = (e, vi) }
         }
-        guard let vi = best?.1 else { return 0 }
+        guard let vi = best?.1 else { return gapExt(wi, p: p, d: d, th) }
         let v = ws[vi]
         let vl = simd_distance(v.a, v.b)
         guard vl > 0.01 else { return 0 }
         if abs(simd_dot((v.b - v.a) / vl, d)) > 0.95 { return 0 }          // 같은 줄로 이어지는 벽: 틈 없음
         return simd_dot(x - v.a, -v.n) > 0 ? th : 0
+    }
+
+    /// 끝을 나누는 벽이 없을 때 (0.14.1): 벽 끝 바로 앞(20cm 안)에서 다른 벽의 앞면을 가로지르면 그 벽 면까지 + th 늘림.
+    /// 0.13.81 은 두 벽 끝점이 6cm 안에 붙어 있을 때만 늘려, 저장한 벽 줄 끝이 맞닿는 벽에서 조금 떨어져 있거나(스캔 오차) 다른 벽의
+    /// 가운데에 와 닿는(ㅜ자) 모서리는 그대로 남아, 그 틈으로 뒤(바깥·하늘)가 세로 줄로 비쳤음
+    private func gapExt(_ wi: Int, p: SIMD2<Float>, d: SIMD2<Float>, _ th: Float) -> Float {
+        var bestT: Float?
+        for (vi, v) in map.walls.enumerated() where vi != wi {
+            let vl = simd_distance(v.a, v.b)
+            guard vl > 0.01 else { continue }
+            let vd = (v.b - v.a) / vl
+            if abs(simd_dot(vd, d)) > 0.95 { continue }                     // 같은 줄로 이어지는 벽
+            let den = simd_dot(d, v.n)
+            guard den < -0.3 else { continue }                              // 늘리는 쪽이 그 벽의 뒤(바깥)로 갈 때만
+            let t = -simd_dot(p - v.a, v.n) / den                            // 벽 끝에서 그 벽 앞면까지
+            guard t > -0.02, t < 0.2 else { continue }
+            let u = simd_dot(p + d * t - v.a, vd)                            // 닿는 자리가 그 벽 줄 안이어야
+            guard u > -0.02, u < vl + 0.02 else { continue }
+            if bestT == nil || t < bestT! { bestT = t }
+        }
+        guard let t = bestT else { return 0 }
+        return max(0, t) + th
     }
 
     private func fences() {
