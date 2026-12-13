@@ -3844,8 +3844,37 @@ final class Dog {
             let r = s.room.nav.randomSpot(near: xz, rMin: 0.4, rMax: k < 4 ? 1.6 : 3.0) ?? xz
             if let q = s.clearSpot(near: r, half: 0.08, within: 0.8, also: ok) { return q }
         }
+        // 0.14.1: 마지막에도 쉬는 곳·먹는 곳 둘레 밖에서 고름 (전엔 여기서 둘레 검사 없이 골라, 담요·쿠션 위가 볼일 자리가 되기도 했음)
+        if let q = s.pottySpot(near: xz, margin: m, maxR: 3) { return q }
         let r = s.room.nav.randomSpot(near: xz, rMin: 0.4, rMax: 1.6) ?? xz
         return s.clearSpot(near: r, half: 0.08, within: 0.8) ?? r
+    }
+    /// 볼일 볼 엉덩이 자리 (몸 가운데에서 뒤로 10cm × 크기)
+    private var pottyRear: SIMD2<Float> { SIMD2<Float>(pos.x - fwd.x * 0.10 * g, pos.z - fwd.z * 0.10 * g) }
+    /// 다다른 자리가 쉬는 곳·먹는 곳 위·곁일 때 (0.14.1): 다시 고르고(여섯 번까지, 넷째부터는 지금 자리에서 가장 가까운 괜찮은 바닥),
+    /// 그래도 안 되면 거기서 보지 않고 잠깐 참음 (false = 이번엔 볼일을 보지 않음).
+    /// 전엔 세 번 다시 고르고 나면 그 자리에 그냥 봤음 — 0.13.98 의 '3.5초 못 다가감' 뒤로 걸음이 자주 중간에 끊겨(-1) 세 번이 금방 차서,
+    /// 담요·쿠션 곁에서 끊긴 걸음이 그대로 그 위 볼일이 됐음
+    private func pottyRepick() -> Bool {
+        if pottyRetry < 6 {
+            pottyRetry += 1; target = nil
+            let m = 0.10 * g + 0.12
+            spot = pottyRetry > 3 ? (s.pottySpot(near: xz, margin: m) ?? accidentSpot()) : accidentSpot()
+            phase = 1
+            return true
+        }
+        dbg("볼일: 쉬는 곳 곁이라 참음")
+        stopMoving()
+        anim.stop()
+        begin(.idle, for: 4)
+        return false
+    }
+    /// 흔적을 남길 자리: 엉덩이 자리가 쉬는 곳·먹는 곳 위면(앉아 있는 동안 밀림 등) 가장 가까운 괜찮은 바닥으로 (0.14.1)
+    private func pottyMessAt(_ back: SIMD3<Float>) -> SIMD3<Float> {
+        let q = SIMD2<Float>(back.x, back.z)
+        if s.pottyOK(q, margin: 0.02) { return back }
+        guard let ok = s.pottySpot(near: q, margin: 0.04, maxR: 0.5) else { return back }
+        return SIMD3<Float>(ok.x, back.y, ok.y)
     }
     private func pottyStep(_ dt: Float) {
         if cat { pottyCatStep(dt); return }
@@ -3877,9 +3906,7 @@ final class Dog {
             let r = travel(dt, to: spot, reach: target != nil ? 0.05 : 0.09, fast: 1)
             if r == 0 { return }
             // 다다른 곳이 쉬는 곳·먹는 곳 위·곁이면(길이 막혀 못 미침 등) 다른 빈 바닥으로 다시 (세 번까지)
-            if !(target != nil && r == 1), pottyRetry < 3, !s.pottyOK(SIMD2<Float>(pos.x - fwd.x * 0.10 * g, pos.z - fwd.z * 0.10 * g), margin: 0.04) {
-                pottyRetry += 1; target = nil; spot = accidentSpot(); return
-            }
+            if !(target != nil && r == 1), !s.pottyOK(pottyRear, margin: 0.04) { _ = pottyRepick(); return }
             anim.play("sniff_ground", then: "stand")
             fx("sniff", gain: -22)
             phase = target != nil && r == 1 ? 5 : 2; until = now + 1.6
@@ -3890,6 +3917,8 @@ final class Dog {
             if face(o, dt, rate: 2.5) { phase = 2; until = now + 0.4 }
         case 2:
             if now < until { return }
+            // 0.14.1: 냄새 맡는 동안 밀려 쉬는 곳 위로 올라갔으면 다시 고름
+            if target == nil, !s.pottyOK(pottyRear, margin: 0.02) { anim.stop(); _ = pottyRepick(); return }
             let poop = needPoop
             let clip = poop ? "poop" : ((pet.male && age > 240) ? "pee_leg" : "pee_squat")
             anim.hold(clip)
@@ -3912,7 +3941,7 @@ final class Dog {
                     if pad.fill >= 0.99 { s.padFull(pad) }
                 }
             } else {
-                s.addMess(poop ? "poop" : "pee", at: back, by: pid)
+                s.addMess(poop ? "poop" : "pee", at: pottyMessAt(back), by: pid)
                 p.clean = max(0, p.clean - 0.03)
             }
             if poop { needPoop = false; p.potty = max(p.potty, 0.6) } else { p.potty = 1 }
@@ -7703,9 +7732,7 @@ extension Dog {
         case 1:
             let r = travel(dt, to: spot, reach: target != nil ? 0.04 : 0.09, fast: pet.potty < 0.1 ? 1 : 0)
             if r == 0 { return }
-            if !(target != nil && r == 1), pottyRetry < 3, !s.pottyOK(SIMD2<Float>(pos.x - fwd.x * 0.10 * g, pos.z - fwd.z * 0.10 * g), margin: 0.04) {
-                pottyRetry += 1; target = nil; spot = accidentSpot(); return
-            }
+            if !(target != nil && r == 1), !s.pottyOK(pottyRear, margin: 0.04) { _ = pottyRepick(); return }
             if let b = target, r == 1 {
                 // 화장실을 보고 섬 → 앞 낮은 벽을 깡충 넘어 모래 위로
                 // 0.13.75: 4초 안에 다 못 돌면 그대로 넘어감 (화장실 앞에서 몇 분씩 제자리 돌기 걸음만 하다 그 자리에 볼일을 봤음 — 원인은 face 의 빠르기 0, 위에서 고침)
@@ -7730,6 +7757,7 @@ extension Dog {
             phase = 2; until = now + 1.4
         case 2:
             if now < until { return }
+            if target == nil, !s.pottyOK(pottyRear, margin: 0.02) { anim.stop(); _ = pottyRepick(); return }      // 0.14.1
             let poop = needPoop
             anim.hold(poop ? "poop" : "pee_squat")
             phase = 3; until = now + (poop ? 4.5 : 3.0)
@@ -7741,7 +7769,7 @@ extension Dog {
             if let b = target, simd_distance(SIMD2<Float>(b.pos.x, b.pos.z), xz) < 0.25, s.home.litterUses > 0 {
                 s.useLitter(b)                      // 모래 속이라 치울 것이 바닥에 생기지 않음
             } else {
-                s.addMess(poop ? "poop" : "pee", at: pos - fwd * (0.10 * g), by: pid)
+                s.addMess(poop ? "poop" : "pee", at: pottyMessAt(pos - fwd * (0.10 * g)), by: pid)
                 p.clean = max(0, p.clean - 0.03)
             }
             if poop { needPoop = false; p.potty = max(p.potty, 0.6) } else { p.potty = 1 }

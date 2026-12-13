@@ -1034,6 +1034,23 @@ final class PlaySession {
         return true
     }
 
+    /// 볼일 봐도 되는 가장 가까운 바닥 (0.14.1): c 에서 8cm 씩 넓혀 가며, 쉬는 곳·먹는 곳 둘레 밖이고 걸을 수 있는 자리
+    func pottySpot(near c: SIMD2<Float>, margin: Float, maxR: Float = 1.5) -> SIMD2<Float>? {
+        func ok(_ q: SIMD2<Float>) -> Bool { pottyOK(q, margin: margin) && (room.nav.open || room.nav.walkable(q.x, q.y)) }
+        if ok(c) { return c }
+        var r: Float = 0.08
+        while r <= maxR {
+            let n = max(8, Int(2 * Float.pi * r / 0.08))
+            for i in 0..<n {
+                let a = Float(i) / Float(n) * 2 * .pi
+                let q = c + SIMD2<Float>(cos(a), sin(a)) * r
+                if ok(q) { return q }
+            }
+            r += 0.08
+        }
+        return nil
+    }
+
     private func note(_ s: String) {
         if toastMain && toastText != nil && now < toastUntil { return }       // 안내가 떠 있으면 가리지 않음
         toastMain = false
