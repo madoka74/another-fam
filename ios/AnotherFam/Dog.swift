@@ -2891,22 +2891,38 @@ final class Dog {
             let lvl = tired ? (jerked || s.leashTaut ? 1 : 0) : ((dh > (outside ? 0.9 : 1.6) || jerked || s.leashTaut) ? 1 : 0)
             // 0.13.60: 블랭키씨·그 팸을 가까이(1.6m 안) 만나면 경계 — 멈춰 서서 그쪽을 보고 짖거나 으르렁(팸 쪽엔 더 자주), 잠깐(2~4초) 뒤 다시 따라감.
             // 만날 때마다 늘 그러지 않게 성격(겁·대담)·기분에 따라, 같은 상대에겐 한동안 다시 안 함
-            if outside, !tired, now > meetNext, !jerked, let w = s.walkWorld?.blankyBodies.min(by: { simd_distance($0.c, xz) < simd_distance($1.c, xz) }),
-               simd_distance(w.c, xz) < 1.6 {
-                meetNext = now + Double.random(in: 12...25)
-                let isPet = w.r < 0.25
-                if Float.random(in: 0...1) < (isPet ? 0.75 : 0.45) * (0.6 + 0.6 * Float(nature)) {
-                    meetUntil = now + Double.random(in: 2...4)
-                    meetAt = SIMD3<Float>(w.c.x, pos.y, w.c.y)
-                    nextVoice = now
-                    stopMoving()
+            // 0.14.1: 팸(블랭키씨가 데려온 강아지)을 만나면 늘 반응하고 더 세게 — 더 길게(3.5~6초) 멈춰 서서 그 팸을 눈으로 따라가며 더 자주 짖음.
+            // 블랭키씨만 만나면 전처럼 성격만큼 이따금. 전엔 팸도 굴림(45~90%)으로 정했고, 굴림이 빗나가도 12~25초 동안 다시 보지 않아 곁을 스쳐
+            // 지나가는 팸에게 아무 반응이 없기 일쑤였음. 가장 가까운 몸이 블랭키씨면 바로 곁의 팸을 블랭키씨로 보기도 했음(이제 팸을 먼저 봄)
+            if jerked { meetUntil = 0 }
+            if outside, now > meetNext, !jerked, let all = s.walkWorld?.blankyBodies {
+                let near = all.filter { simd_distance($0.c, xz) < 1.6 }
+                let byDist = { (a: (c: SIMD2<Float>, r: Float), b: (c: SIMD2<Float>, r: Float)) -> Bool in simd_distance(a.c, self.xz) < simd_distance(b.c, self.xz) }
+                if let w = near.filter({ $0.r < 0.25 }).min(by: byDist) ?? near.min(by: byDist) {
+                    let isPet = w.r < 0.25
+                    if isPet || (!tired && Float.random(in: 0...1) < 0.45 * (0.6 + 0.6 * Float(nature))) {
+                        meetNext = now + (isPet ? Double.random(in: 8...14) : Double.random(in: 12...25))
+                        meetPet = isPet
+                        meetUntil = now + (isPet ? Double.random(in: 3.5...6) : Double.random(in: 2...4)) * (tired ? 0.6 : 1)
+                        meetAt = SIMD3<Float>(w.c.x, pos.y, w.c.y)
+                        nextVoice = now
+                        stopMoving()
+                    } else {
+                        meetNext = now + 3          // 빗나가면 잠깐 뒤 다시 봄
+                    }
                 }
             }
             if now < meetUntil {
-                _ = face(meetAt, dt, rate: 4)
+                // 팸은 움직이는 대로 눈으로 따라감
+                if meetPet, let all = s.walkWorld?.blankyBodies,
+                   let w = all.filter({ $0.r < 0.25 }).min(by: { simd_distance($0.c, meetAt2) < simd_distance($1.c, meetAt2) }),
+                   simd_distance(w.c, meetAt2) < 0.6 {
+                    meetAt = SIMD3<Float>(w.c.x, pos.y, w.c.y)
+                }
+                _ = face(meetAt, dt, rate: meetPet ? 5 : 4)
                 if now > nextVoice {
-                    nextVoice = now + Double.random(in: 0.7...1.4)
-                    if Float.random(in: 0...1) < 0.45 { anim.overlay("growl"); say("growl", gain: -14) } else { bark() }
+                    nextVoice = now + (meetPet ? Double.random(in: 0.4...0.9) : Double.random(in: 0.7...1.4))
+                    if Float.random(in: 0...1) < (meetPet ? 0.3 : 0.45) { anim.overlay("growl"); say("growl", gain: -14) } else { bark() }
                 }
                 return
             }
@@ -5513,6 +5529,8 @@ final class Dog {
     private var perchVisits: [(c: SIMD3<Float>, at: Double)] = []
     private var exNoticeAt: Double = 0
     private var meetNext: Double = 0, meetUntil: Double = 0, meetAt = SIMD3<Float>(0, 0, 0)
+    private var meetPet = false                                         // 0.14.1: 이번 만남이 팸 (블랭키씨가 데려온 강아지)
+    private var meetAt2: SIMD2<Float> { SIMD2<Float>(meetAt.x, meetAt.z) }
     /// 사냥이 나아가지 않을 때 그만두기 (0.13.61): 가장 가까웠던 거리·그때, 한동안 다시 안 고를 벌레
     private var preyBestD: Float = 99, preyProgAt: Double = 0, preyStartAt: Double = 0, preyMark = SIMD2<Float>(0, 0)
     private var preyIgnore: [Int: Double] = [:]
