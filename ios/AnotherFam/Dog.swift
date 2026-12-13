@@ -1177,18 +1177,31 @@ final class Dog {
         let wheel = act == .scratch && target?.base == "catwheel"
         let young = baby || stage.rawValue < Stage.social.rawValue
         if anim.moving && !exempt.contains(act) && !wheel && !young && hopMove == nil && lunge == nil { noProgTry = now }
-        let reach: Float = 0.06 + 0.04 * g
+        // 0.14.3: 느린 걸음(살금살금 0.06m/s 남짓)은 1.2초에 몇 cm 만 가므로, 걸음 빠르기의 40% 를 '움직였다'로 봄 (돌기 걸음은 그대로)
+        var reach: Float = 0.06 + 0.04 * g
+        if let gn = anim.gait, !gn.hasPrefix("pivot") { reach = min(reach, max(0.02, 0.4 * abs(anim.gaitSpeed(gn)) * 1.2)) }
         if now - noProgTry > 1 || act != noProgAct || simd_distance(xz, noProgP) > reach || abs(Q.adiff(yaw, noProgYaw)) > 0.35 {
             noProgP = xz; noProgYaw = yaw; noProgAt = now; noProgAct = act
+            noProgRevert = 0; noProgPush = 0
             return
         }
-        guard now - noProgAt > 4 else { return }
-        dbg("멈춤 지킴이: \(String(describing: act)) \(phase) \(anim.gait ?? "-") 4초 제자리 → 그만둠")
-        noProgAt = now; noProgTry = -9
+        // 0.14.3: 4초 → 1.2초 (사용자: 4초 동안 움찔거리며 서 있는 것은 너무 김). 걸음은 1.2초면 가장 느린 걸음으로도 10cm 넘게, 제자리 돌기는 20° 넘게 감
+        guard now - noProgAt > 1.2 else { return }
+        // 다음 영상에서 까닭을 바로 짚게: 돌기 빠르기·몸 막기 되돌림·밀려남 화면 수를 함께 남김
+        let pr = anim.pivotRate.map { String(format: "%.1f", $0) } ?? "-"
+        dbg("멈춤 지킴이: \(String(describing: act)) \(phase) \(anim.gait ?? "-") 1.2초 제자리 · 돌기 \(pr) · 되돌림 \(noProgRevert) · 밀림 \(noProgPush) → 그만둠")
+        noProgAt = now; noProgTry = -9; noProgRevert = 0; noProgPush = 0
         stopMoving()
         turnGait = false; turning = false
+        // 못 감과 같이 셈 — 같은 일이 30초 안에 두 번 막히면 20초 동안 스스로 다시 고르지 않음 (곧바로 같은 자리로 가 또 막히지 않게)
+        var f = failN[act] ?? (n: 0, at: now)
+        if now - f.at > 30 { f = (n: 0, at: now) }
+        f.n += 1; f.at = now
+        failN[act] = f
+        if f.n >= 2 { blockedUntil[act] = now + 20; failN[act] = nil }
         begin(.idle, for: Double.random(in: 1...2))
     }
+    private var noProgRevert = 0, noProgPush = 0
 
     /// 0.13.97 몸 막기 (모든 일 공통): 이 화면에 한 일(걷기·돌기·제자리 돌기·자리 맞추기·놀이 등 어떤 동작이든)이 몸을 물건 속으로
     /// 더 들어가게 했으면 되돌림. 돌기가 막히면 앞발(가슴) 또는 엉덩이를 축으로 돌아 봄 (벽 곁 개·고양이처럼 엉덩이를 돌려 방향을 바꿈).
@@ -1276,6 +1289,7 @@ final class Dog {
             }
         }
         pos.x = x0.x; pos.z = x0.y; yaw = y0
+        noProgRevert += 1
         // 0.14.0: 되돌린 화면 수를 셈 — 0.6초 넘게 화면마다 되돌려지면(물건 사이에 끼어 돌지도 걷지도 못함) 걸음은 막힘으로 끝내고 돌기는 그만둠.
         // 전엔 travel 이 3.5초(못 다가감 지킴이) 동안 화면마다 돌기·걷기를 시도하고 되돌려져 발만 구르는 '렉 걸린 듯한' 떨림이 보였음
         if s.now - jamLast > 0.25 { jamSince = s.now }
@@ -1368,6 +1382,7 @@ final class Dog {
             if intoRoomSolid(xz, q) { return }
             pos.x = q.x
             pos.z = q.y
+            noProgPush += 1
         }
     }
 
