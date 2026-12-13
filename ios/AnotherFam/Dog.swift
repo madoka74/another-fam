@@ -1025,8 +1025,11 @@ final class Dog {
     /// 전엔 내려앉을 때 뛰어든 방향으로만 네 발 자리를 재고, 내려앉은 뒤 트인 쪽·긴 쪽으로 돌아앉을 땐 재지 않아 곁에 솟은 기둥 속에 몸이 크게 묻힌 채 식빵을 했음
     private func perchBodyFits(_ y: Float) -> Bool {
         let f = SIMD2<Float>(sin(y), cos(y)), sd = SIMD2<Float>(f.y, -f.x)
+        let vr = s.walkWorld?.hidesReal == true
         for o in [f * (0.2 * g), -f * (0.17 * g), sd * (0.07 * g), -sd * (0.07 * g), f * (0.1 * g) + sd * (0.06 * g), f * (0.1 * g) - sd * (0.06 * g)] {
             if tallerAt(xz + o) { return false }
+            // 0.14.4: 가상세계는 토분도 (전엔 기둥·더 높은 면만 재서, 토분 곁 면에서 돌아앉으면 몸이 토분에 묻혔음)
+            if vr, s.walkWorld?.nearPot(SIMD3<Float>(xz.x + o.x, pos.y, xz.y + o.y), 0.02) ?? false { return false }
         }
         return true
     }
