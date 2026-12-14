@@ -1202,7 +1202,8 @@ final class Dog {
         guard now - noProgAt > 1.2 else { return }
         // 다음 영상에서 까닭을 바로 짚게: 돌기 빠르기·몸 막기 되돌림·밀려남 화면 수를 함께 남김
         let pr = anim.pivotRate.map { String(format: "%.1f", $0) } ?? "-"
-        dbg("멈춤 지킴이: \(String(describing: act)) \(phase) \(anim.gait ?? "-") 1.2초 제자리 · 돌기 \(pr) · 되돌림 \(noProgRevert) · 밀림 \(noProgPush) → 그만둠")
+        // 0.14.5: 테스트 표시 글상자 폭에 잘리지 않게 짧게, 숫자를 앞에 (영상에서 '되돌림' 수가 잘려 원인을 못 읽었음)
+        dbg("멈춤: \(String(describing: act)) \(phase) \(anim.gait ?? "-") 되돌림\(noProgRevert) 밀림\(noProgPush) 돌기\(pr)")
         noProgAt = now; noProgTry = -9; noProgRevert = 0; noProgPush = 0
         stopMoving()
         turnGait = false; turning = false
