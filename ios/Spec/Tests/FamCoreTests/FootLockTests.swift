@@ -158,11 +158,14 @@ final class FootLockTests: XCTestCase {
     }
 
     func testReachLimitKeepsLegLength() {
-        let T0 = SIMD3<Float>(0, 0, 0), T1 = SIMD3<Float>(0, -0.1, 0.005), T2 = SIMD3<Float>(0, -0.2, 0)
+        let T0 = SIMD3<Float>(0, 0, 0), T1 = SIMD3<Float>(0, -0.1, 0.03), T2 = SIMD3<Float>(0, -0.19, 0)
         let full = simd_length(T1 - T0) + simd_length(T2 - T1)
         let o = FootLock.reachLimit(T0, T1, T2, SIMD3<Float>(0, 0, 0.08))
-        XCTAssertLessThanOrEqual(simd_length(T2 + o - T0), max(0.2, FootLock.reach * full) + 1e-5, "다 편 다리보다 더 멀리 두지 않음 (발이 뜨지 않게)")
-        XCTAssertGreaterThan(simd_length(o), 0.001)
+        XCTAssertLessThanOrEqual(simd_length(T2 + o - T0), FootLock.reach * full + 1e-5, "다 편 다리보다 더 멀리 두지 않음 (발이 뜨지 않게)")
+        XCTAssertGreaterThan(simd_length(o), 0.03, "닿는 데까지는 옮김")
+        // 이미 그 한도까지 편 다리는 더 펴지 않음
+        let straight = FootLock.reachLimit(T0, SIMD3<Float>(0, -0.1, 0.005), SIMD3<Float>(0, -0.2, 0), SIMD3<Float>(0, 0, 0.08))
+        XCTAssertLessThan(simd_length(straight), 1e-4)
         let back = FootLock.reachLimit(T0, T1, T2, SIMD3<Float>(0, 0.03, 0.02))      // 다리가 짧아지는 쪽은 그대로
         XCTAssertLessThan(simd_distance(back, SIMD3<Float>(0, 0.03, 0.02)), 1e-6)
     }
