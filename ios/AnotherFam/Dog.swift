@@ -1713,6 +1713,8 @@ final class Dog {
         until = dur > 0 ? s.now + dur * tempo * Double.random(in: 0.75...1.3) : 0
         stuckN = 0
         turning = false; turnGait = false
+        // 0.14.5: 오르는 중이 아닌 일로 바뀌면 남은 이어 오를 면은 버림 (그만둔 오르기의 다음 칸으로 나중에 엉뚱하게 뛰지 않게)
+        if a != .perch { stairQ = [] }
         pickTarget = nil
         if a != .wander && a != .come && a != .fetch && a != .zoom && a != .heel { stopMoving() }
     }
@@ -5346,6 +5348,13 @@ final class Dog {
                     let nx = q.removeFirst()
                     stairQ = []
                     if hopShelf(nx) { stairQ = q; return }
+                    // 0.14.5: 캣타워 발판 사다리 — 다음 칸으로 못 뛰면(뛰는 길이 다른 발판·기둥에 막힘) 그 위 칸을 봄 (계단 칸은 전처럼 그 자리에서 멈춤)
+                    if nx.prop && nx.stair == 0 {
+                        while !q.isEmpty {
+                            let n2 = q.removeFirst()
+                            if n2.center.y - pc.center.y <= jumpUpMax(), hopShelf(n2) { stairQ = q; return }
+                        }
+                    }
                 }
                 if pc.stair > 0 {
                     // 계단 칸: 쉬지 않고 곧 다음 칸으로 (서서 잠깐)
@@ -6573,7 +6582,17 @@ extension Dog {
                     && !self.others.contains(where: { o in o.onPerch.map { simd_distance($0.center, pc.center) < 0.1 } ?? false })
             }
             if let pc = decks.randomElement() {
-                add((young ? 0.14 : (senior ? 0.03 : 0.09)) * (0.6 + (pc.center.y - fy)), "tower", t.pos) { self.onPerch = nil; self.perchAim = nil; self.perchGoal = pc; self.begin(.perch) }
+                add((young ? 0.14 : (senior ? 0.03 : 0.09)) * (0.6 + (pc.center.y - fy)), "tower", t.pos) {
+                    self.onPerch = nil; self.perchAim = nil; self.perchGoal = pc
+                    // 0.14.5: 높은 발판(바닥에서 60cm 넘게)은 맨 아래 발판부터 한 칸씩 이어 오름 — 전엔 고른 발판으로 바닥에서 곧장 뛰어,
+                    // 바로 앞에 낮은 발판이 있는데도 1m 넘는 곳으로 한 번에 뛰는 일이 잦았음. 이어 뛰기가 막히면(Fit.planHop) 그 칸에서 쉼
+                    let steps = decks.filter { $0.center.y < pc.center.y - 0.05 }.sorted { $0.center.y < $1.center.y }
+                    if pc.center.y - fy > 0.6, let first = steps.first {
+                        self.perchGoal = first
+                        self.stairQ = Array(steps.dropFirst()) + [pc]
+                    }
+                    self.begin(.perch)
+                }
             }
         }
         // 해먹 (고양이): 올라가 쉬기 — 창가면·낮이면 더 (햇볕·바깥 구경)
