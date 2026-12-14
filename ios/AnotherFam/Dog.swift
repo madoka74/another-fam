@@ -166,6 +166,12 @@ final class Dog {
         set { if let i = s.idx(pid) { s.fam.pets[i] = newValue } }
     }
     private var patHold: Double = 0
+    // 0.14.7 '이리와'·툭툭 부르기 (Recall): 마지막으로 부른 때 · 그때 정한 결과 · 반쯤 올 때 멈출 거리 · 툭툭으로 부른 자리로 오르는 중
+    private var recallAt: Double = -99
+    private var recallRes: Recall.Result = .ignore
+    private var recallResAt: Double = -99
+    private var comeStop: Float?
+    private var perchCalled = false
     /// 지금 정 (0.13.98 — 톡톡 부름에 누가 올지)
     var bondNow: Float { pet.bond }
     /// 공용 살림까지 보이는 내 상태 (보관함 수 등 읽기용)
@@ -1665,6 +1671,7 @@ final class Dog {
     }
     private func begin(_ a: Act, for dur: Double = 0) {
         apSpot = nil; bowlPush = nil; escapeGoal = nil
+        comeStop = nil; perchCalled = false          // 0.14.7: 부르기로 정한 값은 그 일을 시작한 뒤에 다시 넣음
         if let t = target, t.base == "catwheel" { t.wheelDriven = false }          // 캣휠에서 다른 일로 — 바퀴는 천천히 멈춤
         plannedRim = 0; plannedVy = 0.8
         if a != .perch { upPlan = nil }
@@ -2836,7 +2843,8 @@ final class Dog {
         case .come:
             let u = SIMD2<Float>(s.userPos.x, s.userPos.z)
             // 0.13.99: 사랑이 모자라면 멀찍이(최대 80cm 더) 멈춤
-            let r = travel(dt, to: u, reach: 0.55 + 0.25 * g + 0.8 * aloof, fast: aloof > 0.5 ? 0 : 1)
+            // 0.14.7: '이리와'에 반쯤만 오기로 했으면 그 거리에서 멈춰 앉아 봄 (comeStop)
+            let r = travel(dt, to: u, reach: comeStop ?? (0.55 + 0.25 * g + 0.8 * aloof), fast: aloof > 0.5 ? 0 : 1)
             if r == 1 { begin(.ask, for: 6); anim.setPosture(baby ? "newborn" : "sit") }
             else if r == -1 { begin(.idle, for: 2); whine() }
         case .ask:
@@ -4980,53 +4988,289 @@ final class Dog {
         return .doing(Dog.trickTitle(best.key, cat: cat))
     }
 
-    /// 0.13.98 손바닥으로 곁을 톡톡 두드리며 부름 ('이리와' 또는 두 번 두드림): 가르치지 않아도 알아듣는 몸짓 — 강아지는 대개, 고양이는 가끔.
-    /// 두드린 곳이 바닥이면 그 자리로 걸어와 앉고, 소파·스툴 위면 그 자리로 뛰어올라 앉음(오를 수 없는 높이면 내 곁으로 옴)
-    func patCall(at q: SIMD3<Float>, onFloor: Bool) -> Bool {
-        let busy: [Act] = [.sleep, .eat, .drink, .nurse, .potty, .held, .fall, .trick, .tug]
-        guard !baby, stage.rawValue >= Stage.social.rawValue, !busy.contains(act), carry == nil else { anim.overlay("ear_perk"); return false }
-        anim.overlay("ear_perk")
-        let chance: Float = cat ? 0.25 + 0.4 * pet.bond : 0.6 + 0.35 * pet.bond
-        guard Float.random(in: 0...1) < chance else { anim.overlay(Bool.random() ? "tilt_l" : "tilt_r"); return false }
-        let fy = s.room.floorAt(q.x, q.z) ?? s.room.floorY ?? pos.y
-        // 두드린 손이 곁에 있어도 '내민 손'으로 보고 냄새 맡으러 가지 않게 (0.13.99: 영상에서 부름을 받고도 내 손 냄새 맡기로 바뀌었음)
-        patHold = s.now + 8
-        if !onFloor {
-            let inside = { (pc: Perch) -> Bool in
-                let d = q - pc.center
-                return abs(simd_dot(d, pc.ax)) < pc.half.x + 0.05 && abs(simd_dot(d, pc.az)) < pc.half.y + 0.05 && abs(d.y) < 0.12
-            }
-            if let pc = (goodPerches + (s.lapPerch.map { [$0] } ?? [])).first(where: inside), canClimb(pc, fy) || onPerch.map({ simd_distance($0.center, pc.center) < 0.05 }) == true {
-                if let op = onPerch, simd_distance(op.center, pc.center) < 0.05 { anim.setPosture("sit"); return true }      // 이미 그 자리 위
-                // 0.14.2: 내 곁(앉은 엉덩이 둘레)을 두드렸으면 팸 몸이 들어갈 만큼 내게서 비킨 자리에 내려앉음 — 전엔 두드린 자리 그대로를 겨눠,
-                // 뛰기 직전 검사(내려앉을 자리가 내 몸과 겹치나)에 늘 걸려 아무 말 없이 그만뒀음 (영상: '톡톡: 자리 위로' 뒤 1초 안에 쉬기)
-                var aim = SIMD2<Float>(q.x, q.z)
-                if !pc.lap, s.userDepth(aim, 0.10 * g) > -0.03 {
-                    aim = s.outsideUser(aim, 0.10 * g + 0.04, side: xz)
-                    let d = SIMD3<Float>(aim.x, pc.center.y, aim.y) - pc.center
-                    let mx = max(0, pc.half.x - 0.08 * g), mz = max(0, pc.half.y - 0.08 * g)
-                    let lx = max(-mx, min(mx, simd_dot(d, pc.ax))), lz = max(-mz, min(mz, simd_dot(d, pc.az)))
-                    let w = pc.center + pc.ax * lx + pc.az * lz
-                    aim = SIMD2<Float>(w.x, w.z)
-                    if s.userDepth(aim, 0.10 * g) > -0.02 {
-                        dbg("톡톡: 자리 위 내 곁에 설 틈 없음 → 내게로")
-                        begin(.come); phase = 0
-                        return true
-                    }
-                }
-                onPerch = nil; perchGoal = pc; perchAim = SIMD3<Float>(aim.x, pc.center.y, aim.y)
-                begin(.perch)
-                dbg("톡톡: 자리 위로")
-                return true
-            }
-            begin(.come); phase = 0
-            return true
+    // MARK: 부르기·툭툭 (0.14.7)
+    /// 0.14.7 '이리와' 부르기 (이름을 붙였든 아니든 — 이름 없이 부르면 화면 가운데에 가까운 팸이 들음, PlaySession.callWord).
+    /// 기운·애정·기분·나와 친한 정도·종(말티즈·코카·고양이)·나이·하던 일·거리로 확률(Recall.chance)을 내고, 그 안에서도 무작위로
+    /// 끝까지 옴 · 반쯤 와서 멈춰 봄 · 돌아보기만 함 · 귀만 쫑긋. 무조건은 없음.
+    /// 0.14.6 까지는 '이리와'를 가르쳐야 하는 재주 말로만 봐서, 배우지 않은 팸은 말만으로는 아무 반응이 없었고 툭툭을 함께 해야만 불렀음 (영상)
+    @discardableResult
+    func recall(named: Bool) -> Recall.Result {
+        let now = s.now
+        let again = now - recallAt < 12
+        recallAt = now
+        if baby || stage.rawValue < Stage.social.rawValue { anim.overlay("ear_perk"); dbg("이리와: 아직 어려 귀만 쫑긋"); return .ignore }
+        if act == .sleep {
+            // 자는 팸은 이름을 붙여 불러야 깸 (이름만 부를 때와 같음: 처음엔 고개만 들고, 또 부르면 그때 올지 정함)
+            let nm = pet.name.lowercased().replacingOccurrences(of: " ", with: "")
+            if named && nm.count >= 2 { _ = hear(nm) } else { anim.overlay("ear_perk") }
+            dbg("이리와: 자는 중")
+            return .ignore
         }
-        if onPerch != nil { perchSpot = SIMD2<Float>(q.x, q.z); until = s.now + 0.5; return true }
-        goRoutine("pat", to: SIMD2<Float>(q.x, q.z))
-        if act != .wander { begin(.come); phase = 0 }
-        dbg("톡톡: 바닥 그 자리로")
-        return true
+        let st = recallState(named: named, patted: false, again: again, to: s.userPos)
+        let res = Recall.decide(st, roll: Float.random(in: 0..<1), roll2: Float.random(in: 0..<1))
+        recallRes = res; recallResAt = now
+        if st.busy == .hard { dbg("이리와: \(busyWhy) → 모른 척") }
+        else { dbg("이리와: \(Int((Recall.chance(st) * 100).rounded()))% → \(Dog.recallWord(res))") }
+        // 부르며 내민 손을 '냄새 맡을 손'으로 보고 그리 가지 않게
+        patHold = now + 8
+        applyRecall(res, dist: st.dist)
+        return res
+    }
+
+    /// 0.13.98 → 0.14.7 손바닥으로 곁을 툭툭 두드리며 부름 (두 번 두드리거나, 두드리며 '이리와'). 가르치지 않아도 알아듣는 몸짓.
+    /// 올지는 부르기와 같은 셈(Recall)에 '툭툭'을 더해 — 부르기보다 잘 오지만 역시 무조건은 아님. 오기로 하면 가능하면 그 자리로:
+    /// 바닥이면 그 자리로 와서 앉고, 소파·스툴처럼 올라설 면이면 그 위 내 곁으로 뛰어오름. 좁거나 오를 수 없다고 보면 무릎으로 오르거나 내 곁으로 (seatFallback)
+    @discardableResult
+    func patCall(at q: SIMD3<Float>, onFloor: Bool, named: Bool = false) -> Recall.Result {
+        let now = s.now
+        if baby || stage.rawValue < Stage.social.rawValue { anim.overlay("ear_perk"); dbg("툭툭: 아직 어려 귀만 쫑긋"); return .ignore }
+        var res: Recall.Result
+        if now - recallResAt < 4 && (recallRes == .come || recallRes == .partway) && (act == .come || act == .ask) {
+            // 방금 '이리와'에 오기로 해 오는 중이면 다시 정하지 않음 — 툭툭은 와서 있을 자리를 알려 줌
+            res = .come
+            dbg("툭툭: 오던 길에 그 자리로")
+        } else {
+            let again = now - recallAt < 12
+            recallAt = now
+            let st = recallState(named: named, patted: true, again: again, to: q)
+            res = Recall.decide(st, roll: Float.random(in: 0..<1), roll2: Float.random(in: 0..<1))
+            if st.busy == .hard { dbg("툭툭: \(busyWhy) → 모른 척") }
+            else { dbg("툭툭: \(Int((Recall.chance(st) * 100).rounded()))% → \(Dog.recallWord(res))") }
+        }
+        recallRes = res; recallResAt = now
+        // 두드린 손이 곁에 있어도 '내민 손'으로 보고 냄새 맡으러 가지 않게 (0.13.99)
+        patHold = now + 8
+        switch res {
+        case .ignore, .look:
+            applyRecall(res, dist: 0)
+        case .partway:
+            // 두드린 자리 쪽으로 반쯤 와서 멈춰 앉아 봄
+            let d = SIMD2<Float>(q.x, q.z) - xz
+            let l = simd_length(d)
+            if onPerch != nil || l < 0.9 {
+                applyRecall(.look, dist: 0)
+            } else {
+                let stop = Recall.partwayStop(dist: l, roll: Float.random(in: 0..<1))
+                goRoutine("pat", to: xz + d / l * (l - stop))
+                if act != .wander { begin(.come); phase = 0; comeStop = stop }
+                anim.overlay("ear_perk")
+            }
+        case .come:
+            patGo(q, onFloor: onFloor)
+            anim.overlay("ear_perk")
+        }
+        return res
+    }
+
+    /// 0.14.7 툭툭에 오기로 했을 때 그 자리로: 바닥이면 걸어와 앉고, 올라설 면(소파·스툴·의자, 무릎)이면 그 위로.
+    /// 면이 몸에 비해 좁거나, 내 곁에 설 틈이 없거나, 오를 수 없는 높이면 seatFallback (무릎 또는 내 곁)
+    private func patGo(_ q: SIMD3<Float>, onFloor: Bool) {
+        let q2 = SIMD2<Float>(q.x, q.z)
+        if onFloor {
+            if onPerch != nil {
+                // 높은 곳에서 쉬던 중이면 그 쪽으로 내려옴 (쉬는 중이 아니면 그대로)
+                if act == .perch && phase == 4 { anim.setPosture("sit"); perchSpot = q2; until = s.now + 0.5; dbg("툭툭: 내려와 그 자리로") }
+                return
+            }
+            goRoutine("pat", to: q2)
+            if act != .wander { begin(.come); phase = 0 }
+            dbg("툭툭: 바닥 그 자리로")
+            return
+        }
+        let fy = s.room.floorAt(q.x, q.z) ?? s.room.floorY ?? pos.y
+        let inside = { (pc: Perch) -> Bool in
+            let d = q - pc.center
+            return abs(simd_dot(d, pc.ax)) < pc.half.x + 0.05 && abs(simd_dot(d, pc.az)) < pc.half.y + 0.05 && abs(d.y) < 0.12
+        }
+        let list = goodPerches + (s.lapPerch.map { [$0] } ?? [])
+        if let op = onPerch {
+            if list.first(where: inside).map({ simd_distance(op.center, $0.center) < 0.05 }) == true {
+                anim.setPosture("sit"); dbg("툭툭: 이미 그 자리 위"); return      // 이미 그 면 위
+            }
+            // 다른 면 위에 있으면 내려와 내 곁으로 (면에서 면으로 바로 건너뛰지는 않음)
+            if act == .perch && phase == 4 { anim.setPosture("sit"); perchSpot = SIMD2<Float>(s.userPos.x, s.userPos.z); until = s.now + 0.5; dbg("툭툭: 내려와 내 곁으로") }
+            return
+        }
+        guard let pc = list.first(where: inside) else { seatFallback("툭툭: 두드린 곳에 올라설 면을 못 찾음"); return }
+        guard canClimb(pc, fy) else { seatFallback("툭툭: 그 자리는 못 오를 높이"); return }
+        if pc.lap {
+            onPerch = nil; perchGoal = pc; perchAim = SIMD3<Float>(q.x, pc.center.y, q.z)
+            begin(.perch)
+            dbg("툭툭: 무릎 위로")
+            return
+        }
+        // 면이 몸에 비해 좁으면 (앉을 만큼도 안 되면) 오르지 않음
+        let w = 2 * min(pc.half.x, pc.half.y), l = 2 * max(pc.half.x, pc.half.y)
+        guard w >= 0.18 * g + 0.02, l >= 0.26 * g + 0.04 else { seatFallback("툭툭: 그 자리는 좁음"); return }
+        // 0.14.2: 내 곁(앉은 엉덩이 둘레)을 두드렸으면 팸 몸이 들어갈 만큼 내게서 비킨 자리에 내려앉음
+        var aim = q2
+        if s.userDepth(aim, 0.10 * g) > -0.03 {
+            aim = s.outsideUser(aim, 0.10 * g + 0.04, side: xz)
+            let d = SIMD3<Float>(aim.x, pc.center.y, aim.y) - pc.center
+            let mx = max(0, pc.half.x - 0.08 * g), mz = max(0, pc.half.y - 0.08 * g)
+            let lx = max(-mx, min(mx, simd_dot(d, pc.ax))), lz = max(-mz, min(mz, simd_dot(d, pc.az)))
+            let p = pc.center + pc.ax * lx + pc.az * lz
+            aim = SIMD2<Float>(p.x, p.z)
+            if s.userDepth(aim, 0.10 * g) > -0.02 { seatFallback("툭툭: 자리 위 내 곁에 설 틈 없음"); return }
+        }
+        onPerch = nil; perchGoal = pc; perchAim = SIMD3<Float>(aim.x, pc.center.y, aim.y)
+        begin(.perch)
+        guard act == .perch else { return }
+        perchCalled = true
+        dbg("툭툭: 자리 위로")
+    }
+
+    /// 0.14.7 툭툭으로 부른 자리로 못 갈 때 (좁음·못 오름·뛸 길이 내 몸에 걸림 등): 그만두지 않고 — 내가 앉아 있고 무릎에 오를 수 있으면
+    /// 확률로 무릎으로(고양이 75% · 말티즈 65% · 코카 45%), 아니면 내 곁으로 와서 앉음. 0.14.6 까지는 '뛰는 길이 내 몸에 걸려 그만둠' 뒤 그 자리에서 쉬었음 (영상)
+    private func seatFallback(_ why: String) {
+        perchCalled = false
+        upPlan = nil; stairQ = []
+        if onPerch != nil {
+            if act == .perch && phase == 4 { perchSpot = SIMD2<Float>(s.userPos.x, s.userPos.z); until = s.now + 0.5 }
+            dbg("\(why) → 내려와 곁으로")
+            return
+        }
+        let fy = s.room.floorY ?? pos.y
+        if let lap = s.lapPerch, canClimb(lap, fy), Float.random(in: 0..<1) < (cat ? 0.75 : (cocker ? 0.45 : 0.65)) {
+            perchGoal = lap; perchAim = nil
+            begin(.perch)
+            if act == .perch { dbg("\(why) → 무릎으로"); return }
+        }
+        perchGoal = nil; perchAim = nil
+        begin(.come); phase = 0
+        dbg("\(why) → 내 곁으로")
+    }
+
+    /// 0.14.7 툭툭으로 부른 면 위 내 곁(aim)으로 뛰어오를 자리: 면 네 가장자리 앞 바닥을 가장자리를 따라 8cm씩 옮겨 가며, 그 자리에서 aim 쪽으로 뛰면
+    /// 내려앉을 곳(perchStep 2단계와 같은 셈)과 뛰는 길 가운데가 내 몸(앉은 사람 몸 어림)에 걸리지 않는 곳을 찾음 — 팸에게 가깝고 겨눈 자리 가까이 내려앉는 곳 먼저.
+    /// 0.14.0·0.14.2 는 내려앉을 자리만 내게서 비키고 뛸 자리는 그 앞(막히면 옆)으로 골라, 대각선으로 뛰는 길이 내 다리 자리를 지나
+    /// 뛰기 직전 검사에 걸려 아무 말 없이 그만뒀음 (영상: '톡톡: 자리 위로' 뒤 '오르기: 내려앉을 자리·뛰는 길이 내 몸에 걸려 그만둠')
+    private func calledTakeoff(_ pc: Perch, aim: SIMD3<Float>) -> SIMD2<Float>? {
+        let nav = s.room.nav
+        let ex0 = nav.extra
+        nav.extra = []
+        defer { nav.extra = ex0 }
+        let c2 = SIMD2<Float>(pc.center.x, pc.center.z)
+        let a2 = SIMD2<Float>(aim.x, aim.z)
+        var cands: [(q: SIMD2<Float>, t: SIMD3<Float>, sc: Float)] = []
+        let edges: [(SIMD3<Float>, Float, Float)] = [(pc.ax, pc.half.x, pc.half.y), (-pc.ax, pc.half.x, pc.half.y), (pc.az, pc.half.y, pc.half.x), (-pc.az, pc.half.y, pc.half.x)]
+        for (ax, ex, ey) in edges {
+            let o3 = SIMD2<Float>(ax.x, ax.z)
+            guard simd_length(o3) > 1e-3 else { continue }
+            let o = simd_normalize(o3)
+            let tan = SIMD2<Float>(-o.y, o.x)
+            let along = simd_dot(a2 - c2, tan)
+            for k in -6...6 {
+                let sl = along + Float(k) * 0.08
+                if abs(sl) > ey + 0.12 { continue }
+                let want = c2 + o * (ex + 0.22) + tan * sl
+                guard let cell = nav.nearest(want.x, want.y, r: 2) else { continue }
+                let q = nav.center(cell)
+                if simd_distance(q, want) > 0.15 { continue }
+                if !(!nav.ready || nav.open || nav.walkable(q.x, q.y)) { continue }
+                if userDepth(q) > 0 { continue }
+                if let m = nav.mask, m.crossesWall(q, c2) { continue }
+                // perchStep 2단계와 같은 셈: q 에서 aim 쪽으로, 면 가장자리에서 몸 반 길이 + 10cm 안쪽
+                let v = a2 - q
+                let hl = max(1e-3, simd_length(v))
+                let dir = v / hl
+                var edgeK = hl
+                var kk: Float = 0
+                while kk < hl {
+                    let p3 = SIMD3<Float>(q.x + dir.x * kk, pc.center.y, q.y + dir.y * kk) - pc.center
+                    if abs(simd_dot(p3, pc.ax)) < pc.half.x && abs(simd_dot(p3, pc.az)) < pc.half.y { edgeK = kk; break }
+                    kk += 0.02
+                }
+                if edgeK > 0.45 { continue }                    // 가장자리까지 너무 멀리 비스듬히 뛰지 않음
+                let land = min(hl, edgeK + 0.13 * g + 0.10)
+                let t = SIMD3<Float>(q.x + dir.x * land, pc.center.y, q.y + dir.y * land)
+                let t2 = SIMD2<Float>(t.x, t.z)
+                // 뛰기 직전 검사(내려앉을 자리 -0.02, 길 가운데 0)보다 2cm 넉넉히 — 뛸 자리에 서면 몇 cm 어긋날 수 있음
+                if s.userDepth(t2, 0.10 * g) > -0.04 || s.userDepth((q + t2) * 0.5, 0.08 * g) > -0.02 { continue }
+                cands.append((q, t, simd_distance(q, xz) + 0.8 * simd_distance(t2, a2)))
+            }
+        }
+        cands.sort { $0.sc < $1.sc }
+        for c in cands.prefix(6) {
+            // 실제로 디딜 면 (perchStep 2단계와 같은 함수) 이 내 몸에 걸리지 않는지 한 번 더
+            let w: SIMD3<Float>? = pc.shelf ? (landFree(c.t) ? c.t : nil) : landing(pc, near: c.t)
+            guard let w = w else { continue }
+            let w2 = SIMD2<Float>(w.x, w.z)
+            if s.userDepth(w2, 0.10 * g) > -0.04 || s.userDepth((c.q + w2) * 0.5, 0.08 * g) > -0.02 { continue }
+            return c.q
+        }
+        return nil
+    }
+
+    /// 0.14.7 부르기·툭툭 결과대로 움직임 (patCall 의 반쯤 오기·옴은 따로)
+    private func applyRecall(_ res: Recall.Result, dist: Float) {
+        let onTop = act == .perch && onPerch != nil && phase == 4
+        switch res {
+        case .ignore:
+            break
+        case .look:
+            lookBack(onTop)
+        case .partway, .come:
+            if onTop {
+                anim.setPosture("sit")
+                // 높은 곳에서 쉬던 중: 끝까지 오기로 했으면 내려와 내게로, 반쯤이면 앉아 봄
+                if res == .come { until = s.now + Double.random(in: 0.6...1.2); perchSpot = SIMD2<Float>(s.userPos.x, s.userPos.z) }
+            } else if onPerch != nil {
+                lookBack(false)
+            } else if dist < 0.9 {
+                let pn = anim.posture
+                if act == .scratch || act == .prey { stalking = false; anim.stop() }
+                if pn == "side" || pn == "belly" || pn == "curl" || pn.hasPrefix("sleep") { anim.setPosture("down") }
+                begin(.ask, for: Double.random(in: 4...6)); phase = 0
+                anim.setPosture("sit")
+            } else {
+                if act == .scratch || act == .prey { stalking = false; anim.stop() }
+                begin(.come); phase = 0
+                if res == .partway && act == .come { comeStop = Recall.partwayStop(dist: dist, roll: Float.random(in: 0..<1)) }
+            }
+        }
+        // begin() 이 겹친 동작을 지우므로 귀 세우기는 맨 뒤에
+        anim.overlay("ear_perk")
+    }
+    /// 돌아보기만 함: 누운 자세면 엎드린 채 고개를 들고, 하던 일(돌아다니기·긁기·사냥 등)을 멈춰 몸을 돌려 나를 2~3초 봄
+    private func lookBack(_ onTop: Bool) {
+        if onTop { anim.setPosture("sit"); return }
+        let pn = anim.posture
+        if pn == "side" || pn == "belly" || pn == "curl" || pn.hasPrefix("sleep") { anim.setPosture("down") }
+        if [.idle, .wander, .watch, .zoom, .ask, .social, .scratch, .prey, .hand].contains(act) || ((act == .toy || act == .fetch) && carry == nil) {
+            if act == .scratch || act == .prey { stalking = false; anim.stop() }
+            begin(.ask, for: Double.random(in: 2.5...3.5)); phase = 0
+        }
+    }
+    /// 하던 일이 부름을 들을 틈이 있는지: hard 면 듣지 못함(자기·먹기·볼일·안김 등), light 면 덜 옴
+    private var recallBusy: Recall.Busy {
+        switch act {
+        case .sleep, .eat, .drink, .nurse, .potty, .held, .fall, .trick, .tug, .petted, .heel: return .hard
+        case .idle, .wander, .watch, .ask, .come, .greet, .hand: return .free
+        case .perch: return (onPerch != nil && phase == 4) ? .light : .hard        // 오르내리는 중엔 듣지 못함
+        default: return .light
+        }
+    }
+    private func recallState(named: Bool, patted: Bool, again: Bool, to q: SIMD3<Float>) -> Recall.State {
+        var st = Recall.State(breed: cat ? .cat : (cocker ? .cocker : .maltese), energy: pet.energy, love: pet.love, bond: pet.bond)
+        st.mood = pet.mood
+        st.young = stage.rawValue <= Stage.juvenile.rawValue
+        st.senior = stage == .senior
+        st.busy = recallBusy
+        st.dist = simd_distance(xz, SIMD2<Float>(q.x, q.z))
+        st.again = again
+        st.named = named
+        st.patted = patted
+        st.nature = Float(nature)
+        return st
+    }
+    static func recallWord(_ r: Recall.Result) -> String {
+        switch r {
+        case .come: return "옴"
+        case .partway: return "반쯤 옴"
+        case .look: return "쳐다봄"
+        case .ignore: return "모른 척"
+        }
     }
 
     /// 이 말을 조금이라도 익혔는지 (바라보는 팸에게 보낼지 정할 때)
@@ -5208,6 +5452,13 @@ final class Dog {
                 phase = 1
                 return
             }
+            // 0.14.7: 툭툭으로 부른 자리(내 곁)면 뛰는 길·내려앉을 자리가 내 몸에 걸리지 않는 뛸 자리를 먼저 찾음 — 없으면 무릎이나 내 곁으로
+            if perchCalled, pc.stair == 0, !pc.lap, let a = perchAim {
+                guard let tk = calledTakeoff(pc, aim: a) else { seatFallback("툭툭: 그 자리로 뛸 길이 내 몸에 걸림"); return }
+                perchSpot = tk
+                phase = 1
+                return
+            }
             // 면 가장자리 앞 바닥으로 — 오를 자리(내 곁)가 있으면 그 자리에서 가장 가까운 가장자리 앞
             var want: SIMD2<Float>
             if let a = perchAim {
@@ -5262,7 +5513,10 @@ final class Dog {
             phase = 1
         case 1:
             let r = travel(dt, to: perchSpot, reach: 0.08, fast: exFast(perchSpot))
-            if r == -1 { dbg("오르기: 뛸 자리로 못 감"); perchGoal = nil; perchAim = nil; begin(.idle, for: 1); return }
+            if r == -1 {
+                if perchCalled && pc.stair == 0 { seatFallback("툭툭: 뛸 자리로 못 감"); return }      // 0.14.7
+                dbg("오르기: 뛸 자리로 못 감"); perchGoal = nil; perchAim = nil; begin(.idle, for: 1); return
+            }
             if r == 1 { phase = 2 }
         case 2:
             if !face(perchAim ?? pc.center, dt, rate: 4) { return }
@@ -5328,6 +5582,7 @@ final class Dog {
                     }
                     t = w
                 } else {
+                    if perchCalled { seatFallback("툭툭: 그 자리에 디딜 면이 없음"); return }      // 0.14.7
                     dbg("오르기: 디딜 면을 못 찾아 그만둠")
                     badPerches.append((pc.center, s.now + 180))
                     perchGoal = nil; perchAim = nil; anim.overlay("look_up"); begin(.idle, for: 2); return
@@ -5335,10 +5590,12 @@ final class Dog {
                 // 내 몸을 지나거나 내 몸 자리에 내려앉게 되면 오르지 않음 (0.13.31: 바닥에 앉은 내 뒤 스툴로 뛰어올라 내 몸 속 어깨 높이에 섰음)
                 let mid = (SIMD2<Float>(pos.x, pos.z) + SIMD2<Float>(t.x, t.z)) * 0.5
                 if s.userDepth(SIMD2<Float>(t.x, t.z), 0.10 * g) > -0.02 || s.userDepth(mid, 0.08 * g) > 0 {
+                    if perchCalled { seatFallback("툭툭: 뛰는 길이 내 몸에 걸림"); return }      // 0.14.7: 그만두지 않고 무릎이나 내 곁으로
                     dbg("오르기: 내려앉을 자리·뛰는 길이 내 몸에 걸려 그만둠")
                     perchGoal = nil; perchAim = nil; begin(.idle, for: 2); return
                 }
                 if jumpBlocked(pos, t) {     // 벽·높은 가구를 뚫고 뛰지 않음 (0.13.46, 0.13.72 기둥)
+                    if perchCalled { seatFallback("툭툭: 뛰는 길이 벽·가구에 막힘"); return }      // 0.14.7
                     dbg("오르기: 뛰는 길이 벽·가구에 막혀 그만둠")
                     badPerches.append((pc.center, s.now + 120)); perchGoal = nil; perchAim = nil; begin(.idle, for: 1); return
                 }

@@ -278,8 +278,10 @@ final class PlaySession {
         // 앱 소리(짖음 등)와 섞여 들린 말은, 이름·재주 말·팸이 이미 아는 말이 아니면 버림 (0.12.7 — 짖는 소리 때문에 엉뚱한 말을 배웠음)
         if mixed {
             let named = fam.pets.contains { p in let n = p.name.lowercased().replacingOccurrences(of: " ", with: ""); return n.count >= 2 && (w.contains(n) || VoiceEar.callsName(w, n)) }
-            if !named && !Dog.cueWords.contains(w) && !dogs.contains(where: { $0.knows(w) }) { return }
+            if !named && !Dog.cueWords.contains(w) && !Recall.isCall(w) && !dogs.contains(where: { $0.knows(w) }) { return }
         }
+        // 0.14.7: '이리와'(이름을 붙였든 아니든)는 재주 말이 아니라 부르기 — 한 팸이 듣고 확률로 옴 (callWord)
+        if Recall.isCall(w) && callWord(w) { return }
         for p in fam.pets {
             let n = p.name.lowercased().replacingOccurrences(of: " ", with: "")
             let exact = w.contains(n)
@@ -296,6 +298,46 @@ final class PlaySession {
         // 0.12.3: 들은 말·한 재주 알림은 띄우지 않음 (마이크가 잘 듣는지는 설정 › 목소리의 '마이크'·'최근 들은 말'에서 봄)
         logHeard(w, to: to.count == 1 && lastHeard?.pid == to[0].pid ? to[0].pid : nil)
         for d in to { d.hear(w) }
+    }
+    /// 0.14.7 '이리와' 부르기: 이름을 부른 팸 → 방금(5초) 이름을 부른 팸 → 화면 가운데에 가장 가까운 팸, 하나만 들음.
+    /// 방금(3.5초) 곁을 한 번 두드렸으면 툭툭 부르기로 (그 자리로). 손에 간식을 들고 재주를 가르치는 중인 팸엔 재주 말로 넘김 (false).
+    /// 0.14.6 까지는 늘 재주 말로 넘겨, '이리와'를 배우지 않은 팸은 말만으로는 아무 반응이 없었음 (영상)
+    @ObservationIgnored private var callAt: (pid: String, t: Double, named: Bool)?
+    private func callWord(_ w: String) -> Bool {
+        var target: Dog?
+        var named = false
+        for p in fam.pets {
+            let n = p.name.lowercased().replacingOccurrences(of: " ", with: "")
+            if n.count >= 2 && (w.contains(n) || VoiceEar.callsName(w, n)), let d = dog(p.id) { target = d; named = true; break }
+        }
+        if target == nil, let l = lastHeard, now - l.at < 5, let d = dog(l.pid) { target = d }
+        if target == nil { target = centerDog() }
+        guard let d = target else { return false }
+        if d.holdingTreatNear { return false }
+        lastHeard = (d.pid, now)
+        logHeard(w, to: d.pid)
+        callAt = (d.pid, now, named)
+        if let last = pats.last, now - last.t < 3.5, now > patNext {
+            pats.removeAll()
+            patNext = now + 3
+            callAt = nil
+            patSummon(d, at: last.p, named: named)
+            return true
+        }
+        d.recall(named: named)
+        return true
+    }
+    /// 화면(머리가 보는 쪽) 가운데에 가장 가까운 팸 (10m 안)
+    private func centerDog() -> Dog? {
+        var best: (Dog, Float)?
+        for d in dogs where d.entity.isEnabled {
+            let v = d.headWorld - userPos
+            let l = simd_length(v)
+            guard l > 0.05, l < 10 else { continue }
+            let a = acos(max(-1, min(1, simd_dot(v / l, userLook))))
+            if best == nil || a < best!.1 { best = (d, a) }
+        }
+        return best?.0
     }
     private func logHeard(_ w: String, to: String?) {
         heardLog.append((w, now, to))
@@ -1392,20 +1434,29 @@ final class PlaySession {
             patAt2[i] = now
             pats.append((SIMD3<Float>(h.palm.x, below, h.palm.z), now))
         }
-        pats.removeAll { now - $0.t > 3 }
+        pats.removeAll { now - $0.t > 3.5 }
         guard let last = pats.last else { return }
         let twice = pats.filter { simd_distance($0.p, last.p) < 0.25 }.count >= 2
-        let said = heardLog.contains { $0.w.replacingOccurrences(of: " ", with: "").contains("이리와") && abs($0.t - last.t) < 3.5 }
-        guard twice || said else { return }
+        // 0.14.7: 방금 '이리와'로 부른 팸이 있으면 한 번만 두드려도 그 팸에게 툭툭 부르기 (두드린 뒤 부른 건 callWord 가 맡음)
+        var called: (d: Dog, named: Bool)?
+        if let c = callAt, abs(c.t - last.t) < 3.5, let d = dog(c.pid) { called = (d, c.named) }
+        guard twice || called != nil else { return }
         pats.removeAll()
         patNext = now + 3
+        callAt = nil
+        if let c = called { patSummon(c.d, at: last.p, named: c.named); return }
+        // 부르지 않고 두 번 두드림: 방금 이름을 부른 팸, 아니면 가장 잘 따르는 가까운 팸부터 — 모른 척하면 다음 팸 (0.13.98)
+        if let l = lastHeard, now - l.at < 5, let d = dog(l.pid), d.entity.isEnabled { patSummon(d, at: last.p, named: false); return }
         let cands = dogs.filter { $0.entity.isEnabled && simd_distance($0.pos, last.p) < 6 }
             .sorted { a, b in a.bondNow / (1 + simd_distance(a.pos, last.p)) > b.bondNow / (1 + simd_distance(b.pos, last.p)) }
-        // 0.13.99: 두드린 곳이 바닥인지는 그 자리 바닥 높이로 (전엔 방 전체 바닥 높이와 견줘, 바닥에 앉아 곁 바닥을 두드려도 '자리 위'로 보고
-        // 내 무릎으로 오르려다 그만뒀음 — 영상 표시 '톡톡: 자리 위로')
-        let fl = room.floorAt(last.p.x, last.p.z) ?? room.floorY ?? last.p.y
-        let onFloor = last.p.y - fl < 0.06
-        for d in cands where d.patCall(at: last.p, onFloor: onFloor) { return }
+        for d in cands where patSummon(d, at: last.p, named: false) != .ignore { return }
+    }
+    /// 두드린 자리로 부름. 0.13.99: 두드린 곳이 바닥인지는 그 자리 바닥 높이로 (전엔 방 전체 바닥 높이와 견줘, 바닥에 앉아 곁 바닥을 두드려도
+    /// '자리 위'로 보고 내 무릎으로 오르려다 그만뒀음)
+    @discardableResult
+    private func patSummon(_ d: Dog, at p: SIMD3<Float>, named: Bool) -> Recall.Result {
+        let fl = room.floorAt(p.x, p.z) ?? room.floorY ?? p.y
+        return d.patCall(at: p, onFloor: p.y - fl < 0.06, named: named)
     }
 
     /// 손에 드는 놀잇감이지만 꺼내 둔 채로 남는 것 (0.13.98: 레이저 포인터도 — 전엔 낚싯대만 넣어, 앱을 다시 켜면 레이저 포인터만 보관함에 들어가 있었음)
