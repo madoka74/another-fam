@@ -183,7 +183,8 @@ extension WalkEnv {
             while k0 < n {
                 var k1 = k0
                 while k1 + 1 < n && kinds[k1 + 1] == kinds[k0] { k1 += 1 }
-                let a = w.a + dir * (len * Float(k0) / Float(n)), b = w.a + dir * (len * Float(k1 + 1) / Float(n))
+                // 0.14.5: 벽 줄의 진짜 끝은 저장한 끝점 그대로 (곱해서 다시 구하면 소수점 끝자리가 달라져, 모서리에서 만나는 벽과 꼭짓점이 어긋날 수 있음)
+                let a = k0 == 0 ? w.a : w.a + dir * (len * Float(k0) / Float(n)), b = k1 == n - 1 ? w.b : w.a + dir * (len * Float(k1 + 1) / Float(n))
                 let L = simd_distance(a, b)
                 let A = Q(a, 0), B = Q(b, 0)
                 let d3 = simd_normalize(B - A)
@@ -233,7 +234,9 @@ extension WalkEnv {
                     // 벽돌 벽 (집 안끼리 맞댄 벽): 앞면 하나 + 위 갓돌. 담쟁이가 군데군데 타고 오름
                     gh.solid.append((a, b, w.n))
                     let (wa, wb) = ends(0.03)
-                    let f0 = wa + o3 * 0.001, f1 = wb + o3 * 0.001
+                    // 0.14.5: 앞면을 벽 줄에 정확히 (어나더 스페이스 규칙: 벽은 칸 경계 줄에 정확히, 한쪽 면만). 전엔 벽마다 바깥으로 1mm 띄워,
+                    // 늘림(cornerExt)이 걸리지 않는 모서리에서 두 벽 면 사이가 1~1.4mm 벌어져 그 틈으로 뒤(하늘·바깥)가 세로 점선처럼 비쳤음
+                    let f0 = wa, f1 = wb
                     let u0 = -simd_distance(wa, A) / 0.8, u1 = (L + simd_distance(wb, B)) / 0.8
                     wallIn.quad(f0, f1, f1 + V3(0, H, 0), f0 + V3(0, H, 0), normal: -o3,
                                 uv: (V2(u0, 0), V2(u1, 0), V2(u1, H / 0.8), V2(u0, H / 0.8)))
@@ -243,7 +246,7 @@ extension WalkEnv {
                     // 그 끝 모서리와 유리 사이로 뒤가 가는 줄로 비쳤음
                     for (isEnd, e) in [(!atA, A), (!atB, B)] where isEnd {
                         let nd: SIMD3<Float> = e == A ? -d3 : d3
-                        let p0 = e + o3 * 0.001, p1 = e + o3 * 0.13
+                        let p0 = e, p1 = e + o3 * 0.13          // 0.14.5: 앞면과 같은 줄에서 시작 (1mm 틈 없게)
                         wallIn.quad(p0, p1, p1 + V3(0, H, 0), p0 + V3(0, H, 0), normal: nd, uv: (V2(0, 0), V2(0.16, 0), V2(0.16, H / 0.8), V2(0, H / 0.8)))
                         wallIn.quad(p1, p0, p0 + V3(0, H, 0), p1 + V3(0, H, 0), normal: -nd, uv: (V2(0, 0), V2(0.16, 0), V2(0.16, H / 0.8), V2(0, H / 0.8)))
                     }
