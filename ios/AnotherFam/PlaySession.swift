@@ -2490,7 +2490,10 @@ final class PlaySession {
             if let d = on {
                 let lying = ["side", "belly", "curl", "down", "rest", "sleep", "loaf", "sit"].contains(d.anim.posture)
                 let fur: Float = (d.cat ? 0.05 : 0.035) * d.anim.growth.coatBody * d.size
-                let bottomW = d.pos.y - (lying ? 0.022 * d.size : 0.004) - fur
+                // 0.14.5: 이 해먹에 올라 있으면(perchedAt) 0.14.1 부터 몸·털을 천 전체 넓이에서 디딘 높이(pos.y)로 눌러 받치므로, 몸 아래 끝은
+                // pos.y — 털·배 길이만큼 더 깊게 처지면(위 부호 고침으로 이제 실제로 처짐) 몸과 천 사이가 떠 보임. 그 밖(몸만 천 위)은 전처럼
+                let pressed = d.perchedAt.map { simd_distance(SIMD2<Float>($0.x, $0.z), SIMD2<Float>(c.x, c.z)) < 0.2 && abs($0.y - c.y) < 0.08 } ?? false
+                let bottomW = pressed ? d.pos.y - 0.004 : d.pos.y - (lying ? 0.022 * d.size : 0.004) - fur
                 let bottomL = p.entity.convert(position: SIMD3<Float>(d.pos.x, bottomW, d.pos.z), from: nil).y
                 // 0.13.98: 천은 가운데가 가장 깊고 가장자리로 갈수록 얕아, 가운데만 몸 아래 끝에 맞추면 몸 둘레(누운 몸 길이·폭의 70%)에서는
                 // 천이 몸보다 위에 있어 배·털이 천 밑으로 비쳐 나왔음(고친 뒤에도 되풀이된 까닭). 이제 몸 둘레 여러 점 중 천이 가장 얕은 곳까지

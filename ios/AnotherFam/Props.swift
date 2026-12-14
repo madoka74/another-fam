@@ -217,7 +217,11 @@ final class Prop {
         slingLoaded = loaded
         let want = loaded ? (sag ?? Prop.hammockSagFull) : Prop.hammockSagEmpty
         let k: Float = 90, damp: Float = 7
-        slingVel += (-(slingSag - want) * k - slingVel * damp) * min(dt, 0.05)
+        // 0.14.5: 되돌리는 힘의 부호가 거꾸로였음 — slingVel 은 천이 오르는 빠르기(+ 위)라, 처짐이 바라는 값보다 크면(천이 너무 낮으면)
+        // 위로(+) 밀어야 함. 전엔 반대로 밀어 처짐이 바라는 값에서 멀어져 늘 가장 얕은 0.02(거의 판판)에 붙어 있었음 —
+        // 팸이 올라 있어도 천이 몸 둘레로 처지지 않아 몸 아랫부분이 천을 뚫고 보였음. 0.13.94·0.13.98·0.14.1 은 바라는 처짐(want)과
+        // 털 받침만 고쳐, 천이 그 값까지 가지 못해 되풀이됐음 (파이썬으로 이 식을 돌려 확인: 고치기 전 0.02 고정, 고친 뒤 want 로 감)
+        slingVel += ((slingSag - want) * k - slingVel * damp) * min(dt, 0.05)
         slingSag = max(0.02, min(0.2, slingSag - slingVel * min(dt, 0.05)))
         e.scale = SIMD3<Float>(1, slingSag, 1)
     }
