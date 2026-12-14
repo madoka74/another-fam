@@ -2560,6 +2560,22 @@ final class PlaySession {
                 }
                 let need = (Prop.hammockTop - (bottomL - 0.004)) / max(0.35, dMin)
                 sag = max(Prop.hammockSagFull, min(0.2, need))
+                if pressed {
+                    // 0.14.8: 해먹에 올라 있으면(털이 디딘 높이로 눌림) 몸 테두리(몸 길이·폭 끝 + 털 반)에서 천이 몸 바로 아래에 닿을 만큼만 처지게.
+                    // 전엔 처짐을 늘 SagFull(8.5cm) 넘게 두어, 디딘 높이(hammockBed = 가장 깊은 곳보다 5.3cm 위)보다 천 가운데가 3cm 남짓 낮아
+                    // 몸이 천 위에 떠 보였음 (사진: 해먹 위 타샤). 테두리에서 천이 몸보다 높아지지 않으니 0.14.5 의 '천 뚫고 보임'은 다시 생기지 않음
+                    let fz = fur * 0.5
+                    let hlP: Float = (lying ? 0.16 : 0.12) * d.size + fz, hwP: Float = 0.09 * d.size + fz
+                    var pMin: Float = 1
+                    for k in 0..<8 {
+                        let a = Float(k) * .pi / 4
+                        let l = p.entity.convert(position: d.pos + f * (cos(a) * hlP) + sd * (sin(a) * hwP), from: nil)
+                        pMin = min(pMin, Specs.slingDepth(l.x / Specs.slingHalf.x, l.z / Specs.slingHalf.y))
+                    }
+                    let bodyL = p.entity.convert(position: SIMD3<Float>(d.pos.x, d.pos.y - 0.003, d.pos.z), from: nil).y
+                    // 전보다 깊어지지는 않게 (비스듬히 누워 테두리가 천 귀퉁이에 걸리면 전 값 그대로)
+                    sag = min(sag ?? 0.2, max(Prop.hammockSagEmpty, (Prop.hammockTop - bodyL) / max(0.35, pMin)))
+                }
             }
             p.animateHammock(loaded: on != nil, dt: dt, sag: sag)
         }
