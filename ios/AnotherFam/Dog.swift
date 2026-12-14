@@ -7404,7 +7404,10 @@ extension Dog {
         guard act != .held, act != .fall else { return }
         for w in s.props where w.base == "catwheel" && !w.wheelDriven && abs(w.wheelW) > 0 {
             guard abs(pos.y - (w.pos.y + Specs.wheelTrackY)) < 0.04, w.top(at: pos).map({ abs($0 - Specs.wheelTrackY) < 0.01 }) == true else { continue }
-            w.wheelW *= max(0, 1 - 9 * min(dt, 0.05))
+            // 0.14.8: 빠르게 돌던 바퀴는 발로 붙잡아도 한 번에 서지 않음 — 줄어드는 빠르기를 바닥 기준 2.5m/s² 까지로 (느릴 땐 전처럼 0.3초 남짓에 섬).
+            // 전엔 달리던 중 다른 일로 바뀌면 바퀴가 0.3초 만에 서 급정거처럼 보였음
+            let cut = min(abs(w.wheelW) * 9, 2.5 / Specs.wheelR) * min(dt, 0.05)
+            w.wheelW = w.wheelW >= 0 ? max(0, w.wheelW - cut) : min(0, w.wheelW + cut)
             if abs(w.wheelW) < 0.03 { w.wheelW = 0 }
         }
     }
@@ -7544,7 +7547,9 @@ extension Dog {
             // 발밑 바닥이 몸 반대쪽으로 감: 바퀴 각속도 = 실제로 굴리는 다리 빠르기 / 안쪽 반지름 (+x 축으로 + 돌면 바닥이 −z 로).
             // 다리가 걷지 않으면(걸음 없음·짧은 동작 중) 발이 디디고 있으니 0 — 바퀴는 다리보다 앞서지도, 혼자 돌지도 않음
             let foot: Float = anim.moving && !interrupted ? wheelV : 0
-            w.wheelW = wheelSign * foot / Specs.wheelR
+            // 0.14.8: 짧은 동작이 끼면 바퀴를 그 화면에 세우지 않고 다리 빠르기(위에서 초당 2.5m/s 씩 줄어듦)를 따라 늦춤 — 발로 미끄러지며 붙잡는 모양.
+            // 전엔 0 으로 놓아 빨리 달리던 바퀴가 한 화면에 서 급정거로 보였음 (영상: 타샤가 내달리다 뚝 멈춤)
+            w.wheelW = wheelSign * (interrupted ? wheelV : foot) / Specs.wheelR
             beltSpeed = foot
             if wheelV > 0.05 {
                 pet.energy = max(0, pet.energy - 0.0009 * dt * (1 + wheelV))
