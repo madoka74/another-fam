@@ -77,6 +77,10 @@ final class DogAnimator {
     /// 그 위에 끼어들어, 다리를 구부린 채 빙글빙글 돌거나 누운 자세에서 걸음으로 몸이 휙 뒤집혔음
     var inTransition: Bool { !queue.isEmpty || (cur.tag == "trans" && curT < cur.dur) }
     var current: String { cur.name }
+    /// 뛰거나 들린 동작 (땅에 맞추지 않는 동작) — 0.14.6 발 고정도 이때는 끔
+    var airborne: Bool {
+        cur.tag == "jump" || cur.name == "hop" || cur.name == "pounce" || cur.name == "greet_jump" || cur.name == "startle" || cur.name == "held" || cur.name.hasPrefix("held_")
+    }
     /// 지금 걸음의 빠르기 (m/s, 실제 크기)
     /// 0.13.59: 섞는 동안 빠르기는 '바꾸기 전 빠르기 → 새 걸음 빠르기'로 이어짐. 전엔 0 → 새 걸음 빠르기라 걸음을 바꿀 때마다(걷기↔빠른 걸음,
     /// 왼쪽↔오른쪽 제자리 돌기) 몸이 0.2초 남짓 거의 멈췄다가 다시 나가, 돌다가·걷다가 갑자기 아주 느려지는 '랙 걸린 듯한' 움직임이 자주 나왔음
@@ -350,8 +354,7 @@ final class DogAnimator {
         pose = p
         // 땅에 맞춤 (뛰는 동작은 그대로)
         let (R, T, S) = D.fk(p, growth)
-        let air = cur.tag == "jump" || cur.name == "hop" || cur.name == "pounce" || cur.name == "greet_jump" || cur.name == "startle" || cur.name == "held" || cur.name.hasPrefix("held_")
-        if !air {
+        if !airborne {
             let want = -D.lowest(R, T, S)
             lift += (want - lift) * min(1, dt * 14)
         }

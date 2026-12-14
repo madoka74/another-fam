@@ -2443,6 +2443,7 @@ final class Dog {
             slideAcc = 0
         }
         var job = anim.tick(dt)
+        plantFeet(&job, dt)
         let lv: SIMD3<Float> = simd_quatf(angle: -yaw, axis: SIMD3<Float>(0, 1, 0)).act(velo)
         job.sway = simd_clamp(lv * (-0.22), SIMD3<Float>(repeating: -0.5), SIMD3<Float>(repeating: 0.5))
         let dist = simd_distance(pos, s.userPos)
@@ -4332,6 +4333,37 @@ final class Dog {
         hopMove = (pos, to, 0, 0.14, 0.28, arc)        // 동작이 땅을 박차는 0.14초부터 0.42초 사이 (tools 로 잰 발 높이)
     }
     private var lunge: (dir: SIMD2<Float>, left: Float, rate: Float)?
+
+    // MARK: 발 고정 + 다리 IK (0.14.6)
+    // 걸으며 돌기·비키기·밀림·발 박자 한계(0.3~1.5배)로 몸이 동작보다 더(또는 다르게) 움직일 때 디딘 발이 바닥을 미끄러지던 것(0.14.5 분석)을
+    // 고침: 디딘 발은 바닥 자리를 붙잡고 다리를 굽혀·펴(두 마디 IK) 몸을 따라가게 함. 계산은 FamCore/FootLock.swift (자동 검사 FootLockTests).
+    // 동작 자체는 그대로라 몸이 가만있으면(제자리 동작 포함) 전과 똑같음
+    private var footLock = FootLock()
+
+    private func footMode() -> FootLock.Mode {
+        if baby || act == .held || act == .fall || hopMove != nil || lunge != nil || anim.airborne || anim.beltLock { return .off }
+        if act == .perch && !onGroundForPerch { return .off }                       // 높은 곳 오르내리기 (뛰기 앞뒤 돌아앉기 포함)
+        if act == .scratch && target?.base == "catwheel" { return .off }             // 캣휠: 바퀴가 발밑에서 움직임
+        if let pc = onPerch, pc.lap || pc.body || (pc.prop && hammockAt(pc.center) != nil) { return .off }   // 내 무릎·몸 위, 해먹: 받친 면이 움직임
+        if anim.inTransition { return .off }                                         // 자세 바꾸는 중 (앉기·일어서기 등)
+        if anim.moving { return .loco }
+        if anim.posture == "stand" && !anim.current.hasPrefix("sleep") { return .still }
+        return .off
+    }
+
+    private func plantFeet(_ job: inout SkinJob, _ dt: Float) {
+        let mode = footMode()
+        if mode == .off && footLock.legs.allSatisfy({ simd_length($0.o) < 1e-5 }) { footLock.reset(); return }
+        let D = anim.D
+        let (R, T, S) = D.fk(job.pose, job.growth, lift: job.lift)
+        var paws: [SIMD3<Float>] = []
+        for (k, j) in J.paws.enumerated() { paws.append(T[j] + R[j] * ((k < 2 ? D.pawFront : D.pawHind) * S[j])) }
+        let p = entity.position, q = entity.orientation, gg = g
+        let offs = footLock.step(dt: dt, pos: p, rot: q, g: gg, paws: paws, mode: mode, u: job.growth.legY)
+        if offs.allSatisfy({ simd_length($0) < 1e-5 }) { return }
+        let used = FootLock.solve(&job.pose.q, parent: D.parent, T: T, starts: [J.FL0, J.FR0, J.HL0, J.HR0], offs: offs)
+        footLock.accept(used, pos: p, rot: q, g: gg, paws: paws)
+    }
     private var lungeAt: Double = 0
     private var pounceSeen = false
     private var pounceDist: Float?, pounceDir: SIMD2<Float>?        // 다음 덮치기가 나갈 거리·쪽 (덮치기 동작이 시작될 때 씀)
