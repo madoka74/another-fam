@@ -284,7 +284,7 @@ enum Forecast {
             let d = Care.dues(p)
             guard let f = d.first else { return "\(p.name) 건강 관리" }
             let more = d.count > 1 ? " 외 \(d.count - 1)가지" : ""
-            return "\(p.name) · \(f.text)\(more)" + (f.late ? " — 늦어지면 병에 걸릴 수 있어요" : "")
+            return "\(p.name) · \(f.text)" + (f.late ? " (늦었어요)" : "") + more          // 0.14.8: 늘 붙던 '늦어지면 병에…' 뺌
         }
         let baby = Stage.of(p.age(), p.breed.kind).rawValue < Stage.social.rawValue
         // 같은 상황도 그때그때 다르게, 다시 알릴수록 더 간절하게

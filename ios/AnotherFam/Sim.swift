@@ -1036,13 +1036,11 @@ enum NeedInfo {
             return p.clean > 0.4 ? "꼬질꼬질해요 · 빗질해 주세요" : "많이 더러워요 · 거품 샴푸로 씻겨 주세요"
         default:
             // 0.13.8: 앓는 병·챙길 때가 된 것(늦은 것 먼저)을 모두 — 건강 고리를 누르지 않아도 알림·표시로 먼저 알려 줌
+            // 0.14.8 (사용자): 할 일만 짧게 — 괄호 설명(치약이나 덴탈 껌·덮인 귀라 한 주마다·한 달에 한 번)·'해마다'·'다음 접종 …'은 뺌 (접종은 때가 되면 알림)
             var a: [String] = []
             if let i = Care.ills[p.ill] { a.append("\(i.name)에 걸렸어요 · \(i.sign) · \(i.cure)") }
             else { a.append(p.health > 0.7 ? "건강해요" : (p.health > 0.4 ? "기운이 없어요" : "아파요 · 밥·물을 챙겨 주세요")) }
             for d in Care.dues(p) { a.append(d.late ? d.text + " (늦었어요)" : d.text) }
-            if age >= 35 && !Care.dues(p).contains(where: { $0.id == "vaccine" }) {
-                a.append("다음 접종 \(PetState.ageText(Care.vaccineAt(p.vaccines)))")
-            }
             return a.joined(separator: " · ")
         }
     }
@@ -1090,16 +1088,16 @@ enum Care {
             guard a >= at else { return }
             r.append(Due(id: id, item: item, text: txt, late: a >= at + grace))
         }
-        add("vaccine", "vaccine", vaccineAt(p.vaccines), 7, p.vaccines < 3 ? "예방 접종 \(p.vaccines + 1)차를 맞힐 때예요" : "해마다 맞는 추가 접종 때예요")
+        add("vaccine", "vaccine", vaccineAt(p.vaccines), 7, p.vaccines < 3 ? "예방 접종 \(p.vaccines + 1)차를 맞힐 때예요" : "추가 접종 때예요")
         add("deworm", "deworm", dewormAt(p.dewormAge), 14, "구충제를 먹일 때예요")
-        if dog { add("heartworm", "heartworm", heartwormAt(p.heartwormAge), 15, "심장사상충 예방약을 먹일 때예요 (한 달에 한 번)") }
-        add("teeth", "toothpaste", teethAt(p.teethAge), 14, dog ? "양치해 줄 때예요 (치약이나 덴탈 껌)" : "양치해 줄 때예요 (치약이나 고양이 덴탈 트릿)")
-        add("checkup", "checkup", checkupAt(p.checkupAge), 30, "해마다 받는 건강 검진 때예요")
+        if dog { add("heartworm", "heartworm", heartwormAt(p.heartwormAge), 15, "심장사상충 예방약을 먹일 때예요") }
+        add("teeth", "toothpaste", teethAt(p.teethAge), 14, "양치해 줄 때예요")
+        add("checkup", "checkup", checkupAt(p.checkupAge), 30, "건강 검진 때예요")
         add("nails", "nailclip", nailAt(p.nailAge), 14, "발톱을 깎아 줄 때예요")
         let ck = p.species == "cocker"
-        add("ears", "earclean", earAt(p.earAge, cocker: ck), ck ? 7 : 30, ck ? "귀를 닦아 줄 때예요 (덮인 귀라 한 주마다)" : "귀를 닦아 줄 때예요")
+        add("ears", "earclean", earAt(p.earAge, cocker: ck), ck ? 7 : 30, "귀를 닦아 줄 때예요")
         if Stage.of(a, p.breed.kind) == .senior && p.jointUntil < Date().timeIntervalSince1970 {
-            r.append(Due(id: "joint", item: "joint", text: "나이가 들어 관절 영양제가 필요해요", late: true))
+            r.append(Due(id: "joint", item: "joint", text: "관절 영양제가 필요해요", late: true))
         }
         return r.sorted { $0.late && !$1.late }
     }
@@ -1217,7 +1215,7 @@ enum Care {
     /// 건강 고리·알림에 쓰는 한 줄
     static func summary(_ p: PetState) -> String? {
         if let i = ills[p.ill] { return "\(i.name)에 걸렸어요 — \(i.sign) · \(i.cure)이 필요해요" }
-        if let d = dues(p).first { return d.late ? d.text + " · 늦어지면 병에 걸릴 수 있어요" : d.text }
+        if let d = dues(p).first { return d.late ? d.text + " (늦었어요)" : d.text }
         return nil
     }
 }
