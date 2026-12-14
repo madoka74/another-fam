@@ -1187,11 +1187,17 @@ final class Dog {
         // 0.14.3: 느린 걸음(살금살금 0.06m/s 남짓)은 1.2초에 몇 cm 만 가므로, 걸음 빠르기의 40% 를 '움직였다'로 봄 (돌기 걸음은 그대로)
         var reach: Float = 0.06 + 0.04 * g
         if let gn = anim.gait, !gn.hasPrefix("pivot") { reach = min(reach, max(0.02, 0.4 * abs(anim.gaitSpeed(gn)) * 1.2)) }
+        let gap = max(0, now - noProgLast)
+        noProgLast = now
         if now - noProgTry > 1 || act != noProgAct || simd_distance(xz, noProgP) > reach || abs(Q.adiff(yaw, noProgYaw)) > 0.35 {
             noProgP = xz; noProgYaw = yaw; noProgAt = now; noProgAct = act
             noProgRevert = 0; noProgPush = 0
             return
         }
+        // 0.14.5: 걸음이 걸려 있던 시간만 셈 — 전엔 걸음이 내려진 뒤 1초 동안도 '제자리' 시간에 넣어, 걷거나 돌기를 마치고 곧바로
+        // 가만히 하는 동작(패드 위 쉬 자세·냄새 맡기·먹기 등)을 1.2초 만에 끊었음. 깨몽이 패드에서 쉬 자세·소리만 내고 흔적 없이
+        // 돌아섰다 다시 오기를 대여섯 번 되풀이한 원인 (영상 로그: '멈춤 지킴이: potty 3 - 1.2초 제자리', 걸음 없음)
+        if !anim.moving { noProgAt = min(now, noProgAt + gap); return }
         // 0.14.3: 4초 → 1.2초 (사용자: 4초 동안 움찔거리며 서 있는 것은 너무 김). 걸음은 1.2초면 가장 느린 걸음으로도 10cm 넘게, 제자리 돌기는 20° 넘게 감
         guard now - noProgAt > 1.2 else { return }
         // 다음 영상에서 까닭을 바로 짚게: 돌기 빠르기·몸 막기 되돌림·밀려남 화면 수를 함께 남김
@@ -1209,6 +1215,7 @@ final class Dog {
         begin(.idle, for: Double.random(in: 1...2))
     }
     private var noProgRevert = 0, noProgPush = 0
+    private var noProgLast: Double = 0
 
     /// 0.13.97 몸 막기 (모든 일 공통): 이 화면에 한 일(걷기·돌기·제자리 돌기·자리 맞추기·놀이 등 어떤 동작이든)이 몸을 물건 속으로
     /// 더 들어가게 했으면 되돌림. 돌기가 막히면 앞발(가슴) 또는 엉덩이를 축으로 돌아 봄 (벽 곁 개·고양이처럼 엉덩이를 돌려 방향을 바꿈).
