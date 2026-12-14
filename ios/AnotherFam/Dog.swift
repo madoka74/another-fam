@@ -1673,6 +1673,10 @@ final class Dog {
     private func begin(_ a: Act, for dur: Double = 0) {
         apSpot = nil; bowlPush = nil; escapeGoal = nil
         comeStop = nil; perchCalled = false          // 0.14.7: 부르기로 정한 값은 그 일을 시작한 뒤에 다시 넣음
+        // 0.14.8: 노리며 살금살금(stalk, 0.07m/s) 걷던 표시는 새 일마다 끔 — 노리던 일(장난감·벌레·깃털)이 그 일 안의 길로 끝나지 않고
+        // 다른 데서 끊기면(부름·멈춤 지킴이·다른 일 고르기 등) 켜진 채 남아, 그 뒤 모든 느린 걸음이 살금살금이 됐음
+        // (영상: 타샤 'scratch(scratcher) 0 · 걸음 stalk · 0.07m/s'로 스크래처까지 아주 천천히). 노리는 일은 단계마다 다시 켬
+        stalking = false
         if let t = target, t.base == "catwheel" { t.wheelDriven = false }          // 캣휠에서 다른 일로 — 바퀴는 천천히 멈춤
         plannedRim = 0; plannedVy = 0.8
         if a != .perch { upPlan = nil }
