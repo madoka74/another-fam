@@ -5249,7 +5249,9 @@ final class Dog {
         switch act {
         case .sleep, .eat, .drink, .nurse, .potty, .held, .fall, .trick, .tug, .petted, .heel: return .hard
         case .idle, .wander, .watch, .ask, .come, .greet, .hand: return .free
-        case .perch: return (onPerch != nil && phase == 4) ? .light : .hard        // 오르내리는 중엔 듣지 못함
+        // 0.14.8: 아직 바닥을 걸어 오를 자리로 가는 중(0·1·2·10 단계)이면 바닥에 있는 것과 같음 — 0.14.7 은 perch 일이면 바닥에 앉아 있어도
+        // '높은 곳에 있음 → 모른 척'으로 툭툭·이리와를 다 무시했음 (영상: 깨몽이 내 곁 바닥에 앉은 채 perch 2, 툭툭 할 때마다 모른 척)
+        case .perch: return onGroundForPerch ? .free : ((onPerch != nil && phase == 4) ? .light : .hard)        // 오르내리는 중엔 듣지 못함
         default: return .light
         }
     }
@@ -5461,6 +5463,13 @@ final class Dog {
                 phase = 1
                 return
             }
+            // 0.14.8: 스스로 내 곁(앉은 내 옆 자리)으로 오를 때도 같은 뛸 자리 찾기를 먼저 — 찾으면 그 자리에서, 못 찾으면 전과 같은 길로.
+            // 0.14.7 은 툭툭만 바꿔, 혼자 오르기는 여전히 '오르기: 내려앉을 자리·뛰는 길이 내 몸에 걸려 그만둠'을 되풀이했음 (영상)
+            if !perchCalled, pc.stair == 0, !pc.lap, let a = perchAim, s.userDepth(SIMD2<Float>(a.x, a.z), 0.6) > -0.1, let tk = calledTakeoff(pc, aim: a) {
+                perchSpot = tk
+                phase = 1
+                return
+            }
             // 면 가장자리 앞 바닥으로 — 오를 자리(내 곁)가 있으면 그 자리에서 가장 가까운 가장자리 앞
             var want: SIMD2<Float>
             if let a = perchAim {
@@ -5519,9 +5528,15 @@ final class Dog {
                 if perchCalled && pc.stair == 0 { seatFallback("툭툭: 뛸 자리로 못 감"); return }      // 0.14.7
                 dbg("오르기: 뛸 자리로 못 감"); perchGoal = nil; perchAim = nil; begin(.idle, for: 1); return
             }
-            if r == 1 { phase = 2 }
+            if r == 1 { phase = 2; actT = 0 }
         case 2:
-            if !face(perchAim ?? pc.center, dt, rate: 4) { return }
+            // 0.14.8: 앉은 채 이 단계에 오면 face() 는 34~63° 어긋남에서 일어서지도 돌지도 않고 '아직'만 돌려줘 끝없이 앉아 있었음
+            // (영상: 깨몽 perch 2 · sit 로 9초 넘게 그대로). 먼저 일어서고, 3초 안에 못 맞추면 그대로 다음 단계(10 — 뛰기 전 turnTo 가 마저 돎)
+            if anim.posture != standName && !anim.moving {
+                if !anim.busy && !baby { anim.setPosture(standName) }
+                if actT < 3 { return }
+            }
+            if !face(perchAim ?? pc.center, dt, rate: 4) && actT < 3 { return }
             let h = pc.center.y - fy
             // 0.13.83: 붙여 둔 계단 — 뛰기엔 높거나 노견·강아지(계단이 있으면 늘)면 계단 앞으로 가서 한 칸씩
             if pc.stair == 0, h > jumpUpMax() || !cat || stage == .senior, let st = stairUp(pc) {
