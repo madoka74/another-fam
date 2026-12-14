@@ -1188,8 +1188,9 @@ final class Dog {
         let now = s.now
         let exempt: [Act] = [.held, .fall, .sleep, .heel, .hand, .trick, .tug, .social, .nurse, .petted]
         let wheel = act == .scratch && target?.base == "catwheel"
+        let tunnelOut = act == .scratch && target?.base == "tunnel" && phase == 6       // 0.14.8: 터널 나가기는 스스로 막힘을 봄
         let young = baby || stage.rawValue < Stage.social.rawValue
-        if anim.moving && !exempt.contains(act) && !wheel && !young && hopMove == nil && lunge == nil { noProgTry = now }
+        if anim.moving && !exempt.contains(act) && !wheel && !tunnelOut && !young && hopMove == nil && lunge == nil { noProgTry = now }
         // 0.14.3: 느린 걸음(살금살금 0.06m/s 남짓)은 1.2초에 몇 cm 만 가므로, 걸음 빠르기의 40% 를 '움직였다'로 봄 (돌기 걸음은 그대로)
         var reach: Float = 0.06 + 0.04 * g
         if let gn = anim.gait, !gn.hasPrefix("pivot") { reach = min(reach, max(0.02, 0.4 * abs(anim.gaitSpeed(gn)) * 1.2)) }
@@ -2777,6 +2778,7 @@ final class Dog {
     // MARK: 행동 한 걸음
     private func step(_ dt: Float) {
         if escapeDoor != nil { escapeStep(dt); return }
+        tunnelRescue()
         if checkTrapped() { return }
         if pickTarget != nil && !pickStarted { pickApproach(dt); if pickTarget != nil { return } }
         let now = s.now
@@ -5969,6 +5971,36 @@ final class Dog {
     private var ballHit = false, ballNear: Float = 9, ballNearV = SIMD3<Float>(0, 0, 0), ballMiss = 0, ballFix = SIMD2<Float>(0, 0), kibTries = 0
     private var nipNext: Double = 0, nipCalmUntil: Double = 0, nipPhase = 0
     private var tunnelSide: Float = 1, tunnelHide = false
+    private var tunnelFlip = false, tunnelBest: Float = 9, tunnelBestAt: Double = 0
+
+    /// 0.14.8 터널 안에 몸이 든 채 터널 일이 아닌 다른 일이 되면(드나들다 시간이 다 됨·멈춤 지킴이·부름 등) 터널 벽이 다시 '단단한 물건'이 되어
+    /// 모든 걸음·동작이 '몸이 끼어 못 감'·'물건·벽에 닿아 하지 않음'으로 막혀 꺼내 줄 때까지 꼼짝 못 했음
+    /// (영상: 타샤가 터널 입구 안에서 perch 1 → toy 0 → social 0 으로 일만 바뀌며 0.00 m/s, 로그 '길: 몸이 끼어 못 감'·'오르기: 뛸 자리로 못 감').
+    /// 몸 가운데가 터널 통 안이면 터널 일로 되돌려 머리가 향한 쪽 입구 밖까지 곧게 걸어 나옴 (안에선 돌지 않음)
+    private func tunnelRescue() {
+        guard act != .held, act != .fall, onPerch == nil, hopMove == nil else { return }
+        if act == .scratch, let t = target, t.base == "tunnel" { return }
+        for t in s.props where t.base == "tunnel" && t.heldBy == nil && t.placed != nil {
+            guard abs(pos.y - t.pos.y) < 0.1 else { continue }
+            var az3 = t.entity.convert(direction: SIMD3<Float>(0, 0, 1), to: nil); az3.y = 0
+            guard simd_length(az3) > 1e-3 else { continue }
+            let az = simd_normalize(SIMD2<Float>(az3.x, az3.z)), ax = SIMD2<Float>(az.y, -az.x)
+            let d = xz - SIMD2<Float>(t.pos.x, t.pos.z)
+            let lz = simd_dot(d, az), lx = simd_dot(d, ax)
+            guard abs(lx) < Specs.tunnelFloorHalf + 0.06, abs(lz) < Specs.tunnelHalfLen + 0.04 else { continue }
+            let sd = simd_dot(SIMD2<Float>(sin(yaw), cos(yaw)), az)
+            let side: Float = abs(sd) > 0.3 ? (sd >= 0 ? 1 : -1) : (lz >= 0 ? 1 : -1)
+            if !pickStarted { pickTarget = nil }
+            thinking = false
+            target = t
+            begin(.scratch)
+            guard act == .scratch else { return }
+            tunnelSide = side; tunnelFlip = false; tunnelBest = 9; tunnelBestAt = s.now
+            phase = 6; actT = 0
+            dbg("터널: 안에서 멈춰 있어 앞으로 나감")
+            return
+        }
+    }
     /// 하우스에서 머물 시간 (0 이면 들어가면서 정함) · 노즈워크 다음 찾는 때 · 찾은 수 (0.13.83)
     private var houseStay: Double = 0
     private var snuffleNext: Double = 0, snuffleFound = 0
@@ -7201,6 +7233,37 @@ extension Dog {
                 if Bool.random(), pet.energy > 0.4 { phase = 0 }                   // 한 번 더
                 else { begin(.idle, for: 1.5) }
             }
+        case 6:
+            // 0.14.8 나가기 (tunnelRescue): 머리가 향한 쪽 입구 밖(몸이 다 나오는 자리)까지 곧게. 2초 동안 3cm 도 못 나가면(그쪽 끝이 실제 벽 등에 막힘)
+            // 반대쪽으로, 그래도 못 나가면 가까운 입구 밖으로 옮겨 놓음 (터널 안에 갇혀 있지 않게)
+            let goal = c + az * tunnelSide * (Specs.tunnelHalfLen + petBody.rear + 0.08)
+            let d = simd_distance(xz, goal)
+            if d < 0.04 { if anim.moving { anim.setGait(nil) }; begin(.idle, for: 1); return }
+            if d < tunnelBest - 0.03 { tunnelBest = d; tunnelBestAt = s.now }
+            if s.now - tunnelBestAt > 2 {
+                if !tunnelFlip { tunnelFlip = true; tunnelSide = -tunnelSide; tunnelBest = 9; tunnelBestAt = s.now; return }
+                let o1 = c + az * (Specs.tunnelHalfLen + petBody.rear + 0.08), o2 = c - az * (Specs.tunnelHalfLen + petBody.rear + 0.08)
+                let cand = [o1, o2].filter { roomStandOK($0) }.min { simd_distance($0, xz) < simd_distance($1, xz) } ?? (simd_distance(o1, xz) < simd_distance(o2, xz) ? o1 : o2)
+                pos.x = cand.x; pos.z = cand.y
+                if anim.moving { anim.setGait(nil) }
+                dbg("터널: 못 나와 입구 밖으로 옮김")
+                begin(.idle, for: 1); return
+            }
+            if anim.posture != standName { anim.setPosture(standName); return }
+            if anim.inTransition { return }
+            let want = atan2(goal.x - pos.x, goal.y - pos.z)
+            let dy = Q.adiff(want, yaw)
+            yaw += max(-2.5 * dt, min(2.5 * dt, dy))
+            if abs(dy) > 0.7 {
+                let young = baby || stage.rawValue < Stage.social.rawValue
+                let gp = young ? gaitName(0) : (dy > 0 ? "pivot_l" : "pivot_r")
+                if anim.gait != gp { anim.setGait(gp) }
+                return
+            }
+            if anim.gait != gaitName(0) { anim.setGait(gaitName(0)) }
+            let st = min(d, abs(anim.speed) * dt)
+            pos.x += (goal.x - xz.x) / d * st; pos.z += (goal.y - xz.y) / d * st
+            if s.now > fxGap["tunnel", default: 0] { fxGap["tunnel"] = s.now + 0.35; fx("rustle", gain: -24) }
         case 3:
             if Float.random(in: 0...1) < dt * 0.5 { fx("rustle", gain: -28) }
             if s.now < until { return }
