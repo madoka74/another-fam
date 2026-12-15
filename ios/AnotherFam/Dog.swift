@@ -2932,6 +2932,8 @@ final class Dog {
                 // 0.13.46: 견주는 높이는 '뿌리(발끝)'가 아니라 '받친 손(배 밑)' — 안고 있을 땐 다리가 손 아래로 10cm 남짓 늘어져, 손을 허벅지에 대고 놓아도
                 // 뿌리는 허벅지보다 낮아 몸 위로 안 봤음(바짝 붙여 손을 높이 들고 놓아야만 됐음). 손 높이 + 8cm 까지면 허벅지 위
                 if let bt = s.bodyTop(xz), bt > landY + 0.03, bt < pos.y + 0.105 * g * anim.growth.legY + 0.08 { landY = bt; landBody = true }
+                // 0.14.9: 해먹 틀 안에 내려놓으면 천 위로 (전엔 틀 기둥 꼭대기·충돌 상자 윗면 등 그 자리의 아무 면에 내려앉았음)
+                if !landBody, let hm = hammockBelow() { landY = hm.hammockSurface(xz) }
             }
             vy -= 9.8 * dt
             pos.y += vy * dt
@@ -2957,6 +2959,7 @@ final class Dog {
                     return
                 }
                 let hard = vy < -1.6
+                if let hm = hammockBelow(), landOnHammock(hm, hard: hard) { return }
                 let onStair = s.propPerches.contains { abs($0.center.y - landY) < 0.05 && simd_distance(SIMD2<Float>($0.center.x, $0.center.z), xz) < 0.3 }
                 if landY > fy + 0.12, !onStair, let q = wholeOn(SIMD3<Float>(pos.x, landY, pos.z), toward: nil) {
                     // 0.13.31: 몸이 면 가장자리에 반쯤 걸치면 면 안쪽으로 (몸 네 귀가 다 면 위에 오게). 안쪽으로 못 들이면(면이 몸보다 좁음) 바깥으로 비켜 바닥까지
@@ -5726,9 +5729,15 @@ final class Dog {
                         }
                         if perchLook != nil { phase = 11; actT = 0; return }
                         if let pp = perchPose, pp != "stand" { anim.setPosture(pp) }
-                    } else if pc.prop && pc.window && cat {
+                    } else if pc.prop, let hm = hammockAt(pc.center) {
+                        // 해먹 (0.14.9): 천 긴 쪽으로 돌아앉은 뒤 웅크림 — 뛰어온 방향 그대로 누워 몸이 천 짧은 쪽(30cm)으로 걸쳐 천 밖으로 나갔고,
+                        // 처짐이 몸 테두리에 맞춰 깊어져 가운데가 3cm 남짓 떠 보였음 (긴 쪽이면 1cm 남짓)
                         // 창가 해먹 (0.13.84): 햇볕 쬐며 바깥 구경 → 웅크려 낮잠 (3~10분)
-                        anim.setPosture(Bool.random() ? "loaf" : "curl"); until = s.now + Double.random(in: 180...600)
+                        until = s.now + Double.random(in: pc.window && cat ? 180...600 : (cat ? 60...200 : 30...120))
+                        perchPose = cat ? (Bool.random() ? "loaf" : "curl") : (Bool.random() ? "rest" : "curl")
+                        perchLook = pos + hammockLong(hm) * 0.5
+                        phase = 11; actT = 0
+                        return
                     } else {
                         anim.setPosture((cat ? ["loaf", "curl", "sit", "down"] : ["rest", "curl", "sit", "sploot"]).randomElement() ?? "rest"); until = s.now + Double.random(in: cat ? 60...200 : 30...120)
                     }
@@ -5804,6 +5813,19 @@ final class Dog {
             toP = SIMD3<Float>(perchSpot.x, fy, perchSpot.y)
             onPerch = nil
             phase = 6; actT = 0
+        case 13:
+            // 0.14.9 해먹에 내려놓임: 처진 천을 따라 천 가운데로 미끄러져 들어가며(0.8초 남짓) 천 긴 쪽으로 돌아누움 — 높이는 천을 따라
+            guard let hg = hamGoal, let hm = hammockAt(pc.center) else { hamGoal = nil; phase = 4; return }
+            let k = min(1, dt * 3.5)
+            let dv = hg.c - xz, da = Q.adiff(hg.yaw, yaw)
+            pos.x += dv.x * k; pos.z += dv.y * k
+            yaw += da * k
+            pos.y = hm.hammockSurface(xz)
+            if (simd_length(dv) < 0.005 && abs(da) < 0.03) || actT > 2.5 {
+                pos.x = hg.c.x; pos.z = hg.c.y; yaw = hg.yaw; pos.y = hm.hammockSurface(xz)
+                hamGoal = nil
+                phase = 4
+            }
         case 11:
             // 가구 위에서 트인 쪽으로 돌아선 뒤 앉음 (0.13.63)
             if let t = perchLook, actT < 0.05, !perchBodyFits(atan2(t.x - pos.x, t.z - pos.z)) { perchLook = nil }     // 0.13.80: 돌아앉으면 곁 기둥에 묻힘 → 그대로
@@ -5927,6 +5949,48 @@ final class Dog {
             return simd_distance(SIMD2<Float>(b.x, b.z), SIMD2<Float>(c.x, c.z)) < 0.24 && abs(b.y - c.y) < 0.1
         }
     }
+    /// 떨어지는 몸 아래에 있는 해먹 (틀 52×42cm 안, 천보다 위) — 0.14.9
+    private func hammockBelow() -> Prop? {
+        s.props.first { p in
+            guard p.base == "hammock", p.heldBy == nil, p.entity.isEnabled else { return false }
+            let l = p.entity.convert(position: pos, from: nil)
+            return abs(l.x) < 0.26 && abs(l.z) < 0.21 && l.y > Specs.hammockBed - 0.06
+        }
+    }
+    /// 해먹 천의 긴 쪽 (세계, 수평) — 지금 보는 쪽에 가까운 방향
+    private func hammockLong(_ hm: Prop) -> SIMD3<Float> {
+        var ax = hm.entity.convert(direction: SIMD3<Float>(Specs.slingHalf.x >= Specs.slingHalf.y ? 1 : 0, 0, Specs.slingHalf.x >= Specs.slingHalf.y ? 0 : 1), to: nil)
+        ax.y = 0
+        ax = simd_length(ax) > 1e-4 ? simd_normalize(ax) : SIMD3<Float>(1, 0, 0)
+        return simd_dot(ax, fwd) >= 0 ? ax : -ax
+    }
+    /// 사람이 해먹 위에 내려놓음 (0.14.9): 천에 내려앉은 뒤, 처진 천을 따라 몸이 천 가운데로 미끄러져 들어가며 천의 긴 쪽으로 돌아누움 (perch 13).
+    /// 전엔 놓인 자리·방향 그대로(가장자리에 반쯤 걸치면 면 안쪽으로 몇 cm만) 앉아, 몸이 천 가장자리·틀 위로 비스듬히 나가 보였음.
+    /// 천 가운데 누운 자리가 이미 다른 팸 차지면 그 자리에서 (앉기만)
+    private func landOnHammock(_ hm: Prop, hard: Bool) -> Bool {
+        let bed = hm.entity.convert(position: SIMD3<Float>(0, Specs.hammockBed, 0), to: nil)
+        guard let pc = s.propPerches.first(where: { $0.prop && $0.stair == 0 && simd_distance($0.center, bed) < 0.1 }) else { return false }
+        let taken = others.contains { o in o.perchedAt.map { simd_distance($0, pc.center) < 0.12 } ?? false }
+        pos.y = hm.hammockSurface(xz)
+        fx("thump", gain: hard ? -18 : -28)
+        onPerch = pc; perchGoal = pc; perchWhines = 0
+        if let cell = s.room.nav.nearest(pos.x, pos.z, r: 10) { perchSpot = s.room.nav.center(cell) }
+        else {
+            let u = SIMD2<Float>(s.userPos.x, s.userPos.z) - xz
+            perchSpot = xz + (simd_length(u) > 0.01 ? simd_normalize(u) : SIMD2<Float>(0, 1)) * 0.45
+        }
+        begin(.perch)
+        let la = hammockLong(hm)
+        hamGoal = taken ? nil : (SIMD2<Float>(pc.center.x, pc.center.z), atan2(la.x, la.z))
+        phase = 13; actT = 0
+        until = s.now + Double.random(in: cat && pc.window ? 120...400 : 30...120)
+        anim.setPosture(baby ? "newborn" : (taken ? "sit" : (cat ? (Bool.random() ? "loaf" : "curl") : (Bool.random() ? "rest" : "down"))))
+        if hard { anim.play(g < 0.7 ? "plop" : "startle"); say(baby ? "mewl" : "yip", gain: -10); pet.love = max(0, pet.love - 0.05) }
+        dbg("해먹에 놓임 — \(taken ? "자리 있음, 그대로" : "가운데로")")
+        return true
+    }
+    /// 해먹 가운데로 미끄러져 들어갈 자리·방향 (perch 13)
+    private var hamGoal: (c: SIMD2<Float>, yaw: Float)?
     /// 뛰는 몸 옮김 시각 (뜨기 시작·공중·끝) — 뛰어오르기 .34/.44/1.2, 계단 한 칸 .10/.22/.55 (0.13.83)
     private var hopLift: Float = 0.34, hopAir: Float = 0.44, hopEnd: Float = 1.2
     /// 높이 차에 맞는 뛰기 동작: 20cm 안은 계단 한 칸 디디기, 그 위는 뛰어오르기·뛰어내리기
