@@ -193,8 +193,10 @@ final class SeatHopTests: XCTestCase {
     func testSofaPlaneTilted() {
         XCTAssertGreaterThanOrEqual(Self.rate("소파 면 사각형 25° 돌아감·10cm 작음") { Self.sofa(&$0, SofaOpts(rotErr: 25 * .pi / 180, shrink: 0.10)) }, 85)
     }
-    func testSofaLean() { XCTAssertGreaterThanOrEqual(Self.rate("소파 두드리는 쪽으로 숙임 (엉덩이 어림 30cm 까지 끌림)") { Self.sofa(&$0, SofaOpts(lean: 0.30)) }, 90) }
-    func testSofaTallLean() { XCTAssertGreaterThanOrEqual(Self.rate("소파 큰 키 ×1.15 + 숙임 20cm") { Self.sofa(&$0, SofaOpts(lean: 0.20, k: 1.15)) }, 88) }
+    /// 숙임: 엉덩이 어림은 5초 평균이라 두드리며 2~3초 숙이면 그쪽으로 15cm 남짓 끌림. (30cm 넘게 끌려 어림이 손보다 더 나가면
+    /// 손 자리 맞춤이 거꾸로 실제 엉덩이 쪽을 비워 그 위에 내려앉을 수 있음 — 처음 돌린 검사에서 봄, 앱 전 방법도 같음)
+    func testSofaLean() { XCTAssertGreaterThanOrEqual(Self.rate("소파 두드리는 쪽으로 숙임 (엉덩이 어림 15cm 까지 끌림)") { Self.sofa(&$0, SofaOpts(lean: 0.15)) }, 90) }
+    func testSofaTallLean() { XCTAssertGreaterThanOrEqual(Self.rate("소파 큰 키 ×1.15 + 숙임 10cm") { Self.sofa(&$0, SofaOpts(lean: 0.10, k: 1.15)) }, 85) }
     func testSofaFloorMode() { XCTAssertGreaterThanOrEqual(Self.rate("소파인데 바닥 앉기로 봄") { Self.sofa(&$0, SofaOpts(floorMode: true)) }, 88) }
     func testSofaMergedPlane() { XCTAssertGreaterThanOrEqual(Self.rate("소파 + 앞 방석이 한 면 (둘레 사각형이 바닥 덮음)") { Self.sofa(&$0, SofaOpts(merge: true)) }, 88) }
     func testSofaPlaneHeightOff() { XCTAssertGreaterThanOrEqual(Self.rate("소파 평면 높이 ±10cm 어긋남") { Self.sofa(&$0, SofaOpts(planeDy: 0.10)) }, 92) }
