@@ -490,6 +490,18 @@ final class PlaySession {
         guard let below = surfaceBelow(SIMD3<Float>(c.x, y, c.y), from: y - 0.03, roomOnly: true), y - below < 0.35 else { return nil }
         return Perch(center: SIMD3<Float>(c.x, y, c.y), ax: SIMD3<Float>(sd.x, 0, sd.y), az: SIMD3<Float>(f.x, 0, f.y), half: SIMD2<Float>(0.15, 0.12), lap: true)
     }
+    /// 무릎 자리(lapPerch)가 없는 까닭 — 로그용 (0.14.10: 툭툭 영상에서 한 번도 '→ 무릎으로'가 없어 까닭을 남김). nil 이면 무릎 자리 있음
+    var lapWhyNot: String? {
+        guard userMode != 0 else { return "선 자세로 봄" }
+        guard now - userModeAt > 5 else { return "앉은 지 5초 안" }
+        guard room.floorY != nil else { return "바닥 모름" }
+        if userMode == 1 && seatY == nil { return "앉은 면 높이 모름" }
+        let f = SIMD2<Float>(sin(bodyYaw), cos(bodyYaw))
+        let c = hipXZ + f * (userMode == 2 ? 0.30 : 0.20) * bodyK
+        guard let y = bodyTop(c) else { return "무릎 높이 모름" }
+        guard let below = surfaceBelow(SIMD3<Float>(c.x, y, c.y), from: y - 0.03, roomOnly: true), y - below < 0.35 else { return "무릎 밑 면 없음" }
+        return nil
+    }
 
     /// 산책·탐험 세계가 보이는 동안: 현실 면(소파·스툴)이 그 자리 가상 사물의 윗면 높이와 맞을 때만 (0.13.44) — 저장한 가구 높이와
     /// 다르면 팸이 가상 사물 속(윗면 아래)에 파묻혀 보였음. 가상 선반은 늘 됨

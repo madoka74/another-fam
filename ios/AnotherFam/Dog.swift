@@ -172,6 +172,10 @@ final class Dog {
     private var recallResAt: Double = -99
     private var comeStop: Float?
     private var perchCalled = false
+    /// 0.14.10 앉은 내 곁 자리로 뛸 계획 (seatHop — FamCore/SeatHop): 면 가운데·뛸 자리·내려앉을 자리(실제 면 높이)·두드린 곳
+    private var hopPlan: (pc: SIMD3<Float>, takeoff: SIMD2<Float>, land: SIMD3<Float>, tap: SIMD2<Float>?)?
+    private var hopRetried = false                  // 뛰기 직전 검사에 걸려 그 자리에서 다시 계획했나 (한 번만)
+    private var perchTapY: Float?                   // 툭툭 두드린 곳 아래 실제 면(스캔 그물) 높이
     /// 지금 정 (0.13.98 — 톡톡 부름에 누가 올지)
     var bondNow: Float { pet.bond }
     /// 공용 살림까지 보이는 내 상태 (보관함 수 등 읽기용)
@@ -1680,6 +1684,7 @@ final class Dog {
     private func begin(_ a: Act, for dur: Double = 0) {
         apSpot = nil; bowlPush = nil; escapeGoal = nil
         comeStop = nil; perchCalled = false          // 0.14.7: 부르기로 정한 값은 그 일을 시작한 뒤에 다시 넣음
+        hopPlan = nil; hopRetried = false; perchTapY = nil
         // 0.14.8: 노리며 살금살금(stalk, 0.07m/s) 걷던 표시는 새 일마다 끔 — 노리던 일(장난감·벌레·깃털)이 그 일 안의 길로 끝나지 않고
         // 다른 데서 끊기면(부름·멈춤 지킴이·다른 일 고르기 등) 켜진 채 남아, 그 뒤 모든 느린 걸음이 살금살금이 됐음
         // (영상: 타샤 'scratch(scratcher) 0 · 걸음 stalk · 0.07m/s'로 스크래처까지 아주 천천히). 노리는 일은 단계마다 다시 켬
@@ -5132,22 +5137,16 @@ final class Dog {
         // 면이 몸에 비해 좁으면 (앉을 만큼도 안 되면) 오르지 않음
         let w = 2 * min(pc.half.x, pc.half.y), l = 2 * max(pc.half.x, pc.half.y)
         guard w >= 0.18 * g + 0.02, l >= 0.26 * g + 0.04 else { seatFallback("툭툭: 그 자리는 좁음"); return }
-        // 0.14.2: 내 곁(앉은 엉덩이 둘레)을 두드렸으면 팸 몸이 들어갈 만큼 내게서 비킨 자리에 내려앉음
-        var aim = q2
-        if s.userDepth(aim, 0.10 * g) > -0.03 {
-            aim = s.outsideUser(aim, 0.10 * g + 0.04, side: xz)
-            let d = SIMD3<Float>(aim.x, pc.center.y, aim.y) - pc.center
-            let mx = max(0, pc.half.x - 0.08 * g), mz = max(0, pc.half.y - 0.08 * g)
-            let lx = max(-mx, min(mx, simd_dot(d, pc.ax))), lz = max(-mz, min(mz, simd_dot(d, pc.az)))
-            let p = pc.center + pc.ax * lx + pc.az * lz
-            aim = SIMD2<Float>(p.x, p.z)
-            if s.userDepth(aim, 0.10 * g) > -0.02 { seatFallback("툭툭: 자리 위 내 곁에 설 틈 없음"); return }
-        }
-        onPerch = nil; perchGoal = pc; perchAim = SIMD3<Float>(aim.x, pc.center.y, aim.y)
+        // 0.14.10: 내게서 비킨 내려앉을 자리·뛸 자리는 perch 0단계 seatHop 이 한꺼번에 정함 (손이 닿은 자리로 몸 어림을 맞춰서).
+        // 0.14.2~0.14.9 는 여기서 겨눈 자리를 내 몸 밖으로 밀어 두고(못 밀면 '자리 위 내 곁에 설 틈 없음') 뛸 자리는 따로 찾았음.
+        // 디딜 면 높이는 두드린 곳 아래 실제 스캔 그물로 잼 — 인식된 평면 높이와 몇 cm 어긋나면 전엔 디딜 곳을 못 찾았음
+        let tapY = s.surfaceBelow(q, from: q.y + 0.10)
+        onPerch = nil; perchGoal = pc; perchAim = SIMD3<Float>(q.x, pc.center.y, q.z)
         begin(.perch)
         guard act == .perch else { return }
         perchCalled = true
-        dbg("툭툭: 자리 위로")
+        perchTapY = tapY.flatMap { abs($0 - pc.center.y) < 0.14 ? $0 : nil }
+        dbg("툭툭: 자리 위로" + (perchTapY.map { String(format: " (면 높이 차 %+.0fcm)", ($0 - pc.center.y) * 100) } ?? " (두드린 곳 면 높이 못 잼)"))
     }
 
     /// 0.14.7 툭툭으로 부른 자리로 못 갈 때 (좁음·못 오름·뛸 길이 내 몸에 걸림 등): 그만두지 않고 — 내가 앉아 있고 무릎에 오를 수 있으면
@@ -5161,75 +5160,68 @@ final class Dog {
             return
         }
         let fy = s.room.floorY ?? pos.y
-        if let lap = s.lapPerch, canClimb(lap, fy), Float.random(in: 0..<1) < (cat ? 0.75 : (cocker ? 0.45 : 0.65)) {
-            perchGoal = lap; perchAim = nil
-            begin(.perch)
-            if act == .perch { dbg("\(why) → 무릎으로"); return }
-        }
+        var lapNote: String
+        if let lap = s.lapPerch {
+            if !canClimb(lap, fy) { lapNote = " (무릎은 못 오를 높이)" }
+            else if Float.random(in: 0..<1) < (cat ? 0.75 : (cocker ? 0.45 : 0.65)) {
+                perchGoal = lap; perchAim = nil
+                begin(.perch)
+                if act == .perch { dbg("\(why) → 무릎으로"); return }
+                lapNote = ""
+            } else { lapNote = " (이번엔 무릎 안 고름)" }
+        } else { lapNote = " (무릎 자리 없음: \(s.lapWhyNot ?? "?"))" }        // 0.14.10: 영상에서 한 번도 무릎으로 안 와서 까닭을 남김
         perchGoal = nil; perchAim = nil
         begin(.come); phase = 0
-        dbg("\(why) → 내 곁으로")
+        dbg("\(why) → 내 곁으로\(lapNote)")
     }
 
-    /// 0.14.7 툭툭으로 부른 면 위 내 곁(aim)으로 뛰어오를 자리: 면 네 가장자리 앞 바닥을 가장자리를 따라 8cm씩 옮겨 가며, 그 자리에서 aim 쪽으로 뛰면
-    /// 내려앉을 곳(perchStep 2단계와 같은 셈)과 뛰는 길 가운데가 내 몸(앉은 사람 몸 어림)에 걸리지 않는 곳을 찾음 — 팸에게 가깝고 겨눈 자리 가까이 내려앉는 곳 먼저.
-    /// 0.14.0·0.14.2 는 내려앉을 자리만 내게서 비키고 뛸 자리는 그 앞(막히면 옆)으로 골라, 대각선으로 뛰는 길이 내 다리 자리를 지나
-    /// 뛰기 직전 검사에 걸려 아무 말 없이 그만뒀음 (영상: '톡톡: 자리 위로' 뒤 '오르기: 내려앉을 자리·뛰는 길이 내 몸에 걸려 그만둠')
-    private func calledTakeoff(_ pc: Perch, aim: SIMD3<Float>) -> SIMD2<Float>? {
+    /// 0.14.10 앉은 내 곁 자리로 뛸 계획 — 계산은 FamCore SeatHop.plan (자동 검사 SeatHopTests 가 같은 함수를 여러 자리로 돌림).
+    /// 여기선 이 방의 길찾기 칸(갈 수 있는 바닥)·스캔 그물(디딜 면, 뛰는 길의 팔걸이·등받이)·벽과 내 몸 어림을 넣어 줌.
+    /// 0.14.7~0.14.9 의 calledTakeoff(면 사각형 가장자리 앞 바닥에서 뛸 자리부터 찾고 내려앉을 자리는 다른 함수로 다시 셈)를 바꿈
+    private func seatHop(_ pc: Perch, aim: SIMD3<Float>, tap: Bool, tally: inout SeatHop.Tally) -> (pc: SIMD3<Float>, takeoff: SIMD2<Float>, land: SIMD3<Float>, tap: SIMD2<Float>?)? {
         let nav = s.room.nav
         let ex0 = nav.extra
         nav.extra = []
         defer { nav.extra = ex0 }
-        let c2 = SIMD2<Float>(pc.center.x, pc.center.z)
+        let fy = s.room.floorY ?? pos.y
         let a2 = SIMD2<Float>(aim.x, aim.z)
-        var cands: [(q: SIMD2<Float>, t: SIMD3<Float>, sc: Float)] = []
-        let edges: [(SIMD3<Float>, Float, Float)] = [(pc.ax, pc.half.x, pc.half.y), (-pc.ax, pc.half.x, pc.half.y), (pc.az, pc.half.y, pc.half.x), (-pc.az, pc.half.y, pc.half.x)]
-        for (ax, ex, ey) in edges {
-            let o3 = SIMD2<Float>(ax.x, ax.z)
-            guard simd_length(o3) > 1e-3 else { continue }
-            let o = simd_normalize(o3)
-            let tan = SIMD2<Float>(-o.y, o.x)
-            let along = simd_dot(a2 - c2, tan)
-            for k in -6...6 {
-                let sl = along + Float(k) * 0.08
-                if abs(sl) > ey + 0.12 { continue }
-                let want = c2 + o * (ex + 0.22) + tan * sl
-                guard let cell = nav.nearest(want.x, want.y, r: 2) else { continue }
-                let q = nav.center(cell)
-                if simd_distance(q, want) > 0.15 { continue }
-                if !(!nav.ready || nav.open || nav.walkable(q.x, q.y)) { continue }
-                if userDepth(q) > 0 { continue }
-                if let m = nav.mask, m.crossesWall(q, c2) { continue }
-                // perchStep 2단계와 같은 셈: q 에서 aim 쪽으로, 면 가장자리에서 몸 반 길이 + 10cm 안쪽
-                let v = a2 - q
-                let hl = max(1e-3, simd_length(v))
-                let dir = v / hl
-                var edgeK = hl
-                var kk: Float = 0
-                while kk < hl {
-                    let p3 = SIMD3<Float>(q.x + dir.x * kk, pc.center.y, q.y + dir.y * kk) - pc.center
-                    if abs(simd_dot(p3, pc.ax)) < pc.half.x && abs(simd_dot(p3, pc.az)) < pc.half.y { edgeK = kk; break }
-                    kk += 0.02
-                }
-                if edgeK > 0.45 { continue }                    // 가장자리까지 너무 멀리 비스듬히 뛰지 않음
-                let land = min(hl, edgeK + 0.13 * g + 0.10)
-                let t = SIMD3<Float>(q.x + dir.x * land, pc.center.y, q.y + dir.y * land)
-                let t2 = SIMD2<Float>(t.x, t.z)
-                // 뛰기 직전 검사(내려앉을 자리 -0.02, 길 가운데 0)보다 2cm 넉넉히 — 뛸 자리에 서면 몇 cm 어긋날 수 있음
-                if s.userDepth(t2, 0.10 * g) > -0.04 || s.userDepth((q + t2) * 0.5, 0.08 * g) > -0.02 { continue }
-                cands.append((q, t, simd_distance(q, xz) + 0.8 * simd_distance(t2, a2)))
+        let rect = SeatHop.Rect(c: SIMD2<Float>(pc.center.x, pc.center.z), ax: SIMD2<Float>(pc.ax.x, pc.ax.z), az: SIMD2<Float>(pc.az.x, pc.az.z), half: pc.half)
+        let tap2: SIMD2<Float>? = tap ? a2 : nil
+        let caps = hopCaps(tap2)
+        // 디딜 면 높이: 두드린 곳(혼자 오를 땐 겨눈 자리) 아래 실제 스캔 높이와 인식된 평면 높이 사이를 모두 받아 줌
+        let py = pc.center.y
+        let measured: Float? = tap ? perchTapY : s.surfaceBelow(SIMD3<Float>(aim.x, py, aim.z), from: py + 0.12).flatMap { abs($0 - py) < 0.12 ? $0 : nil }
+        let refY = measured ?? py
+        let lo = min(refY, py) - 0.04, top = max(refY, py) + 0.09
+        func surf(_ p: SIMD2<Float>) -> Float? { s.surfaceBelow(SIMD3<Float>(p.x, top, p.y), from: top) }
+        func on(_ p: SIMD2<Float>) -> Bool { (surf(p) ?? -99) > lo }
+        let scanned = nav.ready && !nav.open
+        func floorCell(_ p: SIMD2<Float>) -> Bool { scanned ? nav.walkable(p.x, p.y) : !rect.inside(p, inset: -0.10) }
+        func hopOK(_ q: SIMD2<Float>, _ w: SIMD2<Float>) -> Bool {
+            if jumpBlocked(SIMD3<Float>(q.x, fy, q.y), SIMD3<Float>(w.x, refY, w.y)) { return false }
+            // 팔걸이·등받이처럼 내려앉을 면보다 18cm 넘게 높은 것을 넘어 뛰지 않음
+            for t: Float in [0.35, 0.65] {
+                let p = q + (w - q) * t
+                if let y = s.surfaceBelow(SIMD3<Float>(p.x, refY + 0.6, p.y), from: refY + 0.6, roomOnly: true), y > refY + 0.18 { return false }
             }
+            return true
         }
-        cands.sort { $0.sc < $1.sc }
-        for c in cands.prefix(6) {
-            // 실제로 디딜 면 (perchStep 2단계와 같은 함수) 이 내 몸에 걸리지 않는지 한 번 더
-            let w: SIMD3<Float>? = pc.shelf ? (landFree(c.t) ? c.t : nil) : landing(pc, near: c.t)
-            guard let w = w else { continue }
-            let w2 = SIMD2<Float>(w.x, w.z)
-            if s.userDepth(w2, 0.10 * g) > -0.04 || s.userDepth((c.q + w2) * 0.5, 0.08 * g) > -0.02 { continue }
-            return c.q
+        func supportOK(_ w: SIMD2<Float>, _ d: SIMD2<Float>, _ nearTap: Bool) -> Bool {
+            guard on(w), landFree(SIMD3<Float>(w.x, refY, w.y)) else { return false }
+            for ax in [d, rect.long] {
+                let n = SeatHop.paws(w, dir: simd_normalize(ax), g: g).filter(on).count
+                if n == 4 || (nearTap && n >= 3) { return true }
+            }
+            return false
         }
-        return nil
+        guard let p = SeatHop.plan(rect: rect, aim: a2, tap: tap2, g: g, pet: xz, caps: caps,
+                                   floor: floorCell, hop: hopOK, support: supportOK, tally: &tally) else { return nil }
+        let ly = surf(p.land).map { max($0, lo) } ?? refY
+        return (pc.center, p.takeoff, SIMD3<Float>(p.land.x, ly, p.land.y), tap2)
+    }
+    /// 내 몸 어림 (툭툭이면 손이 닿은 자리로 맞춤 — SeatHop.fitCaps)
+    private func hopCaps(_ tap: SIMD2<Float>?) -> [SeatHop.Cap] {
+        SeatHop.fitCaps(s.userCaps.map { SeatHop.Cap($0.a, $0.b, $0.r) }, tap: tap, g: g)
     }
 
     /// 0.14.7 부르기·툭툭 결과대로 움직임 (patCall 의 반쯤 오기·옴은 따로)
@@ -5484,19 +5476,18 @@ final class Dog {
                 phase = 1
                 return
             }
-            // 0.14.7: 툭툭으로 부른 자리(내 곁)면 뛰는 길·내려앉을 자리가 내 몸에 걸리지 않는 뛸 자리를 먼저 찾음 — 없으면 무릎이나 내 곁으로
-            if perchCalled, pc.stair == 0, !pc.lap, let a = perchAim {
-                guard let tk = calledTakeoff(pc, aim: a) else { seatFallback("툭툭: 그 자리로 뛸 길이 내 몸에 걸림"); return }
-                perchSpot = tk
-                phase = 1
-                return
-            }
-            // 0.14.8: 스스로 내 곁(앉은 내 옆 자리)으로 오를 때도 같은 뛸 자리 찾기를 먼저 — 찾으면 그 자리에서, 못 찾으면 전과 같은 길로.
-            // 0.14.7 은 툭툭만 바꿔, 혼자 오르기는 여전히 '오르기: 내려앉을 자리·뛰는 길이 내 몸에 걸려 그만둠'을 되풀이했음 (영상)
-            if !perchCalled, pc.stair == 0, !pc.lap, let a = perchAim, s.userDepth(SIMD2<Float>(a.x, a.z), 0.6) > -0.1, let tk = calledTakeoff(pc, aim: a) {
-                perchSpot = tk
-                phase = 1
-                return
+            // 0.14.10: 앉은 내 곁 자리 (툭툭으로 부른 자리, 혼자 내 곁에 오를 때) — 내려앉을 자리부터 정하는 seatHop. 정한 계획은 뛸 때까지 그대로 씀.
+            // 툭툭은 못 찾으면 까닭별 수와 함께 무릎이나 내 곁으로. 혼자 오르기는 못 찾으면 전과 같은 길(아래)로
+            if pc.stair == 0, !pc.lap, let a = perchAim, perchCalled || s.userDepth(SIMD2<Float>(a.x, a.z), 0.6) > -0.1 {
+                var t = SeatHop.Tally()
+                if let hp = seatHop(pc, aim: a, tap: perchCalled, tally: &t) {
+                    hopPlan = hp
+                    perchSpot = hp.takeoff
+                    phase = 1
+                    return
+                }
+                if perchCalled { seatFallback("툭툭: 뛸 자리 못 찾음 (\(t.text))"); return }
+                dbg("오르기: 내 곁 뛸 자리 못 찾음 (\(t.text)) — 전 방법으로")
             }
             // 면 가장자리 앞 바닥으로 — 오를 자리(내 곁)가 있으면 그 자리에서 가장 가까운 가장자리 앞
             var want: SIMD2<Float>
@@ -5564,7 +5555,7 @@ final class Dog {
                 if !anim.busy && !baby { anim.setPosture(standName) }
                 if actT < 3 { return }
             }
-            if !face(perchAim ?? pc.center, dt, rate: 4) && actT < 3 { return }
+            if !face(hopPlan?.land ?? perchAim ?? pc.center, dt, rate: 4) && actT < 3 { return }
             let h = pc.center.y - fy
             // 0.13.83: 붙여 둔 계단 — 뛰기엔 높거나 노견·강아지(계단이 있으면 늘)면 계단 앞으로 가서 한 칸씩
             if pc.stair == 0, h > jumpUpMax() || !cat || stage == .senior, let st = stairUp(pc) {
@@ -5591,6 +5582,23 @@ final class Dog {
                 fromP = pos; toP = pc.center
                 plannedRim = Fit.hopRim(petBody, from: pos, to: toP, items: propItems()) ?? up.rim
                 upPlan = nil
+                phase = 10; actT = 0
+                return
+            }
+            // 0.14.10: seatHop 으로 정한 계획대로 — 지금 선 자리에서 같은 검사(SeatHop.jumpClear)·다른 팸·벽만 다시 봄. 걸리면 이 자리에서 한 번 다시 계획
+            if let hp = hopPlan, simd_distance(hp.pc, pc.center) < 0.01, !pc.lap, pc.stair == 0 {
+                hopPlan = nil
+                var why: String?
+                if !SeatHop.jumpClear(hopCaps(hp.tap), from: xz, land: SIMD2<Float>(hp.land.x, hp.land.z), g: g) { why = "뛰는 길이 내 몸에 걸림" }
+                else if !landFree(hp.land) { why = "내려앉을 자리에 다른 팸·물건" }
+                else if jumpBlocked(pos, hp.land) { why = "뛰는 길이 벽·가구에 막힘" }
+                if let why {
+                    if !hopRetried { hopRetried = true; phase = 0; dbg("오르기: 뛰기 직전 \(why) → 이 자리에서 다시 계획"); return }
+                    if perchCalled { seatFallback("툭툭: 뛰기 직전 \(why)"); return }
+                    dbg("오르기: 뛰기 직전 \(why) — 그만둠")
+                    perchGoal = nil; perchAim = nil; begin(.idle, for: 2); return
+                }
+                fromP = pos; toP = hp.land
                 phase = 10; actT = 0
                 return
             }
