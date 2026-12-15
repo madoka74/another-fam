@@ -439,7 +439,7 @@ final class Prop {
         self.owner = Own.pet(id)
         self.base = Catalog.base(id)
         switch base {
-        case "ball", "rope", "squeak", "chewbone", "blanky", "treatball", "catnip": kind = .toy      // 0.13.86 캣닢 쿠션도 물고 뒹구는 장난감
+        case "ball", "rope", "squeak", "chewbone", "blanky", "treatball", "catnip": kind = .toy      // 0.13.86 캣닢 쿠션도 장난감 (0.14.9: 고양이는 물어 나르지 않고 곁에서 뒹굶)
         case "laser": kind = .tool
         case "bottle", "brush", "treat", "shampoo", "dental", "foodbag", "jug", "padsheet", "bag", "litterbag", "wand": kind = .tool
         case _ where Prop.careItems.contains(Own.item(id)): kind = .tool

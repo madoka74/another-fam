@@ -1108,7 +1108,7 @@ final class Dog {
 
     /// 바닥 장난감을 몸으로 밀어냄 (0.13.55 — 한 규칙, 모든 팸·모든 장난감): 걷거나 돌다 몸(엉덩이~가슴 줄, 폭 7cm × 크기)에 닿으면
     /// 움직이는 빠르기만큼 굴러 비켜남. 전엔 물리 몸이 맞물릴 때만 밀려 어떤 건 건드려지고 대부분은 없는 듯 통과했음.
-    /// 지금 물고 갈·놀 장난감(target)과 입에 문 것은 빼고, 가만히 누워 있을 땐 밀지 않음
+    /// 입에 문 것은 빼고, 지금 노는 장난감(target)은 몸통 밑에 들어간 때만 밀고, 가만히 누워 있을 땐 밀지 않음
     private func kickToys() {
         guard act != .held, act != .fall, onPerch == nil, s.walkWorld?.hidesReal != true, let fy = s.room.floorY else { return }
         // 0.13.59: 도는 중인지는 실제로 몸이 도는 빠르기로 — '돌기' 표시(turning)는 다른 일로 바뀐 뒤에도 남아 있을 수 있어, 가만 서 있는
@@ -1119,12 +1119,19 @@ final class Dog {
         guard mv > 0.04 || turningNow else { return }
         let f = SIMD2<Float>(fwd.x, fwd.z)
         let a = xz - f * 0.12 * g, b = xz + f * 0.17 * g
-        for t in s.props where t.kind == .toy && t.heldBy == nil && !t.inMouth && t !== target && t !== carry {
+        // 0.14.9: 놀고 있는 장난감(target)은 지금 그 장난감으로 노는 일(장난감·가져오기·당기기·캣닢 등) 동안만 뺌 — 일이 끝나도 target 은
+        // 그대로 남아, 한 번 갖고 논 장난감은 그 뒤 다른 장난감을 고를 때까지 몸이 그냥 지나갔음(없는 것처럼). 놀고 있는 장난감이라도
+        // 몸통 밑(엉덩이~가슴 앞 6cm × 크기)에 들어가 있으면 밀어냄 — 입·앞발이 닿는 앞쪽은 그대로
+        let playing = [Act.toy, .fetch, .tug, .scratch].contains(act)
+        for t in s.props where t.kind == .toy && t.heldBy == nil && !t.inMouth && t !== carry {
             guard t.pos.y - fy < 0.15, s.now - t.kickAt > 0.25 else { continue }
             let q = SIMD2<Float>(t.pos.x, t.pos.z)
-            let ab = b - a, u = max(0, min(1, simd_dot(q - a, ab) / max(1e-5, simd_dot(ab, ab))))
+            let mine = t === target && playing
+            let bb = mine ? xz + f * 0.06 * g : b
+            let ab = bb - a, u = max(0, min(1, simd_dot(q - a, ab) / max(1e-5, simd_dot(ab, ab))))
             let near = a + ab * u, dv = q - near, dd = simd_length(dv)
-            guard dd < 0.07 * g + t.radius else { continue }
+            guard dd < (mine ? 0.06 * g : 0.07 * g + t.radius) else { continue }
+            if mine { dbg("놀던 장난감이 몸 밑 — 밀어냄") }
             let n = dd > 1e-3 ? dv / dd : SIMD2<Float>(-f.y, f.x)
             let push = n * (min(0.25, 0.06 + mv * 0.5 + (turningNow ? tr * 0.05 : 0)) + mv * 0.6) + f * mv * 0.5
             t.kickAt = s.now
@@ -4213,6 +4220,15 @@ final class Dog {
         }
     }
 
+    /// 장난감 덮치기가 나갈 거리·쪽 (0.14.9): 입(몸 가운데에서 0.185 × 크기 앞)이 장난감 가장자리에 닿는 데까지만.
+    /// 전엔 강아지 장난감 놀이의 덮치기가 정하지 않아 늘 몸 길이 반(12cm × 크기)을 나가, 이미 곁(16cm + 10cm × 크기)에 선 몸이
+    /// 공을 넘어가 공이 앞다리 사이·가슴 밑에 들어갔고, 그 뒤 물려고 자리를 맞추다 멈춰 공이 없는 것처럼 보였음 (영상: 도카 toy 1 pounce → fetch 5)
+    private func aimPounce(at t: Prop) {
+        let v = SIMD2<Float>(t.pos.x, t.pos.z) - xz
+        pounceDir = simd_length(v) > 1e-3 ? v : SIMD2<Float>(fwd.x, fwd.z)
+        pounceDist = min(max(0, simd_length(v) - (petBody.mouth + t.radius)), 0.55 * g + 0.1)
+    }
+
     private func toyStep(_ dt: Float) {
         guard let t = target, s.props.contains(where: { $0 === t }), t.heldBy == nil else { begin(.idle, for: 1); return }
         if cat { toyCatStep(dt, t); return }
@@ -4226,7 +4242,7 @@ final class Dog {
             }
             if r == 1 {
                 phase = 1
-                if stage != .senior && Float.random(in: 0...1) < 0.6 { anim.play("pounce", then: "stand") }
+                if stage != .senior && Float.random(in: 0...1) < 0.6 { aimPounce(at: t); anim.play("pounce", then: "stand") }
                 until = s.now + 0.9
             }
         case 1:
@@ -4238,7 +4254,9 @@ final class Dog {
             // 삑삑이 = 엎드려 씹으며 계속 삑삑 / 물고 흔들며 삑삑, 씹는 뼈 = 앞발로 붙잡고 오래 씹음, 블랭키씨 = 잠자리로 물고 가 껴안음
             if t.base == "ball" && ballNudges < 3 && Float.random(in: 0...1) < 0.65 {
                 ballNudges += 1
-                anim.play(Bool.random() ? "paw_at" : "pounce", then: "stand")
+                let clip = Bool.random() ? "paw_at" : "pounce"
+                if clip == "pounce" { aimPounce(at: t) }
+                anim.play(clip, then: "stand")
                 var d = t.pos - pos; d.y = 0
                 let dir = simd_length(d) > 1e-3 ? simd_normalize(d) : fwd
                 let side = SIMD3<Float>(-dir.z, 0, dir.x) * Float.random(in: -0.35...0.35)
