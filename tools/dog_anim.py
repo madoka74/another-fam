@@ -438,9 +438,35 @@ trans("rest", "down", REST_, DOWN, .6)
 # 0.13.72: 전환 중간 자세가 다리를 옆으로 2.2rad 벌려(바닥 밑으로 들어간 다리를 floor_fix가 옆으로 들어올려) 90° 옆으로 휘둘렀음
 # → 뒷다리를 접어 배 밑에 모은 뒤(SM1), 엉덩이를 살짝 들고 다리를 뒤아래로 뻗고(SMR), 내려앉으며 뒤로 미끄러뜨림(SM2).
 #   세 중간 자세 모두 발이 바닥 위(leg_low ≥ 0)라 floor_fix가 다리를 옆으로 꺾지 않음
-SM1 = S(SPLOOT, dy=-.09, HL=('a', .1, .12, -2.2, .4), HR=('a', .1, .12, -2.2, .4))
-SMR = S(SPLOOT, dy=-.04, pitch=.35, HL=('a', .7, .1, -.6, .6), HR=('a', .7, .1, -.6, .6))
-SM2 = S(SPLOOT, dy=-.08, HL=('a', 1.05, .15, -.25, .9), HR=('a', 1.05, .15, -.25, .9))
+# 0.14.8: 그래도 가운데서 발이 바닥 밑 6~8cm 로 내려갔음 — SM1 은 무릎을 엎드림(+1.0)과 반대쪽(−2.2)으로 접은 자세라
+#   엎드림 → SM1, SM1 → SMR 로 섞을 때 다리가 한가운데서 펴졌고, floor_fix 가 그 다리를 몸 바깥쪽으로 기운 축으로 들어 올려
+#   뒷발이 옆으로 11cm 벌어졌다 모였음 (도카·깨몽·타샤 — "바깥쪽으로 벌리면서 모음").
+# → 엎드린 다리 각(풀어 둔 IK 를 앞뒤·옆·무릎·발목 각으로 읽음)에서 뻗은 다리 각까지 곧게 잇고, 가운데서 무릎을 더 접고 발목을 세워
+#   발이 바닥을 따라 뒤로 미끄러지게 (엉덩이는 전처럼 살짝 듦). 세 종 모두 다리가 바닥 밑 3mm 안이라 floor_fix 가 건드리지 않고
+#   뒷발은 옆으로 2.6cm 안 (전 11cm). 무릎은 늘 앞→뒤 한쪽으로만 돌아 되돌아가지 않음
+def leg_angles(s, leg):
+    """자세 s 를 풀었을 때 다리 leg 의 관절을 직접 꺾는 다리 ('a', 앞뒤, 옆, 무릎, 발목) 로 읽음 (발목 비틀림은 버림)"""
+    p, q, e = solve(s)
+    side = 1 if leg[1] == "L" else -1
+    i0 = IDX[leg + "0"]
+    M = qmat(q[i0]); th = np.arctan2(M[1, 0], M[0, 0])
+    N = np.array([[np.cos(th), np.sin(th), 0.], [-np.sin(th), np.cos(th), 0.], [0., 0., 1.]]) @ M
+    return ('a', float(np.arctan2(N[2, 1], N[1, 1])), float(side * th),
+            float(2 * np.arctan2(q[i0 + 1][1], q[i0 + 1][0])), float(2 * np.arctan2(q[i0 + 2][1], q[i0 + 2][0])))
+
+
+def sploot_mid(u, dleg, sleg, more):
+    """엎드림(u=0) ↔ 뒷다리 뻗기(u=1) 사이 u 의 자세. more: 곧게 이은 각에 더할 (앞뒤, 무릎, 발목)"""
+    b = np.sin(np.pi * u)
+    L = [a + (c - a) * u for a, c in zip(dleg[1:], sleg[1:])]
+    L = ('a', L[0] + more[0], L[1], L[2] + more[1], L[3] + more[2])
+    return S(SPLOOT, dy=DOWN["dy"] + (SPLOOT["dy"] - DOWN["dy"]) * u + .046 * b, pitch=.245 * b, HL=L, HR=L)
+
+
+_dl = leg_angles(DOWN, "HL")
+SM1 = sploot_mid(.25, _dl, SPLOOT["HL"], (-.2, 1.04, -.94))
+SMR = sploot_mid(.5, _dl, SPLOOT["HL"], (0., 1.0, -.39))
+SM2 = sploot_mid(.75, _dl, SPLOOT["HL"], (0., .18, -.01))
 # 0.13.75: 1.2초는 접고 펴는 게 너무 빨랐음 → 2초
 trans("down", "sploot", DOWN, SPLOOT, 2.0, [(.25, SM1), (.5, SMR), (.75, SM2)])
 trans("sploot", "down", SPLOOT, DOWN, 2.0, [(.25, SM2), (.5, SMR), (.75, SM1)])
