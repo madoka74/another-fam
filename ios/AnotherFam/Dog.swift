@@ -4162,6 +4162,8 @@ final class Dog {
                 begin(.idle, for: 2); anim.overlay("confused"); return
             }
             if r == 1 && simd_length(t.velocity) < 1.2 && t.pos.y - pos.y < 0.3 {
+                // 0.14.9: 고양이는 던져 준 캣닢 쿠션을 물어 나르지 않음 — 다가가서 캣닢 쿠션 놀이로 (전엔 물고 다른 곳으로 가져감)
+                if cat && t.base == "catnip" { nipPhase = 0; begin(.scratch); return }
                 if !face(t.pos, dt, rate: 5) { return }
                 dbg("장난감 앞 — 물기")
                 pickUp(t)
@@ -5989,6 +5991,8 @@ final class Dog {
     /// 간식 공 (0.13.93 닿음): 이번에 쳤는지 · 가장 가까이 간 관절과 그 어긋남 · 헛친 수 · 고쳐 설 자리 · 떨어진 간식 먹기 다시 한 수
     private var ballHit = false, ballNear: Float = 9, ballNearV = SIMD3<Float>(0, 0, 0), ballMiss = 0, ballFix = SIMD2<Float>(0, 0), kibTries = 0
     private var nipNext: Double = 0, nipCalmUntil: Double = 0, nipPhase = 0
+    /// 캣닢: 쿠션 곁 누울 자리 · 앞발로 쿠션을 민 때 (0.14.9)
+    private var nipLie: SIMD2<Float>?, nipTapAt: Double = 0
     private var tunnelSide: Float = 1, tunnelHide = false
     private var tunnelFlip = false, tunnelBest: Float = 9, tunnelBestAt: Double = 0
 
@@ -7120,9 +7124,12 @@ extension Dog {
         k.orientation = simd_quatf(angle: simd_length(kibVel) * dt / 0.0085, axis: simd_normalize(SIMD3<Float>(kibVel.y, 0, -kibVel.x) + SIMD3<Float>(0, 1e-5, 0))) * k.orientation
     }
 
-    /// 캣닢 쿠션 (0.13.86 다시 씀 — 전엔 쿠션 곁에서 제 앞발만 핥고 몸만 뒹굴어 쿠션은 건드리지 않았고, 열에 셋은 냄새만 맡고 지나가 아예 안 쓰는 것처럼 보였음):
-    /// 입이 쿠션에 닿게 다가가 → 코를 대고 킁킁(2~3초) → 쿠션을 핥고 씹음(쿠션이 들썩) → 볼을 쿠션에 비빔 → 쿠션을 물고 옆으로 벌렁 누워 끌어안고
-    /// 뒷발로 차며 뒹굶(6~10초, 그르렁) → 놓고 일어나 우다다. 한 번 하면 1~2시간은 냄새만 맡음(차분).
+    /// 캣닢 쿠션 (0.13.86 다시 씀, 0.14.9 고침):
+    /// 입이 쿠션에 닿게 다가가 → 코를 대고 킁킁(2~3초) → 쿠션을 핥고 씹음(쿠션이 들썩) → 볼을 쿠션에 비빔 → 코끝이 쿠션 가장자리에 오게 조금 물러나
+    /// 쿠션 곁에서 벌렁 누워 등을 비비며 뒹굶(4~6초, 그르렁) → 옆으로 누워 뒷발 차기(3~5초) → 일어나 우다다(65%) 또는 멍하니 식빵(35%).
+    /// 쿠션은 바닥에 그대로 두고, 뒹구는 동안 실제 앞발이 쿠션에 닿을 때만 조금 밀림. 한 번 하면 1~2시간은 냄새만 맡음(차분).
+    /// 0.14.9: 전엔 쿠션을 입에 물고 누웠는데, 이 일이 중간에 끊기면(부름·다른 일) 쿠션을 문 채 돌아다녔음 — 16cm 쿠션을 입에 물고 다니는 고양이는 없음.
+    /// 실제 고양이는 캣닢 쿠션을 냄새 맡고 핥고 씹고 볼·몸을 비비며 곁에서 뒹굶 (물어 나르지 않음)
     /// 생후 6개월 전 고양이는 취하지 않고 장난감처럼 앞발로 툭툭 치고 덮침
     private func catnipStep(_ dt: Float, _ n: Prop) {
         let c = SIMD2<Float>(n.pos.x, n.pos.z)
@@ -7168,26 +7175,54 @@ extension Dog {
             phase = 4
         case 4:
             if s.now < until { return }
-            // 쿠션을 물고 벌렁 누워 끌어안고 뒷발로 참
-            if s.claim(n, pid) { anim.play("pick_up", then: standName); grab(n) }
+            anim.overlay(nil)
+            // 누울 자리: 코끝(0.178 × 크기)이 쿠션 가장자리 바로 앞 — 고개·앞발이 쿠션 곁에 오고 몸이 쿠션 위에 겹치지 않게
+            let lf = n.entity.convert(direction: SIMD3<Float>(fwd.x, 0, fwd.z), from: nil)
+            let ext = abs(lf.x) * 0.08 + abs(lf.z) * 0.055
+            let f2 = simd_length(SIMD2<Float>(fwd.x, fwd.z)) > 1e-3 ? simd_normalize(SIMD2<Float>(fwd.x, fwd.z)) : SIMD2<Float>(0, 1)
+            nipLie = c - f2 * (0.178 * g + ext + 0.01)
             phase = 5; actT = 0
         case 5:
-            if actT < 0.5 { return }
+            if let b = nipLie, simd_distance(xz, b) > 0.012, actT < 2.5, shuffle(dt, to: b) == 0 { return }
+            stopMoving()
+            dbg("캣닢: 곁에서 뒹굶")
             anim.setPosture("belly")
             anim.hold("belly_wriggle")
-            purrUntil = s.now + 10
-            until = s.now + Double.random(in: 6...10)
-            phase = 6
-        case 6:
+            purrUntil = s.now + 14
+            until = s.now + Double.random(in: 4...6)
+            phase = 6; actT = 0
+        case 6, 7:
             if Float.random(in: 0...1) < dt * 1.5 { fx("rustle", gain: -24) }
+            // 실제 앞발이 쿠션에 닿아 휘두를 때만 쿠션이 조금 밀림 (0.13.93 닿음 규칙)
+            if s.now > nipTapAt, let h = touching(n.pos, r: 0.07, mouth: false, paws: true) {
+                var v = SIMD3<Float>(h.v.x, 0, h.v.z)
+                if simd_length(v) > 0.15 {
+                    v = simd_normalize(v)
+                    n.setMode(.dynamic)
+                    n.setVelocity(v * 0.12 + SIMD3<Float>(0, 0.03, 0))
+                    nipTapAt = s.now + 0.4
+                }
+            }
             if s.now < until { return }
             anim.stop()
-            dropCarry(soft: true)
+            if phase == 6 {
+                // 옆으로 누워 뒷발로 참
+                anim.setPosture("side")
+                anim.hold("bunny_kick")
+                until = s.now + Double.random(in: 3...5)
+                phase = 7
+                return
+            }
             anim.setPosture(standName)
             pet.fun = min(1, pet.fun + 0.25)
-            // 신나서 우다다
-            if let q = s.room.nav.randomSpot(near: xz, rMin: 1.0, rMax: 2.6) { spot = q; begin(.zoom); until = s.now + Double.random(in: 6...10) }
-            else { begin(.idle, for: 2) }
+            if Float.random(in: 0...1) < 0.65, let q = s.room.nav.randomSpot(near: xz, rMin: 1.0, rMax: 2.6) {
+                // 신나서 우다다
+                spot = q; begin(.zoom); until = s.now + Double.random(in: 6...10)
+            } else {
+                // 멍하니 식빵 자세로 쉼 (가라앉는 고양이도 많음)
+                begin(.idle, for: Double.random(in: 5...10))
+                anim.setPosture("loaf")
+            }
         case 10:
             // 어린 고양이: 툭 친 순간 쿠션이 밀려나고, 한 번 더 덮침
             if actT > 0.3 && actT - dt <= 0.3 {
@@ -8370,6 +8405,9 @@ extension Dog {
 
     /// 장난감 (고양이): 공은 앞발로 톡 쳐서 굴리고 쫓아 덮침, 인형·씹는 것은 물어 들고 옆으로 누워 끌어안고 뒷발로 차기, 로프는 앞발로 툭툭
     func toyCatStep(_ dt: Float, _ t: Prop) {
+        // 0.14.9: 캣닢 쿠션은 공·쥐처럼 물고 노는 장난감이 아님 — 캣닢 쿠션 놀이(냄새·핥기·비비기·곁에서 뒹굴기)로 넘김.
+        // 전엔 쥐·로프처럼 '물 만한 것'으로 봐 물어 들고 옆으로 누웠고, 그 뒤 끊기면 문 채 돌아다녔음
+        if t.base == "catnip" { nipPhase = 0; begin(.scratch); return }
         // 0.13.98 고양이답게: 장난감 앞에서 몸을 낮춰 엉덩이를 씰룩이다가 앞발로 톡 쳐서(실제 앞발이 닿을 때만 굴러감) 굴러가면 쫓아가 다시 침.
         // 공처럼 둥근 것은 거의 늘 앞발로만, 쥐·로프처럼 물 만한 것만 가끔 물어 옆으로 누워 뒷발 차기. 사람에게 물어 오지는 않음.
         // 전엔 강아지처럼 다가가 25% 는 바로 물었고, 앞발로 친다면서 앞발이 닿기 전에 공이 먼저 굴러갔음(닿지 않은 반응)
