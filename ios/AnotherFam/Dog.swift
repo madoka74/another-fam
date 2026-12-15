@@ -2490,24 +2490,25 @@ final class Dog {
                 }
             }
         }
-        // 0.14.1 터널 안: 털·몸이 터널 옆 천 밖으로 나오지 않게 옆 벽(바닥 반폭 11cm)까지로 누름
-        if act == .scratch, let t = target, t.base == "tunnel", t.heldBy == nil {
-            var ax = t.entity.convert(direction: SIMD3<Float>(1, 0, 0), to: nil); ax.y = 0
-            var az = t.entity.convert(direction: SIMD3<Float>(0, 0, 1), to: nil); az.y = 0
-            if simd_length(ax) > 1e-3, simd_length(az) > 1e-3 {
-                ax = simd_normalize(ax); az = simd_normalize(az)
-                let cw = SIMD3<Float>(t.pos.x, pos.y, t.pos.z)
-                let c = entity.convert(position: cw, from: nil)
-                let ex = entity.convert(position: cw + ax * (Specs.tunnelFloorHalf - 0.006), from: nil) - c
-                let ez = entity.convert(position: cw + az * Specs.tunnelHalfLen, from: nil) - c
-                let lx = simd_length(SIMD2<Float>(ex.x, ex.z)), lz = simd_length(SIMD2<Float>(ez.x, ez.z))
-                if lx > 1e-4 && lz > 1e-4 {
-                    job.sideC = SIMD2<Float>(c.x, c.z)
-                    job.sideAx = SIMD2<Float>(ex.x, ex.z) / lx
-                    job.sideHalf = SIMD2<Float>(lx, lz)
-                }
+        // 0.14.9 터널 안: 몸 가운데가 터널 안(또는 입구에 걸침)이면 어떤 일을 하든 털·몸을 터널 안쪽 단면 안으로 누름 (DogSkin · Specs.tunnelClamp).
+        // 0.14.1 은 터널 놀이(scratch) 동안만, 몸이 어디 있든 켜져 — 입구로 걸어가는 동안 온몸이 터널 쪽으로 납작하게 끌려가 길게 늘어났고(영상),
+        // 세로 판으로 옆만 눌러 위쪽에서 등 털이 천 위로 나왔음
+        if act != .held && act != .fall, let t = s.props.first(where: { pr in
+            guard pr.base == "tunnel", pr.heldBy == nil else { return false }
+            let l = pr.entity.convert(position: pos, from: nil)
+            return abs(l.x) < Specs.tunnelR && abs(l.z) < Specs.tunnelHalfLen + 0.2 * g && l.y > -0.05 && l.y < 0.12
+        }) {
+            let o = entity.convert(position: .zero, to: t.entity)
+            let m = simd_float3x3(columns: (entity.convert(position: SIMD3<Float>(1, 0, 0), to: t.entity) - o,
+                                            entity.convert(position: SIMD3<Float>(0, 1, 0), to: t.entity) - o,
+                                            entity.convert(position: SIMD3<Float>(0, 0, 1), to: t.entity) - o))
+            if abs(m.determinant) > 1e-6 {
+                job.tunOn = true; job.tunM = m; job.tunO = o; job.tunMinv = m.inverse
+                job.tunCY = 0.002 + (Specs.tunnelR * Specs.tunnelR - Specs.tunnelFloorHalf * Specs.tunnelFloorHalf).squareRoot()
+                job.tunR = Specs.tunnelR - 0.008; job.tunHalfLen = Specs.tunnelHalfLen
+                if !tunSkinOn { tunSkinOn = true; dbg("터널 안 — 털 누름 켬") }
             }
-        }
+        } else if tunSkinOn { tunSkinOn = false; dbg("터널 밖 — 털 누름 끔") }
         skin.update(job)
         let old = Growth.old(Float(age), kind)
         skin.setTone(clean: p.clean, thin: old, age: age)
@@ -5991,6 +5992,8 @@ final class Dog {
     /// 간식 공 (0.13.93 닿음): 이번에 쳤는지 · 가장 가까이 간 관절과 그 어긋남 · 헛친 수 · 고쳐 설 자리 · 떨어진 간식 먹기 다시 한 수
     private var ballHit = false, ballNear: Float = 9, ballNearV = SIMD3<Float>(0, 0, 0), ballMiss = 0, ballFix = SIMD2<Float>(0, 0), kibTries = 0
     private var nipNext: Double = 0, nipCalmUntil: Double = 0, nipPhase = 0
+    /// 터널 안 털 누름이 켜져 있음 (0.14.9, 기록용)
+    private var tunSkinOn = false
     /// 캣닢: 쿠션 곁 누울 자리 · 앞발로 쿠션을 민 때 (0.14.9)
     private var nipLie: SIMD2<Float>?, nipTapAt: Double = 0
     private var tunnelSide: Float = 1, tunnelHide = false

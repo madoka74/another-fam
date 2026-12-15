@@ -123,6 +123,19 @@ enum Specs {
         out[0] = SIMD2<Float>(w, 0.002 - grow * 0.2); out[n] = SIMD2<Float>(-w, 0.002 - grow * 0.2)
         return out
     }
+    /// 터널 안쪽 단면 안으로 점을 넣음 (0.14.9, 터널 기준 좌표: x 옆 · y 위 · z 길이). 단면은 반지름 16.5cm 원(가운데 높이 cy)을
+    /// 바닥(폭 22cm)에서 자른 모양 — 원 밖의 점은 원 가운데 쪽으로 (안쪽 면에서 margin 만큼 안) 옮김. 길이 밖(입구 너머)이나
+    /// 벽에서 reach 넘게 떨어진 점은 터널 안의 몸이 아니므로 그대로. 크기·털 길이와 상관없이 실제 천 모양 그대로 누름
+    /// (0.14.1 은 바닥 폭 ±10.4cm 세로 판이라, 높이 25cm 위에서는 판이 원보다 넓어 등 털이 천 위로 나왔음)
+    static func tunnelClamp(_ p: SIMD3<Float>, margin m: Float = 0.008, reach: Float = 0.08) -> SIMD3<Float> {
+        guard abs(p.z) <= tunnelHalfLen else { return p }
+        let cy = 0.002 + (tunnelR * tunnelR - tunnelFloorHalf * tunnelFloorHalf).squareRoot()
+        let v = SIMD2<Float>(p.x, p.y - cy), l = simd_length(v)
+        let r = tunnelR - m
+        guard l > r, l < tunnelR + reach else { return p }
+        let k = v * (r / l)
+        return SIMD3<Float>(k.x, cy + k.y, p.z)
+    }
     /// 터널 안에서 몸 가운데가 놓일 수 있는 높이 y 에서의 안쪽 반폭 (단면 원)
     static func tunnelHalfWidth(at y: Float) -> Float {
         let cy = 0.002 + (tunnelR * tunnelR - tunnelFloorHalf * tunnelFloorHalf).squareRoot()

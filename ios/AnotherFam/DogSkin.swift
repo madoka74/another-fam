@@ -29,11 +29,15 @@ struct SkinJob: Sendable {
     var floorHalf = SIMD2<Float>(-1, -1)
     /// 그 면 밖의 바닥 높이 (개 기준, 방 바닥) — 방석·침대 가장자리 밖으로 나간 몸은 방 바닥에서 눌림
     var floorOut: Float = -9
-    /// 옆 벽 (0.14.1, 개 기준 xz): 이 직사각형(가운데·옆 방향·옆/앞뒤 반) 안에서는 털·몸이 옆 방향으로 반 넘게 나가지 않음 — 터널 안.
-    /// 반이 음수면 없음. 전엔 바닥만 눌러, 터널 안에 멈춘 긴 털 고양이의 옆구리·배 털이 터널 천 아래쪽 밖으로 비쳐 나왔음
-    var sideC = SIMD2<Float>(0, 0)
-    var sideAx = SIMD2<Float>(1, 0)
-    var sideHalf = SIMD2<Float>(-1, -1)
+    /// 터널 (0.14.9): 개 기준 → 터널 기준 좌표 (tunM · q + tunO) 와 그 거꾸로. tunOn 이면 털·몸 점을 터널 안쪽 단면(Specs.tunnelClamp 와 같은 계산) 안으로 누름.
+    /// 0.14.1 은 바닥 폭(±10.4cm)의 세로 판으로 옆만 눌러, 판이 원보다 넓은 위쪽(25cm 위)에서 등 털이 천 위로 나왔고,
+    /// 터널 놀이(scratch) 동안 몸이 터널에서 멀리 있어도(입구로 걸어가는 중) 켜져 온몸이 터널 길이 쪽으로 납작하게 끌려가 길게 늘어났음
+    var tunOn = false
+    var tunM = matrix_identity_float3x3
+    var tunO = SIMD3<Float>(0, 0, 0)
+    var tunMinv = matrix_identity_float3x3
+    /// 터널 단면 원의 가운데 높이 · 안쪽 반지름(천에서 띄운 만큼 뺀 값) · 길이 반 (터널 기준 m, Specs 에서 채움 — 아이폰 앱은 FamCore 가 없어 값으로 받음)
+    var tunCY: Float = 0.125, tunR: Float = 0.157, tunHalfLen: Float = 0.5
     var sway = SIMD3<Float>(0, 0, 0)               // 움직임에 뒤따르는 털 출렁임 (개 기준)
     var shells = 18
     var eyeOpen: Float = 1                         // 나이 (갓난 강아지는 감김)
@@ -544,7 +548,7 @@ final class DogSkin {
         let cb = job.growth.coatBody, cl = job.growth.coatLong, g = max(0.2, job.growth.g)
         let fn = job.floorN, fd = job.floorD
         let fc = job.floorC, fax = job.floorAx, faz = SIMD2<Float>(-job.floorAx.y, job.floorAx.x), fh = job.floorHalf, fo = job.floorOut
-        let sc = job.sideC, sax = job.sideAx, saz = SIMD2<Float>(-job.sideAx.y, job.sideAx.x), sh = job.sideHalf
+        let tunOn = job.tunOn, tunM = job.tunM, tunO = job.tunO, tunMinv = job.tunMinv, tcy = job.tunCY, tr = job.tunR, thl = job.tunHalfLen
         var lo = SIMD3<Float>(repeating: 9), hi = SIMD3<Float>(repeating: -9)
         for v in 0..<n {
             var p = SIMD3<Float>(0, 0, 0), nn = SIMD3<Float>(0, 0, 0), cc = SIMD3<Float>(0, 0, 0)
@@ -577,13 +581,14 @@ final class DogSkin {
                 var q: SIMD3<Float> = p + (d * t + droop * (t * t)) * L
                 let h: Float = simd_dot(q, fn) - (onFloor ? fd : fo) - 0.0015 * t
                 if h < 0 { q -= fn * h }
-                if sh.x > 0 {
-                    let dv = SIMD2<Float>(q.x, q.z) - sc
-                    if abs(simd_dot(dv, saz)) <= sh.y {
-                        let lat = simd_dot(dv, sax)
-                        if abs(lat) > sh.x {
-                            let m = lat - (lat > 0 ? sh.x : -sh.x)
-                            q.x -= sax.x * m; q.z -= sax.y * m
+                if tunOn {
+                    // Specs.tunnelClamp 와 같은 계산 (FamCore 검사가 그쪽을 봄): 길이 안 · 원 밖 · 벽에서 8cm 안인 점만 원 가운데 쪽으로
+                    let tq = tunM * q + tunO
+                    if abs(tq.z) <= thl {
+                        let v = SIMD2<Float>(tq.x, tq.y - tcy), l = simd_length(v)
+                        if l > tr && l < tr + 0.088 {
+                            let k = v * (tr / l)
+                            q = tunMinv * (SIMD3<Float>(k.x, tcy + k.y, tq.z) - tunO)
                         }
                     }
                 }
