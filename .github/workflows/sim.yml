@@ -50,7 +50,7 @@ jobs:
           st=0
           xcodebuild test -project ios/AnotherFamSim.xcodeproj -scheme FamSim -configuration Debug \
             -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/sim.log" 2>&1 || st=$?
-          grep -E "SIMRESULT|SIMLINE|error:|Test Case|Executed|TEST SUCCEEDED|TEST FAILED" "$RUNNER_TEMP/sim.log" | tail -n 400 || true
+          grep -E "SIMRESULT|SIMLINE|SIMPROBE|error:|Test Case|Executed|TEST SUCCEEDED|TEST FAILED" "$RUNNER_TEMP/sim.log" | tail -n 3000 || true
           exit $st
       - name: 기준과 견주기
         if: always()
