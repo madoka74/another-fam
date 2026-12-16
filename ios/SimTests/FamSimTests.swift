@@ -15,6 +15,12 @@ private struct SimHost: View {
     var body: some View { RealityView { c in c.add(root) } }
 }
 
+/// 시험 장면의 물리 시계 (RealityKit 이 그릴 때마다 나아간 시간의 합)
+final class SimPhysClock {
+    var t: Double = 0
+    var at = Date()
+}
+
 @MainActor
 final class FamSimTests: XCTestCase {
     struct SimScene {
@@ -153,10 +159,27 @@ final class FamSimTests: XCTestCase {
             var t = 0.0, next = 3.0, k = 0, n = 0
             // 0.14.11: 물리(공이 날고 구르고 멈추는 것)는 RealityKit 이 실제 시간으로 돌림 — 팸 엔진은 정해 준 시계로 실제보다 4배쯤 빨리 돌아,
             // 던진 공이 팸 시간으로 14초가 지나도 아직 2~4m/s 로 구르고 있었음(fetch 12번 중 0번은 시험이 잘못 잰 것). 던지는 장면은 실제 시간에 맞춤
+            // 그래도 12번 모두 못 물어 옴 — 공이 던진 지 10초가 넘도록 30~60cm 높이로 초속 2~4.7m 로 튀었고(던진 빠르기 3m/s 보다 빠름) 그 모습이
+            // 던질 때마다 거의 같았음: 화면 없는 시험 기기에선 RealityKit 이 한 번 그릴 때 나아가는 물리 시간에 한도가 있어 그리기가 느리면 물리가
+            // 실제 시간보다 느리게(슬로모션) 감. 앱은 팸 엔진을 그 그리기 시간(SceneEvents.Update)으로 돌리니(PlayView) 시험도 같게: 던지는 장면은
+            // 팸 엔진을 물리가 실제로 나아간 시간만큼만 나아가게 함. 그리기가 3초 넘게 멎으면 벽시계로
             let realtime = sc.name == "fetch"
             let wall0 = Date()
+            let clock = SimPhysClock()
+            let clockSub = realtime ? s.root.scene?.subscribe(to: SceneEvents.Update.self, on: nil) { e in clock.t += e.deltaTime; clock.at = Date() } : nil
+            var nextClockLog = 20.0
             while t < sc.seconds {
-                if realtime { let ahead = t - Date().timeIntervalSince(wall0); if ahead > 0.002 { try await Task.sleep(nanoseconds: UInt64(ahead * 1e9)) } }
+                if realtime {
+                    if clockSub != nil && Date().timeIntervalSince(clock.at) < 3 {
+                        while t > clock.t + 0.002 && Date().timeIntervalSince(clock.at) < 3 { try await Task.sleep(nanoseconds: 2_000_000) }
+                    } else {
+                        let ahead = t - Date().timeIntervalSince(wall0); if ahead > 0.002 { try await Task.sleep(nanoseconds: UInt64(ahead * 1e9)) }
+                    }
+                    if t >= nextClockLog {
+                        nextClockLog += 20
+                        print("SIMPROBE clock \(sc.name) 팸 \(Int(t))초 물리 \(Int(clock.t))초 실제 \(Int(Date().timeIntervalSince(wall0)))초")
+                    }
+                }
                 s.simStep(dt)
                 t += Double(dt); n += 1
                 if let poke = sc.poke, t >= next { poke(s, ps, k); k += 1; next += sc.every }
@@ -166,6 +189,7 @@ final class FamSimTests: XCTestCase {
                 }
                 if n % 20 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
             }
+            clockSub?.cancel()
             var c: [String: Int] = [:]
             for kd in AnomalyWatch.Kind.allCases {
                 c[kd.key] = s.watch.counts[kd] ?? 0

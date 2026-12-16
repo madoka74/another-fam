@@ -1878,6 +1878,8 @@ final class Dog {
     enum Reach { case there, going, blocked }
     private var reachKey = SIMD2<Float>(9e9, 9e9), reachN = 0, reachGoal = SIMD2<Float>(0, 0), reachMoving = false, reachSettle: Double = 0
     private var reachYaw: Float?
+    /// 시뮬레이션 기록용: 마지막으로 잰 입 어긋남(m)·입 방향과 점 방향 차(rad)·고른 맞춤(돌기 r · 앞뒤 f · 그대로 e · 걸음 결과 -1/1)
+    private var reachLog = ""
     /// 0.14.11 먹을 것 높이 — 이번 화면에 입을 이 높이까지 숙임 (mouthOn 이 둠, tick 이 쓰고 지움)
     private var eatDipY: Float?
     private func reachMouth(_ t: SIMD2<Float>, tol: Float, dt: Float) -> Reach {
@@ -1893,6 +1895,7 @@ final class Dog {
         if reachMoving {
             let r = shuffle(dt, to: reachGoal)
             if r == 0 { return .going }
+            reachLog += " 걸음\(r)"
             reachMoving = false
             anim.hold("sniff_ground")
             reachSettle = s.now + 0.35
@@ -1904,6 +1907,7 @@ final class Dog {
         if anim.current != "sniff_ground" { anim.hold("sniff_ground"); reachSettle = s.now + 0.35; return .going }
         let mo = SIMD2<Float>(mouthWorld.x, mouthWorld.z)
         let err = t - mo
+        reachLog = String(format: "어긋남 %.3f", simd_length(err))
         if simd_length(err) <= tol { return .there }
         reachN += 1
         if reachN > 5 { return .blocked }
@@ -1915,11 +1919,14 @@ final class Dog {
         let ml = simd_length(m), vl = simd_length(v)
         if ml > 0.03 && vl > 0.03 {
             let dA = Q.adiff(atan2(v.x, v.y), atan2(m.x, m.y))
+            reachLog += String(format: " 각 %.2f 입 %.2f 점 %.2f", dA, ml, vl)
             if abs(dA) * ml > tol * 0.6 && abs(dA) < 0.8 {
                 reachYaw = yaw + dA
+                reachLog += " 돌기"
                 return .going
             }
             reachGoal = xz + m / ml * (vl - ml)
+            reachLog += " 앞뒤"
         } else {
             reachGoal = xz + err
         }
@@ -8177,9 +8184,15 @@ extension Dog {
                     settle(); return
                 }
             }
-            switch reachMouth(sniffAt, tol: 0.025, dt: dt) {
+            // 0.14.11: 킁킁 자리 옮기기는 3.5cm 안이면 닿은 것 (전엔 2.5cm). 이 자리는 냄새 쪽으로 6~12cm 를 ±60° 헤매며 고른 곳이라 그보다
+            // 정확할 까닭이 없고, 숙인 고개(sniff_ground)가 흔들리며 입 점이 2~3cm 씩 움직여 다섯 번 재도 2.5cm 안에 못 들어 '막힘'이 잦았음
+            // (시뮬레이션 snuffle: 몸-매트 거리는 그대로인데 맞추기 1→5번 뒤 막힘, 세 번 막히면 그 간식은 두고 감 → 12개 다 남음).
+            // 다섯 번 뒤에도 입이 6cm 안이면(킁킁해서 찾는 거리와 같음) 실패로 치지 않고 그 자리에서 킁킁
+            switch reachMouth(sniffAt, tol: 0.035, dt: dt) {
             case .going: return
             case .there: settle()
+            case .blocked where simd_distance(SIMD2<Float>(mouthWorld.x, mouthWorld.z), sniffAt) < 0.06:
+                settle()
             case .blocked:
                 dbg("간식 매트: 입 맞추기 막힘")
                 sniffFails += 1
@@ -9606,7 +9619,7 @@ extension Dog {
         func f(_ v: Float?) -> String { v.map { String(format: "%.3f", $0) } ?? "-" }
         let mc = SIMD2<Float>(m.pos.x, m.pos.z)
         return "\(pet.name) p\(phase) t\(String(format: "%.1f", actT)) n\(sniffN) best \(f(sniffBest)) stall \(sniffStall) skip \(sniffSkip.count) 간식까지 \(f(ds.min())) 남음 \(ds.count)/\(m.hiddenTreats)"
-            + " 입높이 \(f(mouthWorld.y - pos.y)) 간식높이 \(f(m.hiddenFor(kind).first.map { m.hiddenWorld($0).y - pos.y }))" + " 몸-매트 \(f(simd_distance(xz, mc))) 입-매트 \(f(simd_distance(mouth, mc))) 설자리 \(f(sniffStand.map { simd_distance(xz, $0) })) reach \(reachN)\(reachMoving ? "+" : "") 걷기 \(lastTravR) \(travWhy) 동작 \(anim.current) 걸음 \(anim.gait ?? "-") | \(dbgEvents.map { $0.0 }.joined(separator: " / "))"
+            + " 입높이 \(f(mouthWorld.y - pos.y)) 간식높이 \(f(m.hiddenFor(kind).first.map { m.hiddenWorld($0).y - pos.y }))" + " 몸-매트 \(f(simd_distance(xz, mc))) 입-매트 \(f(simd_distance(mouth, mc))) 설자리 \(f(sniffStand.map { simd_distance(xz, $0) })) reach \(reachN)\(reachMoving ? "+" : "") [\(reachLog)] 걷기 \(lastTravR) \(travWhy) 동작 \(anim.current) 걸음 \(anim.gait ?? "-") | \(dbgEvents.map { $0.0 }.joined(separator: " / "))"
     }
 }
 
