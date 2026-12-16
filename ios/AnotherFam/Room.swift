@@ -50,6 +50,9 @@ final class NavGrid {
     private var byAnchor: [UUID: [Int32]] = [:]
     /// 공간 인식을 못 쓸 때: 시작한 곳 둘레를 빈 바닥으로 봄
     var open = false
+    /// 열린 바닥의 반지름 (m). 기기는 2.5m, 화면 없는 시뮬레이션 방(14×14m 바닥판)은 6m — 0.14.11 (19): 2.5m 원이면 던진 공이 원 밖으로
+    /// 굴러 멈춰 '길 없음'으로 3초 만에 그만뒀음(시뮬레이션 fetch 12번 모두). 실제 방에선 벽·가구가 공을 멈춤
+    var openR: Float = 2.5
     /// 바닥에 놓인 물건(그릇·계단) — 그 둘레로는 지나가지 않음
     var extra: [(c: SIMD2<Float>, r: Float)] = []
     var ready: Bool { open || seenCount > 40 || (savedOnly && mask != nil) }
@@ -127,7 +130,7 @@ final class NavGrid {
             // 길이 다른 팸을 곧장 가로질러, 걷다 그 팸 앞에서 '비켜 기다림'만 했음(시뮬레이션 fetch: 공 3~4m 앞에서 계속 기다림)
             let p = center(c)
             let dx: Float = p.x - ox, dz: Float = p.y - oz
-            guard dx * dx + dz * dz < 6.25 else { return false }
+            guard dx * dx + dz * dz < openR * openR else { return false }
         } else {
             guard savedOnly || (seen[c] == 1 && block[c] == 0) else { return false }
         }
@@ -468,6 +471,7 @@ final class Room {
     /// 화면 없는 시뮬레이션 (0.14.11): 공간 인식 없이 바닥 높이만 정함 — 가구 스캔이 없으니 바닥 전체가 다닐 수 있는 곳
     func simFloor(_ y: Float) {
         nav.open = true
+        nav.openR = 6
         floorSlab.components.set(CollisionComponent(shapes: [.generateBox(size: SIMD3<Float>(14, 0.2, 14))], isStatic: true))
         floorSlab.components.set(PhysicsBodyComponent(mode: .static))
         root.addChild(floorSlab)

@@ -1903,7 +1903,10 @@ final class Dog {
             return .going
         }
         if s.now < reachSettle { return .going }
-        if !face(SIMD3<Float>(t.x, pos.y, t.y), dt, rate: 4) { return .going }
+        // 0.14.11 (19): 점을 '보기'(face)는 처음 한 번만. 몸 가운데에서 점 쪽으로 몸을 맞추면, 숙인 입은 몸 방향에서 0.4 rad 남짓 옆에 있어
+        // 아래 '입 어긋난 만큼 돌기'가 돌려 놓은 것을 다음 번 보기가 되돌렸음 — 다섯 번 내내 '각 0.36~0.52 · 돌기'만 되풀이하다 막힘
+        // (시뮬레이션 snuffle 기록: 몸-매트 거리 그대로, 간식 10개 남음)
+        if reachN == 0 && !face(SIMD3<Float>(t.x, pos.y, t.y), dt, rate: 4) { return .going }
         if anim.current != "sniff_ground" { anim.hold("sniff_ground"); reachSettle = s.now + 0.35; return .going }
         let mo = SIMD2<Float>(mouthWorld.x, mouthWorld.z)
         let err = t - mo
@@ -4272,6 +4275,8 @@ final class Dog {
                 if r == 1 && simd_length(t.velocity) > 0.3 { return }
             }
             else if r == -1 || actT > 14 || !canReach(t) || (r == 1 && simd_distance(tp, xz) > 0.30 + 0.08 * g) {
+                // 시뮬레이션 기록: 왜 그만뒀는지 (앱에선 simLog 가 없어 아무것도 안 함)
+                s.simLog?.append(String(format: "%@ 물어 오기 그만둠: 걷기 %ld %@ · %.1f초 · 닿음 %@ · 공까지 %.2f", pet.name, r, travWhy, actT, canReach(t) ? "예" : "아니오", simd_distance(tp, xz)))
                 if r != -1 && actT <= 14 { unreachable[t.uid] = s.now + 20 }
                 begin(.idle, for: 2); anim.overlay("confused"); return
             }
@@ -5883,7 +5888,10 @@ final class Dog {
             if !pc.lap && !pc.body {
                 // 0.14.11 (15): 나중에 온 팸이 0.5초 안에 비킴 — 전엔 이름표 순으로 1.5초를 기다려, 먼저 쉬던 팸이 일어나 내려가기도 하고 내려가는 동작까지
                 // 겹침이 3~7초 이어졌음 (시뮬레이션 hammock: 겹침 5번, 이어진 시간 20초)
-                let crowd = others.contains { $0.act == .perch && abs($0.pos.y - pos.y) < 0.08 && gap(to: $0) < -0.03
+                // 0.14.11 (19): 같은 높이인지는 몸 높이 띠(발~키)가 3cm 넘게 겹치는지로 (감시·안긴 팸 막기와 같은 셈). 전엔 발 높이 차 8cm 안만 봐,
+                // 해먹은 무거운 팸 쪽이 더 처져 말티즈·코카가 19cm 겹친 채 45초 누워 있어도 '같은 자리'로 안 봤음 (시뮬레이션 hammock)
+                let crowd = others.contains { $0.act == .perch && gap(to: $0) < -0.03
+                    && min(pos.y + 0.28 * size, $0.pos.y + 0.28 * $0.size) - max(pos.y, $0.pos.y) > 0.03
                     && ($0.actT > actT + 0.5 || (abs($0.actT - actT) <= 0.5 && $0.pid < pid)) }
                 perchCrowdT = crowd ? perchCrowdT + dt : 0
                 if perchCrowdT > 0.5 { perchCrowdT = 0; until = min(until, s.now); dbg("자리: 다른 팸과 겹침 → 내려감") }
