@@ -157,6 +157,37 @@ final class FootLockTests: XCTestCase {
         XCTAssertGreaterThan(abs(simd_dot(after.W[0].vector, before.W[0].vector)), 1 - 1e-6)
     }
 
+    /// 0.14.11: 발바닥 자리(tips)를 주면 발목도 둘째 마디가 돈 만큼의 반을 같이 돌아 발목 꺾임이 반쯤으로 줄고, 발바닥은 그대로 목표에 감
+    func testSolveSharesHockBend() {
+        let parent = [-1, 0, 1, 2]
+        let off: [SIMD3<Float>] = [.zero, SIMD3(0.04, -0.02, -0.12), SIMD3(0, -0.12, 0.06), SIMD3(0, -0.12, -0.07)]
+        let tipL = SIMD3<Float>(0, -0.035, 0.025)
+        func fk(_ q: [simd_quatf]) -> (T: [SIMD3<Float>], W: [simd_quatf]) {
+            var T = [SIMD3<Float>](repeating: .zero, count: 4), W = q
+            for i in 0..<4 where parent[i] >= 0 {
+                W[i] = W[parent[i]] * q[i]
+                T[i] = T[parent[i]] + W[parent[i]].act(off[i])
+            }
+            return (T, W)
+        }
+        let id = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
+        for o in [SIMD3<Float>(0.04, 0, 0), SIMD3<Float>(0.03, 0, 0.03), SIMD3<Float>(0, 0, -0.04), SIMD3<Float>(-0.03, 0.01, 0)] {
+            let q0 = [ry(0.3), id, id, id]
+            let b = fk(q0)
+            let tip = b.W[3].act(tipL)
+            var qp = q0, qs = q0
+            FootLock.solve(&qp, parent: parent, T: b.T, starts: [1], offs: [o])
+            FootLock.solve(&qs, parent: parent, T: b.T, starts: [1], offs: [o], tips: [tip])
+            let p = fk(qp), s = fk(qs)
+            let want = b.T[3] + tip + o
+            XCTAssertLessThan(simd_distance(s.T[3] + s.W[3].act(tipL), want), 1e-3, "발바닥은 목표에 \(o)")
+            func bend(_ q: simd_quatf) -> Float { 2 * acos(min(1, abs(q.vector.w))) }
+            XCTAssertLessThan(bend(qs[3]), bend(qp[3]) * 0.65 + 1e-4, "발목 꺾임이 줄어듦 \(o)")
+            XCTAssertLessThan(2 * acos(min(1, abs(simd_dot(s.W[3].vector, b.W[3].vector)))), 0.25, "발 기울기는 15° 안 \(o)")
+            _ = p
+        }
+    }
+
     func testReachLimitKeepsLegLength() {
         let T0 = SIMD3<Float>(0, 0, 0), T1 = SIMD3<Float>(0, -0.1, 0.03), T2 = SIMD3<Float>(0, -0.19, 0)
         let full = simd_length(T1 - T0) + simd_length(T2 - T1)

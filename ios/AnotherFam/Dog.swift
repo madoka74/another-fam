@@ -4468,7 +4468,8 @@ final class Dog {
         let p = entity.position, q = entity.orientation, gg = g
         let offs = footLock.step(dt: dt, pos: p, rot: q, g: gg, paws: paws, mode: mode, u: job.growth.legY)
         if offs.allSatisfy({ simd_length($0) < 1e-5 }) { return }
-        let used = FootLock.solve(&job.pose.q, parent: D.parent, T: T, starts: [J.FL0, J.FR0, J.HL0, J.HR0], offs: offs)
+        let tips = J.paws.enumerated().map { paws[$0.offset] - T[$0.element] }
+        let used = FootLock.solve(&job.pose.q, parent: D.parent, T: T, starts: [J.FL0, J.FR0, J.HL0, J.HR0], offs: offs, tips: tips)
         footLock.accept(used, pos: p, rot: q, g: gg, paws: paws)
     }
     private var lungeAt: Double = 0

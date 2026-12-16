@@ -190,8 +190,12 @@ struct FootLock {
     /// 다리마다 손목을 offs 만큼 옮기도록 지역 돌림(q)을 고침. starts: 다리 첫 마디 번호(둘째·손목은 +1·+2),
     /// parent: 뼈마다 부모 (부모 번호가 늘 더 작음), T: q 로 구한 뼈 자리(fk). 손목(발) 세계 돌림은 그대로 둠.
     /// 돌려주는 것: 실제로 쓴 어긋남 (다리가 닿는 데까지로 줄인 것)
+    /// tips (0.14.11): 손목 뼈 자리 → 발바닥 (fk 좌표, 다리마다). 주면 손목(발목) 뼈도 둘째 마디가 돈 만큼의 반(hockShare)을 함께 돌고,
+    /// 발바닥은 그대로 목표에 오게 손목 자리를 다시 맞춤. 0.14.6 은 손목 세계 돌림을 그대로 둬 둘째 마디가 돈 만큼(제자리 돌기에서 뒷다리가
+    /// 옆으로 20° 남짓) 모두 발목 한 곳에서 꺾였고, 그 자리 살이 접혀 코카·말티즈 뒷다리 아랫부분이 갑자기 가늘어 보였음
+    static let hockShare: Float = 0.5
     @discardableResult
-    static func solve(_ q: inout [simd_quatf], parent: [Int], T: [SIMD3<Float>], starts: [Int], offs: [SIMD3<Float>]) -> [SIMD3<Float>] {
+    static func solve(_ q: inout [simd_quatf], parent: [Int], T: [SIMD3<Float>], starts: [Int], offs: [SIMD3<Float>], tips: [SIMD3<Float>] = []) -> [SIMD3<Float>] {
         var used = offs
         var Wq = [simd_quatf](repeating: simd_quatf(ix: 0, iy: 0, iz: 0, r: 1), count: q.count)
         for i in 0..<q.count { Wq[i] = parent[i] < 0 ? q[i] : Wq[parent[i]] * q[i] }
@@ -200,14 +204,24 @@ struct FootLock {
             let o = reachLimit(T[j0], T[j1], T[j2], offs[k])
             used[k] = o
             if simd_length(o) < 1e-6 { continue }
-            let (qa, qb) = twoBone(T[j0], T[j1], T[j2], T[j2] + o)
+            let one = simd_quatf(ix: 0, iy: 0, iz: 0, r: 1)
+            var t = T[j2] + o, share = one
+            if k < tips.count, simd_length(tips[k]) > 1e-6 {
+                let P = T[j2] + tips[k] + o, d1 = T[j2] - T[j1]
+                for _ in 0..<3 {
+                    let (a, b) = twoBone(T[j0], T[j1], T[j2], t)
+                    share = simd_slerp(one, fromTo(d1, (b * a).act(d1)), hockShare)
+                    t = P - share.act(tips[k])
+                }
+            }
+            let (qa, qb) = twoBone(T[j0], T[j1], T[j2], t)
             let pa = parent[j0]
             let Wpa = pa < 0 ? simd_quatf(ix: 0, iy: 0, iz: 0, r: 1) : Wq[pa]
             let R0 = simd_normalize(qa * Wq[j0])
             let R1 = simd_normalize(qb * qa * Wq[j1])
             q[j0] = simd_normalize(Wpa.inverse * R0)
             q[j1] = simd_normalize(R0.inverse * R1)
-            q[j2] = simd_normalize(R1.inverse * Wq[j2])
+            q[j2] = simd_normalize(R1.inverse * (share * Wq[j2]))
         }
         return used
     }
