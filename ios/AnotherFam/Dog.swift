@@ -1918,8 +1918,19 @@ final class Dog {
     private func mouthOn(_ p: SIMD3<Float>, r: Float) -> Bool {
         eatDipY = p.y + 0.004                       // 닿을 때까지 그 높이로 고개를 숙임 (tick 의 고개 높이 맞추기)
         let m = mouthWorld
-        return simd_distance(SIMD2<Float>(m.x, m.z), SIMD2<Float>(p.x, p.z)) < r && m.y < p.y + r && m.y > p.y - 0.10
+        guard simd_distance(SIMD2<Float>(m.x, m.z), SIMD2<Float>(p.x, p.z)) < r, m.y > p.y - 0.10 else { eatLowKey = nil; return false }
+        if m.y < p.y + r { eatLowKey = nil; return true }
+        // 고개를 끝까지 숙였는데도(입 점이 0.4초 동안 5mm 넘게 안 내려감) 남은 높이가 주둥이 털·턱 두께 남짓(9cm 안)이면 닿은 것.
+        // 입 점은 턱 속 한 점이라, 주둥이가 바닥에 닿아도 바닥 위 8~9cm(긴 털 고양이)에 있음 — 바닥 가까이 놓인 간식은 이 높이까지만
+        // 보면 영영 '안 닿음'이었음. 종·팸마다 따로 두지 않고 실제로 더 못 내려가는지를 봄
+        let k = SIMD2<Float>(p.x, p.z)
+        if eatLowKey == nil || simd_distance(eatLowKey!, k) > 0.01 || m.y < eatLowY - 0.005 {
+            eatLowKey = k; eatLowY = m.y; eatLowAt = s.now
+            return false
+        }
+        return s.now - eatLowAt > 0.4 && m.y < p.y + 0.09
     }
+    private var eatLowKey: SIMD2<Float>?, eatLowY: Float = 0, eatLowAt: Double = 0
 
     /// 물건 앞 자리 잡기 → 고개 숙여 물기. 이 동안은 다른 할 일을 멈춤
     private func pickApproach(_ dt: Float) {
@@ -8125,7 +8136,7 @@ extension Dog {
                 switch reachMouth(SIMD2<Float>(w.x, w.z), tol: 0.03, dt: dt) {
                 case .going: return
                 case .blocked: sniffSkip.append(SIMD2<Float>(w.x, w.z)); sniffHit = -1; phase = 5; actT = 0; return
-                case .there: sniffEating = true; sniffEatT = 0; sniffEatTries += 1; anim.play("eat_lift", then: standName)
+                case .there: sniffEating = true; sniffEatT = 0; sniffEatTries += 1     // 코를 댄 채(냄새 맡기 붙듦) 고개를 더 숙여 집음
                 }
             }
             sniffEatT += dt
@@ -8137,7 +8148,9 @@ extension Dog {
                 return
             }
             sniffEating = false; sniffEatTries = 0
-            // 입이 간식에 닿는 순간 사라짐 (먹음)
+            // 입이 간식에 닿는 순간 사라짐 (먹음) → 고개를 들어 씹음. 0.14.11: 전엔 eat_lift(숙였다 드는 동작)를 먼저 틀고 그 사이에 닿기를
+            // 봐, 고개가 올라가는 동안만 재다 못 닿음 — 이제 숙인 채 닿고, 든 뒤 씹음
+            anim.play("eat_lift", then: standName)
             m.takeHidden(sniffHit)
             s.syncHidden(m)
             snuffleFound += 1
