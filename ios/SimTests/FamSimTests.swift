@@ -140,6 +140,10 @@ final class FamSimTests: XCTestCase {
                 XCTFail("\(sc.name): 팸 몸을 만들지 못함"); continue
             }
             try await host(s.root)
+            // 0.14.11: 공간 인식이 없는 시뮬레이션 방은 '시작한 곳 둘레 2.5m 원'만 걸을 수 있는 바닥(NavGrid.open) — 원 가운데가 사람 자리(0,0)라
+            // 앞 2m 남짓으로 던진 공이 굴러 원 밖에서 멈추면 '길없음'으로 3초 만에 그만뒀음(실제 방에선 공이 벽·가구에서 멈춤). 던지는 장면은
+            // 원 가운데를 집 자리(팸이 노는 곳, 앞 1.2m)로 옮겨 공이 걸을 수 있는 바닥에 떨어지게 함
+            if sc.name == "fetch" { s.room.nav.oz = -1.2 }
             FamSimTests.simThrows = 0
             var ps: [Prop] = []
             for p in sc.props { ps.append(s.simAdd(p.id, at: p.at, yaw: p.yaw)) }

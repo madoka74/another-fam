@@ -1939,7 +1939,9 @@ final class Dog {
             eatLowKey = k; eatLowY = m.y; eatLowAt = s.now
             return false
         }
-        return s.now - eatLowAt > 0.4 && m.y < p.y + 0.09
+        // 0.14.11: 고개 숙임이 한도(anim.dip 0.9)에 닿아 더 못 내려가면 입 점이 14cm 안이어도 닿은 것 — 몸이 큰 팸(코카)은 끝까지 숙여도
+        // 턱 속 입 점이 간식 위 10~12cm 에 머물러(시뮬레이션: 간식 2cm 옆까지 가고도) 9cm 기준에 늘 걸려 두 번 실패 후 두고 갔음
+        return s.now - eatLowAt > 0.4 && (m.y < p.y + 0.09 || (anim.dip > 0.85 && m.y < p.y + 0.14))
     }
     private var eatLowKey: SIMD2<Float>?, eatLowY: Float = 0, eatLowAt: Double = 0
 
