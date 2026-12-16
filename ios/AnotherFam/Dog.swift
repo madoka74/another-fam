@@ -1372,7 +1372,7 @@ final class Dog {
         // 0.14.1: 누운·앉은 팸은 선 팸에게 밀리지 않음 — 선(걷는) 쪽이 다 비킴. 전엔 둘이 반씩 밀려, 가운데서 자던 타샤가 곁을 지나가는
         // 도카에게 걸음 없이 미끄러져 스캔한 가구 속까지 들어갔음
         let lowPoses: Set<String> = ["side", "belly", "curl", "down", "rest", "sleep", "sit", "loaf"]
-        for o in others where o.act != .held && o.act != .fall {
+        for o in others where (o.act != .held || heldInMyWay(o)) && o.act != .fall {
             let gp = gap(to: o)
             let allow: Float = (act == .social && mate === o && social == .wrestle) ? -0.025 * g : 0
             guard gp < allow else { continue }
@@ -1380,7 +1380,7 @@ final class Dog {
             let nl = simd_length(n)
             n = nl > 1e-4 ? n / nl : SIMD2<Float>(-f2.y, f2.x)
             let meLow = lowPose, oLow = lowPoses.contains(o.anim.posture)
-            let share: Float = meLow == oLow ? 0.5 : (meLow ? 0 : 1)
+            let share: Float = o.act == .held ? 1 : (meLow == oLow ? 0.5 : (meLow ? 0 : 1))     // 안긴 팸은 안 밀림 — 내가 다 비킴 (0.14.11)
             push += n * (allow - gp) * share            // 둘이 반씩 (누운 쪽은 그대로, 선 쪽이 다)
         }
         let pl = simd_length(push)
@@ -6513,9 +6513,17 @@ extension Dog {
         return Dog.segDist(a.0, a.1, b.0, b.1) - a.2 - b.2
     }
 
+    /// 안긴 팸이 내 몸 높이에 있는지 (0.14.11): 사람이 안거나 무릎에 올린 팸도 내 몸과 높이 띠(발~키)가 3cm 넘게 겹치면 몸으로 봄.
+    /// 전엔 안긴 팸은 늘 없는 것으로 봐, 바닥에 앉은 내 무릎 위 도카에게 깨몽이 달려와 머리가 그대로 겹쳤음 (0.14.9).
+    /// 높이 띠가 안 겹치면(서서 안음·소파 위 무릎) 예전처럼 지나감. 종·팸마다 따로 두지 않고 몸 크기만 씀
+    func heldInMyWay(_ o: Dog) -> Bool {
+        guard o.act == .held else { return false }
+        return min(pos.y + 0.28 * size, o.pos.y + 0.28 * o.size) - max(pos.y, o.pos.y) > 0.03
+    }
+
     /// 이 걸음이 다른 팸 몸으로 더 들어가는지 (멀어지는 걸음은 막지 않음)
     func intoPack(_ np: SIMD2<Float>) -> Bool {
-        for o in others where o.act != .held {
+        for o in others where o.act != .held || heldInMyWay(o) {
             let allow: Float = (act == .social && mate === o && social == .wrestle) ? -0.02 * size : 0.012
             let now = gap(to: o), next = gap(to: o, at: np)
             if next < allow && next < now - 1e-4 { return true }
@@ -6526,7 +6534,7 @@ extension Dog {
     /// 목표 자리가 다른 팸 몸 위면 그 둘레 바깥으로 (내가 있는 쪽)
     func outsidePack(_ t: SIMD2<Float>) -> SIMD2<Float> {
         var q = t
-        for o in others where o.act != .held && !(act == .social && mate === o) {
+        for o in others where (o.act != .held || heldInMyWay(o)) && !(act == .social && mate === o) {
             let c = o.xz, r = 0.2 * o.size + 0.17 * size
             let d = q - c, dl = simd_length(d)
             if dl < r {
@@ -7587,7 +7595,10 @@ extension Dog {
             let az = pl.az
             let d = simd_dot(SIMD2<Float>(fwd.x, fwd.z), az) >= 0 ? az : -az
             wheelSign = d == az ? 1 : -1
-            if !face(SIMD3<Float>(deck.x + d.x, pos.y, deck.z + d.y), dt, rate: 3) && actT < 3 { return }
+            // 0.14.11: face 대신 turnTo — 제자리 돌기 걸음으로 달릴 쪽(±12°)까지 돌고, 4초가 지나도 못 돌면 그쪽을 보게 맞춤.
+            // 전엔 face 가 3초 안에 못 돌면(끼임 판정이면 돌지 않고 '맞음', 앉은 채면 60° 안이면 '맞음') 옆을 본 채 달리기를 시작해,
+            // 바퀴에 직각으로 서서 제자리 걸음만 하고 바퀴는 안 돌았음 (0.14.9 타샤)
+            if !turnTo(SIMD3<Float>(deck.x + d.x, pos.y, deck.z + d.y), dt, tol: 0.12, giveUp: actT > 4) { return }
             let young = stage.rawValue <= Stage.adolescent.rawValue
             // 0.14.0 한 번 타기를 그때그때 뽑음 (기운·나이·스스로 올랐는지):
             // · 사람이 올려놓았으면 — 기운이 없을수록 그냥 내려오기도 하고(10~45%), 타도 짧게(5~25초)
@@ -7613,6 +7624,12 @@ extension Dog {
             // 바퀴 바닥 빠르기에 묶임(beltLock) — 그래서 바퀴가 발보다 먼저 돌거나, 발이 섰는데 바퀴만 도는 일이 없음.
             // 걸음 모양(걷기·종종걸음·달리기)은 지금 빠르기에 가장 맞는 것으로, 그 사이 빠르기는 박자로 이어짐
             pos += (deck - pos) * min(1, 4 * dt)
+            // 0.14.11: 달리는 동안에도 몸을 바퀴 도는 쪽에 맞춰 둠 (초당 1 라디안까지 — 걸음 중이라 발 미끄러짐으로 안 보임)
+            do {
+                let rd = pl.az * wheelSign
+                let dyw = Q.adiff(atan2(rd.x, rd.y), yaw)
+                if abs(dyw) > 0.05 { yaw += max(-1.0 * dt, min(1.0 * dt, dyw)) }
+            }
             // 0.13.97: 다리가 실제로 걷고 있는지는 동작에서 직접 봄 — 다른 짧은 동작(소리에 놀람·두리번·털기 등 anim.play)이 걸음을 끊으면
             // 0.13.96 은 '걷는 중'이라 기억한 채 다리 빠르기로 바퀴를 계속 돌려, 발은 서 있는데 바퀴만 몇십 초 돌았음.
             // 이제 걸음이 끊기면 발이 바닥을 디딘 것 — 다리 빠르기 0(바퀴도 바로 섬), 끊긴 동작이 끝나면 걷기부터 다시
@@ -7702,7 +7719,21 @@ extension Dog {
             let side = pl.o + pl.ax * (Bool.random() ? 0.8 : -0.8)
             let plan = Fit.planDown(petBody, items: propItems(), from: rect, floorY: fy, toward: side, ok: walkOK)
             nav.extra = exSaved
-            guard let dn = plan else { if actT > 8 { pos.y = fy; leave(600) }; return }
+            guard let dn = plan else {
+                // 0.14.11: 내릴 길을 8초 동안 못 찾아도 그 자리 바닥 높이로 몸만 내리지 않음 — 바퀴 안에 반쯤 걸친 채 앉아 있었음 (0.14.9).
+                // 바퀴 양옆(축 쪽)·앞뒤 바닥 중 갈 수 있는 곳을 보고 돌아서 뛰어내림 (7단계부터 — 걷지 않고 그 자리에서)
+                if actT > 8 {
+                    let pad = 0.18 * g + 0.05
+                    let dirs = [pl.ax, -pl.ax, pl.az, -pl.az]
+                    let cands = dirs.map { pl.o + $0 * (Fit.edge(pl, $0) + pad) }
+                    let land = cands.first(where: walkOK) ?? cands[0]
+                    dbg("바퀴: 내릴 길 못 찾음 → 옆 바닥으로 뛰어내림")
+                    fromP = pos; toP = SIMD3<Float>(land.x, fy, land.y); plannedVy = 0.8
+                    wheelTO = pos
+                    phase = 7; actT = 0
+                }
+                return
+            }
             fromP = SIMD3<Float>(dn.takeoff.x, deck.y, dn.takeoff.z); toP = SIMD3<Float>(dn.land.x, fy, dn.land.y)
             plannedVy = dn.vy
             wheelTO = fromP
