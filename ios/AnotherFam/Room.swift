@@ -123,11 +123,14 @@ final class NavGrid {
 
     func free(_ c: Int, body useBody: Bool = true) -> Bool {
         if open {
+            // 0.14.11: 열린 바닥(공간 인식 없음)에서도 바닥에 놓은 물건·다른 팸 둘레(extra)와 내 몸(body)은 비켜 감 — 전엔 원 안이면 다 '빈 칸'이라
+            // 길이 다른 팸을 곧장 가로질러, 걷다 그 팸 앞에서 '비켜 기다림'만 했음(시뮬레이션 fetch: 공 3~4m 앞에서 계속 기다림)
             let p = center(c)
             let dx: Float = p.x - ox, dz: Float = p.y - oz
-            return dx * dx + dz * dz < 6.25
+            guard dx * dx + dz * dz < 6.25 else { return false }
+        } else {
+            guard savedOnly || (seen[c] == 1 && block[c] == 0) else { return false }
         }
-        guard savedOnly || (seen[c] == 1 && block[c] == 0) else { return false }
         if savedOnly && liveBlock.contains(c) { return false }
         if !extra.isEmpty {
             let p = center(c)

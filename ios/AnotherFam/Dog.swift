@@ -150,7 +150,10 @@ final class Dog {
         entity.addChild(collar)
         // 눌러서 메뉴 보기
         hit.position = SIMD3<Float>(0, 0.16, 0.02)
-        hit.components.set(CollisionComponent(shapes: [.generateBox(size: SIMD3<Float>(0.2, 0.3, 0.42))]))
+        // 0.14.11: 누르는 상자는 누르기만 (trigger) — 물리 몸이 없는 부딪힘 상자는 움직이지 않는 벽으로 쳐져, 팸이 다가갈 때마다 화면마다
+        // 순간 이동하는 42cm 상자가 공을 쳐 날렸음(시뮬레이션: 팸 30cm 앞 공이 초속 2~4.6m 로 튐 → 던진 공을 한 번도 못 묾, 0.14.10 기기 같은 증상).
+        // 장난감과 실제로 부딪히는 몸은 아래 body(움직이는 물리 몸)가 맡음
+        hit.components.set(CollisionComponent(shapes: [.generateBox(size: SIMD3<Float>(0.2, 0.3, 0.42))], mode: .trigger))
         hit.components.set(InputTargetComponent())
         hit.components.set(DogTag())
         entity.addChild(hit)
