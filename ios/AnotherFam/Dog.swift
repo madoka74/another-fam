@@ -2476,15 +2476,28 @@ final class Dog {
             // 0.13.93: 실제 입이 무는 자리에 닿았을 때만 묾 (전엔 몸 가운데 기준 14cm 안이면 물건이 입으로 휙 붙었음).
             // 닿지 않았으면 어긋난 만큼 고쳐 서서 다시 (세 번까지) — 그래도 안 되면 그 물건은 잠시 포기
             let bp = t.bitePoint(from: pos)
-            let dm = simd_distance(bp, mouthWorld)
-            if s.props.contains(where: { $0 === t }), t.heldBy == nil, dm < (pickByClip ? 0.035 + 0.02 * g : 0.06 + 0.04 * g) {
+            let mw = mouthWorld
+            let dm = simd_distance(bp, mw)
+            // 0.14.11 (21): 옆과 높이를 나눠 봄 — 먹기(mouthOn)와 같은 규칙. 옆은 예전 한도 그대로, 높이는 그 한도(5cm 이상) 안이거나 고개를
+            // 끝까지 숙였는데(anim.dip 0.85 넘음) 턱 속 입 점이 14cm 안이면 닿은 것. 숙여 무는 동작 0.34초 한 순간만 재지 않고 0.8초 동안 기다림
+            // (고개 숙이기가 아직 덜 됐을 수 있음). 전엔 그 한 순간의 공 모양 거리만 봐 '입 어긋남 26~31cm'로 세 번 실패 → 그 공은 포기
+            // (시뮬레이션 fetch: 공 앞까지 가서 12번 모두 못 묾)
+            let tolH: Float = pickByClip ? 0.035 + 0.02 * g : 0.06 + 0.04 * g
+            let dh = simd_distance(SIMD2<Float>(bp.x, bp.z), SIMD2<Float>(mw.x, mw.z))
+            let low = mw.y < bp.y + max(tolH, 0.05) || (anim.dip > 0.85 && mw.y < bp.y + 0.14)
+            let alive = s.props.contains(where: { $0 === t }) && t.heldBy == nil
+            if alive && dh < tolH && low {
                 pickTarget = nil
                 carryFrom = t.pos; carryBlend = 0
                 grab(t)
-            } else if pickByClip && pickTries < 3 && s.props.contains(where: { $0 === t }) && t.heldBy == nil {
+            } else if alive && dh < tolH && s.now < pickAt + 0.8 {
+                // 옆은 맞고 고개가 아직 덜 숙여짐 — 더 숙일 때까지 기다림
+            } else if pickByClip && pickTries < 3 && alive {
                 pickTries += 1
-                pickCorr = SIMD2<Float>(bp.x - mouthWorld.x, bp.z - mouthWorld.z)
-                pickLog = String(format: "입 어긋남 %.3f", dm)
+                pickCorr = SIMD2<Float>(bp.x - mw.x, bp.z - mw.z)
+                pickLog = String(format: "입 어긋남 %.3f (옆 %.3f 높이 %.3f 숙임 %.2f)", dm, dh, mw.y - bp.y, anim.dip)
+                // 옆으로 10cm 넘게 어긋났으면(공이 가슴 밑에 들어감 등) 걸음으로 고치지 않고 설 자리부터 다시 (뒷걸음 한도 15cm·돌기 3초에 걸려 포기했음)
+                if simd_length(pickCorr!) > 0.1 { pickCorr = nil; pickStand = nil; pickArrived = false }
                 pickStarted = false
                 pickAt = s.now + 99
             } else {
