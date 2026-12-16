@@ -952,12 +952,16 @@ final class PlaySession {
         // 0.13.55: 예전 고정점은 바로 떼어 냄 — 새 고정점이 만들어지는 동안(비동기) 예전 고정점 소식이 오면 물건을 예전 자리로 끌어가,
         // 패드를 놓으면 놓은 곳이 아니라 '정해진 자리'처럼 옛 자리 근처로 옮겨지곤 했음
         if let o = old { propAnchor[key] = nil; anchorM[o] = nil; anchorApplied[o] = nil }
+        // 0.14.11: 새 고정점이 만들어지는 동안(비동기) 또 옮겨 놓으면, 먼저 시작한 것이 나중에 끝나 앞 자리 고정점이 남을 수 있었음 —
+        // 그러면 다음에 켜거나 고정점이 조금 고쳐질 때 패드가 앞서 놓았던 자리로 감. 가장 나중에 부른 것만 붙임
+        pinGen[key, default: 0] += 1
+        let gen = pinGen[key]!
         adding += 1
         Task {
             let id = await room.addAnchor(m)
             adding -= 1
             guard let id else { return }
-            guard prop(key) != nil else { await room.removeAnchor(id); return }
+            guard prop(key) != nil, pinGen[key] == gen else { await room.removeAnchor(id); return }
             propAnchor[key] = id
             anchorM[id] = m
             anchorApplied[id] = m
@@ -965,6 +969,8 @@ final class PlaySession {
             if let o = old, o != id { anchorM[o] = nil; anchorApplied[o] = nil; await room.removeAnchor(o) }
         }
     }
+
+    @ObservationIgnored private var pinGen: [String: Int] = [:]
 
     private func unpinProp(_ key: String) {
         guard let id = propAnchor[key] else { return }
@@ -1313,25 +1319,33 @@ final class PlaySession {
         if p.base == "treatball" { p.restoreHidden(at: [], items: home.treatballOf, count: home.treatball) }
     }
 
-    /// 이 자리 둘레에 이미 놓인 바닥 물건이 있는지
     /// 바닥 25cm 안에 가구(스캔 면)가 없는 가장 가까운 자리 (가운데·네 모서리). 못 찾으면 그대로
-    private func lowClear(_ want: SIMD2<Float>, half: Float) -> SIMD2<Float> {
+    /// 0.14.11: 모서리는 물건의 실제 바닥 크기(가로·세로 따로)를 놓은 방향대로 돌린 자리, 가장자리 안쪽 85% — 전엔 긴 쪽 반을 가로세로 모두에 쓰고
+    /// 방향도 안 돌려(세계 축 정사각형) 패드 바깥 10~20cm 를 봤고, 벽 밑 스캔 그물이 조금 솟은 곳에 걸리면 나와 가까운 쪽으로 최대 1.5m 옮겼음
+    /// ('패드를 놓으면 근처 정해진 자리로 감'). 이제 가운데가 비어 있고 가장자리만 걸리면 그만큼만(크기 반 + 10cm 안) 비키고,
+    /// 가운데가 가구 위일 때만 1m 까지 찾음. 못 찾으면 놓은 자리 그대로
+    private func lowClear(_ want: SIMD2<Float>, half h: SIMD2<Float>, yaw: Float) -> SIMD2<Float> {
         guard let fy = room.floorY else { return want }
+        let c = cos(yaw), sn = sin(yaw)
+        let ax = SIMD2<Float>(c, -sn) * (h.x * 0.85), az = SIMD2<Float>(sn, c) * (h.y * 0.85)
+        func hit(_ q: SIMD2<Float>) -> Bool {
+            if let t = surfaceBelow(SIMD3<Float>(q.x, fy, q.y), from: fy + 0.25, roomOnly: true), t > fy + 0.04 { return true }
+            return false
+        }
         func ok(_ q: SIMD2<Float>) -> Bool {
-            for (dx, dz) in [(Float(0), Float(0)), (half, half), (-half, half), (half, -half), (-half, -half)] {
-                if let t = surfaceBelow(SIMD3<Float>(q.x + dx, fy, q.y + dz), from: fy + 0.25, roomOnly: true), t > fy + 0.04 { return false }
-            }
+            for o in [SIMD2<Float>(0, 0), ax + az, ax - az, -ax + az, -ax - az] where hit(q + o) { return false }
             return true
         }
         if ok(want) { return want }
+        let far: Float = hit(want) ? 1.0 : max(h.x, h.y) + 0.10
         let me = SIMD2<Float>(userPos.x, userPos.z)
-        var r: Float = 0.08
-        while r <= 1.5 {
-            let n = max(8, Int(2 * Float.pi * r / 0.08))
+        var r: Float = 0.04
+        while r <= far {
+            let n = max(8, Int(2 * Float.pi * r / 0.06))
             let cands = (0..<n).map { want + SIMD2<Float>(cos(Float($0) / Float(n) * 2 * .pi), sin(Float($0) / Float(n) * 2 * .pi)) * r }
                 .sorted { simd_distance($0, me) < simd_distance($1, me) }
-            if let c = cands.first(where: ok) { return c }
-            r += 0.08
+            if let q = cands.first(where: ok) { return q }
+            r += 0.04
         }
         return want
     }
@@ -2434,7 +2448,8 @@ final class PlaySession {
                 // 0.13.24: 소파·침대 같은 가구 위에서 놓으면 그 자리 바닥(가구 속)에 박혔음 → 낮은 곳(바닥 25cm 안)에 가구가 없는 가장 가까운 바닥으로.
                 // 탁자 밑처럼 아래가 비어 있는 곳은 놓은 자리 그대로
                 let ex = p.entity.visualBounds(relativeTo: p.entity).extents
-                let q = lowClear(SIMD2<Float>(p.pos.x, p.pos.z), half: max(0.05, min(0.35, max(ex.x, ex.z) / 2)))
+                let hx = max(0.05, min(0.35, ex.x / 2)), hz = max(0.05, min(0.35, ex.z / 2))
+                let q = lowClear(SIMD2<Float>(p.pos.x, p.pos.z), half: SIMD2<Float>(hx, hz), yaw: atan2(f.x, f.z))
                 p.entity.setPosition(SIMD3<Float>(q.x, fy, q.y), relativeTo: nil)
                 settleFixed()
                 SoundBank.shared.play("thump", on: p.entity, gain: -22)
