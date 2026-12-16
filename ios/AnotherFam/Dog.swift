@@ -1795,6 +1795,9 @@ final class Dog {
     private var pickStarted = false, pickByClip = false, pickGiveUp: Double = 0
     /// 0.14.11 (20): 설 자리에 한 번 닿았는지 — 닿은 뒤엔 8cm 넘게 벗어나야 다시 걸어감 · 시뮬레이션 기록용 마지막 단계
     private var pickArrived = false
+    /// 0.14.11 (23): 고개를 바닥 쪽으로 숙였을 때 실제로 잰 '몸 가운데 → 입' 거리 (물기·간식 매트 입 맞추기에서 잼). 한 번 재면 이 팸은
+    /// 물건·간식 앞 설 자리를 이것으로 잡음 (Fit.mouthStand reach)
+    private var downReach: Float?
     var pickLog = ""
     private var pickStand: SIMD2<Float>?, pickStandFor: Prop?, pickStandKey = SIMD2<Float>(0, 0)
     private var shufGoal = SIMD2<Float>(9e9, 9e9), shufTurn: Float = 0
@@ -1948,6 +1951,7 @@ final class Dog {
         if ml > 0.03 && vl > 0.03 {
             let dA = Q.adiff(atan2(v.x, v.y), atan2(m.x, m.y))
             reachLog += String(format: " 각 %.2f 입 %.2f 점 %.2f", dA, ml, vl)
+            if y != nil && ml > 0.08 && ml < 0.7 { downReach = ml }     // 0.14.11 (23): 숙인 입 거리를 재어 둠 (다음 설 자리에 씀)
             if abs(dA) * ml > tol * 0.6 && abs(dA) < 0.8 {
                 reachYaw = yaw + dA
                 reachLog += " 돌기"
@@ -2003,7 +2007,7 @@ final class Dog {
             let exSaved = nav.extra
             nav.extra = []
             let ok = { (q: SIMD2<Float>) -> Bool in (!nav.ready || nav.open || nav.walkable(q.x, q.y)) && !self.intoUser(q) }
-            let st = Fit.mouthStand(petBody, at: tp, items: solidItems(near: tp), from: xz, footY: pos.y, ok: ok)
+            let st = Fit.mouthStand(petBody, at: tp, items: solidItems(near: tp), from: xz, footY: pos.y, reach: downReach, ok: ok)
             nav.extra = exSaved
             guard let st else { markNoReach(t); pickTarget = nil; stopMoving(); dbg("입 닿을 자리 없음"); return }
             pickStand = st.at; pickStandFor = t; pickStandKey = tp
@@ -2504,8 +2508,15 @@ final class Dog {
                 pickCorr = SIMD2<Float>(bp.x - mw.x, bp.z - mw.z)
                 pickLog = String(format: "입 어긋남 %.3f (옆 %.3f 높이 %.3f 숙임 %.2f)", dm, dh, mw.y - bp.y, anim.dip)
                 s.simLog?.append("\(pet.name) 물기 \(pickTries)번째 안 닿음: \(pickLog)")
-                // 옆으로 10cm 넘게 어긋났으면(공이 가슴 밑에 들어감 등) 걸음으로 고치지 않고 설 자리부터 다시 (뒷걸음 한도 15cm·돌기 3초에 걸려 포기했음)
-                if simd_length(pickCorr!) > 0.1 { pickCorr = nil; pickStand = nil; pickArrived = false }
+                // 0.14.11 (23): 옆으로 10cm 넘게 어긋났으면 걸음으로 고치지 않고, 지금 잰 '몸 가운데 → 숙인 입' 거리로 설 자리를 다시 잡음.
+                // 설 자리는 몸 모양의 입 거리(18.5cm × 크기, 서서 고개 든 입)로 잡았는데, 바닥까지 숙이면 목이 앞으로 뻗어 입이 몸 앞 30cm 남짓 —
+                // 몸이 공에 너무 다가서 공이 가슴 밑에 들고 입은 공 너머 21~36cm 에 내려왔음(시뮬레이션 fetch 기록 '옆 0.21~0.36').
+                // 고친다고 그 자리에서 뒤로 옮겨도 뒷걸음 한도(15cm)·돌기 3초에 걸려 더 어긋났음. 종·팸마다 따로 두지 않고 재어서 씀
+                if simd_length(pickCorr!) > 0.1 {
+                    let mr = simd_distance(SIMD2<Float>(mw.x, mw.z), xz)
+                    if mr > 0.08 && mr < 0.7 { downReach = mr }
+                    pickCorr = nil; pickStand = nil; pickArrived = false
+                }
                 pickStarted = false
                 pickAt = s.now + 99
             } else {
@@ -8223,8 +8234,8 @@ extension Dog {
                         && !self.others.contains(where: { $0.act != .held && self.gap(to: $0, at: q) < 0.012 })
                 }
                 let items = solidItems(near: sniffAt)
-                let st = Fit.mouthStand(petBody, at: sniffAt, items: items, from: xz, footY: pos.y, ok: ok)
-                if st == nil, let n = nearest(sniffAt), Fit.mouthStand(petBody, at: n.w, items: items, from: xz, footY: pos.y, ok: ok) == nil {
+                let st = Fit.mouthStand(petBody, at: sniffAt, items: items, from: xz, footY: pos.y, reach: downReach, ok: ok)
+                if st == nil, let n = nearest(sniffAt), Fit.mouthStand(petBody, at: n.w, items: items, from: xz, footY: pos.y, reach: downReach, ok: ok) == nil {
                     sniffSkip.append(n.w)
                 }
                 nav.extra = exSaved

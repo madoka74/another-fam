@@ -173,13 +173,14 @@ enum Fit {
     // MARK: 입을 한 점에 대기 (공통 단계)
     /// 고개 숙인 입(몸 가운데에서 mouth 앞)이 바닥의 한 점 p 에 닿게 서는 몸 자리와 방향: 둘레 16 방향 중 몸이 물건에 묻히지 않고(ok 도)
     /// from 에서 가까운 곳 — 노즈워크 매트의 간식·바닥에 떨어진 간식처럼 몸이 그 위·곁 어디에 서도 되는 것. 없으면 nil
-    static func mouthStand(_ b: PetBody, at p: SIMD2<Float>, items: [Placed], from: SIMD2<Float>, footY: Float,
+    /// reach: 몸 가운데 → 숙인 입 (바닥 쪽) 거리. 없으면 몸 모양의 입 거리(b.mouth) — 0.14.11 (23): 실제로 재어 본 값을 넘길 수 있음
+    static func mouthStand(_ b: PetBody, at p: SIMD2<Float>, items: [Placed], from: SIMD2<Float>, footY: Float, reach: Float? = nil,
                            ok: (SIMD2<Float>) -> Bool) -> (at: SIMD2<Float>, yaw: Float)? {
         var best: (q: SIMD2<Float>, yaw: Float, sc: Float)?
         for k in 0..<16 {
             let a = Float(k) * .pi / 8
             let f = SIMD2<Float>(sin(a), cos(a))
-            let q = p - f * b.mouth
+            let q = p - f * (reach ?? b.mouth)
             if !ok(q) { continue }
             if overlap(b, Pose(at: q, yaw: a, footY: footY), items, headDown: true).pen > 0.003 { continue }
             let sc = simd_distance(q, from)
