@@ -1864,6 +1864,8 @@ final class Dog {
     enum Reach { case there, going, blocked }
     private var reachKey = SIMD2<Float>(9e9, 9e9), reachN = 0, reachGoal = SIMD2<Float>(0, 0), reachMoving = false, reachSettle: Double = 0
     private var reachYaw: Float?
+    /// 0.14.11 먹을 것 높이 — 이번 화면에 입을 이 높이까지 숙임 (mouthOn 이 둠, tick 이 쓰고 지움)
+    private var eatDipY: Float?
     private func reachMouth(_ t: SIMD2<Float>, tol: Float, dt: Float) -> Reach {
         if simd_distance(reachKey, t) > 0.008 { reachKey = t; reachN = 0; reachMoving = false; reachSettle = 0; reachYaw = nil }
         // 0.14.11: 입이 옆으로 어긋난 만큼 몸을 제자리에서 조금 돌림 (고개 숙인 채, 디딘 발은 발 고정이 옮겨 디딤)
@@ -1910,10 +1912,11 @@ final class Dog {
         reachMoving = true
         return .going
     }
-    /// 0.14.11: 먹을 것에 입이 닿았나 — 옆으로 r 안이고 입이 그 높이(+r)까지 내려와 있으면. 매트 술 위처럼 바닥보다 높이 얹힌 것도
-    /// 고개를 숙이면 닿음. 전엔 공 모양 거리(r 안)만 봐, 술 위(바닥에서 4~5cm)에 올라온 간식은 고개를 바닥까지 숙여도 입이 그 아래로
-    /// 지나가 늘 '안 닿음' — 입을 간식 1cm 옆까지 대고도 두 번 실패 후 두고 감(시뮬레이션)
+    /// 0.14.11: 먹을 것에 입이 닿았나 — 옆으로 r 안이고 입이 그 높이(+r)까지 내려와 있으면. 부르는 동안은 고개를 그 높이까지 숙임
+    /// (eatDipY). 전엔 공 모양 거리(r 안)만 보고 고개는 eat_lift 동작만큼만 숙여, 입이 간식 1cm 옆까지 가도 높이가 5cm 넘게 떠 있어
+    /// 늘 '안 닿음' — 두 번 실패 후 두고 감(시뮬레이션에서 간식 하나도 못 먹음)
     private func mouthOn(_ p: SIMD3<Float>, r: Float) -> Bool {
+        eatDipY = p.y + 0.004                       // 닿을 때까지 그 높이로 고개를 숙임 (tick 의 고개 높이 맞추기)
         let m = mouthWorld
         return simd_distance(SIMD2<Float>(m.x, m.z), SIMD2<Float>(p.x, p.z)) < r && m.y < p.y + r && m.y > p.y - 0.10
     }
@@ -2423,6 +2426,10 @@ final class Dog {
         if (act == .eat || act == .drink) && phase == 2, let b = target { dipY = b.pos.y + b.contentY + 0.006 }
         if let t = pickTarget, pickStarted { dipY = t.pos.y + (t.biteOff > 0 ? 0.008 : 0.004) }
         if act == .tug && phase == 1, let b = tugBite { dipY = b.y }                 // 물고 당길 땐 입을 장난감 높이로 (0.12.7)
+        // 0.14.11 먹기 한 규칙: 입이 먹을 것에 닿아야 하는 동작(간식 매트·간식 공 알갱이 …)은 step 이 그 높이를 eatDipY 에 둠 — 그릇·물기와 같은
+        // 고개 숙이기. 전엔 eat_lift 동작만으로 숙여, 입이 바닥 위 8~11cm 에 멈춰 3~5cm 높이 간식에 한 번도 닿지 않았음(시뮬레이션 SIMPROBE)
+        if dipY == nil, let y = eatDipY { dipY = y }
+        eatDipY = nil
         if let y = dipY {
             anim.dip = max(-0.25, min(0.9, anim.dip + (mouthWorld.y - y) * 9 * dt))
         } else { anim.dip *= max(0, 1 - 5 * dt) }
@@ -7244,7 +7251,7 @@ extension Dog {
         case 6:
             // 고개를 숙여 입이 실제로 닿는 순간 간식이 사라짐 → 씹음 (닿지 않으면 다시 맞춤)
             if kibble?.isEnabled == true && !mouthOn(kibPos, r: 0.035) {
-                if actT < 1.2 { return }
+                if actT < 1.8 { return }
                 kibTries += 1
                 if kibTries > 2 { begin(.idle, for: 1); return }
                 reachKey = SIMD2<Float>(9e9, 9e9)
@@ -8013,6 +8020,8 @@ extension Dog {
             pet.fun = min(1, pet.fun + 0.006 * dt)
             pet.energy = max(0, pet.energy - 0.0008 * dt)
             if Float.random(in: 0...1) < dt * 2.2 { fx("sniff", gain: -20) }
+            // 0.14.11: 킁킁 땐 코를 술 끝(간식 높이 +2cm)까지 숙임 — 동작만으론 코가 매트 위 5~8cm 에 떠 '냄새 맡는 흉내'로 보였음
+            if let n = nearest(mouth) { eatDipY = m.hiddenWorld(n.i).y + 0.02 }
             if s.now > until { anim.stop(); giveUpOn[m.uid] = s.now + 180; begin(.idle, for: 2); return }
             guard s.now > snuffleNext else { return }
             sniffN += 1
@@ -8121,7 +8130,7 @@ extension Dog {
             }
             sniffEatT += dt
             if !mouthOn(w, r: 0.035) {
-                if sniffEatT < 1.2 { return }
+                if sniffEatT < 1.8 { return }
                 sniffEating = false                     // 고개를 숙여도 닿지 않음 — 다시 맞춤 (두 번까지, 그래도 안 되면 두고 감)
                 if sniffEatTries >= 2 { sniffSkip.append(SIMD2<Float>(w.x, w.z)); sniffHit = -1; sniffEatTries = 0; phase = 5; actT = 0 }
                 else { reachKey = SIMD2<Float>(9e9, 9e9) }
