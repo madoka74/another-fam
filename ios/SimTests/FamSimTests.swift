@@ -67,6 +67,11 @@ final class FamSimTests: XCTestCase {
                 let offs: [SIMD3<Float>] = [SIMD3<Float>(0.08, 0.1, 0.05), SIMD3<Float>(-0.1, 0.1, -0.04), SIMD3<Float>(0.02, 0.1, -0.08)]
                 for (i, o) in offs.enumerated() { s.simHide(m, item: (k + i) % 2 == 0 ? "treat" : "cat_treat", at: m.pos + o) }
             },
+            // 간식 매트, 다시 켠 뒤: 저장된 간식 셋을 되살리기만 함 (숨기는 소리·냄새 알림 없이) — 팸이 저절로 찾아 먹는지
+            SimScene(name: "snuffle_restart", seconds: len(240), every: 999, props: [("snuffle", SIMD3<Float>(-0.4, 0, -1.9), 0.3)]) { s, ps, _ in
+                guard let m = ps.first else { return }
+                s.simRestore(m, spots: [0.08, 0.05, -0.10, -0.04, 0.02, -0.08], items: ["treat", "cat_treat", "treat"])
+            },
             // 터널: 놓아 두고 저절로 드나드는 것 (어릴수록 좋아함)
             SimScene(name: "tunnel", seconds: len(240), every: 999, props: [("tunnel", SIMD3<Float>(0.4, 0, -1.8), 0.6)], poke: nil),
         ]
@@ -105,14 +110,18 @@ final class FamSimTests: XCTestCase {
                 if n % 20 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
             }
             var c: [String: Int] = [:]
-            for kd in AnomalyWatch.Kind.allCases { c[kd.key] = s.watch.counts[kd] ?? 0 }
+            for kd in AnomalyWatch.Kind.allCases {
+                c[kd.key] = s.watch.counts[kd] ?? 0
+                c[kd.key + "_s"] = Int(s.watch.duration(kd).rounded())      // 이어진 시간 합 (한 번이라도 끝없이 이어지면 커짐)
+            }
+            c["treats_left"] = s.props.reduce(0) { $0 + $1.hiddenTreats }     // 매트·공에 남은 간식 (못 찾고 맴돌면 큼)
             c["_seconds"] = Int(sc.seconds)
             out[sc.name] = c
             let ls = (s.simLog ?? []) + s.watch.openLines
             lines.append("== \(sc.name) (\(Int(sc.seconds))초, 실제 \(Int(Date().timeIntervalSince(wall)))초) ==")
             lines.append(contentsOf: s.watch.summary())
             lines.append(contentsOf: ls)
-            print("SIMRESULT \(sc.name) " + AnomalyWatch.Kind.allCases.map { "\($0.key)=\(c[$0.key] ?? 0)" }.joined(separator: " "))
+            print("SIMRESULT \(sc.name) " + c.keys.sorted().filter { !$0.hasPrefix("_") }.map { "\($0)=\(c[$0] ?? 0)" }.joined(separator: " "))
             s.simEnd()
         }
         for l in lines { print("SIMLINE " + l) }

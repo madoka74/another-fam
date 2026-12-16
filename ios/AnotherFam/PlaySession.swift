@@ -3661,6 +3661,11 @@ extension PlaySession {
         syncHidden(mat)
         for d in dogs { d.smellNow() }
     }
+    /// 앱을 다시 켰을 때처럼 매트에 저장된 간식을 되살림 (냄새 알림 없음 — 0.14.9 '다시 켜니 간식은 그대로, 팸은 반응 없음')
+    func simRestore(_ mat: Prop, spots: [Float], items: [String]) {
+        mat.restoreHidden(at: spots, items: items, count: items.count)
+        syncHidden(mat)
+    }
     /// 한 화면 (시계를 dt 만큼 나아가게 하고 tick)
     func simStep(_ dt: Float) {
         simClock = (simClock ?? 0) + Double(dt)

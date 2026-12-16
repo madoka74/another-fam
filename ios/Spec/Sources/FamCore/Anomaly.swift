@@ -103,6 +103,7 @@ final class AnomalyWatch {
     private(set) var byPet: [String: [Kind: Int]] = [:]
     private(set) var worst: [Kind: Float] = [:]
     private(set) var seconds: Double = 0
+    private var closedDur: [Kind: Double] = [:]
     private var firstT: Double?
 
     init() {}
@@ -119,6 +120,7 @@ final class AnomalyWatch {
         // 끝난 일 닫기 (조건이 한동안 안 보이면)
         for (k, e) in open where t - e.lastTrue > (e.kind == .loop ? 20 : 0.6) {
             open[k] = nil
+            closedDur[e.kind, default: 0] += e.lastTrue - e.start
             if e.kind == .overlap || e.kind == .object || e.kind == .float {
                 out.append(Event(kind: e.kind, pet: e.who, line: endLine(e)))
             } else if e.kind == .stuck || e.kind == .loop {
@@ -126,6 +128,11 @@ final class AnomalyWatch {
             }
         }
         return out
+    }
+
+    /// 그 종류의 일이 이어진 시간 합 (초, 지금 진행 중인 것 포함) — 화면 없는 시뮬레이션이 '한 번이지만 오래 이어짐'을 잡으려고 씀
+    func duration(_ k: Kind) -> Double {
+        (closedDur[k] ?? 0) + open.values.filter { $0.kind == k }.reduce(0) { $0 + ($1.lastTrue - $1.start) }
     }
 
     /// 지금 진행 중인 일 (요약에 씀)

@@ -39,6 +39,7 @@ final class Dog {
 
     private(set) var act: Act = .idle
     private var actT: Float = 0
+    private var perchCrowdT: Float = 0             // 0.14.11 perch 4: 같은 자리에서 다른 팸과 겹친 시간
     private var phase = 0
     private var until: Double = 0
     private var target: Prop?
@@ -5783,6 +5784,14 @@ final class Dog {
                 }
                 if cat { purrUntil = max(purrUntil, s.now + 1.5) }
                 lapKneadTick()
+            }
+            // 0.14.11: 같은 높이 자리(해먹·선반·소파 등 perch)에서 다른 팸과 몸이 3cm 넘게 겹친 채 1.5초 넘으면 둘 중 하나(이름표 순)가 내려감.
+            // 팸이 이미 있는 해먹에 다른 팸을 내려놓으면 둘이 14~17cm 겹친 채 1분 가까이 누워 있었음 (화면 없는 시뮬레이션 hammock 장면).
+            // 무릎·내 몸 자리는 빼고, 종·자리마다 따로 두지 않음
+            if !pc.lap && !pc.body {
+                let crowd = others.contains { $0.act == .perch && abs($0.pos.y - pos.y) < 0.08 && gap(to: $0) < -0.03 && $0.pid < pid }
+                perchCrowdT = crowd ? perchCrowdT + dt : 0
+                if perchCrowdT > 1.5 { perchCrowdT = 0; until = min(until, s.now); dbg("자리: 다른 팸과 겹침 → 내려감") }
             }
             if pc.stair > 0 && s.now > until { stairStepOff(pc); return }
             if s.now > until || pet.potty < 0.25 || (pet.food < 0.3 && s.own("bowl_food", pid)?.fill ?? 0 > 0.05) {

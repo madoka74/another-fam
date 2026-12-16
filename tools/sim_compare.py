@@ -34,16 +34,20 @@ def main():
     if not res:
         print("::error::시뮬레이션 결과가 없어요 (시험이 돌지 않았거나 중간에 멈춤)")
         return 1
+    # 견줄 값: 종류별 수(한도 +max(2, 50%)), 종류별 이어진 시간 합 '_s'(+max(20초, 50%)), 남은 간식(+2)
+    metrics = [(k, t, 2) for k, t in KINDS] + [(k + "_s", t + " (이어진 초)", 20) for k, t in KINDS] + [("treats_left", "남은 간식", 2)]
     rows, bad, missing = [], [], []
     for scene in sorted(res):
-        for k, title in KINDS:
+        for k, title, slack in metrics:
+            if k not in res[scene]:
+                continue
             n = res[scene].get(k, 0)
             b = base.get(scene, {}).get(k)
             if b is None:
                 missing.append(f"{scene}/{k}")
                 mark = "기준 없음"
             else:
-                limit = b + max(2, math.ceil(b * 0.5))
+                limit = b + (slack if k == "treats_left" else max(slack, math.ceil(b * 0.5)))
                 if n > limit:
                     bad.append(f"{scene} · {title}: {n} (기준 {b}, 한도 {limit})")
                     mark = f"늘어남 (기준 {b})"

@@ -92,6 +92,9 @@ final class AnomalyTests: XCTestCase {
         }
         XCTAssertEqual(w.counts[.loop], 1, "\(w.summary())")
         XCTAssertTrue(lines.contains { $0.contains("sniff_ground") }, "\(lines)")
+        // 한 번이지만 끝까지 이어짐 — 이어진 시간으로 잡음 (화면 없는 시뮬레이션이 견줌)
+        XCTAssertGreaterThan(w.duration(.loop), 15, "\(w.duration(.loop))")
+        XCTAssertEqual(w.duration(.float), 0)
     }
 
     /// 0.14.9 캣휠: 휠에 옆으로 서서 발만 움직임 — 제자리 걸음 (휠을 돌리며 달리는 것은 뺌)
