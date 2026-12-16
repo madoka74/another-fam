@@ -26,7 +26,7 @@ final class FamSimTests: XCTestCase {
     }
 
     /// 던진 수 (fetch 장면)
-    static var throws = 0
+    static var simThrows = 0
 
     /// 시험 가족: 모든 종 하나씩, 젊은 어른(약 280일)
     static func family(now: Double) -> Family {
@@ -88,7 +88,7 @@ final class FamSimTests: XCTestCase {
                 } else if cyc == 3, b.heldBy != nil {
                     let side: Float = (k / 40) % 2 == 0 ? 1 : -1
                     s.simThrow(b, vel: SIMD3<Float>(0.9 * side, 1.5, -2.4))
-                    FamSimTests.throws += 1
+                    FamSimTests.simThrows += 1
                 }
             },
             // 산책 (현실 모드): 사람이 방 안을 네모(2.4m × 1.6m)로 돌며 걷고(초당 0.6m, 10초마다 3초 섬) 강아지 종을 차례로 줄에 맴 —
@@ -140,7 +140,7 @@ final class FamSimTests: XCTestCase {
                 XCTFail("\(sc.name): 팸 몸을 만들지 못함"); continue
             }
             try await host(s.root)
-            FamSimTests.throws = 0
+            FamSimTests.simThrows = 0
             var ps: [Prop] = []
             for p in sc.props { ps.append(s.simAdd(p.id, at: p.at, yaw: p.yaw)) }
             // 장면이 물건 부딪힘 모양을 받도록 잠깐 그림
@@ -165,7 +165,7 @@ final class FamSimTests: XCTestCase {
             c["treats_left"] = s.props.reduce(0) { $0 + $1.hiddenTreats }     // 매트·공에 남은 간식 (못 찾고 맴돌면 큼)
             if sc.name == "fetch" {
                 c["fetched"] = s.simFetched                                   // 물어 와 내 앞에 내려놓은 수 (많을수록 좋음)
-                c["fetch_missed"] = max(0, FamSimTests.throws - s.simFetched)  // 던졌는데 물어 오지 못한 수 (늘면 안 좋음)
+                c["fetch_missed"] = max(0, FamSimTests.simThrows - s.simFetched)  // 던졌는데 물어 오지 못한 수 (늘면 안 좋음)
             }
             c["_seconds"] = Int(sc.seconds)
             out[sc.name] = c
