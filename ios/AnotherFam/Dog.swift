@@ -8006,7 +8006,7 @@ extension Dog {
             }
             // 0.13.93 진행 지킴: 가장 가까운 간식에 여섯 번 맡는 동안 1cm 도 가까워지지 않으면 그 간식은 두고 감 (몇 분씩 같은 동작만 되풀이했음)
             if n.d < sniffBest - 0.01 { sniffBest = n.d; sniffStall = 0 } else { sniffStall += 1 }
-            if sniffStall >= 6 { sniffSkip.append(n.w); sniffStall = 0; sniffBest = 9; return }
+            if sniffStall >= 6 { sniffSkip.append(n.w); sniffStall = 0; sniffBest = 9; dbg("간식 매트: 여섯 번 맡아도 안 가까워짐 → 그 간식 둠"); return }
             // 냄새 쪽으로 6~12cm (가까울수록 조금씩), 방향은 ±60° 헤맴 — 멀리서는 더 헤맴
             let to = n.w - mouth
             // 여러 번 헤맸으면(6번째부터) 냄새가 또렷해져 곧장 다가감
@@ -8046,7 +8046,7 @@ extension Dog {
                     sniffSkip.append(n.w)
                 }
                 nav.extra = exSaved
-                guard let st else { settle(); return }
+                guard let st else { dbg("간식 매트: 입 닿게 설 자리 없음"); settle(); return }
                 sniffStand = st.at
             }
             guard let stand = sniffStand else { settle(); return }
@@ -8056,6 +8056,7 @@ extension Dog {
                 let r = travel(dt, to: stand, reach: 0.04, fast: 0)
                 if r == 0 { return }
                 if r == -1 {
+                    dbg("간식 매트: 설 자리로 못 감")
                     sniffFails += 1
                     if sniffFails >= 3, let n = nearest(sniffAt) { sniffSkip.append(n.w); sniffFails = 0 }
                     settle(); return
@@ -8065,6 +8066,7 @@ extension Dog {
             case .going: return
             case .there: settle()
             case .blocked:
+                dbg("간식 매트: 입 맞추기 막힘")
                 sniffFails += 1
                 if sniffFails >= 3, let n = nearest(sniffAt) { sniffSkip.append(n.w); sniffFails = 0 }
                 settle()
@@ -9472,6 +9474,19 @@ extension Dog {
 
 // MARK: - 이상 동작 감시 (0.14.11 — FamCore/Anomaly.swift)
 // 팸마다 같은 값으로 잼 (종·팸마다 따로 정한 것 없음 — 몸 크기 g 와 하는 일·동작만): 새 종을 넣어도 그대로 감시됨
+extension Dog {
+    /// 시뮬레이션 시험에서만 부름: 간식 매트에서 지금 어디쯤인지 한 줄 (앱 동작에는 쓰지 않음)
+    var simProbe: String {
+        guard act == .scratch, let m = target, m.base == "snuffle" else { return "" }
+        let mouth = SIMD2<Float>(mouthWorld.x, mouthWorld.z)
+        let ds = m.hiddenFor(kind).map { i -> Float in let w = m.hiddenWorld(i); return simd_distance(mouth, SIMD2<Float>(w.x, w.z)) }
+        func f(_ v: Float?) -> String { v.map { String(format: "%.3f", $0) } ?? "-" }
+        let mc = SIMD2<Float>(m.pos.x, m.pos.z)
+        return "\(pet.name) p\(phase) t\(String(format: "%.1f", actT)) n\(sniffN) best \(f(sniffBest)) stall \(sniffStall) skip \(sniffSkip.count) 간식까지 \(f(ds.min())) 남음 \(ds.count)/\(m.hiddenTreats)"
+            + " 몸-매트 \(f(simd_distance(xz, mc))) 입-매트 \(f(simd_distance(mouth, mc))) 설자리 \(f(sniffStand.map { simd_distance(xz, $0) })) reach \(reachN)\(reachMoving ? "+" : "") 동작 \(anim.current) 걸음 \(anim.gait ?? "-") | \(dbgEvents.map { $0.0 }.joined(separator: " / "))"
+    }
+}
+
 extension Dog {
     /// 이번 화면의 감시 표본. 물건 묻힘은 measure 일 때만 잼 (1초에 5번)
     func watchSample(measure: Bool) -> AnomalyWatch.Sample {

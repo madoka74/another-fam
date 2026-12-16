@@ -107,6 +107,10 @@ final class FamSimTests: XCTestCase {
                 s.simStep(dt)
                 t += Double(dt); n += 1
                 if let poke = sc.poke, t >= next { poke(s, ps, k); k += 1; next += sc.every }
+                // 간식 매트 장면: 2초마다 매트에 있는 팸의 상태 한 줄 (왜 못 먹는지 보려고)
+                if sc.name.hasPrefix("snuffle"), n % 120 == 0 {
+                    for d in s.dogs { let p = d.simProbe; if !p.isEmpty { print("SIMPROBE \(sc.name) \(Int(t)) \(p)") } }
+                }
                 if n % 20 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
             }
             var c: [String: Int] = [:]
