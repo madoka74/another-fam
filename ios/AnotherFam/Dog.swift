@@ -5869,9 +5869,12 @@ final class Dog {
             // 팸이 이미 있는 해먹에 다른 팸을 내려놓으면 둘이 14~17cm 겹친 채 1분 가까이 누워 있었음 (화면 없는 시뮬레이션 hammock 장면).
             // 무릎·내 몸 자리는 빼고, 종·자리마다 따로 두지 않음
             if !pc.lap && !pc.body {
-                let crowd = others.contains { $0.act == .perch && abs($0.pos.y - pos.y) < 0.08 && gap(to: $0) < -0.03 && $0.pid < pid }
+                // 0.14.11 (15): 나중에 온 팸이 0.5초 안에 비킴 — 전엔 이름표 순으로 1.5초를 기다려, 먼저 쉬던 팸이 일어나 내려가기도 하고 내려가는 동작까지
+                // 겹침이 3~7초 이어졌음 (시뮬레이션 hammock: 겹침 5번, 이어진 시간 20초)
+                let crowd = others.contains { $0.act == .perch && abs($0.pos.y - pos.y) < 0.08 && gap(to: $0) < -0.03
+                    && ($0.actT > actT + 0.5 || (abs($0.actT - actT) <= 0.5 && $0.pid < pid)) }
                 perchCrowdT = crowd ? perchCrowdT + dt : 0
-                if perchCrowdT > 1.5 { perchCrowdT = 0; until = min(until, s.now); dbg("자리: 다른 팸과 겹침 → 내려감") }
+                if perchCrowdT > 0.5 { perchCrowdT = 0; until = min(until, s.now); dbg("자리: 다른 팸과 겹침 → 내려감") }
             }
             if pc.stair > 0 && s.now > until { stairStepOff(pc); return }
             if s.now > until || pet.potty < 0.25 || (pet.food < 0.3 && s.own("bowl_food", pid)?.fill ?? 0 > 0.05) {
@@ -8158,7 +8161,9 @@ extension Dog {
             // 매트 다른 쪽이면 몸 자리(물건에 안 묻히는 쪽)로 걸어가고, 가까우면 실제 입 자리를 재며 맞춤 (닫힌 고리)
             if simd_distance(xz, stand) > 0.12 && reachN == 0 && !reachMoving {
                 if anim.busy && !anim.moving { anim.stop() }
-                let r = travel(dt, to: stand, reach: 0.04, fast: 0)
+                // 0.14.11: 35cm 안이면 길찾기 없이 걸음으로 곧장 (shuffle — 벽·물건·사람·다른 팸은 그대로 막음). 길찾기는 매트·다른 팸 둘레 원을
+                // 넣어 바로 곁 자리로도 길이 안 나와 '설 자리로 못 감'(14cm 앞에 선 채 몇 초)이 잦았음 (시뮬레이션 snuffle_restart)
+                let r = simd_distance(xz, stand) < 0.35 ? shuffle(dt, to: stand) : travel(dt, to: stand, reach: 0.04, fast: 0)
                 if r == 0 { return }
                 if r == -1 {
                     dbg("간식 매트: 설 자리로 못 감")
@@ -9588,7 +9593,7 @@ extension Dog {
         if act == .fetch, let t = target {
             // 물어 오기: 단계·장난감까지 거리·무는 중인지 (0.14.11 fetch 장면)
             let d = simd_distance(SIMD2<Float>(t.pos.x, t.pos.z), xz)
-            return "\(pet.name) fetch p\(phase) t\(String(format: "%.1f", actT)) 장난감까지 \(String(format: "%.2f", d)) 입에 \(carry === t ? "물음" : (t.inMouth ? "남이 묾" : "-")) 무는중 \(pickTarget != nil ? "예" : "-") 동작 \(anim.current) 걷기 \(lastTravR) \(travWhy) 공빠르기 \(String(format: "%.2f", simd_length(t.velocity))) | \(dbgEvents.map { $0.0 }.joined(separator: " / "))"
+            return "\(pet.name) fetch p\(phase) t\(String(format: "%.1f", actT)) 장난감까지 \(String(format: "%.2f", d)) 입에 \(carry === t ? "물음" : (t.inMouth ? "남이 묾" : "-")) 무는중 \(pickTarget != nil ? "예" : "-") 동작 \(anim.current) 걷기 \(lastTravR) \(travWhy) 공빠르기 \(String(format: "%.2f", simd_length(t.velocity))) 공높이 \(String(format: "%.2f", t.pos.y - (s.room.floorY ?? 0))) 쉼 \(t.resting ? "예" : "-") | \(dbgEvents.map { $0.0 }.joined(separator: " / "))"
         }
         guard act == .scratch, let m = target, m.base == "snuffle" else { return "" }
         let mouth = SIMD2<Float>(mouthWorld.x, mouthWorld.z)
@@ -9596,7 +9601,7 @@ extension Dog {
         func f(_ v: Float?) -> String { v.map { String(format: "%.3f", $0) } ?? "-" }
         let mc = SIMD2<Float>(m.pos.x, m.pos.z)
         return "\(pet.name) p\(phase) t\(String(format: "%.1f", actT)) n\(sniffN) best \(f(sniffBest)) stall \(sniffStall) skip \(sniffSkip.count) 간식까지 \(f(ds.min())) 남음 \(ds.count)/\(m.hiddenTreats)"
-            + " 입높이 \(f(mouthWorld.y - pos.y)) 간식높이 \(f(m.hiddenFor(kind).first.map { m.hiddenWorld($0).y - pos.y }))" + " 몸-매트 \(f(simd_distance(xz, mc))) 입-매트 \(f(simd_distance(mouth, mc))) 설자리 \(f(sniffStand.map { simd_distance(xz, $0) })) reach \(reachN)\(reachMoving ? "+" : "") 동작 \(anim.current) 걸음 \(anim.gait ?? "-") | \(dbgEvents.map { $0.0 }.joined(separator: " / "))"
+            + " 입높이 \(f(mouthWorld.y - pos.y)) 간식높이 \(f(m.hiddenFor(kind).first.map { m.hiddenWorld($0).y - pos.y }))" + " 몸-매트 \(f(simd_distance(xz, mc))) 입-매트 \(f(simd_distance(mouth, mc))) 설자리 \(f(sniffStand.map { simd_distance(xz, $0) })) reach \(reachN)\(reachMoving ? "+" : "") 걷기 \(lastTravR) \(travWhy) 동작 \(anim.current) 걸음 \(anim.gait ?? "-") | \(dbgEvents.map { $0.0 }.joined(separator: " / "))"
     }
 }
 
