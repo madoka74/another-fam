@@ -2657,6 +2657,10 @@ final class PlaySession {
                     if !p.tipChecked { p.tipChecked = true; if !inBox(p), let d = p.unstableTip() { p.resting = false; p.stillT = 0; tipOver(p, d) } }
                     continue
                 }
+                // 0.14.11: 바닥에서 구르는 공은 구름 저항으로 멈춤 (Prop.rollDrag) — 공이 바닥(그 자리 바닥 높이 + 반지름 + 1.5cm) 위에 있을 때만
+                if ["ball", "ball_mini", "squeak_ball"].contains(p.item), p.pos.y - max(fy, room.floorAt(p.pos.x, p.pos.z) ?? fy) < p.restHalf.y + 0.015 {
+                    p.rollDrag(dt, decel: 0.8)
+                }
                 let v = p.velocity
                 if simd_length(v) < 0.03 && p.pos.y < fy + 0.6 && now - p.thrownAt > 1.5 {
                     p.stillT += dt

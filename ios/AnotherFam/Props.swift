@@ -1764,6 +1764,22 @@ final class Prop {
     }
 
     var velocity: SIMD3<Float> { entity.components[PhysicsMotionComponent.self]?.linearVelocity ?? .zero }
+
+    /// 바닥에서 구르는 공의 구름 저항 (0.14.11): 물리 엔진엔 구름 마찰이 없어(공 속도 감쇠 0.05·회전 감쇠 0.15), 팸 몸에 살짝 밀린 공도
+    /// 몇 m 를 굴러가 팸이 공 20cm 앞에서 따라가기만 하다 그만뒀음(시뮬레이션 fetch). 바닥에 닿아 구르는 동안만 수평 속도를 decel(m/s²)씩 줄이고
+    /// 회전도 같은 비율로 — 날아가는 동안·튀는 동안(바닥에서 뜸)은 그대로
+    func rollDrag(_ dt: Float, decel: Float) {
+        guard let b = entity.components[PhysicsBodyComponent.self], b.mode == .dynamic,
+              var m = entity.components[PhysicsMotionComponent.self] else { return }
+        let v = m.linearVelocity
+        let h = SIMD2<Float>(v.x, v.z)
+        let sp = simd_length(h)
+        guard sp > 1e-3, abs(v.y) < 0.3 else { return }
+        let k = max(0, sp - decel * dt) / sp
+        m.linearVelocity = SIMD3<Float>(v.x * k, v.y, v.z * k)
+        m.angularVelocity *= k
+        entity.components.set(m)
+    }
 }
 
 /// 간단한 그물·재질

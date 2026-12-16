@@ -80,6 +80,8 @@ final class Dog {
     private var socialRest: Double = 0
     private var socialNext: Double = 0
     private var packWaitUntil: Double = 0
+    /// 시뮬레이션 기록용 (0.14.11): 마지막 걷기 결과와 '가는 중(0)'으로 선 까닭
+    private var lastTravR = 0, travWhy = ""
     private let tag: ModelEntity                // 목 이름표
     /// 산책 목걸이 (0.12.10): 산책하는 동안만 목에 — 이름표 바로 위(머리 쪽)를 목둘레를 따라 지나는 납작한 띠.
     /// 띠 자리(목걸이 자리 기준): y 축 = 목 방향, θ=90°(+z) = 목 앞 아래(이름표 쪽), x = 왼쪽. 줄 고리는 PlaySession 이 이 둘레 위에서 끌리는 쪽으로 옮김
@@ -593,7 +595,9 @@ final class Dog {
     private func roomToLie() -> Bool { solidScan(at: xz, yaw: yaw, wide: true).pen < 0.01 }
 
     private func travel(_ dt: Float, to t0: SIMD2<Float>, reach: Float, fast: Int) -> Int {
+        travWhy = "걷는중"
         var r = travelCore(dt, to: t0, reach: reach, fast: fast)
+        lastTravR = r
         if r == 0 && jammed {
             dbg("길: 몸이 끼어 못 감")
             jamSince = s.now; jamLast = -9
@@ -651,7 +655,7 @@ final class Dog {
         let t = outsidePack(outsideUser(t0))
         let d = simd_distance(xz, t)
         if d <= reach { stopMoving(); return 1 }
-        if s.now < packWaitUntil { if anim.moving { anim.setGait(nil) }; return 0 }      // 다른 팸에게 길을 비켜 주는 중
+        if s.now < packWaitUntil { travWhy = "비켜기다림"; if anim.moving { anim.setGait(nil) }; return 0 }      // 다른 팸에게 길을 비켜 주는 중
         if let ex = houseExit {
             let d = simd_distance(xz, ex)
             if d > 0.05 && act != .held && act != .fall {
@@ -676,9 +680,9 @@ final class Dog {
             perchStayUntil = s.now + 20
             return -1
         }
-        if anim.posture != standName { anim.setPosture(standName); return 0 }
-        if !anim.moving && anim.busy { return 0 }
-        if hopMove != nil { return 0 }
+        if anim.posture != standName { travWhy = "일어남"; anim.setPosture(standName); return 0 }
+        if !anim.moving && anim.busy { travWhy = "동작중"; return 0 }
+        if hopMove != nil { travWhy = "뛰는중"; return 0 }
         let nav = s.room.nav
         // 다가가지 못하는 채 4초: 포기 (0.10.3 까지: 가구 가장자리에서 길 점을 맴돌거나 막힌 걸음을 되풀이하며
         // 제자리에서 빙글빙글 돌았고, 손뼉 등으로 할 일이 바뀌어야 멈췄음)
@@ -718,6 +722,7 @@ final class Dog {
             nav.extra = saved
             if found == nil && nav.ready && !failFresh { pathFailAt = s.now; pathFailFrom = xz; pathFailTo = t }
             guard let p = found else {
+                travWhy = "길없음"
                 stuckN += 1
                 stopMoving()
                 return stuckN > 2 ? -1 : 0
@@ -769,6 +774,7 @@ final class Dog {
         // 대신 꺾이는 일 자체를 줄임: 아래 '앞 길 보며 가기' (다음 길 점이 가까우면 미리 그쪽으로 휘어 듦)
         if !crawler && (abs(dy) > 1.4 || (pivoting && abs(dy) > 0.9)) {
             pivoting = true
+            travWhy = "제자리 돎"
             let side = pivotSide(dy)
             anim.setGait(side > 0 ? "pivot_l" : "pivot_r")
             let r = (anim.pivotRate ?? 0) * dt
@@ -816,6 +822,7 @@ final class Dog {
             // 0.13.71: 못 디딘 걸음이면 돌린 몸도 되돌림 — 전엔 걸음은 막혔는데 몸만 그 화면만큼 돌아, 막힐 때마다(0.3~0.7초) 발 없이
             // 조금씩 돌았음(다른 팸 곁에서 시계·반시계로 번갈아 천천히 도는 모습)
             yaw = yaw0
+            travWhy = "팸에 막힘"
             stopMoving(); path.removeAll()
             packWaitUntil = s.now + Double.random(in: 0.3...0.7)
             repathAt = 0
@@ -827,6 +834,7 @@ final class Dog {
         } else if intoUser(np) {
             // 내 몸 안으로 들어가는 걸음은 하지 않음 (바깥에서 멈춤)
             yaw = yaw0
+            travWhy = "사람에 막힘"
             stopMoving(); path.removeAll()
             if simd_distance(xz, t) < reach + 0.35 { return 1 }
             // 0.13.76: 위와 같음 — 길찾기의 내 몸 원(몸 + 5cm)은 팸 몸통 가운데만 막고, 이 판정은 팸 머리 끝(크기 1.5 코카면 24cm 앞)까지 봐서
@@ -852,6 +860,7 @@ final class Dog {
             // 0.13.66: 막힌 뒤 바로(다음 화면) 다시 걸으면 같은 자리에서 또 막혀 '걷기 시작 → 멈춤'이 화면마다 되풀이돼(최대 20번) 가구·구석 앞에서
             // 발을 동동 굴렀음 → 0.35초 서서 기다렸다 다시 찾고, 네 번 막히면 그 일을 그만둠
             yaw = yaw0
+            travWhy = "막힌 걸음"
             path.removeAll()
             stopMoving()
             stuckN += 1
@@ -4239,8 +4248,14 @@ final class Dog {
             // 0.13.65: 던진 직후·날아가는 동안(구르는 중 포함)은 '닿을 수 없음'으로 보지 않음 — 놓는 순간 장난감은 아직 내 손(몸 둘레) 안이라
             // 첫 화면에 '못 감'으로 그만두고 그 장난감을 20초 동안 쳐다보지도 않았음 (던져도 거의 반응이 없던 까닭)
             let flying = s.now - t.thrownAt < 2.0 || simd_length(t.velocity) > 0.3 || t.pos.y > (s.room.floorY ?? pos.y) + 0.15
-            let r = travel(dt, to: tp, reach: 0.10 + 0.08 * g, fast: 2)
-            if flying && actT < 14 {
+            // 0.14.11: 다가가는 거리는 혼자 놀 때(toyStep)와 같게 16cm + 10cm × 크기 — 전엔 10cm + 8cm × 크기라, 몸(충돌 상자 앞끝이 몸 가운데
+            // 앞 15cm × 크기 남짓)이 공을 밀어 공이 그 거리 안으로 들어오지 않았음: 공이 굴러 멀어지고 팸은 20cm 앞에서 따라가다 14초에 그만둠
+            // (시뮬레이션 fetch: 12번 던져 0번 물어 옴). 입 맞추기는 물기(pickApproach)가 함
+            let near: Float = 0.16 + 0.1 * g
+            let r = travel(dt, to: tp, reach: near, fast: 2)
+            // 걷기가 '가는 중'으로 섰어도(다른 팸 비켜 기다림·제자리 돌기·동작 중) 거의 멈춘 장난감이 이미 그 거리 안팎이면 바로 물기로
+            let close = r == 0 && simd_length(t.velocity) < 0.3 && t.pos.y - pos.y < 0.3 && simd_distance(tp, xz) <= near + 0.06
+            if flying && actT < 14 && !close {
                 if r == -1 { _ = face(t.pos, dt, rate: 4); return }      // 날아가는 동안 길이 아직 안 나오면 그쪽을 보며 기다림 (그만두지 않음)
                 if r == 1 && simd_length(t.velocity) > 0.3 { return }
             }
@@ -4248,10 +4263,10 @@ final class Dog {
                 if r != -1 && actT <= 14 { unreachable[t.uid] = s.now + 20 }
                 begin(.idle, for: 2); anim.overlay("confused"); return
             }
-            if r == 1 && simd_length(t.velocity) < 1.2 && t.pos.y - pos.y < 0.3 {
+            if (r == 1 || close) && simd_length(t.velocity) < 1.2 && t.pos.y - pos.y < 0.3 {
                 // 0.14.9: 고양이는 던져 준 캣닢 쿠션을 물어 나르지 않음 — 다가가서 캣닢 쿠션 놀이로 (전엔 물고 다른 곳으로 가져감)
                 if cat && t.base == "catnip" { nipPhase = 0; begin(.scratch); return }
-                if !face(t.pos, dt, rate: 5) { return }
+                if r == 1 && !face(t.pos, dt, rate: 5) { return }
                 dbg("장난감 앞 — 물기")
                 pickUp(t)
                 phase = 5; until = s.now + 1.2
@@ -8031,6 +8046,19 @@ extension Dog {
             }
             return b.map { (i: $0.0, w: $0.1, d: $0.2) }
         }
+        // 0.14.11: 코가 간식 곁(5cm)을 지나는 순간 찾음 — 전엔 한 곳에서 킁킁을 마칠 때(1~2초마다)만 봐, 코를 옮기는 동안 간식 3cm 위를
+        // 지나가도 못 알아채고 다음 곳으로 헤맸음 (시뮬레이션 기록: 입-간식 0.029~0.038 을 여러 번 지나고도 '찾음' 없이 수십 초)
+        func foundHere() -> Bool {
+            guard sniffN >= 1, let n = nearest(mouth), n.d < 0.05 else { return false }
+            sniffHit = n.i
+            stopMoving()
+            reachKey = SIMD2<Float>(9e9, 9e9); reachMoving = false; reachYaw = nil
+            anim.stop()
+            anim.play(cat || Bool.random() ? "paw_at" : "nose_push", then: standName)
+            fx("rustle", gain: -16)
+            phase = 4; actT = 0
+            return true
+        }
         switch phase {
         case 0:
             // 매트 가장자리 바로 바깥(앞발이 매트 끝) — 내 쪽에서 가까운 빈 곳
@@ -8055,6 +8083,7 @@ extension Dog {
             // 0.14.11: 킁킁 땐 코를 술 끝(간식 높이 +2cm)까지 숙임 — 동작만으론 코가 매트 위 5~8cm 에 떠 '냄새 맡는 흉내'로 보였음
             if let n = nearest(mouth) { eatDipY = m.hiddenWorld(n.i).y + 0.02 }
             if s.now > until { anim.stop(); giveUpOn[m.uid] = s.now + 180; begin(.idle, for: 2); return }
+            if foundHere() { return }
             guard s.now > snuffleNext else { return }
             sniffN += 1
             if let n = nearest(mouth), n.d < 0.06, sniffN >= 2 {
@@ -8093,6 +8122,7 @@ extension Dog {
             // 0.13.90 까지는 몸을 코가 갈 만큼 그대로 옮기려 해, 그쪽이 캣타워 기둥·살림에 막히면 길을 못 찾고 그 앞에서 킁킁만 되풀이했음 —
             // 이제 매트 둘레·위 어디든 몸이 들어갈 수 있는 쪽으로 돌아가 닿음. 어디에서도 입이 닿지 않는 간식은 두고 다른 것을 찾음
             sniffy = true
+            if !reachMoving && reachYaw == nil && foundHere() { return }
             // 0.14.11: 냄새 맡기 붙듦(sniff_ground, 그 이음 동작)은 멈추지 않음 — 아래 '입 맞추기'(reachMouth)가 고개를 숙이려 붙든 것을
             // 이 줄이 다음 화면에 바로 풀어, 숙였다 섰다만 되풀이하다 10초 뒤 다시 처음으로(테두리에서 킁킁 흉내만 끝없이 — 0.14.9 영상
             // '깨몽 · scratch(snuffle) 3 · 동작 stand'). 다른 동작만 풀고, 몸 자리로 걸어가야 할 때는 그 앞에서 풂
@@ -8110,8 +8140,10 @@ extension Dog {
                 let exSaved = nav.extra
                 nav.extra = []
                 let ok = { (q: SIMD2<Float>) -> Bool in
+                    // 0.14.11: 다른 팸은 실제 몸끼리 겹치는지(gap)로 봄 — 전엔 둘레 원(다른 팸 크기 20cm + 내 크기 15cm, 30~40cm)으로 빼,
+                    // 두세 팸이 매트(46×34cm)에 함께 오면 설 자리가 거의 다 빠져 '입 닿게 설 자리 없음'만 되풀이했음
                     (!nav.ready || nav.open || nav.walkable(q.x, q.y)) && !self.intoUser(q)
-                        && !self.others.contains(where: { $0.act != .held && simd_distance($0.xz, q) < 0.2 * $0.size + 0.15 * self.g })
+                        && !self.others.contains(where: { $0.act != .held && self.gap(to: $0, at: q) < 0.012 })
                 }
                 let items = solidItems(near: sniffAt)
                 let st = Fit.mouthStand(petBody, at: sniffAt, items: items, from: xz, footY: pos.y, ok: ok)
@@ -8154,14 +8186,15 @@ extension Dog {
             if actT < 1.4 { _ = face(SIMD3<Float>(w.x, pos.y, w.z), dt, rate: 3); if actT - Float(dt) < 0.6 { anim.overlay("ear_perk") }; return }
             // 0.13.93: 입을 간식에 대고(닫힌 고리) → 고개를 숙여 → 실제 입이 간식에 닿는 순간 먹음
             if !sniffEating {
-                switch reachMouth(SIMD2<Float>(w.x, w.z), tol: 0.03, dt: dt) {
+                // 0.14.11: 꺼낸 간식은 술 위로 올라와 있어 입이 4.5cm 안이면 닿음 (전엔 3cm — 맞추기를 여러 번 되풀이하다 막힘이 잦았음)
+                switch reachMouth(SIMD2<Float>(w.x, w.z), tol: 0.045, dt: dt) {
                 case .going: return
                 case .blocked: sniffSkip.append(SIMD2<Float>(w.x, w.z)); sniffHit = -1; phase = 5; actT = 0; return
                 case .there: sniffEating = true; sniffEatT = 0; sniffEatTries += 1     // 코를 댄 채(냄새 맡기 붙듦) 고개를 더 숙여 집음
                 }
             }
             sniffEatT += dt
-            if !mouthOn(w, r: 0.035) {
+            if !mouthOn(w, r: 0.045) {
                 if sniffEatT < 1.8 { return }
                 sniffEating = false                     // 고개를 숙여도 닿지 않음 — 다시 맞춤 (두 번까지, 그래도 안 되면 두고 감)
                 if sniffEatTries >= 2 { sniffSkip.append(SIMD2<Float>(w.x, w.z)); sniffHit = -1; sniffEatTries = 0; phase = 5; actT = 0 }
@@ -9555,7 +9588,7 @@ extension Dog {
         if act == .fetch, let t = target {
             // 물어 오기: 단계·장난감까지 거리·무는 중인지 (0.14.11 fetch 장면)
             let d = simd_distance(SIMD2<Float>(t.pos.x, t.pos.z), xz)
-            return "\(pet.name) fetch p\(phase) t\(String(format: "%.1f", actT)) 장난감까지 \(String(format: "%.2f", d)) 입에 \(carry === t ? "물음" : (t.inMouth ? "남이 묾" : "-")) 무는중 \(pickTarget != nil ? "예" : "-") 동작 \(anim.current) | \(dbgEvents.map { $0.0 }.joined(separator: " / "))"
+            return "\(pet.name) fetch p\(phase) t\(String(format: "%.1f", actT)) 장난감까지 \(String(format: "%.2f", d)) 입에 \(carry === t ? "물음" : (t.inMouth ? "남이 묾" : "-")) 무는중 \(pickTarget != nil ? "예" : "-") 동작 \(anim.current) 걷기 \(lastTravR) \(travWhy) 공빠르기 \(String(format: "%.2f", simd_length(t.velocity))) | \(dbgEvents.map { $0.0 }.joined(separator: " / "))"
         }
         guard act == .scratch, let m = target, m.base == "snuffle" else { return "" }
         let mouth = SIMD2<Float>(mouthWorld.x, mouthWorld.z)
