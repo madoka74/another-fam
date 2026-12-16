@@ -691,6 +691,15 @@ struct SettingsTab: View {
             Section("시험") {
                 Toggle("테스트 모드", isOn: Binding(get: { testMode }, set: { testMode = $0; UserDefaults.standard.set($0, forKey: "af.testMode") }))
                 Text("팸 머리 위에 지금 하는 일·자세·걸음·최근 판단을 작게 보여 줘요. 이상한 동작을 영상으로 찍을 때만 켜 주세요.").font(.footnote).foregroundStyle(.secondary)
+                // 0.14.11 이상 동작 기록: 함께하는 동안 앱이 스스로 잰 것 (AnomalyLog) — 영상 대신 이 글을 보내면 됨
+                TimelineView(.periodic(from: .now, by: 2)) { _ in
+                    if AnomalyLog.exists {
+                        ShareLink(item: AnomalyLog.url) { Label("이상 동작 기록 보내기", systemImage: "square.and.arrow.up") }
+                    } else {
+                        LabeledContent("이상 동작 기록", value: "함께하면 적기 시작해요")
+                    }
+                }
+                Text("함께하는 동안 팸끼리 겹침·물건에 묻힘·뜸·발 없이 미끄러짐·짧은 동작 되풀이·멈춤을 앱이 스스로 재어 시각과 함께 적어 둬요. 테스트 모드를 켜지 않아도 적어요. 이상한 걸 보셨다면 영상 대신 이 기록을 보내 주세요.").font(.footnote).foregroundStyle(.secondary)
             }
             Section("가족") {
                 ForEach(fam.pets, id: \.id) { p in

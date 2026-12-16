@@ -7969,7 +7969,10 @@ extension Dog {
             // 0.13.90 까지는 몸을 코가 갈 만큼 그대로 옮기려 해, 그쪽이 캣타워 기둥·살림에 막히면 길을 못 찾고 그 앞에서 킁킁만 되풀이했음 —
             // 이제 매트 둘레·위 어디든 몸이 들어갈 수 있는 쪽으로 돌아가 닿음. 어디에서도 입이 닿지 않는 간식은 두고 다른 것을 찾음
             sniffy = true
-            if anim.busy && !anim.moving { anim.stop() }
+            // 0.14.11: 냄새 맡기 붙듦(sniff_ground, 그 이음 동작)은 멈추지 않음 — 아래 '입 맞추기'(reachMouth)가 고개를 숙이려 붙든 것을
+            // 이 줄이 다음 화면에 바로 풀어, 숙였다 섰다만 되풀이하다 10초 뒤 다시 처음으로(테두리에서 킁킁 흉내만 끝없이 — 0.14.9 영상
+            // '깨몽 · scratch(snuffle) 3 · 동작 stand'). 다른 동작만 풀고, 몸 자리로 걸어가야 할 때는 그 앞에서 풂
+            if anim.busy && !anim.moving && anim.current != "sniff_ground" && !anim.current.hasSuffix(">sniff_ground") { anim.stop() }
             let settle = {
                 self.stopMoving()
                 self.anim.hold("sniff_ground")
@@ -7998,6 +8001,7 @@ extension Dog {
             guard let stand = sniffStand else { settle(); return }
             // 매트 다른 쪽이면 몸 자리(물건에 안 묻히는 쪽)로 걸어가고, 가까우면 실제 입 자리를 재며 맞춤 (닫힌 고리)
             if simd_distance(xz, stand) > 0.12 && reachN == 0 && !reachMoving {
+                if anim.busy && !anim.moving { anim.stop() }
                 let r = travel(dt, to: stand, reach: 0.04, fast: 0)
                 if r == 0 { return }
                 if r == -1 {
@@ -9412,5 +9416,39 @@ extension Dog {
             return
         }
         if act == .prey || act == .gate || act == .watch { stalking = false; anim.stop(); begin(.idle, for: 1) }
+    }
+}
+
+// MARK: - 이상 동작 감시 (0.14.11 — FamCore/Anomaly.swift)
+// 팸마다 같은 값으로 잼 (종·팸마다 따로 정한 것 없음 — 몸 크기 g 와 하는 일·동작만): 새 종을 넣어도 그대로 감시됨
+extension Dog {
+    /// 이번 화면의 감시 표본. 물건 묻힘은 measure 일 때만 잼 (1초에 5번)
+    func watchSample(measure: Bool) -> AnomalyWatch.Sample {
+        let actName = String(describing: act) + (act == .scratch ? "(\(target?.base ?? "-"))" : "")
+        var w = AnomalyWatch.Sample(id: pid, name: pet.name, act: actName, phase: phase, clip: anim.current, posture: anim.posture,
+                                    gait: anim.gait, pos: pos, yaw: yaw, g: g)
+        let lying = ["side", "belly", "curl", "down", "rest", "sleep", "sploot"].contains(anim.posture)
+        w.lying = lying
+        w.held = act == .held
+        w.touchOK = act == .nurse || (act == .social && (social == .wrestle || social == .sniff))
+        w.airborne = anim.airborne || act == .fall || hopMove != nil || lunge != nil
+        let wheel = act == .scratch && target?.base == "catwheel" && phase >= 2
+        let hammock = onPerch != nil && hammockBelow() != nil
+        w.carried = anim.beltLock || wheel || hammock || (onPerch.map { $0.lap || $0.body } ?? false)
+        w.treadmill = anim.beltLock && anim.groundSpeed > 0.05
+        let virtual = s.walkWorld?.hidesReal == true
+        if w.carried || w.held || w.airborne || virtual {
+            w.support = nil
+        } else if let p = onPerch {
+            w.support = p.center.y
+        } else {
+            w.support = supportY(pos.x, pos.z)
+        }
+        if measure && !w.held && !w.airborne && onPerch == nil && !virtual {
+            w.objPen = solidScan(at: xz, yaw: yaw, wide: lying).pen
+        }
+        let restActs: [Act] = [.idle, .sleep, .eat, .drink, .petted, .held, .hand, .nurse, .perch, .watch, .ask, .gate, .potty, .trick, .heel, .greet, .come]
+        w.restful = restActs.contains(act) || anim.posture != standName
+        return w
     }
 }

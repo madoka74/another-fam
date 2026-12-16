@@ -729,6 +729,7 @@ final class PlaySession {
     func stop() {
         guard !ended else { return }
         ended = true
+        AnomalyLog.shared.finish()
         ear.stop()
         room.stop()
         // 시작하지 못한 공간(팸 없음)은 저장하지 않음 — 빈 자리표 팸이 가족에 끼어들지 않게 (0.10.15)
@@ -1295,6 +1296,7 @@ final class PlaySession {
         settleFixed()
         loading = false
         spawned = true
+        AnomalyLog.shared.begin(watch, pets: fam.pets.map { "\($0.name)(\($0.breed.name))" }, now: CACurrentMediaTime())
         for p in repin { pinProp(p) }
         if homeNew { toast("새 자리에 놓았어요") }
         saveLayout()
@@ -2114,6 +2116,7 @@ final class PlaySession {
             Store.save(family: fam, force: true)
         }
         for d in dogs where !(hiddenForWalk && d.pid != outPid) { d.tick(dt) }
+        anomalyTick()
         testOverlay()
         pack(dt)
         let hold = dogs.contains { $0.holding }
@@ -3203,6 +3206,25 @@ final class PlaySession {
         if let c = claims[p.uid], c.pid != pid, c.until > now, dog(c.pid)?.entity.isEnabled == true { return false }
         claims[p.uid] = (pid, now + 1.0)
         return true
+    }
+
+    // MARK: 이상 동작 감시 (0.14.11 — FamCore/Anomaly.swift · AnomalyLog.swift)
+    /// 팸끼리 겹침·물건에 묻힘·뜸·발 없이 미끄러짐·짧은 동작 되풀이·멈춤을 화면마다 재어 짧은 글로 남김 (테스트 모드와 상관없이 늘)
+    @ObservationIgnored let watch = AnomalyWatch()
+    @ObservationIgnored private var watchMeasureAt: Double = 0
+    private func anomalyTick() {
+        let measure = now > watchMeasureAt
+        if measure { watchMeasureAt = now + 0.2 }
+        let on = dogs.filter { $0.entity.isEnabled && !(hiddenForWalk && $0.pid != outPid) }
+        let ev = watch.feed(on.map { $0.watchSample(measure: measure) }, t: now)
+        for e in ev {
+            AnomalyLog.shared.add(e.line)
+            // 테스트 모드 머리 위 글에도 (그 팸 이름이 든 일만)
+            for d in on where e.pet.split(separator: "·").contains(where: { String($0) == fam.pet(d.pid)?.name }) {
+                d.dbg("이상: \(e.kind.title)")
+            }
+        }
+        AnomalyLog.shared.tick(now: now)
     }
 
     // MARK: 테스트 모드 (0.13.68)
