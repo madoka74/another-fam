@@ -1808,13 +1808,20 @@ final class Dog {
     private var noReach: [String: (at: SIMD3<Float>, until: Double)] = [:]
     private func markNoReach(_ p: Prop) {
         noReach[p.uid] = (p.pos, s.now + 900)
-        unreachable[p.uid] = s.now + 20
+        markUnreachable(p, until: s.now + 20)
     }
+    /// 0.14.11 (22): 못 닿는다고 본 때도 같이 둠 — 그 뒤 다시 던져진 장난감은 잊음 (canReach)
+    private var unreachSince: [String: Double] = [:]
+    private func markUnreachable(_ p: Prop, until: Double) { unreachable[p.uid] = until; unreachSince[p.uid] = s.now }
     /// 놀 수 있는 장난감: 닿지 못했던 것·내 몸 안(앉은 다리 위 등)에 있는 것은 뺌
     private func canReach(_ p: Prop) -> Bool {
-        if let u = unreachable[p.uid], u > s.now { return false }
+        if let u = unreachable[p.uid], u > s.now {
+            // 0.14.11 (22): 못 닿는다고 본 뒤 내가 다시 던졌으면 잊음 — 전엔 20초 동안 그 장난감을 '못 닿음'으로 봐, 한 번 못 문 공을 곧 다시
+            // 던지면 쫓아 나섰다가 1~2m 앞에서 바로 그만뒀음(시뮬레이션 fetch: '닿음 아니오 · 공까지 1.4~1.7')
+            if p.thrownAt > (unreachSince[p.uid] ?? .infinity) { unreachable[p.uid] = nil } else { return false }
+        }
         if let n = noReach[p.uid] {
-            if s.now < n.until && simd_distance(n.at, p.pos) < 0.05 { return false }
+            if s.now < n.until && simd_distance(n.at, p.pos) < 0.05 && p.thrownAt <= n.until - 900 { return false }
             noReach[p.uid] = nil
         }
         return s.userDepth(SIMD2<Float>(p.pos.x, p.pos.z), 0.02) <= 0
@@ -2496,6 +2503,7 @@ final class Dog {
                 pickTries += 1
                 pickCorr = SIMD2<Float>(bp.x - mw.x, bp.z - mw.z)
                 pickLog = String(format: "입 어긋남 %.3f (옆 %.3f 높이 %.3f 숙임 %.2f)", dm, dh, mw.y - bp.y, anim.dip)
+                s.simLog?.append("\(pet.name) 물기 \(pickTries)번째 안 닿음: \(pickLog)")
                 // 옆으로 10cm 넘게 어긋났으면(공이 가슴 밑에 들어감 등) 걸음으로 고치지 않고 설 자리부터 다시 (뒷걸음 한도 15cm·돌기 3초에 걸려 포기했음)
                 if simd_length(pickCorr!) > 0.1 { pickCorr = nil; pickStand = nil; pickArrived = false }
                 pickStarted = false
@@ -3037,7 +3045,7 @@ final class Dog {
             // 0.13.86 첫 판은 바구니를 몸이 못 들어가는 물건으로만 막아, 안의 장난감에 입이 닿지 않아 다가가다 멈춰 낑낑대기만 했음
             if phase == 0, carry == nil, let t = target, let bx = s.props.first(where: { $0.base == "toybox" && $0.heldBy == nil && inBox(t, $0) }) {
                 // 0.13.96: 조금 전 꺼내 달라 했다 포기한 바구니면(몇 분) 혼자 놀 장난감으로는 다시 고르지 않음 — 던져 준 것(물어 오기)은 다시 해 봄
-                if act == .toy && s.now < boxAskCool { unreachable[t.uid] = boxAskCool; begin(.idle, for: 1); return }
+                if act == .toy && s.now < boxAskCool { markUnreachable(t, until: boxAskCool); begin(.idle, for: 1); return }
                 boxWant = t; boxThen = act
                 begin(.scratch); target = bx
                 return
@@ -4317,7 +4325,7 @@ final class Dog {
             else if r == -1 || actT > 14 || !canReach(t) || (r == 1 && simd_distance(tp, xz) > 0.30 + 0.08 * g) {
                 // 시뮬레이션 기록: 왜 그만뒀는지 (앱에선 simLog 가 없어 아무것도 안 함)
                 s.simLog?.append(String(format: "%@ 물어 오기 그만둠: 걷기 %ld %@ · %.1f초 · 닿음 %@ · 공까지 %.2f", pet.name, r, travWhy, actT, canReach(t) ? "예" : "아니오", simd_distance(tp, xz)))
-                if r != -1 && actT <= 14 { unreachable[t.uid] = s.now + 20 }
+                if r != -1 && actT <= 14 { markUnreachable(t, until: s.now + 20) }
                 begin(.idle, for: 2); anim.overlay("confused"); return
             }
             if (r == 1 || close) && simd_length(t.velocity) < 1.2 && t.pos.y - pos.y < 0.3 {
@@ -4393,7 +4401,7 @@ final class Dog {
             let r = travel(dt, to: SIMD2<Float>(t.pos.x, t.pos.z), reach: 0.16 + 0.1 * g, fast: 1)
             if r == -1 || !canReach(t) || (r == 1 && simd_distance(SIMD2<Float>(t.pos.x, t.pos.z), xz) > 0.3 + 0.1 * g) {
                 // 못 닿음(내 몸에 막혀 '도착'으로 끝남 등) → 그만둠. 0.12.8: 여기서 다가가기 → 멀다 → 다시 다가가기를 끝없이 되풀이했음(영상 1)
-                if r != -1 { unreachable[t.uid] = s.now + 20 }
+                if r != -1 { markUnreachable(t, until: s.now + 20) }
                 begin(.idle, for: 2); return
             }
             if r == 1 {
