@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main, 'spec-*']
-    paths: ['ios/**', 'version.json', '.github/workflows/ios.yml', 'tools/as/**', 'tools/walk_assets.sh']
+    paths: ['ios/**', '!ios/SimTests/**', '!ios/sim-project.yml', 'version.json', '.github/workflows/ios.yml', 'tools/as/**', 'tools/walk_assets.sh']
 concurrency: { group: ios, cancel-in-progress: true }
 jobs:
   # 0.13.90 자동 검사: 물건 정의서 × 모든 몸 크기(겹침·드나들기·면 오르내리기·그릇 곁 서기·길찾기 여유), 보관함 단추, 저장.

@@ -1,0 +1,27 @@
+# 화면 없는 시뮬레이션용 프로젝트 (0.14.11): 앱 프로젝트(project.yml)에 시험 묶음 AnotherFamSim 만 더함.
+# TestFlight 빌드(.github/workflows/ios.yml)는 이 파일을 쓰지 않음 — .github/workflows/sim.yml 만 씀
+include: [project.yml]
+name: AnotherFamSim
+targets:
+  AnotherFamSim:
+    type: bundle.unit-test
+    platform: visionOS
+    sources: [SimTests]
+    dependencies:
+      - target: AnotherFam
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.blankishworks.another-fam.simtests
+        SWIFT_VERSION: "5.0"
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/AnotherFam.app/AnotherFam"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+schemes:
+  FamSim:
+    build:
+      targets:
+        AnotherFam: all
+        AnotherFamSim: [test]
+    test:
+      config: Debug
+      targets: [AnotherFamSim]

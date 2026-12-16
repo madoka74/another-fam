@@ -1,0 +1,125 @@
+import XCTest
+import SwiftUI
+import UIKit
+import RealityKit
+@testable import AnotherFam
+
+// 화면 없는 시뮬레이션 (0.14.11): 비전프로 시뮬레이터에서 진짜 팸 엔진(Dog·Prop·길찾기·물리 면)을 그대로 돌리고,
+// 앱 안 이상 동작 감시(FamCore/Anomaly — 기기에서 쓰는 것과 같은 계산)로 종류별 수를 셈.
+// 팸은 Breeds.all 의 모든 종을 한 가족으로 넣음 — 새 종을 넣으면 따로 고치지 않아도 같은 시험에 들어감.
+// 사람 손 대신 '안았다 그 자리에서 놓기(simDrop)'·'매트 위에서 간식 놓기(simHide)'만 함 (앱의 같은 길을 그대로 탐).
+// 숫자는 SIM_OUT(없으면 임시 폴더)의 fam-sim.json 과 표준 출력 'SIMRESULT' 줄로 내고, 기준과 견주기는 tools/sim_compare.py 가 함.
+
+private struct SimHost: View {
+    let root: Entity
+    var body: some View { RealityView { c in c.add(root) } }
+}
+
+@MainActor
+final class FamSimTests: XCTestCase {
+    struct SimScene {
+        let name: String
+        let seconds: Double
+        let every: Double
+        let props: [(id: String, at: SIMD3<Float>, yaw: Float)]
+        let poke: (@MainActor (PlaySession, [Prop], Int) -> Void)?
+    }
+
+    /// 시험 가족: 모든 종 하나씩, 젊은 어른(약 280일)
+    static func family(now: Double) -> Family {
+        var f = Family()
+        for b in Breeds.all {
+            var p = PetState()
+            p.species = b.id
+            p.name = b.name
+            p.born = now - 280 / max(0.01, b.rate) * 86400
+            p.lastSim = now
+            p.bond = 0.6; p.love = 0.8; p.energy = 0.9; p.fun = 0.5; p.food = 0.7; p.water = 0.8; p.potty = 0.9
+            p.together = true
+            f.pets.append(p)
+        }
+        f.active = f.pets.first?.id ?? ""
+        return f
+    }
+
+    static var scenes: [SimScene] {
+        let scale = Double(ProcessInfo.processInfo.environment["SIM_SCALE"] ?? "") ?? 1
+        func len(_ v: Double) -> Double { max(30, v * scale) }
+        return [
+            // 아무 물건 없이 노는 방 (걷기·돌기·서로 어울리기의 바탕 수)
+            SimScene(name: "room", seconds: len(180), every: 999, props: [], poke: nil),
+            // 캣휠: 40초마다 다음 팸을 바퀴 안에 내려놓음 (고양이는 타고, 강아지는 내려섬)
+            SimScene(name: "catwheel", seconds: len(240), every: 40, props: [("catwheel", SIMD3<Float>(0, 0, -2.0), 0)]) { s, ps, k in
+                guard let w = ps.first, !s.dogs.isEmpty else { return }
+                let d = s.dogs[k % s.dogs.count]
+                d.simDrop(at: w.pos + SIMD3<Float>(0, Specs.wheelTrackY + 0.15, 0))
+            },
+            // 해먹: 40초마다 다음 팸을 해먹 위에 내려놓음
+            SimScene(name: "hammock", seconds: len(240), every: 40, props: [("hammock", SIMD3<Float>(0.5, 0, -2.0), 0)]) { s, ps, k in
+                guard let h = ps.first, !s.dogs.isEmpty else { return }
+                let d = s.dogs[k % s.dogs.count]
+                let top = h.top(at: h.pos) ?? 0.35
+                d.simDrop(at: h.pos + SIMD3<Float>(0, top + 0.12, 0))
+            },
+            // 간식 매트: 60초마다 간식 셋(강아지용·고양이용 섞어)을 매트에 숨김
+            SimScene(name: "snuffle", seconds: len(240), every: 60, props: [("snuffle", SIMD3<Float>(-0.4, 0, -1.9), 0.3)]) { s, ps, k in
+                guard let m = ps.first else { return }
+                let offs: [SIMD3<Float>] = [SIMD3<Float>(0.08, 0.1, 0.05), SIMD3<Float>(-0.1, 0.1, -0.04), SIMD3<Float>(0.02, 0.1, -0.08)]
+                for (i, o) in offs.enumerated() { s.simHide(m, item: (k + i) % 2 == 0 ? "treat" : "cat_treat", at: m.pos + o) }
+            },
+            // 터널: 놓아 두고 저절로 드나드는 것 (어릴수록 좋아함)
+            SimScene(name: "tunnel", seconds: len(240), every: 999, props: [("tunnel", SIMD3<Float>(0.4, 0, -1.8), 0.6)], poke: nil),
+        ]
+    }
+
+    private func host(_ root: Entity) async throws {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let w = scenes.flatMap({ $0.windows }).first else { throw XCTSkip("앱 창이 없어 장면을 만들 수 없음") }
+        w.rootViewController = UIHostingController(rootView: SimHost(root: root))
+        w.makeKeyAndVisible()
+        for _ in 0..<400 where root.scene == nil { try await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertNotNil(root.scene, "RealityView 장면에 붙지 않음 (면 찾기·부딪힘이 안 됨)")
+    }
+
+    func testScenes() async throws {
+        var out: [String: [String: Int]] = [:]
+        var lines: [String] = []
+        for sc in Self.scenes {
+            let wall = Date()
+            let s = PlaySession()
+            let t0: Double = 1000
+            guard s.simBegin(Self.family(now: Date().timeIntervalSince1970), t0: t0) else {
+                XCTFail("\(sc.name): 팸 몸을 만들지 못함"); continue
+            }
+            try await host(s.root)
+            var ps: [Prop] = []
+            for p in sc.props { ps.append(s.simAdd(p.id, at: p.at, yaw: p.yaw)) }
+            // 장면이 물건 부딪힘 모양을 받도록 잠깐 그림
+            try await Task.sleep(nanoseconds: 300_000_000)
+            let dt: Float = 1.0 / 60
+            var t = 0.0, next = 3.0, k = 0, n = 0
+            while t < sc.seconds {
+                s.simStep(dt)
+                t += Double(dt); n += 1
+                if let poke = sc.poke, t >= next { poke(s, ps, k); k += 1; next += sc.every }
+                if n % 20 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+            }
+            var c: [String: Int] = [:]
+            for kd in AnomalyWatch.Kind.allCases { c[kd.key] = s.watch.counts[kd] ?? 0 }
+            c["_seconds"] = Int(sc.seconds)
+            out[sc.name] = c
+            let ls = (s.simLog ?? []) + s.watch.openLines
+            lines.append("== \(sc.name) (\(Int(sc.seconds))초, 실제 \(Int(Date().timeIntervalSince(wall)))초) ==")
+            lines.append(contentsOf: s.watch.summary())
+            lines.append(contentsOf: ls)
+            print("SIMRESULT \(sc.name) " + AnomalyWatch.Kind.allCases.map { "\($0.key)=\(c[$0.key] ?? 0)" }.joined(separator: " "))
+            s.simEnd()
+        }
+        for l in lines { print("SIMLINE " + l) }
+        let dir = ProcessInfo.processInfo.environment["SIM_OUT"].map { URL(fileURLWithPath: $0) } ?? FileManager.default.temporaryDirectory
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let data = try JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys])
+        try data.write(to: dir.appendingPathComponent("fam-sim.json"))
+        try lines.joined(separator: "\n").write(to: dir.appendingPathComponent("fam-sim.txt"), atomically: true, encoding: .utf8)
+    }
+}

@@ -1964,6 +1964,17 @@ final class Dog {
         if p.base == "squeak" { fx("squeak", gain: -8) }
     }
 
+    /// 화면 없는 시뮬레이션 (0.14.11): 손으로 안아 올렸다가 그 자리(p)에서 놓은 것과 같게 — 안김 → 떨어짐 → 아래 면에 내려앉음
+    func simDrop(at p: SIMD3<Float>) {
+        onPerch = nil
+        begin(.held)
+        anim.setPosture("held")
+        pos = p
+        begin(.fall)
+        vy = 0
+        anim.setPosture(standName)
+    }
+
     /// 처음 만났을 때·다시 왔을 때
     func arrive() {
         greeted = false

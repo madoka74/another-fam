@@ -462,6 +462,15 @@ final class Room {
         ar.stop()
     }
 
+    /// 화면 없는 시뮬레이션 (0.14.11): 공간 인식 없이 바닥 높이만 정함 — 가구 스캔이 없으니 바닥 전체가 다닐 수 있는 곳
+    func simFloor(_ y: Float) {
+        nav.open = true
+        floorSlab.components.set(CollisionComponent(shapes: [.generateBox(size: SIMD3<Float>(14, 0.2, 14))], isStatic: true))
+        floorSlab.components.set(PhysicsBodyComponent(mode: .static))
+        root.addChild(floorSlab)
+        setFloor(y, plane: true)
+    }
+
     /// 머리(기기) 자리·방향
     func head() -> simd_float4x4? {
         guard let w = world, w.state == .running, let d = w.queryDeviceAnchor(atTimestamp: CACurrentMediaTime()), d.isTracked else { return nil }

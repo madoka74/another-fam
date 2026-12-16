@@ -2016,8 +2016,9 @@ final class PlaySession {
     func tick(_ dt0: Float) {
         guard !ended, begun else { return }
         let dt = min(0.1, dt0)
-        now = CACurrentMediaTime()
-        if now - hourAt > 20 {
+        now = simClock ?? CACurrentMediaTime()
+        if simClock != nil { hour = 14 }
+        else if now - hourAt > 20 {
             hourAt = now
             let c = Calendar.current.dateComponents([.hour, .minute], from: Date())
             hour = Double(c.hour ?? 12) + Double(c.minute ?? 0) / 60
@@ -3211,6 +3212,9 @@ final class PlaySession {
     // MARK: 이상 동작 감시 (0.14.11 — FamCore/Anomaly.swift · AnomalyLog.swift)
     /// 팸끼리 겹침·물건에 묻힘·뜸·발 없이 미끄러짐·짧은 동작 되풀이·멈춤을 화면마다 재어 짧은 글로 남김 (테스트 모드와 상관없이 늘)
     @ObservationIgnored let watch = AnomalyWatch()
+    /// 화면 없는 시뮬레이션 (0.14.11, ios/SimTests): 정해 준 시계 · 이상 동작 글을 모아 둘 곳. 앱에선 늘 nil
+    @ObservationIgnored var simClock: Double?
+    @ObservationIgnored var simLog: [String]?
     @ObservationIgnored private var watchMeasureAt: Double = 0
     private func anomalyTick() {
         let measure = now > watchMeasureAt
@@ -3219,6 +3223,7 @@ final class PlaySession {
         let ev = watch.feed(on.map { $0.watchSample(measure: measure) }, t: now)
         for e in ev {
             AnomalyLog.shared.add(e.line)
+            simLog?.append(e.line)
             // 테스트 모드 머리 위 글에도 (그 팸 이름이 든 일만)
             for d in on where e.pet.split(separator: "·").contains(where: { String($0) == fam.pet(d.pid)?.name }) {
                 d.dbg("이상: \(e.kind.title)")
@@ -3612,4 +3617,58 @@ extension PhysicallyBasedMaterial {
         m.blending = .transparent(opacity: .init(floatLiteral: 0.35))
         return m
     }()
+}
+
+// MARK: 화면 없는 시뮬레이션 (0.14.11)
+// ios/SimTests 가 비전프로 시뮬레이터에서 진짜 팸 엔진(Dog·Prop·길찾기·물리 면)을 그대로 돌려 이상 동작 수를 셈.
+// 공간 인식·손·마이크·저장 없이: 바닥 높이 0, 가구 스캔 없음(열린 바닥), 시계는 시험이 정한 대로. 앱은 이 함수들을 부르지 않음
+extension PlaySession {
+    /// 팸 가족으로 시작해 곧바로 내놓음 (집 자리 = 내 앞 1.2m). 몸을 못 만들면 false
+    func simBegin(_ f: Family, t0: Double = 1000) -> Bool {
+        Store.frozen = true
+        simClock = t0
+        simLog = []
+        now = t0
+        hour = 14
+        fam = f
+        shown = f
+        begun = true
+        root.addChild(room.root)
+        root.components.set(PhysicsSimulationComponent())
+        room.simFloor(0)
+        startAt = now
+        homeWaitUntil = now
+        userPos = SIMD3<Float>(0, 1.55, 0)
+        userFwd = SIMD3<Float>(0, 0, -1)
+        userLook = userFwd
+        var m = matrix_identity_float4x4
+        m.columns.3 = SIMD4<Float>(0, 0, -1.2, 1)
+        homeM = m
+        for p in fam.pets { guard makeBody(p) else { return false } }
+        spawnAll()
+        return spawned
+    }
+    /// 물건 하나를 그 자리에 놓음 (보관함에서 꺼내 놓은 것과 같게)
+    @discardableResult
+    func simAdd(_ id: String, at: SIMD3<Float>, yaw: Float) -> Prop {
+        let p = Prop(id)
+        add(p, at: at, yaw: yaw)
+        return p
+    }
+    /// 간식 하나를 매트에 숨김 (매트 위에서 손으로 놓은 것과 같게 — 팸이 곧바로 냄새를 맡음)
+    func simHide(_ mat: Prop, item: String, at w: SIMD3<Float>) {
+        mat.hideTreat(at: w, item: item)
+        syncHidden(mat)
+        for d in dogs { d.smellNow() }
+    }
+    /// 한 화면 (시계를 dt 만큼 나아가게 하고 tick)
+    func simStep(_ dt: Float) {
+        simClock = (simClock ?? 0) + Double(dt)
+        tick(dt)
+    }
+    func simEnd() {
+        ended = true
+        root.removeFromParent()
+        Store.frozen = false
+    }
 }

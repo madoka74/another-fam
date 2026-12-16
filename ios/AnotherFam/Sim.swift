@@ -667,6 +667,8 @@ enum CloudPet {
 enum Store {
     /// 마지막으로 읽거나 저장한 가족 (공간·메인 창이 저마다 고친 팸을 여기에 모아 저장)
     nonisolated(unsafe) static var family = Family()
+    /// 화면 없는 시뮬레이션 동안(0.14.11): 저장·아이클라우드 올리기를 하지 않음 (시험용 가족이 기기·폰에 남지 않게)
+    nonisolated(unsafe) static var frozen = false
 
     private static var dir: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("anotherfam", isDirectory: true)
@@ -714,6 +716,7 @@ enum Store {
     }
 
     private static func write(_ f: Family, force: Bool) {
+        guard !frozen else { return }
         guard let d = try? JSONEncoder().encode(f) else { return }
         if FileManager.default.fileExists(atPath: file.path) {
             try? FileManager.default.removeItem(at: dir.appendingPathComponent("family.bak.json"))
