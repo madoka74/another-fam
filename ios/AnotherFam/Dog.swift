@@ -40,6 +40,9 @@ final class Dog {
     private(set) var act: Act = .idle
     private var actT: Float = 0
     private var perchCrowdT: Float = 0             // 0.14.11 perch 4: 같은 자리에서 다른 팸과 겹친 시간
+    /// 0.14.11 (20): 지금 자리(perch)에 올라온 때 — 누가 나중에 왔는지는 이것으로 봄 (actT 는 단계마다 0 으로 돌아가 먼저 쉬던 팸이 '나중'이 되기도 했음)
+    private var perchSince: Double = 0, perchSinceAt: SIMD3<Float>?, perchCrowdLogAt: Double = 0
+    var perchAge: Double { perchedAt == nil ? 0 : s.now - perchSince }
     private var phase = 0
     private var until: Double = 0
     private var target: Prop?
@@ -1785,10 +1788,14 @@ final class Dog {
         pickGiveUp = s.now + 8
         pickTries = 0; pickCorr = nil; pickFixGoal = nil
         pickStand = nil; pickStandFor = nil
+        pickArrived = false; pickLog = ""
     }
     /// 물기 다시 하기 (0.13.93): 몇 번째 · 지난번 입이 어긋난 만큼
     private var pickTries = 0, pickCorr: SIMD2<Float>?, pickFixGoal: SIMD2<Float>?
     private var pickStarted = false, pickByClip = false, pickGiveUp: Double = 0
+    /// 0.14.11 (20): 설 자리에 한 번 닿았는지 — 닿은 뒤엔 8cm 넘게 벗어나야 다시 걸어감 · 시뮬레이션 기록용 마지막 단계
+    private var pickArrived = false
+    var pickLog = ""
     private var pickStand: SIMD2<Float>?, pickStandFor: Prop?, pickStandKey = SIMD2<Float>(0, 0)
     private var shufGoal = SIMD2<Float>(9e9, 9e9), shufTurn: Float = 0
     private var travGoal = SIMD2<Float>(0, 0), travBest: Float = 0, travBestAt: Double = 0, travSeen: Double = 0, travWalked: Float = 0, travLast = SIMD2<Float>(0, 0)
@@ -1878,18 +1885,23 @@ final class Dog {
     enum Reach { case there, going, blocked }
     private var reachKey = SIMD2<Float>(9e9, 9e9), reachN = 0, reachGoal = SIMD2<Float>(0, 0), reachMoving = false, reachSettle: Double = 0
     private var reachYaw: Float?
+    /// 0.14.11 (20): 숙인 고개(sniff_ground)가 흔들리는 동안 잰 입 자리를 모아 평균 (한 화면만 재면 2~10cm 씩 달라 맞추기가 헛돌았음)
+    private var reachAcc = SIMD2<Float>(0, 0), reachAccN = 0
     /// 시뮬레이션 기록용: 마지막으로 잰 입 어긋남(m)·입 방향과 점 방향 차(rad)·고른 맞춤(돌기 r · 앞뒤 f · 그대로 e · 걸음 결과 -1/1)
     private var reachLog = ""
     /// 0.14.11 먹을 것 높이 — 이번 화면에 입을 이 높이까지 숙임 (mouthOn 이 둠, tick 이 쓰고 지움)
     private var eatDipY: Float?
-    private func reachMouth(_ t: SIMD2<Float>, tol: Float, dt: Float) -> Reach {
-        if simd_distance(reachKey, t) > 0.008 { reachKey = t; reachN = 0; reachMoving = false; reachSettle = 0; reachYaw = nil }
+    private func reachMouth(_ t: SIMD2<Float>, y: Float? = nil, tol: Float, dt: Float) -> Reach {
+        if simd_distance(reachKey, t) > 0.008 { reachKey = t; reachN = 0; reachMoving = false; reachSettle = 0; reachYaw = nil; reachAccN = 0 }
+        // 0.14.11 (20): 맞추는 동안에도 먹을 때와 같은 높이(y)로 고개를 숙임 — 전엔 맞출 땐 냄새 맡는 고개(입이 바닥 위 8~25cm, 몸 앞 24~34cm)로
+        // 재고, 먹을 땐(mouthOn) 간식 높이까지 숙여, 숙이면 입이 몸 쪽으로 몇 cm 들어와 '맞췄는데 안 닿음'·'입이 너무 앞 → 뒷걸음'이 되풀이됐음
+        if let y { eatDipY = y }
         // 0.14.11: 입이 옆으로 어긋난 만큼 몸을 제자리에서 조금 돌림 (고개 숙인 채, 디딘 발은 발 고정이 옮겨 디딤)
         if let ry = reachYaw {
             let dy = Q.adiff(ry, yaw)
             if abs(dy) > 0.01 { yaw += max(-1.4 * dt, min(1.4 * dt, dy)); return .going }
             reachYaw = nil
-            reachSettle = s.now + 0.25
+            reachSettle = s.now + 0.5; reachAccN = 0
             return .going
         }
         if reachMoving {
@@ -1898,17 +1910,23 @@ final class Dog {
             reachLog += " 걸음\(r)"
             reachMoving = false
             anim.hold("sniff_ground")
-            reachSettle = s.now + 0.35
+            reachSettle = s.now + 0.5; reachAccN = 0
             if r == -1 { return .blocked }
             return .going
         }
-        if s.now < reachSettle { return .going }
+        if s.now < reachSettle {
+            // 멈춘 뒤 0.2초부터 입 자리를 모음 (고개가 숙여지는 동안은 빼고)
+            if s.now > reachSettle - 0.3 { reachAcc = (reachAccN == 0 ? .zero : reachAcc) + SIMD2<Float>(mouthWorld.x, mouthWorld.z); reachAccN += 1 }
+            return .going
+        }
         // 0.14.11 (19): 점을 '보기'(face)는 처음 한 번만. 몸 가운데에서 점 쪽으로 몸을 맞추면, 숙인 입은 몸 방향에서 0.4 rad 남짓 옆에 있어
         // 아래 '입 어긋난 만큼 돌기'가 돌려 놓은 것을 다음 번 보기가 되돌렸음 — 다섯 번 내내 '각 0.36~0.52 · 돌기'만 되풀이하다 막힘
         // (시뮬레이션 snuffle 기록: 몸-매트 거리 그대로, 간식 10개 남음)
         if reachN == 0 && !face(SIMD3<Float>(t.x, pos.y, t.y), dt, rate: 4) { return .going }
-        if anim.current != "sniff_ground" { anim.hold("sniff_ground"); reachSettle = s.now + 0.35; return .going }
-        let mo = SIMD2<Float>(mouthWorld.x, mouthWorld.z)
+        if anim.current != "sniff_ground" { anim.hold("sniff_ground"); reachSettle = s.now + 0.5; reachAccN = 0; return .going }
+        let cur = SIMD2<Float>(mouthWorld.x, mouthWorld.z)
+        let mo = reachAccN > 0 ? (reachAcc + cur) / Float(reachAccN + 1) : cur
+        reachAccN = 0
         let err = t - mo
         reachLog = String(format: "어긋남 %.3f", simd_length(err))
         if simd_length(err) <= tol { return .there }
@@ -1961,7 +1979,7 @@ final class Dog {
     /// 물건 앞 자리 잡기 → 고개 숙여 물기. 이 동안은 다른 할 일을 멈춤
     private func pickApproach(_ dt: Float) {
         guard let t = pickTarget, s.props.contains(where: { $0 === t }), t.heldBy == nil, !t.inMouth || carry === t, s.now < pickGiveUp else {
-            if let t = pickTarget, s.now >= pickGiveUp { markNoReach(t) }
+            if let t = pickTarget, s.now >= pickGiveUp { markNoReach(t); s.simLog?.append("\(pet.name) 물기 8초 넘어 그만둠: \(pickLog)") }
             pickTarget = nil; return
         }
         let bp = t.bitePoint(from: pos)                                // 원반은 가장자리 (0.13.10)
@@ -2003,17 +2021,24 @@ final class Dog {
             return
         }
         let ds = simd_distance(xz, standAt)
-        if ds > 0.03 {
+        // 0.14.11 (20): 설 자리에 한 번 닿은 뒤엔 8cm 넘게 벗어나야 다시 걸어감 — 물건 쪽으로 돌면(제자리 돌기 걸음·몸 비키기) 몸 가운데가
+        // 3cm 남짓 움직여, 다시 걸어가기 → 돌기 → 걸어가기를 8초 되풀이하다 '못 닿음'으로 그만뒀음(시뮬레이션 fetch: 공 20~30cm 앞에서
+        // pivot·walk·stand 만 오가다 0/12). 남은 어긋남은 물어 본 뒤 입이 어긋난 만큼 고쳐 서기(pickCorr)가 맞춤
+        if ds > (pickArrived ? 0.08 : 0.03) {
+            pickLog = String(format: "자리로 %.2f", ds)
             // 0.13.68: 길 칸(8cm)에 맞춰 멈추면 무는 자리에서 6cm 넘게 떨어지는 일이 흔해 '못 닿음'으로 포기했음(공 앞까지 가서 그냥 돌아옴) —
             // 14cm 안이면 그 자리에서 고개 숙여 묾 (무는 동작이 고개를 뻗어 닿음). 더 멀면 4초 동안 다시 다가감 (굴러간 공 따라가기)
             let r = travel(dt, to: standAt, reach: 0.02, fast: 0)
             if r == -1 { markNoReach(t); pickTarget = nil; dbg("물러 못 감"); return }
             if r == 0 { return }
+            pickLog += " 걸음"
             // 남은 몇 cm 는 걸음으로 (길 칸에 맞춰 멈춘 어긋남)
             if ds > 0.012 { let q = shuffle(dt, to: standAt); if q == 0 { return }; if q == -1 && ds > 0.06 { markNoReach(t); pickTarget = nil; return } }
         }
+        pickArrived = true
         stopMoving()
-        if !face(bp, dt, rate: 4) { return }
+        if !face(bp, dt, rate: 4) { pickLog = String(format: "보기 자리 %.2f", ds); return }
+        pickLog = String(format: "묾 자리 %.2f 번 %d", ds, pickTries)
         pickStarted = true; pickByClip = true
         pickAt = s.now + 0.34
         anim.play("pick_up", then: standName)
@@ -2336,6 +2361,7 @@ final class Dog {
         let now = s.now
         anim.age = pet.age(Date().timeIntervalSince1970)
         actT += dt
+        if let c = onPerch?.center { if perchSinceAt.map({ simd_distance($0, c) > 0.1 }) ?? true { perchSinceAt = c; perchSince = now } } else { perchSinceAt = nil }
         if anim.canPlay == nil { anim.canPlay = { [weak self] n in self?.roomForClip(n) ?? true } }
         senseHands(dt)
         chaseGoCheck()
@@ -2458,6 +2484,7 @@ final class Dog {
             } else if pickByClip && pickTries < 3 && s.props.contains(where: { $0 === t }) && t.heldBy == nil {
                 pickTries += 1
                 pickCorr = SIMD2<Float>(bp.x - mouthWorld.x, bp.z - mouthWorld.z)
+                pickLog = String(format: "입 어긋남 %.3f", dm)
                 pickStarted = false
                 pickAt = s.now + 99
             } else {
@@ -5890,9 +5917,15 @@ final class Dog {
                 // 겹침이 3~7초 이어졌음 (시뮬레이션 hammock: 겹침 5번, 이어진 시간 20초)
                 // 0.14.11 (19): 같은 높이인지는 몸 높이 띠(발~키)가 3cm 넘게 겹치는지로 (감시·안긴 팸 막기와 같은 셈). 전엔 발 높이 차 8cm 안만 봐,
                 // 해먹은 무거운 팸 쪽이 더 처져 말티즈·코카가 19cm 겹친 채 45초 누워 있어도 '같은 자리'로 안 봤음 (시뮬레이션 hammock)
-                let crowd = others.contains { $0.act == .perch && gap(to: $0) < -0.03
-                    && min(pos.y + 0.28 * size, $0.pos.y + 0.28 * $0.size) - max(pos.y, $0.pos.y) > 0.03
-                    && ($0.actT > actT + 0.5 || (abs($0.actT - actT) <= 0.5 && $0.pid < pid)) }
+                // 0.14.11 (20): 다른 팸이 자리에 있기만 하면(perch 가 아닌 일 — 쉬기·바라보기 등 — 이어도) 봄, 나중에 왔는지는 자리에 오른 때로.
+                // 전엔 상대가 perch 일 때만, 하는 일 시간(actT, 단계마다 0)으로 봐 해먹 위 두 팸이 14cm 겹친 채 15초 (시뮬레이션 hammock)
+                let near = others.filter { $0.perchedAt != nil && gap(to: $0) < -0.03
+                    && min(pos.y + 0.28 * size, $0.pos.y + 0.28 * $0.size) - max(pos.y, $0.pos.y) > 0.03 }
+                let crowd = near.contains { $0.perchAge > perchAge + 0.5 || (abs($0.perchAge - perchAge) <= 0.5 && $0.pid < pid) }
+                if let o = near.first, !crowd, s.now > perchCrowdLogAt {
+                    perchCrowdLogAt = s.now + 10
+                    s.simLog?.append(String(format: "%@ 자리 겹침, 그대로: %@ %@ · 오른 지 %.1f초 / 나 %.1f초", pet.name, o.pet.name, String(describing: o.act), o.perchAge, perchAge))
+                }
                 perchCrowdT = crowd ? perchCrowdT + dt : 0
                 if perchCrowdT > 0.5 { perchCrowdT = 0; until = min(until, s.now); dbg("자리: 다른 팸과 겹침 → 내려감") }
             }
@@ -7313,7 +7346,7 @@ extension Dog {
                 if r == 0 && actT < 6 { return }
                 if r == -1 { begin(.idle, for: 1); return }
             }
-            switch reachMouth(SIMD2<Float>(kibPos.x, kibPos.z), tol: 0.03, dt: dt) {
+            switch reachMouth(SIMD2<Float>(kibPos.x, kibPos.z), y: kibPos.y + 0.004, tol: 0.03, dt: dt) {
             case .going: if actT > 10 { begin(.idle, for: 1) }; return
             case .blocked: begin(.idle, for: 1); return
             case .there: anim.play("eat_lift", then: standName); phase = 6; actT = 0
@@ -8196,7 +8229,7 @@ extension Dog {
             // 정확할 까닭이 없고, 숙인 고개(sniff_ground)가 흔들리며 입 점이 2~3cm 씩 움직여 다섯 번 재도 2.5cm 안에 못 들어 '막힘'이 잦았음
             // (시뮬레이션 snuffle: 몸-매트 거리는 그대로인데 맞추기 1→5번 뒤 막힘, 세 번 막히면 그 간식은 두고 감 → 12개 다 남음).
             // 다섯 번 뒤에도 입이 6cm 안이면(킁킁해서 찾는 거리와 같음) 실패로 치지 않고 그 자리에서 킁킁
-            switch reachMouth(sniffAt, tol: 0.035, dt: dt) {
+            switch reachMouth(sniffAt, y: nearest(sniffAt).map { m.hiddenWorld($0.i).y + 0.02 }, tol: 0.035, dt: dt) {
             case .going: return
             case .there: settle()
             case .blocked where simd_distance(SIMD2<Float>(mouthWorld.x, mouthWorld.z), sniffAt) < 0.06:
@@ -8218,7 +8251,7 @@ extension Dog {
             // 0.13.93: 입을 간식에 대고(닫힌 고리) → 고개를 숙여 → 실제 입이 간식에 닿는 순간 먹음
             if !sniffEating {
                 // 0.14.11: 꺼낸 간식은 술 위로 올라와 있어 입이 4.5cm 안이면 닿음 (전엔 3cm — 맞추기를 여러 번 되풀이하다 막힘이 잦았음)
-                switch reachMouth(SIMD2<Float>(w.x, w.z), tol: 0.045, dt: dt) {
+                switch reachMouth(SIMD2<Float>(w.x, w.z), y: w.y + 0.004, tol: 0.045, dt: dt) {
                 case .going: return
                 case .blocked: sniffSkip.append(SIMD2<Float>(w.x, w.z)); sniffHit = -1; phase = 5; actT = 0; return
                 case .there: sniffEating = true; sniffEatT = 0; sniffEatTries += 1     // 코를 댄 채(냄새 맡기 붙듦) 고개를 더 숙여 집음
@@ -9619,7 +9652,7 @@ extension Dog {
         if act == .fetch, let t = target {
             // 물어 오기: 단계·장난감까지 거리·무는 중인지 (0.14.11 fetch 장면)
             let d = simd_distance(SIMD2<Float>(t.pos.x, t.pos.z), xz)
-            return "\(pet.name) fetch p\(phase) t\(String(format: "%.1f", actT)) 장난감까지 \(String(format: "%.2f", d)) 입에 \(carry === t ? "물음" : (t.inMouth ? "남이 묾" : "-")) 무는중 \(pickTarget != nil ? "예" : "-") 동작 \(anim.current) 걷기 \(lastTravR) \(travWhy) 공빠르기 \(String(format: "%.2f", simd_length(t.velocity))) 공높이 \(String(format: "%.2f", t.pos.y - (s.room.floorY ?? 0))) 쉼 \(t.resting ? "예" : "-") | \(dbgEvents.map { $0.0 }.joined(separator: " / "))"
+            return "\(pet.name) fetch p\(phase) t\(String(format: "%.1f", actT)) 장난감까지 \(String(format: "%.2f", d)) 입에 \(carry === t ? "물음" : (t.inMouth ? "남이 묾" : "-")) 무는중 \(pickTarget != nil ? "예 [\(pickLog)]" : "-") 동작 \(anim.current) 걷기 \(lastTravR) \(travWhy) 공빠르기 \(String(format: "%.2f", simd_length(t.velocity))) 공높이 \(String(format: "%.2f", t.pos.y - (s.room.floorY ?? 0))) 쉼 \(t.resting ? "예" : "-") | \(dbgEvents.map { $0.0 }.joined(separator: " / "))"
         }
         guard act == .scratch, let m = target, m.base == "snuffle" else { return "" }
         let mouth = SIMD2<Float>(mouthWorld.x, mouthWorld.z)
