@@ -25,6 +25,9 @@ final class FamSimTests: XCTestCase {
         let poke: (@MainActor (PlaySession, [Prop], Int) -> Void)?
     }
 
+    /// 던진 수 (fetch 장면)
+    static var throws = 0
+
     /// 시험 가족: 모든 종 하나씩, 젊은 어른(약 280일)
     static func family(now: Double) -> Family {
         var f = Family()
@@ -74,6 +77,20 @@ final class FamSimTests: XCTestCase {
             },
             // 터널: 놓아 두고 저절로 드나드는 것 (어릴수록 좋아함)
             SimScene(name: "tunnel", seconds: len(240), every: 999, props: [("tunnel", SIMD3<Float>(0.4, 0, -1.8), 0.6)], poke: nil),
+            // 던진 장난감 물어 오기: 20초마다 공을 집어 들고(둘레 팸이 눈여겨봄) 1.5초 뒤 왼쪽·오른쪽 앞 2m 남짓으로 번갈아 던짐.
+            // 팸이 물고 있는 동안은 건너뜀. 물어 와 내 앞에 내려놓은 수(fetched)와 못 물어 온 수(fetch_missed)를 셈 — 0.14.10 '던진 건 한 번도 못 묾'
+            SimScene(name: "fetch", seconds: len(240), every: 0.5, props: [("ball", SIMD3<Float>(0.2, 0.05, -0.7), 0)]) { s, ps, k in
+                guard let b = ps.first else { return }
+                let cyc = k % 40
+                if cyc == 0 {
+                    guard b.heldBy == nil, !b.inMouth else { return }
+                    s.simLift(b, at: SIMD3<Float>(0.15, 1.1, -0.35))
+                } else if cyc == 3, b.heldBy != nil {
+                    let side: Float = (k / 40) % 2 == 0 ? 1 : -1
+                    s.simThrow(b, vel: SIMD3<Float>(0.9 * side, 1.5, -2.4))
+                    FamSimTests.throws += 1
+                }
+            },
             // 산책 (현실 모드): 사람이 방 안을 네모(2.4m × 1.6m)로 돌며 걷고(초당 0.6m, 10초마다 3초 섬) 강아지 종을 차례로 줄에 맴 —
             // 줄에 끌려가며 미끄러지는지·멈추는지·겹치는지. 가상 산책·고양이 탐험은 스캔한 산책 공간과 날씨가 있어야 해 여기서는 못 돌림
             SimScene(name: "walk", seconds: len(240), every: 0.05, props: []) { s, _, k in
@@ -123,6 +140,7 @@ final class FamSimTests: XCTestCase {
                 XCTFail("\(sc.name): 팸 몸을 만들지 못함"); continue
             }
             try await host(s.root)
+            FamSimTests.throws = 0
             var ps: [Prop] = []
             for p in sc.props { ps.append(s.simAdd(p.id, at: p.at, yaw: p.yaw)) }
             // 장면이 물건 부딪힘 모양을 받도록 잠깐 그림
@@ -134,7 +152,7 @@ final class FamSimTests: XCTestCase {
                 t += Double(dt); n += 1
                 if let poke = sc.poke, t >= next { poke(s, ps, k); k += 1; next += sc.every }
                 // 간식 매트 장면: 2초마다 매트에 있는 팸의 상태 한 줄 (왜 못 먹는지 보려고)
-                if sc.name.hasPrefix("snuffle"), n % 120 == 0 {
+                if sc.name.hasPrefix("snuffle") || sc.name == "fetch", n % 120 == 0 {
                     for d in s.dogs { let p = d.simProbe; if !p.isEmpty { print("SIMPROBE \(sc.name) \(Int(t)) \(p)") } }
                 }
                 if n % 20 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
@@ -145,6 +163,10 @@ final class FamSimTests: XCTestCase {
                 c[kd.key + "_s"] = Int(s.watch.duration(kd).rounded())      // 이어진 시간 합 (한 번이라도 끝없이 이어지면 커짐)
             }
             c["treats_left"] = s.props.reduce(0) { $0 + $1.hiddenTreats }     // 매트·공에 남은 간식 (못 찾고 맴돌면 큼)
+            if sc.name == "fetch" {
+                c["fetched"] = s.simFetched                                   // 물어 와 내 앞에 내려놓은 수 (많을수록 좋음)
+                c["fetch_missed"] = max(0, FamSimTests.throws - s.simFetched)  // 던졌는데 물어 오지 못한 수 (늘면 안 좋음)
+            }
             c["_seconds"] = Int(sc.seconds)
             out[sc.name] = c
             let ls = (s.simLog ?? []) + s.watch.openLines

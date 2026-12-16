@@ -2139,7 +2139,7 @@ final class Dog {
     private func chaseGoCheck() {
         guard let c = chaseGo, s.now >= c.at else { return }
         chaseGo = nil
-        guard toyFree, c.p.heldBy == nil, !c.p.inMouth, c.p.entity.isEnabled else { return }
+        guard toyFree, c.p.heldBy == nil, !c.p.inMouth, c.p.entity.isEnabled, s.claim(c.p, pid) else { return }
         target = c.p
         if cat { ballNudges = 0; pomMiss = 0; begin(.toy) } else { begin(.fetch) }
         if !cat && Float.random(in: 0...1) < 0.5 { bark() }
@@ -2167,7 +2167,7 @@ final class Dog {
         let k = min(0.95, toyInterest(p) * (watched ? 1.4 : 0.9) * (thrown ? 1 : 0.6) * (1 - 0.5 * d / R))
         let r = Float.random(in: 0...1)
         dbg("장난감 떨어짐 \(String(format: "%.1f", d))m: \(r < k ? "쫓음" : (r < k * 2.2 ? "봄" : "무시")) (\(Int(k * 100))%)")
-        if r < k {
+        if r < k, s.claim(p, pid) {
             target = p
             if thrown && !cat { begin(.fetch) } else { ballNudges = 0; pomMiss = 0; begin(.toy) }       // 0.13.98: 고양이는 던진 것도 쫓아가 앞발로 놂 (물어 오지 않음)
             anim.overlay("ear_perk")
@@ -2300,7 +2300,14 @@ final class Dog {
         // 맡은 물건은 붙들고 있는 동안 계속 맡음 (다른 팸이 같은 간식·장난감으로 몰려오지 않게)
         // (.ask 는 손에 든 장난감을 조를 때만 — 그 밖의 .ask(부르면 와서 봄 등)는 예전 할 일의 target 이 남아 있어,
         //  그 물건(간식 등)을 다른 팸이 못 쓰게 계속 붙들 수 있었음 — 0.12.9)
-        if let t = target, act == .trick || act == .tug || act == .fetch || act == .toy || (act == .ask && phase >= 10) { _ = s.claim(t, pid) }
+        if let t = target, act == .trick || act == .tug || act == .fetch || act == .toy || (act == .ask && phase >= 10) {
+            // 0.14.11: 다른 팸이 먼저 맡은 장난감이면 다가가던 팸은 멈춰 지켜봄 — 전엔 맡기 결과를 버려, 던진 장난감에 여럿이 함께 몰려가
+            // 서로 길을 막고 엉켜 멈칫거렸음(물어 오기가 끝나지 않던 까닭 하나). 이미 물었거나 물고 있는 중이면 그대로
+            if !s.claim(t, pid), act == .fetch || act == .toy, carry !== t, pickTarget == nil {
+                dbg("다른 팸이 먼저 맡음 — 지켜봄")
+                target = nil; begin(.idle, for: 1.5); anim.overlay("ear_perk")
+            }
+        }
         lastDt = min(0.1, dt)
         let now = s.now
         anim.age = pet.age(Date().timeIntervalSince1970)
@@ -4259,6 +4266,10 @@ final class Dog {
                 until = s.now + 4
                 // 고양이: 물어 오지 않으면 잡은 것을 물고 조금 떨어진 곳으로 가져가 내려놓음 (사냥감을 옮기듯)
                 if cat && phase == 3, let q = s.room.nav.randomSpot(near: xz, rMin: 0.5, rMax: 1.4) { spot = q }
+            } else if pickTarget != nil {
+                // 0.14.11: 무는 중(다가가 입 맞추기·숙여 물기·어긋나면 고쳐 다시 물기, 8초까지)이면 기다림. 전엔 1.2초 뒤 아직 못 물었으면 다시
+                // 다가가기(phase 0)로 돌아가, 숙여 무는 동작을 끊고 처음부터 다시 무는 것을 되풀이하다 14초에 그만둠 — 던진 장난감을 한 번도 못 문 까닭.
+                // 혼자 놀 때(toyStep)는 무는 동안 3~6초를 기다려 물었음
             } else if s.now > until {
                 if !canReach(t) { begin(.idle, for: 2); anim.overlay("confused"); return }
                 phase = 0
@@ -4269,6 +4280,7 @@ final class Dog {
             if r != 0 {
                 if r == 1 && !face(s.userPos, dt, rate: 4) { return }
                 putDown()
+                s.simFetched += 1
                 pet.bond = min(1, pet.bond + 0.004)
                 phase = 2; until = s.now + 4.5; begBarked = false
             }
@@ -9540,6 +9552,11 @@ extension Dog {
 extension Dog {
     /// 시뮬레이션 시험에서만 부름: 간식 매트에서 지금 어디쯤인지 한 줄 (앱 동작에는 쓰지 않음)
     var simProbe: String {
+        if act == .fetch, let t = target {
+            // 물어 오기: 단계·장난감까지 거리·무는 중인지 (0.14.11 fetch 장면)
+            let d = simd_distance(SIMD2<Float>(t.pos.x, t.pos.z), xz)
+            return "\(pet.name) fetch p\(phase) t\(String(format: "%.1f", actT)) 장난감까지 \(String(format: "%.2f", d)) 입에 \(carry === t ? "물음" : (t.inMouth ? "남이 묾" : "-")) 무는중 \(pickTarget != nil ? "예" : "-") 동작 \(anim.current) | \(dbgEvents.map { $0.0 }.joined(separator: " / "))"
+        }
         guard act == .scratch, let m = target, m.base == "snuffle" else { return "" }
         let mouth = SIMD2<Float>(mouthWorld.x, mouthWorld.z)
         let ds = m.hiddenFor(kind).map { i -> Float in let w = m.hiddenWorld(i); return simd_distance(mouth, SIMD2<Float>(w.x, w.z)) }

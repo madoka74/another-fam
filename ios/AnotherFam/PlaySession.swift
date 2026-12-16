@@ -3260,6 +3260,8 @@ final class PlaySession {
     /// 화면 없는 시뮬레이션 (0.14.11, ios/SimTests): 정해 준 시계 · 이상 동작 글을 모아 둘 곳. 앱에선 늘 nil
     @ObservationIgnored var simClock: Double?
     @ObservationIgnored var simLog: [String]?
+    /// 화면 없는 시뮬레이션: 팸이 장난감을 물어 내 앞에 내려놓은 수 (앱에서도 세기만 하고 쓰지 않음)
+    @ObservationIgnored var simFetched = 0
     @ObservationIgnored private var watchMeasureAt: Double = 0
     private func anomalyTick() {
         let measure = now > watchMeasureAt
@@ -3710,6 +3712,27 @@ extension PlaySession {
     func simRestore(_ mat: Prop, spots: [Float], items: [String]) {
         mat.restoreHidden(at: spots, items: items, count: items.count)
         syncHidden(mat)
+    }
+    /// 장난감을 손에 든 것처럼 (손으로 집을 때와 같게: 손에 붙들림 · 둘레 팸이 눈여겨봄). 손 추적이 없어 held 칸은 비워 둠
+    func simLift(_ p: Prop, at w: SIMD3<Float>) {
+        p.heldBy = 0
+        p.setMode(.kinematic)
+        p.entity.setPosition(w, relativeTo: nil)
+        for d in dogs where d.entity.isEnabled { d.toyLifted(p) }
+    }
+    /// 든 장난감을 던짐 (release 의 장난감 던지기 길과 같게 — 날아간 거리로 쫓기 알림, 멈추면 떨어진 곳 둘레 팸이 반응)
+    func simThrow(_ p: Prop, vel v: SIMD3<Float>) {
+        p.heldBy = nil
+        lastGrabAt = now
+        p.setMode(.dynamic)
+        let sp = simd_length(v)
+        p.setVelocity(v, spin: SIMD3<Float>(Float.random(in: -3...3), Float.random(in: -3...3), Float.random(in: -3...3)) * min(1, sp))
+        p.thrownAt = now
+        p.releasePos = p.pos
+        p.chaseSent = sp > 1.1
+        p.landPending = true
+        p.throwSpeed = sp
+        for d in dogs where d.entity.isEnabled { d.toyLaunched(p, thrown: sp > 1.1) }
     }
     /// 한 화면 (시계를 dt 만큼 나아가게 하고 tick)
     func simStep(_ dt: Float) {
