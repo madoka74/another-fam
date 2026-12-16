@@ -161,4 +161,30 @@ final class FamSimTests: XCTestCase {
         try data.write(to: dir.appendingPathComponent("fam-sim.json"))
         try lines.joined(separator: "\n").write(to: dir.appendingPathComponent("fam-sim.txt"), atomically: true, encoding: .utf8)
     }
+
+    /// 0.14.11 시간 흐름 시험: 꺼내 둔 밥그릇·물그릇·흐르는 물그릇·패드·모래 화장실이 있는 집에서 12시간을 앞당겨 셈(안 켠 동안·공간이 멈춘 동안과
+    /// 같은 Family.catchUp). 그릇이 시간만큼 줄고, 흐르는 물그릇도 쓰고, 화장실도 쓰는지 — '반나절 뒤에 봐도 물이 그대로' 같은 것을 막음
+    func testTimeLapse12h() {
+        let cal = Calendar.current
+        let start = cal.date(bySettingHour: 9, minute: 0, second: 0, of: Date())!.timeIntervalSince1970
+        var f = FamSimTests.family(now: start)
+        f.home.placed = ["bowl_food", "bowl_water", "fountain", "pad", "litterbox"]
+        f.home.fountain = 1; f.home.padUses = 3; f.home.litterUses = 20
+        f.home.inv["pad"] = 10
+        for i in f.pets.indices { f.pets[i].foodBowl = 1; f.pets[i].waterBowl = 1; f.pets[i].lastSim = start; f.pets[i].together = false }
+        let padsBefore = f.home.count("pad") * 3 + f.home.padUses, litterBefore = f.home.litterUses
+        f.catchUp(start + 12 * 3600, risk: false)
+        var line: [String] = []
+        for p in f.pets {
+            line.append("\(p.name) 밥\(Int(p.food * 100)) 물\(Int(p.water * 100)) 밥그릇\(Int(p.foodBowl * 100)) 물그릇\(Int(p.waterBowl * 100)) 화장실\(Int(p.potty * 100))")
+            XCTAssertLessThan(p.foodBowl, 0.95, "\(p.name): 12시간 동안 밥을 먹음")
+            XCTAssertGreaterThan(p.water, 0.2, "\(p.name): 물을 마셔 목마르지 않음")
+        }
+        let padsAfter = f.home.count("pad") * 3 + f.home.padUses
+        line.append("흐르는 물그릇 \(Int(f.home.fountain * 100)) 패드 \(padsBefore - padsAfter)번 모래 \(litterBefore - f.home.litterUses)번 바닥 똥 \(f.home.poops)")
+        print("TIMELAPSE " + line.joined(separator: " · "))
+        XCTAssertLessThan(f.home.fountain, 0.9, "흐르는 물그릇도 마심")
+        XCTAssertGreaterThan(padsBefore - padsAfter + litterBefore - f.home.litterUses, f.pets.count, "12시간에 한 마리 한 번 넘게 화장실을 씀")
+        XCTAssertEqual(f.home.poops, 0, "패드·모래가 있으면 바닥에 싸지 않음")
+    }
 }

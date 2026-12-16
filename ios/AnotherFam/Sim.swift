@@ -262,6 +262,7 @@ struct PetState: Codable, Equatable {
     var padUses = 0
     var padTears = 0                                                 // 0.13.91: 깔린 패드를 물어뜯은 자국 (with(home) 으로 비춤 — 있으면 못 씀)
     var litterUses = 0                                               // 가족 살림의 모래 화장실 (with(home) 으로 비춤)
+    var fountain: Float = 0                                          // 0.14.11: 가족 살림의 흐르는 물그릇 물 (with(home) 으로 비춤 — 안 켠 동안에도 마심)
     var vaccines = 0
     var checkupAge: Double = -1
     var jointUntil: Double = 0
@@ -306,6 +307,7 @@ struct PetState: Codable, Equatable {
         p.padUses = h.padUses
         p.padTears = h.padTears
         p.litterUses = h.litterUses
+        p.fountain = h.fountain
         return p
     }
 
@@ -416,11 +418,17 @@ struct PetState: Codable, Equatable {
             // 그릇에 남은 밥·물: 배고프거나 목마르면 자다가도(밤에도) 일어나 먹고 마심. 필요한 만큼만 먹고 남김 (젖먹이는 혼자 못 먹음)
             // (0.9: 자는 동안엔 먹지 않아, 밤새 그릇이 가득한데 배고프다는 알림이 왔음 / 한 번 먹으면 그릇을 통째로 비웠음)
             if st.rawValue >= Stage.social.rawValue {
-                if food < (sleeping ? 0.3 : 0.45) * fx.appetite, foodBowl > 0.05 {
+                if food < (sleeping ? 0.3 : 0.45) * fx.appetite, placed.contains("bowl_food"), foodBowl > 0.05 {
                     let take = min(foodBowl, (1 - food) / st.meal)
                     food = PetState.clamp(food + st.meal * take); foodBowl = max(0, foodBowl - take); meals += 1; potty = PetState.clamp(potty - 0.2)
                 }
-                if water < (sleeping ? 0.3 : 0.5), waterBowl > 0.05 {
+                // 0.14.11: 물은 공간에서와 같은 차례 — 꺼내 둔 흐르는 물그릇(가족 것)을 먼저(고양이 62%·강아지 55% 아래면), 그다음 꺼내 둔 제 물그릇.
+                // 전엔 안 켠 동안 흐르는 물그릇은 전혀 줄지 않았고, 보관함에 넣어 둔 물그릇에서도 마셨음
+                let ft = placed.contains("fountain") && fountain > 0.05
+                if ft, water < (sleeping ? 0.3 : (kd == .cat ? 0.62 : 0.55)) {
+                    let take = min(fountain, 0.34)
+                    water = PetState.clamp(water + 0.6 * take / 0.34); fountain = max(0, fountain - take)
+                } else if water < (sleeping ? 0.3 : 0.5), placed.contains("bowl_water"), waterBowl > 0.05 {
                     let take = min(waterBowl, 0.34)
                     water = PetState.clamp(water + 0.6 * take / 0.34); waterBowl = max(0, waterBowl - take)
                 }
@@ -431,7 +439,7 @@ struct PetState: Codable, Equatable {
                     // 고양이: 깨끗한 모래 화장실이 있으면 거기, 없거나 더러우면 바닥에 실수 (패드는 쓰지 않음)
                     if placed.contains("litterbox") && litterUses > 0 { litterUses -= 1 }
                     else { poops = min(3, poops + 1); clean = PetState.clamp(clean - 0.05) }
-                } else if padUses > 0 && padTears == 0 { padUses -= 1; if padUses == 0, use("pad") { padUses = 3 } }
+                } else if placed.contains("pad") && padUses > 0 && padTears == 0 { padUses -= 1; if padUses == 0, use("pad") { padUses = 3 } }
                 else { poops = min(3, poops + 1); clean = PetState.clamp(clean - 0.05) }
             }
             if food < 0.08 || (water < 0.08 && d.water > 0) { health = max(0.25, health - 0.02 * h) }
@@ -520,6 +528,7 @@ struct Family: Codable, Equatable {
             v.catchUp(now, risk: risk)
             home.padUses = v.padUses
             home.litterUses = v.litterUses
+            home.fountain = v.fountain
             if v.poops > before { home.poopBy += Array(repeating: v.id, count: v.poops - before) }
             home.poops = v.poops
             if home.poopBy.count > home.poops { home.poopBy.removeFirst(home.poopBy.count - home.poops) }

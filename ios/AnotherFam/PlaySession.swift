@@ -2030,6 +2030,7 @@ final class PlaySession {
     func tick(_ dt0: Float) {
         guard !ended, begun else { return }
         let dt = min(0.1, dt0)
+        if simClock == nil { awayCatchUp() }
         now = simClock ?? CACurrentMediaTime()
         if simClock != nil { hour = 14 }
         else if now - hourAt > 20 {
@@ -2269,6 +2270,35 @@ final class PlaySession {
     /// 여는 동안의 시간 흐름 (욕구는 현실 시간으로, 포인트는 쓴 시간으로 — 팸 수만큼 더 쌓임, 0.11.0)
     /// 이미 알린 '챙길 때' (팸 → 종류)
     @ObservationIgnored private var careSeen: [String: Set<String>] = [:]
+    /// 0.14.11: 공간을 연 채 기기를 벗거나 앱이 멈춘 동안 흐른 시간 따라잡기. 화면마다 시간은 0.1초까지만 세어(live), 멈춘 동안은 통째로
+    /// 빠졌고, 돌아왔을 때(wake)도 공간이 열려 있으면 따라잡지 않아 — 반나절 뒤에 봐도 밥·물·화장실이 그대로였음(타샤 물 0).
+    /// 이제 벽시계로 30초 넘게 비면 그 사이를 안 켠 동안과 같은 계산(Family.catchUp)으로 채우고, 그릇·패드·화장실·똥을 그 값에 맞춤
+    @ObservationIgnored private var liveWall: Double = 0
+    private func awayCatchUp() {
+        let wall = Date().timeIntervalSince1970
+        defer { liveWall = wall }
+        guard liveWall > 0, spawned, wall - liveWall > 30 else { return }
+        for i in fam.pets.indices { fam.pets[i].lastSim = liveWall }
+        let poopsBefore = home.poops
+        fam.catchUp(wall)
+        for i in fam.pets.indices { fam.pets[i].together = true }
+        for p in props where ["bowl_food", "bowl_water", "pad", "litterbox", "fountain"].contains(p.base) { fillFromState(p) }
+        if home.poops > poopsBefore, let fy = room.floorY {
+            let c = propBase("bed")?.pos ?? propBase("blanket")?.pos ?? userPos
+            for i in poopsBefore..<min(6, home.poops) {
+                let a = Float(i) * 2.1 + 0.7
+                let want = SIMD2<Float>(c.x + cos(a) * 0.55, c.z + sin(a) * 0.55)
+                let q = clearSpot(near: want, half: 0.06, within: 0.8) ?? want
+                addMessProp("poop", at: SIMD3<Float>(q.x, fy, q.y))
+                if i < home.poopBy.count, let m = props.last(where: { $0.id == "poop" }) { m.messBy = home.poopBy[i] }
+            }
+            saveLayout()
+        }
+        Store.save(family: fam)
+        publish()
+        AnomalyLog.shared.add("멈췄던 \(Int((wall - liveWall) / 60))분을 따라잡음")
+    }
+
     private func live(_ dt: Float) {
         let h = dt / 3600
         func c(_ v: Float) -> Float { min(1, max(0, v)) }
