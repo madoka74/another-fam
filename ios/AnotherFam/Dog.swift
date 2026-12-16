@@ -1152,7 +1152,9 @@ final class Dog {
         if posLog.last.map({ now - $0.t >= 3 }) ?? true { posLog.append((now, xz)); if posLog.count > 6 { posLog.removeFirst() } }
         blockedLog.removeAll { now - $0 > 15 }
         // 0.14.0: 선 채로 걸으려다 막혔을 때만 (엎드려 쉬는 팸은 갇힌 게 아님 — 영상: 엎드린 채 '걷기'로 50cm 끌려 나갔음)
-        guard escapeGoal == nil, onPerch == nil, [Act.wander, .come].contains(act), anim.posture == standName, posLog.count >= 5,
+        // 0.14.11: 돌아다니기·부름만이 아니라 모든 일 — 구석(캣타워 뒤·살림 사이)에 내려앉아 고르는 일마다 길이 없으면 일만 바뀌고
+        // (밥·물·놀이·쉬기 …) 돌아다니기는 안 골라 영영 못 나왔음 (0.14.10 기기, 타샤). 안김·떨어짐·잠·젖 먹이기·산책 줄·문 앞 기다림만 뺌
+        guard escapeGoal == nil, onPerch == nil, ![Act.held, .fall, .sleep, .nurse, .heel, .gate].contains(act), anim.posture == standName, posLog.count >= 5,
               let first = posLog.first, now - first.t >= 12, blockedLog.count >= 3 else { return }
         guard posLog.allSatisfy({ simd_distance($0.p, first.p) < 0.15 }) else { return }
         let nav = s.room.nav
@@ -6417,7 +6419,13 @@ final class Dog {
             nav.extra = []
             let rect = Fit.Rect(c: SIMD2<Float>(pc.center.x, pc.center.z), ax: simd_normalize(SIMD2<Float>(pc.ax.x, pc.ax.z)), az: simd_normalize(SIMD2<Float>(pc.az.x, pc.az.z)), half: pc.half, y: pc.center.y)
             let plan = Fit.planDown(petBody, items: propItems(), from: rect, floorY: fy, toward: q) { c in
-                (!nav.ready || nav.open || nav.walkable(c.x, c.y)) && !wall(c) && linked(c) && !self.others.contains(where: { simd_distance($0.xz, c) < 0.16 * $0.size + 0.14 * self.g })
+                guard (!nav.ready || nav.open || nav.walkable(c.x, c.y)) && !wall(c) && !self.others.contains(where: { simd_distance($0.xz, c) < 0.16 * $0.size + 0.14 * self.g }) else { return false }
+                // 0.14.11: 이어진 바닥인지는 방에 놓은 물건(캣타워 발판·다리 둘레)도 넣고 봄 — 전엔 물건을 뺀 칸으로 봐, 캣타워와 살림·벽 사이
+                // 막힌 구석도 '이어짐'이라 그리로 뛰어내려 못 나왔음 (0.14.10 기기, 타샤)
+                let cur = nav.extra
+                nav.extra = exSaved
+                defer { nav.extra = cur }
+                return linked(c)
             }
             nav.extra = exSaved
             if let pl = plan {
@@ -9549,6 +9557,7 @@ extension Dog {
                                     gait: anim.gait, pos: pos, yaw: yaw, g: g)
         let lying = ["side", "belly", "curl", "down", "rest", "sleep", "sploot"].contains(anim.posture)
         w.lying = lying
+        w.wide = ["side", "belly", "curl"].contains(anim.posture)      // 0.14.11: 겹침은 몸 막기(capsule·gap)와 같은 몸 너비로 잼
         w.held = act == .held
         w.touchOK = act == .nurse || (act == .social && (social == .wrestle || social == .sniff))
         w.airborne = anim.airborne || act == .fall || hopMove != nil || lunge != nil
@@ -9560,6 +9569,10 @@ extension Dog {
         if w.carried || w.held || w.airborne || virtual {
             w.support = nil
         } else if let p = onPerch {
+            w.support = p.center.y
+        } else if act == .perch && (phase == 9 || phase == 12), let p = hopFrom {
+            // 0.14.11: 발판 → 발판 이어 뛰기 전(걸어가기·돌기)엔 onPerch 를 비워 두지만 몸은 아직 지금 발판 위 — 전엔 바닥 높이와 견줘
+            // '뜸 105cm'로 잘못 셈 (0.14.10 기기 기록, 타샤 캣타워)
             w.support = p.center.y
         } else {
             w.support = supportY(pos.x, pos.z)

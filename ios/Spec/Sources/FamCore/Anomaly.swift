@@ -34,6 +34,8 @@ final class AnomalyWatch {
         var yaw: Float
         var g: Float                    // 몸 크기 (성견 = 1)
         var lying = false
+        /// 몸 캡슐을 넓게 잡는 자세 (앱이 몸 막기에 쓰는 것과 같게 — Dog.capsule: 옆으로·배 보이고·웅크려 누움). nil 이면 lying
+        var wide: Bool? = nil
         var held = false                // 사람이 안고 있음
         var touchOK = false             // 다른 팸과 몸을 맞대는 일 (맞붙어 놀기·젖 먹이기)
         var airborne = false            // 뛰는 중·떨어지는 중 (발 없이 움직이고 면에서 떠도 됨)
@@ -52,7 +54,7 @@ final class AnomalyWatch {
         /// 몸 캡슐 (Dog.capsule 과 같은 값): 엉덩이 끝 · 머리 앞 · 반폭
         var capsule: (SIMD2<Float>, SIMD2<Float>, Float) {
             let c = SIMD2<Float>(pos.x, pos.z), f = SIMD2<Float>(sin(yaw), cos(yaw))
-            return (c - f * (0.15 * g), c + f * (0.19 * g), (lying ? 0.09 : 0.06) * g)
+            return (c - f * (0.15 * g), c + f * (0.19 * g), ((wide ?? lying) ? 0.09 : 0.06) * g)
         }
         var top: Float { pos.y + (lying ? 0.17 : 0.28) * g }
     }
