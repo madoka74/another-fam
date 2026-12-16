@@ -147,7 +147,12 @@ final class FamSimTests: XCTestCase {
             try await Task.sleep(nanoseconds: 300_000_000)
             let dt: Float = 1.0 / 60
             var t = 0.0, next = 3.0, k = 0, n = 0
+            // 0.14.11: 물리(공이 날고 구르고 멈추는 것)는 RealityKit 이 실제 시간으로 돌림 — 팸 엔진은 정해 준 시계로 실제보다 4배쯤 빨리 돌아,
+            // 던진 공이 팸 시간으로 14초가 지나도 아직 2~4m/s 로 구르고 있었음(fetch 12번 중 0번은 시험이 잘못 잰 것). 던지는 장면은 실제 시간에 맞춤
+            let realtime = sc.name == "fetch"
+            let wall0 = Date()
             while t < sc.seconds {
+                if realtime { let ahead = t - Date().timeIntervalSince(wall0); if ahead > 0.002 { try await Task.sleep(nanoseconds: UInt64(ahead * 1e9)) } }
                 s.simStep(dt)
                 t += Double(dt); n += 1
                 if let poke = sc.poke, t >= next { poke(s, ps, k); k += 1; next += sc.every }
