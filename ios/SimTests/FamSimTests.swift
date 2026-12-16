@@ -74,6 +74,32 @@ final class FamSimTests: XCTestCase {
             },
             // 터널: 놓아 두고 저절로 드나드는 것 (어릴수록 좋아함)
             SimScene(name: "tunnel", seconds: len(240), every: 999, props: [("tunnel", SIMD3<Float>(0.4, 0, -1.8), 0.6)], poke: nil),
+            // 산책 (현실 모드): 사람이 방 안을 네모(2.4m × 1.6m)로 돌며 걷고(초당 0.6m, 10초마다 3초 섬) 강아지 종을 차례로 줄에 맴 —
+            // 줄에 끌려가며 미끄러지는지·멈추는지·겹치는지. 가상 산책·고양이 탐험은 스캔한 산책 공간과 날씨가 있어야 해 여기서는 못 돌림
+            SimScene(name: "walk", seconds: len(240), every: 0.05, props: []) { s, _, k in
+                let t = Double(k) * 0.05
+                let walkers = s.dogs.filter { $0.kind == .dog }
+                guard !walkers.isEmpty else { return }
+                let span = max(20, (len(240) - 3) / Double(walkers.count))
+                let d = walkers[min(walkers.count - 1, Int(t / span))]
+                if s.walkPid != d.pid {
+                    if let o = s.walkPid { s.setWalking(o, false) }
+                    s.setWalking(d.pid, true)
+                }
+                let cyc = t.truncatingRemainder(dividingBy: 10)
+                let walked = Float(0.6 * ((t / 10).rounded(.down) * 7 + min(cyc, 7)))
+                let hx: Float = 1.2, hz: Float = 0.8, cz: Float = -1.2
+                let per = 4 * (hx + hz)
+                var u = walked.truncatingRemainder(dividingBy: per)
+                var p = SIMD2<Float>(-hx, -hz), dir = SIMD2<Float>(1, 0)
+                for (len2, d2) in [(2 * hx, SIMD2<Float>(1, 0)), (2 * hz, SIMD2<Float>(0, 1)), (2 * hx, SIMD2<Float>(-1, 0)), (2 * hz, SIMD2<Float>(0, -1))] {
+                    dir = d2
+                    if u <= len2 { p += d2 * u; break }
+                    p += d2 * len2; u -= len2
+                }
+                s.userPos = SIMD3<Float>(p.x, 1.55, cz + p.y)
+                s.userFwd = SIMD3<Float>(dir.x, 0, dir.y)
+            },
         ]
     }
 
