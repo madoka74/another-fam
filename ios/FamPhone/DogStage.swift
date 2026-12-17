@@ -106,6 +106,7 @@ final class DogStage {
 
     private func begin() {
         guard let a = anim else { return }
+        a.sizeMul = pet.breed.sizeMul(male: pet.male)        // 0.14.13 암컷은 조금 작게 (같은 몸을 팸마다 돌려 씀)
         a.age = pet.age()
         a.overlay(nil)
         a.stop()
@@ -247,6 +248,7 @@ final class DogStage {
         }
         let dt = min(0.1, dt0)
         t += dt
+        a.sizeMul = pet.breed.sizeMul(male: pet.male)        // 0.14.13 암컷은 조금 작게 (같은 몸을 팸마다 돌려 씀)
         a.age = pet.age()
         let g = a.growth.g
         if let h = holdNext, a.settled { a.hold(h); holdNext = nil }

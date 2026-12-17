@@ -181,10 +181,10 @@ struct AdoptTab: View {
     private func card(_ x: Breed) -> some View {
         Button { pick = x.id } label: {
             VStack(spacing: 2) {
-                // 다 자란 모습 (성별에 따라 몸이 다르면 고른 성별로 — 지금은 성별로 몸이 달라지지 않음)
-                AdultPortrait(breed: x, male: male).frame(width: AdoptTab.cardW - 24, height: 92)
+                // 다 자란 모습 — 고른 성별로 (0.14.13: 암컷은 조금 작게). 성별을 바꾸면 새로 만듦(.id)
+                AdultPortrait(breed: x, male: male).frame(width: AdoptTab.cardW - 24, height: 92).id("\(x.id)-\(male)")
                 Text(x.name).font(.headline).lineLimit(1)
-                Text(x.note).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+                Text(x.adultNote(male: male)).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
             }
             .padding(.horizontal, 12).padding(.bottom, 8)
             .frame(width: AdoptTab.cardW, height: AdoptTab.cardH)
@@ -221,6 +221,7 @@ final class AdultModel {
         guard let d = DogData.of(b), let sk = DogSkin(d) else { return }
         let a = DogAnimator(d)
         let age = b.adultAge
+        a.sizeMul = b.sizeMul(male: male)               // 암컷은 조금 작게 — fit 이 수컷 크기를 기준으로 맞춰 그 차이가 카드에 그대로 보임
         a.age = age
         a.wagBoost = 0
         a.lookOn = 0
@@ -244,7 +245,9 @@ final class AdultModel {
         let vb = dog.visualBounds(relativeTo: root)
         let ext = vb.extents
         guard ext.x > 0.001, ext.y > 0.001, box.extents.x > 0.001, box.extents.y > 0.001 else { return }
-        let s = min(box.extents.x * 0.9 / ext.x, box.extents.y * 0.92 / ext.y)
+        // 수컷 몸 크기를 칸에 맞춘 배율을 암컷에도 씀 (암컷 몸은 sizeMul 만큼 작음) — 성별을 바꿔 누르면 그 차이만큼 작아·커 보임
+        let ref = ext / max(0.5, breed.sizeMul(male: male))
+        let s = min(box.extents.x * 0.9 / ref.x, box.extents.y * 0.92 / ref.y)
         dog.scale = SIMD3<Float>(repeating: s)
         let c = (vb.min + vb.max) * 0.5
         dog.position = SIMD3<Float>(box.center.x - c.x * s,

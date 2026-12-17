@@ -145,7 +145,10 @@ struct Breed: Identifiable {
     let name: String
     let kind: Kind
     let icon: String
-    let note: String            // 한 줄 소개 (카드)
+    let note: String            // 한 줄 소개 (카드) — 몸무게 뒤에 붙음 (0.14.13)
+    /// 다 자란 몸무게 kg (수컷·암컷, 0.14.13). 앱 속 다 자란 몸(크기 1)은 수컷. 암컷은 몸무게 비의 세제곱근만큼 작게 자람(키·몸길이 비)
+    let kgMale: Double
+    let kgFemale: Double
     let about: String           // 보금자리에서 고르면 보이는 설명 (0.14.13: 한 줄)
     let lifeYears: Double       // 평균 수명 — 이만큼이 현실 1년 (0.11.0)
     /// 몸 모델 파일 이름 (Model/<이름>.bin·<이름>_anim.bin, 0.12.6) — 같은 종류(강아지)라도 품종마다 모양이 다름
@@ -155,17 +158,25 @@ struct Breed: Identifiable {
     var maxAge: Double { lifeYears * 365 }
     /// 다 자란 나이 (0.14.13 보금자리 카드): 몸·긴 털이 다 자라고 아직 늙지 않은 때 — 2살, 수명이 짧은 종은 수명의 1/5
     var adultAge: Double { min(730, maxAge * 0.2) }
+    /// 성별 크기 (0.14.13, 형선님 '크기 차이 넣기'): 수컷 1, 암컷 (암컷kg/수컷kg)^(1/3). 종마다 몸무게 두 값뿐이라 새 종도 같은 규칙.
+    /// 수컷을 지금 크기로 둬서 어떤 팸도 지금까지 검사한 가장 큰 몸보다 커지지 않음(가구·캣휠·해먹 맞춤 검사 범위 안)
+    func sizeMul(male: Bool) -> Float { male || kgMale <= 0 ? 1 : Float(pow(kgFemale / kgMale, 1.0 / 3.0)) }
+    func adultNote(male: Bool) -> String {
+        let kg = male ? kgMale : kgFemale
+        let t = kg == kg.rounded() ? String(Int(kg)) : String(format: "%.1f", kg)
+        return "다 자라면 \(t)kg · \(note)"
+    }
 }
 
 enum Breeds {
     static let all: [Breed] = [
-        Breed(id: "maltese", name: "말티즈", kind: .dog, icon: "dog.fill", note: "다 자라면 3kg · 하얀 털",
+        Breed(id: "maltese", name: "말티즈", kind: .dog, icon: "dog.fill", note: "하얀 털", kgMale: 3.5, kgFemale: 3,
               about: "하얀 털이 보송한 작은 강아지 · 애교가 많고 곁에 붙어 있기를 좋아해요 · 13살까지",
               lifeYears: 13),
-        Breed(id: "cocker", name: "코카스패니얼", kind: .dog, icon: "dog.fill", note: "다 자라면 12kg · 황금빛 긴 귀",
+        Breed(id: "cocker", name: "코카스패니얼", kind: .dog, icon: "dog.fill", note: "황금빛 긴 귀", kgMale: 14, kgFemale: 12,
               about: "황금빛 긴 귀의 중형견 · 명랑하고 냄새 맡기·물어 오기를 즐겨요 · 13살까지",
               lifeYears: 13),
-        Breed(id: "persian_chinchilla", name: "페르시안 친칠라", kind: .cat, icon: "cat.fill", note: "다 자라면 4kg · 은빛 끝털",
+        Breed(id: "persian_chinchilla", name: "페르시안 친칠라", kind: .cat, icon: "cat.fill", note: "은빛 끝털", kgMale: 5, kgFemale: 4,
               about: "은빛 끝털의 긴 털 고양이 · 느긋하고 조용히 곁에 머물기를 좋아해요 · 14살까지",
               lifeYears: 14),
     ]

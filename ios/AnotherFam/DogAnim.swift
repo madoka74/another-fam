@@ -6,7 +6,15 @@ import simd
 @MainActor
 final class DogAnimator {
     let D: DogData
-    var age: Double = 400 { didSet { growth = Growth.at(Float(age), D.kind, look: D.look); stage = Stage.of(age, D.kind) } }
+    var age: Double = 400 { didSet { regrow() } }
+    /// 성별 크기 (0.14.13): 수컷 1, 암컷은 품종의 수컷·암컷 몸무게 차이만큼 작음 (`Breed.sizeMul`). 나이 크기 g 에 곱함
+    var sizeMul: Float = 1 { didSet { if sizeMul != oldValue { regrow() } } }
+    private func regrow() {
+        var gr = Growth.at(Float(age), D.kind, look: D.look)
+        gr.g *= sizeMul
+        growth = gr
+        stage = Stage.of(age, D.kind)
+    }
     private(set) var growth = Growth.at(400)
     private(set) var stage: Stage = .adult
 

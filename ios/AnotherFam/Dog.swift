@@ -144,6 +144,7 @@ final class Dog {
         s = session
         self.pid = pid
         anim = DogAnimator(d)
+        anim.sizeMul = session.fam.pet(pid).map { $0.breed.sizeMul(male: $0.male) } ?? 1     // 0.14.13 암컷은 조금 작게
         skin = sk
         tag = NameTag.collar(session.fam.pet(pid)?.name ?? "")
         collar = ModelEntity(mesh: Dog.collarMesh(k == .cat ? 0.052 : 0.050) ?? .generateBox(size: 0.01), materials: [Geo.fabric("weave", SIMD3<Float>(0.75, 0.25, 0.22))])
