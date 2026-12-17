@@ -3383,8 +3383,9 @@ final class PlaySession {
         for e in ev {
             AnomalyLog.shared.add(e.line)
             simLog?.append(e.line)
-            // 테스트 모드 머리 위 글에도 (그 팸 이름이 든 일만)
+            // 그 일에 든 팸마다: 0.14.13 바로 앞 까닭 글(길 못 찾음·멈춤 등)을 기록 다음 줄에 — 기록만으로 어느 검사에서 그랬는지 보게
             for d in on where e.pet.split(separator: "·").contains(where: { String($0) == fam.pet(d.pid)?.name }) {
+                if let w = d.recentWhy() { AnomalyLog.shared.add("  ↳ \(fam.pet(d.pid)?.name ?? "") 앞서: \(w)") }
                 d.dbg("이상: \(e.kind.title)")
             }
         }

@@ -2150,6 +2150,15 @@ final class Dog {
         dbgEvents.append((t, s.now))
         if dbgEvents.count > 3 { dbgEvents.removeFirst() }
     }
+    /// 0.14.13: 이상 동작 기록에 함께 적을 이 팸의 최근 까닭 글(8초 안, 같은 글은 한 번, '이상:' 표시는 뺌) — 테스트 모드(머리 위 글)를
+    /// 없앴으므로 '길: 3.5초 못 다가감'·'멈춤: …'·'툭툭: …' 같은 글은 이제 기록으로만 봄
+    func recentWhy(within: Double = 8) -> String? {
+        var seen: [String] = []
+        for (t, at) in dbgEvents.reversed() where s.now - at < within && !t.hasPrefix("이상:") && !seen.contains(where: { $0.hasPrefix(t + " (") }) {
+            seen.append(t + String(format: " (%.1f초 전)", s.now - at))
+        }
+        return seen.isEmpty ? nil : seen.reversed().joined(separator: " / ")
+    }
     var dbgText: String {
         var l: [String] = []
         l.append("\(pet.name) · \(String(describing: act))\(act == .scratch ? "(\(target?.base ?? "-"))" : "") \(phase)")
@@ -4544,7 +4553,14 @@ final class Dog {
             }
             pet.fun = min(1, pet.fun + 0.08)
         case 2:
-            if carry == nil { if s.now > until { begin(.idle, for: 1) }; return }       // 아직 무는 중
+            // 0.14.13: 물기가 입이 안 닿아 끝났으면(pickTarget 비고 문 것도 없음) 바로 그만두고 이 장난감은 20초 동안 스스로 다시 고르지 않음.
+            // 전엔 정한 시간(3~6초)까지 서 있다가 쉬기로 넘어가고, 쉬기에서 곧 같은 장난감을 다시 골라 '다가감 → 못 묾 → 쉼'을 되풀이했음
+            // (기록 '도카 idle 0→toy 0 8번/60초'). 밥그릇 (0.14.12 (다))과 같은 20초. 다시 던져 주면 바로 잊음 (canReach)
+            if carry == nil {
+                if pickTarget == nil { markUnreachable(t, until: s.now + 20); begin(.idle, for: 1) }
+                else if s.now > until { begin(.idle, for: 1) }       // 아직 무는 중
+                return
+            }
             if shakeIt {
                 if !anim.busy { anim.hold("shake_toy") }
 
@@ -4554,7 +4570,7 @@ final class Dog {
         case 6:
             if s.now > until { begin(.idle, for: 1.5) }
         case 4:
-            if carry == nil && pickTarget == nil { begin(.idle, for: 1); return }
+            if carry == nil && pickTarget == nil { markUnreachable(t, until: s.now + 20); begin(.idle, for: 1); return }      // 0.14.13 못 묾 (2단계와 같게)
             if carry == nil { return }
             let r = travel(dt, to: spot, reach: 0.12, fast: 0)
             if r != 0 {
@@ -4570,7 +4586,10 @@ final class Dog {
                 anim.setPosture("down")
                 anim.hold("chew")
                 phase = 3; until = s.now + (t.base == "chewbone" ? Double.random(in: 15...30) : Double.random(in: 8...18))
-            } else if pickTarget == nil || s.now > until { begin(.idle, for: 1) }
+            } else if pickTarget == nil || s.now > until {
+                markUnreachable(t, until: s.now + 20)          // 0.14.13 못 묾 → 20초 동안 다시 안 고름 (2단계와 같게)
+                begin(.idle, for: 1)
+            }
         default:
             pet.fun = min(1, pet.fun + 0.003 * dt)
             if s.now > nextVoice && t.base == "squeak" { nextVoice = s.now + Double.random(in: 0.7...2.2); anim.overlay("squeak_bite") }
