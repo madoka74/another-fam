@@ -1807,6 +1807,8 @@ final class Dog {
     /// 0.14.11 (23): 고개를 바닥 쪽으로 숙였을 때 실제로 잰 '몸 가운데 → 입' 거리 (물기·간식 매트 입 맞추기에서 잼). 한 번 재면 이 팸은
     /// 물건·간식 앞 설 자리를 이것으로 잡음 (Fit.mouthStand reach)
     private var downReach: Float?
+    private var pickReach: Float?                    // 0.14.11 (27): 물기 자세에서 잰 '몸 가운데 → 입' (없으면 몸 모양 입 거리)
+    private var pickBest: (dm: Float, bp: SIMD3<Float>, mw: SIMD3<Float>)?   // 무는 동작 동안 입이 물건에 가장 가까웠던 때
     var pickLog = ""
     private var pickStand: SIMD2<Float>?, pickStandFor: Prop?, pickStandKey = SIMD2<Float>(0, 0)
     private var shufGoal = SIMD2<Float>(9e9, 9e9), shufTurn: Float = 0
@@ -2017,14 +2019,14 @@ final class Dog {
             let exSaved = nav.extra
             nav.extra = []
             let ok = { (q: SIMD2<Float>) -> Bool in (!nav.ready || nav.open || nav.walkable(q.x, q.y)) && !self.intoUser(q) }
-            let st = Fit.mouthStand(petBody, at: tp, items: solidItems(near: tp), from: xz, footY: pos.y, reach: downReach, ok: ok)
+            let st = Fit.mouthStand(petBody, at: tp, items: solidItems(near: tp), from: xz, footY: pos.y, reach: pickReach, ok: ok)
             nav.extra = exSaved
             guard let st else { markNoReach(t); pickTarget = nil; stopMoving(); dbg("입 닿을 자리 없음"); return }
             pickStand = st.at; pickStandFor = t; pickStandKey = tp
         }
         let standAt = pickStand ?? (tp - dv * reach)
         if baby || anim.posture != standName {
-            pickStarted = true; pickByClip = false; pickAt = s.now + 0.1; return
+            pickStarted = true; pickByClip = false; pickBest = nil; pickAt = s.now + 0.1; return
         }
         // 지난번에 입이 어긋났으면 그만큼 옮겨 섬 (닫힌 고리)
         if let c = pickCorr {
@@ -2036,7 +2038,7 @@ final class Dog {
             stopMoving()
             if !face(bp, dt, rate: 4) { return }
             pickCorr = nil; pickFixGoal = nil
-            pickStarted = true; pickByClip = true
+            pickStarted = true; pickByClip = true; pickBest = nil
             pickAt = s.now + 0.34
             anim.play("pick_up", then: standName)
             return
@@ -2060,7 +2062,7 @@ final class Dog {
         stopMoving()
         if !face(bp, dt, rate: 4) { pickLog = String(format: "보기 자리 %.2f", ds); return }
         pickLog = String(format: "묾 자리 %.2f 번 %d", ds, pickTries)
-        pickStarted = true; pickByClip = true
+        pickStarted = true; pickByClip = true; pickBest = nil
         pickAt = s.now + 0.34
         anim.play("pick_up", then: standName)
     }
@@ -2508,19 +2510,26 @@ final class Dog {
             let low = mw.y < bp.y + max(tolH, 0.05) || (dipLowest && mw.y < bp.y + 0.14)
             let alive = s.props.contains(where: { $0 === t }) && t.heldBy == nil
             if alive && dh < tolH && low {
-                pickTarget = nil
+                pickTarget = nil; pickBest = nil
                 carryFrom = t.pos; carryBlend = 0
                 grab(t)
-            } else if alive && dh < tolH && s.now < pickAt + 0.8 {
-                // 옆은 맞고 고개가 아직 덜 숙여짐 — 더 숙일 때까지 기다림
+            } else if alive && s.now < pickAt + (dh < tolH ? 0.8 : 0.25) {
+                // 옆은 맞고 고개가 아직 덜 숙여짐 — 더 숙일 때까지 기다림.
+                // 0.14.11 (27): 옆이 어긋나도 0.25초 더 봄 — 무는 동작이 가장 낮은 때(0.30~0.38초)를 지나는 동안. 큰 팸·늙은 팸은 동작이 느려
+                // 0.34초엔 아직 고개를 들고 있었음(시뮬레이션: 그때 몸 기준 입 높이 15~18cm = 선 자세). 그동안 가장 가까웠던 때를 고칠 값으로 씀
+                if pickBest == nil || dm < pickBest!.dm { pickBest = (dm, bp, mw) }
             } else if pickByClip && pickTries < 3 && alive {
                 pickTries += 1
-                pickCorr = SIMD2<Float>(bp.x - mw.x, bp.z - mw.z)
-                pickLog = String(format: "입 어긋남 %.3f (옆 %.3f 높이 %.3f 숙임 %.2f)", dm, dh, mw.y - bp.y, anim.dip)
+                let bq = (pickBest.map { $0.dm < dm } ?? false) ? pickBest!.bp : bp
+                let mq = (pickBest.map { $0.dm < dm } ?? false) ? pickBest!.mw : mw
+                pickBest = nil
+                let dq = simd_distance(bq, mq), hq = simd_distance(SIMD2<Float>(bq.x, bq.z), SIMD2<Float>(mq.x, mq.z))
+                pickCorr = SIMD2<Float>(bq.x - mq.x, bq.z - mq.z)
+                pickLog = String(format: "입 어긋남 %.3f (옆 %.3f 높이 %.3f 숙임 %.2f)", dq, hq, mq.y - bq.y, anim.dip)
                 // 0.14.11 (24) 시뮬레이션 기록만: 몸이 보는 쪽 기준으로 공·입이 어디 있었는지 (앞+ 뒤−, 오른쪽+) — 입이 공 너머인지 옆인지 가리려고
                 if s.simLog != nil {
                     let f = SIMD2<Float>(sin(yaw), cos(yaw)), sd = SIMD2<Float>(f.y, -f.x)
-                    let b = SIMD2<Float>(bp.x, bp.z) - xz, m = SIMD2<Float>(mw.x, mw.z) - xz
+                    let b = SIMD2<Float>(bq.x, bq.z) - xz, m = SIMD2<Float>(mq.x, mq.z) - xz
                     s.simLog?.append(String(format: "%@ 물기 %ld번째 안 닿음: %@ · 공 앞 %.2f 옆 %.2f · 입 앞 %.2f 옆 %.2f · 공빠르기 %.2f · 설 자리 %@", pet.name, pickTries, pickLog,
                         simd_dot(b, f), simd_dot(b, sd), simd_dot(m, f), simd_dot(m, sd), simd_length(t.velocity),
                         pickStand.map { String(format: "%.2f", simd_distance($0, xz)) } ?? "-"))
@@ -2538,14 +2547,14 @@ final class Dog {
                 // 몸이 공에 너무 다가서 공이 가슴 밑에 들고 입은 공 너머 21~36cm 에 내려왔음(시뮬레이션 fetch 기록 '옆 0.21~0.36').
                 // 고친다고 그 자리에서 뒤로 옮겨도 뒷걸음 한도(15cm)·돌기 3초에 걸려 더 어긋났음. 종·팸마다 따로 두지 않고 재어서 씀
                 if simd_length(pickCorr!) > 0.1 {
-                    let mr = simd_distance(SIMD2<Float>(mw.x, mw.z), xz)
-                    if mr > 0.08 && mr < 0.7 { downReach = mr }
+                    let mr = simd_distance(SIMD2<Float>(mq.x, mq.z), xz)
+                    if mr > 0.08 && mr < 0.7 { pickReach = mr }          // (27) 물기 자세의 입 거리는 간식 매트(먹는 자세)와 따로
                     pickCorr = nil; pickStand = nil; pickArrived = false
                 }
                 pickStarted = false
                 pickAt = s.now + 99
             } else {
-                pickTarget = nil
+                pickTarget = nil; pickBest = nil
                 if pickTries >= 3 { markNoReach(t) }
             }
         }
