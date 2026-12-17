@@ -1987,11 +1987,12 @@ final class Dog {
             eatLowKey = k; eatLowY = m.y; eatLowAt = s.now
             return false
         }
-        // 0.14.11: 고개 숙임이 한도(anim.dip 0.9)에 닿아 더 못 내려가면 입 점이 14cm 안이어도 닿은 것 — 몸이 큰 팸(코카)은 끝까지 숙여도
+        // 0.14.11: 고개 숙임으로 입이 더 못 내려가면(dipLowest — (25) 전엔 '숙임 한도 0.9에 닿음') 입 점이 14cm 안이어도 닿은 것 — 몸이 큰 팸(코카)은 끝까지 숙여도
         // 턱 속 입 점이 간식 위 10~12cm 에 머물러(시뮬레이션: 간식 2cm 옆까지 가고도) 9cm 기준에 늘 걸려 두 번 실패 후 두고 갔음
-        return s.now - eatLowAt > 0.4 && (m.y < p.y + 0.09 || (anim.dip > 0.85 && m.y < p.y + 0.14))
+        return s.now - eatLowAt > 0.4 && (m.y < p.y + 0.09 || (dipLowest && m.y < p.y + 0.14))
     }
     private var eatLowKey: SIMD2<Float>?, eatLowY: Float = 0, eatLowAt: Double = 0
+    private var dipLowest = false                    // 고개 숙이기로 입이 더 못 내려감 (0.14.11 (25))
 
     /// 물건 앞 자리 잡기 → 고개 숙여 물기. 이 동안은 다른 할 일을 멈춤
     private func pickApproach(_ dt: Float) {
@@ -2496,12 +2497,12 @@ final class Dog {
             let mw = mouthWorld
             let dm = simd_distance(bp, mw)
             // 0.14.11 (21): 옆과 높이를 나눠 봄 — 먹기(mouthOn)와 같은 규칙. 옆은 예전 한도 그대로, 높이는 그 한도(5cm 이상) 안이거나 고개를
-            // 끝까지 숙였는데(anim.dip 0.85 넘음) 턱 속 입 점이 14cm 안이면 닿은 것. 숙여 무는 동작 0.34초 한 순간만 재지 않고 0.8초 동안 기다림
+            // 끝까지 숙였는데(더 숙여도 입이 안 내려감, dipLowest) 턱 속 입 점이 14cm 안이면 닿은 것. 숙여 무는 동작 0.34초 한 순간만 재지 않고 0.8초 동안 기다림
             // (고개 숙이기가 아직 덜 됐을 수 있음). 전엔 그 한 순간의 공 모양 거리만 봐 '입 어긋남 26~31cm'로 세 번 실패 → 그 공은 포기
             // (시뮬레이션 fetch: 공 앞까지 가서 12번 모두 못 묾)
             let tolH: Float = pickByClip ? 0.035 + 0.02 * g : 0.06 + 0.04 * g
             let dh = simd_distance(SIMD2<Float>(bp.x, bp.z), SIMD2<Float>(mw.x, mw.z))
-            let low = mw.y < bp.y + max(tolH, 0.05) || (anim.dip > 0.85 && mw.y < bp.y + 0.14)
+            let low = mw.y < bp.y + max(tolH, 0.05) || (dipLowest && mw.y < bp.y + 0.14)
             let alive = s.props.contains(where: { $0 === t }) && t.heldBy == nil
             if alive && dh < tolH && low {
                 pickTarget = nil
@@ -2520,6 +2521,10 @@ final class Dog {
                     s.simLog?.append(String(format: "%@ 물기 %ld번째 안 닿음: %@ · 공 앞 %.2f 옆 %.2f · 입 앞 %.2f 옆 %.2f · 공빠르기 %.2f · 설 자리 %@", pet.name, pickTries, pickLog,
                         simd_dot(b, f), simd_dot(b, sd), simd_dot(m, f), simd_dot(m, sd), simd_length(t.velocity),
                         pickStand.map { String(format: "%.2f", simd_distance($0, xz)) } ?? "-"))
+                    // (25) 기록만: 그때 동작 이름과 몸 기준(크기 1) 입 자리 — 뼈 계산(물기 자세 입 앞 8~13cm)과 실제가 다른지 보려고
+                    let jl: SIMD3<Float> = skin.T[J.jaw] + skin.R[J.jaw] * (skin.S[J.jaw] * SIMD3<Float>(0, -0.004, 0.04))
+                    s.simLog?.append(String(format: "%@ 물기 자세: 동작 %@ · 몸 기준 입 앞 %.3f 높이 %.3f · 엉덩이 앞 %.3f 가슴 앞 %.3f · 크기 %.2f · 가장 낮음 %@", pet.name, anim.current,
+                        jl.z, jl.y, skin.T[J.root].z, skin.T[J.chest].z, entity.scale.x, dipLowest ? "예" : "아니오"))
                 }
                 // 0.14.11 (23): 옆으로 10cm 넘게 어긋났으면 걸음으로 고치지 않고, 지금 잰 '몸 가운데 → 숙인 입' 거리로 설 자리를 다시 잡음.
                 // 설 자리는 몸 모양의 입 거리(18.5cm × 크기, 서서 고개 든 입)로 잡았는데, 바닥까지 숙이면 목이 앞으로 뻗어 입이 몸 앞 30cm 남짓 —
@@ -2547,8 +2552,21 @@ final class Dog {
         if dipY == nil, let y = eatDipY { dipY = y }
         eatDipY = nil
         if let y = dipY {
-            anim.dip = max(-0.25, min(0.9, anim.dip + (mouthWorld.y - y) * 9 * dt))
-        } else { anim.dip *= max(0, 1 - 5 * dt) }
+            // 0.14.11 (25): 더 숙이면 입이 실제로 내려가는 쪽으로만 숙임. 고개를 가슴 쪽으로 만 동작(물기·냄새·먹기)에선 더 숙일수록
+            // 머리가 가슴 밑으로 말려 입이 위·뒤로 감(동작 데이터 뼈 계산: 물기 자세 숙임 0 → 0.9 에 입 높이 7.7 → 11.1cm, 앞 11.3 → 7.9cm).
+            // 전엔 입이 높으면 늘 더 숙여, 입이 가장 높고 가장 뒤인 한도(0.9)까지 갔음(시뮬레이션 물기 실패 '숙임 0.86~0.90'). 지금 자세에서
+            // 숙임을 조금 바꿀 때 입이 오르는지 내리는지를 목·머리 관절 돌림으로 바로 계산해(뼈 위치만 씀, 종·팸마다 값 없음) 그쪽으로만 감 —
+            // 고개를 든 자세처럼 더 숙이면 입이 내려가는 때는 전과 같음. 가장 낮은 곳에 닿으면 '더 못 내려감'(dipLowest)
+            let my = mouthWorld.y
+            let jl: SIMD3<Float> = skin.T[J.jaw] + skin.R[J.jaw] * (skin.S[J.jaw] * SIMD3<Float>(0, -0.004, 0.04))
+            let dn: SIMD3<Float> = simd_cross(skin.R[J.neck].columns.0, jl - skin.T[J.neck])
+            let dhd: SIMD3<Float> = simd_cross(skin.R[J.head].columns.0, jl - skin.T[J.head])
+            let dm: SIMD3<Float> = dn * 0.55 + dhd * 0.45
+            let slope = entity.orientation.act(dm).y                      // 숙임 1 당 입 높이 변화 (몸 크기 1 기준, − 면 숙이면 내려감)
+            let k = -slope / max(abs(slope), 0.03)
+            anim.dip = max(-0.25, min(0.9, anim.dip + (my - y) * 9 * dt * k))
+            dipLowest = my > y + 0.005 && (abs(slope) < 0.012 || (anim.dip > 0.89 && slope < 0) || (anim.dip < -0.24 && slope > 0))
+        } else { anim.dip *= max(0, 1 - 5 * dt); dipLowest = false }
         if dropAt > 0 && s.now >= dropAt { dropCarry(soft: true) }
         // 0.13.45 덮치기 한 규칙: 덮치기 동작(pounce)은 제자리 동작이고, 몸이 앞으로 나가는 것은 여기서 실제 자리로 — 뛰어오르는 때(.38초)부터
         // 내려앉는 때(.56초)까지. 얼마나 나갈지는 부른 쪽이 정하고(벌레·깃털까지), 정하지 않았으면 몸 길이 반(12cm × 크기)
