@@ -1240,6 +1240,8 @@ final class Dog {
         let pr = anim.pivotRate.map { String(format: "%.1f", $0) } ?? "-"
         // 0.14.5: 테스트 표시 글상자 폭에 잘리지 않게 짧게, 숫자를 앞에 (영상에서 '되돌림' 수가 잘려 원인을 못 읽었음)
         dbg("멈춤: \(String(describing: act)) \(phase) \(anim.gait ?? "-") 되돌림\(noProgRevert) 밀림\(noProgPush) 돌기\(pr)")
+        // 0.14.11 (24) 시뮬레이션 기록만: 높은 자리(해먹·가구 위)에서 끊겼는지 — 해먹 위 두 팸이 겹친 채 50초 남았던 까닭을 가리려고
+        if onPerch != nil { s.simLog?.append("\(pet.name) 자리 위 멈춤: \(String(describing: act)) \(phase) \(anim.gait ?? "-") 되돌림\(noProgRevert) 밀림\(noProgPush)") }
         noProgAt = now; noProgTry = -9; noProgRevert = 0; noProgPush = 0
         stopMoving()
         turnGait = false; turning = false
@@ -1700,6 +1702,10 @@ final class Dog {
         return b.q
     }
     private func begin(_ a: Act, for dur: Double = 0) {
+        // 0.14.11 (24) 시뮬레이션 기록만: 높은 자리 위에서 쉬기(perch)가 다른 일로 바뀌는 때 (해먹 겹침 까닭 가리기)
+        if act == .perch, a != .perch, a != .held, a != .fall, onPerch != nil, s.simLog != nil {
+            s.simLog?.append("\(pet.name) 자리 위 perch \(phase) → \(String(describing: a))")
+        }
         apSpot = nil; bowlPush = nil; escapeGoal = nil
         comeStop = nil; perchCalled = false          // 0.14.7: 부르기로 정한 값은 그 일을 시작한 뒤에 다시 넣음
         hopPlan = nil; hopRetried = false; perchTapY = nil
@@ -2507,7 +2513,14 @@ final class Dog {
                 pickTries += 1
                 pickCorr = SIMD2<Float>(bp.x - mw.x, bp.z - mw.z)
                 pickLog = String(format: "입 어긋남 %.3f (옆 %.3f 높이 %.3f 숙임 %.2f)", dm, dh, mw.y - bp.y, anim.dip)
-                s.simLog?.append("\(pet.name) 물기 \(pickTries)번째 안 닿음: \(pickLog)")
+                // 0.14.11 (24) 시뮬레이션 기록만: 몸이 보는 쪽 기준으로 공·입이 어디 있었는지 (앞+ 뒤−, 오른쪽+) — 입이 공 너머인지 옆인지 가리려고
+                if s.simLog != nil {
+                    let f = SIMD2<Float>(sin(yaw), cos(yaw)), sd = SIMD2<Float>(f.y, -f.x)
+                    let b = SIMD2<Float>(bp.x, bp.z) - xz, m = SIMD2<Float>(mw.x, mw.z) - xz
+                    s.simLog?.append(String(format: "%@ 물기 %ld번째 안 닿음: %@ · 공 앞 %.2f 옆 %.2f · 입 앞 %.2f 옆 %.2f · 공빠르기 %.2f · 설 자리 %@", pet.name, pickTries, pickLog,
+                        simd_dot(b, f), simd_dot(b, sd), simd_dot(m, f), simd_dot(m, sd), simd_length(t.velocity),
+                        pickStand.map { String(format: "%.2f", simd_distance($0, xz)) } ?? "-"))
+                }
                 // 0.14.11 (23): 옆으로 10cm 넘게 어긋났으면 걸음으로 고치지 않고, 지금 잰 '몸 가운데 → 숙인 입' 거리로 설 자리를 다시 잡음.
                 // 설 자리는 몸 모양의 입 거리(18.5cm × 크기, 서서 고개 든 입)로 잡았는데, 바닥까지 숙이면 목이 앞으로 뻗어 입이 몸 앞 30cm 남짓 —
                 // 몸이 공에 너무 다가서 공이 가슴 밑에 들고 입은 공 너머 21~36cm 에 내려왔음(시뮬레이션 fetch 기록 '옆 0.21~0.36').
@@ -5959,7 +5972,7 @@ final class Dog {
                     s.simLog?.append(String(format: "%@ 자리 겹침, 그대로: %@ %@ · 오른 지 %.1f초 / 나 %.1f초", pet.name, o.pet.name, String(describing: o.act), o.perchAge, perchAge))
                 }
                 perchCrowdT = crowd ? perchCrowdT + dt : 0
-                if perchCrowdT > 0.5 { perchCrowdT = 0; until = min(until, s.now); dbg("자리: 다른 팸과 겹침 → 내려감") }
+                if perchCrowdT > 0.5 { perchCrowdT = 0; until = min(until, s.now); dbg("자리: 다른 팸과 겹침 → 내려감"); s.simLog?.append("\(pet.name) 자리 겹침 → 내려감") }
             }
             if pc.stair > 0 && s.now > until { stairStepOff(pc); return }
             if s.now > until || pet.potty < 0.25 || (pet.food < 0.3 && s.own("bowl_food", pid)?.fill ?? 0 > 0.05) {
