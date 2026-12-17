@@ -199,13 +199,16 @@ final class Dog {
     /// 목소리 높이 (어릴수록 높고 가늘게, 늙으면 조금 낮게)
     private var pitch: Double { Double(Q.interp(Float(age), [0, 30, 90, 365, 3650, 4745], [1.75, 1.5, 1.28, 1.0, 0.95, 0.9])) }
 
-    /// 입·머리 자리 (세계)
+    /// 입·머리 자리 — 팸 자리(pos)·물건·간식과 같은 좌표(팸이 붙은 부모 = 방 뿌리 기준).
+    /// 0.14.11 (26): 전엔 세계 좌표(to: nil)로 바꿔, 방 뿌리가 세계 원점에 있지 않으면(시뮬레이션 창의 RealityView) 입 자리가 물건과 다른
+    /// 좌표로 비교됐음 — 시뮬레이션 기록에서 몸 기준 입은 몸 앞 18cm 인데 '세계' 입은 몸 가운데 위로 나왔음. 기기 몰입 공간에선 뿌리가
+    /// 원점이라 값이 같음 (내 팸은 늘 PlaySession.root 에 붙음 — 산책 길 강아지는 WalkDog 라 이 코드를 안 씀)
     var mouthWorld: SIMD3<Float> {
         let l: SIMD3<Float> = skin.T[J.jaw] + skin.R[J.jaw] * (skin.S[J.jaw] * SIMD3<Float>(0, -0.004, 0.04))
-        return entity.convert(position: l, to: nil)
+        return entity.convert(position: l, to: entity.parent)
     }
-    var headWorld: SIMD3<Float> { entity.convert(position: skin.T[J.head], to: nil) }
-    var neckWorld: SIMD3<Float> { entity.convert(position: skin.T[J.neck], to: nil) }
+    var headWorld: SIMD3<Float> { entity.convert(position: skin.T[J.head], to: entity.parent) }
+    var neckWorld: SIMD3<Float> { entity.convert(position: skin.T[J.neck], to: entity.parent) }
 
     // MARK: 산책 목걸이·줄 (0.12.10)
     /// 쉬는 자세의 목 방향 (목 관절 → 머리 관절)
@@ -1842,7 +1845,7 @@ final class Dog {
     // 0.13.92 까지는 '동작을 시작하고 몇 초 뒤'·'몸 가운데가 14cm 안'처럼 시간·대충 거리로 효과를 내, 공이 닿지도 않았는데 굴러가고
     // 방울이 저절로 흔들리고 입이 가지 않은 간식을 먹었음. 자리는 열린 고리(모델로 셈한 입 자리)로만 맞춰, 실제 입이 몇 cm 어긋나면
     // '이미 왔음'으로 보고 같은 동작을 끝없이 되풀이했음(노즈워크 매트) → 멈춰 실제 관절 자리를 다시 재고 그 오차만큼 몸을 옮김(닫힌 고리)
-    var pawWorlds: [SIMD3<Float>] { [entity.convert(position: skin.T[J.FL2], to: nil), entity.convert(position: skin.T[J.FR2], to: nil)] }
+    var pawWorlds: [SIMD3<Float>] { [entity.convert(position: skin.T[J.FL2], to: entity.parent), entity.convert(position: skin.T[J.FR2], to: entity.parent)] }   // 0.14.11 (26): mouthWorld 와 같은 좌표
     /// 지난 화면의 입·앞발 자리 (닿는 순간의 빠르기)
     private var lastEff: [SIMD3<Float>] = []
     private var effVel: [SIMD3<Float>] = [.zero, .zero, .zero]
@@ -2525,6 +2528,10 @@ final class Dog {
                     let jl: SIMD3<Float> = skin.T[J.jaw] + skin.R[J.jaw] * (skin.S[J.jaw] * SIMD3<Float>(0, -0.004, 0.04))
                     s.simLog?.append(String(format: "%@ 물기 자세: 동작 %@ · 몸 기준 입 앞 %.3f 높이 %.3f · 엉덩이 앞 %.3f 가슴 앞 %.3f · 크기 %.2f · 가장 낮음 %@", pet.name, anim.current,
                         jl.z, jl.y, skin.T[J.root].z, skin.T[J.chest].z, entity.scale.x, dipLowest ? "예" : "아니오"))
+                    let w0 = entity.convert(position: .zero, to: nil), wm = entity.convert(position: jl, to: nil)
+                    let mm: SIMD3<Float> = pos + entity.orientation.act(entity.scale * jl)
+                    s.simLog?.append(String(format: "%@ 좌표: 몸 세계-자리 %.3f %.3f %.3f · 세계 입-부모 입 %.3f %.3f %.3f · 손셈 입-부모 입 %.3f %.3f %.3f", pet.name,
+                        w0.x - pos.x, w0.y - pos.y, w0.z - pos.z, wm.x - mw.x, wm.y - mw.y, wm.z - mw.z, mm.x - mw.x, mm.y - mw.y, mm.z - mw.z))
                 }
                 // 0.14.11 (23): 옆으로 10cm 넘게 어긋났으면 걸음으로 고치지 않고, 지금 잰 '몸 가운데 → 숙인 입' 거리로 설 자리를 다시 잡음.
                 // 설 자리는 몸 모양의 입 거리(18.5cm × 크기, 서서 고개 든 입)로 잡았는데, 바닥까지 숙이면 목이 앞으로 뻗어 입이 몸 앞 30cm 남짓 —
