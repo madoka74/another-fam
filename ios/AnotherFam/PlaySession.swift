@@ -1594,6 +1594,13 @@ final class PlaySession {
         sfx(id, w, on: e)
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { e.removeFromParent() }
     }
+    /// 0.14.13 한 통 남은 번 표시: 사료 봉지·샴푸·귀 세정제·칫솔(치약)에 한 통 크기와 남은 번을 그대로 보임 (Prop.showCan).
+    /// 쓰는 곳(붓기·바르기·양치·귀 닦기)이 여럿이라 매 틱 맞춤 — 바뀐 것이 없으면 Prop 안에서 바로 돌아감
+    private func canMeters() {
+        for p in props where Prop.canItems.contains(p.item) {
+            if let ck = canKey(p) { p.showCan(left: home.left(ck), of: Catalog.perCan(ck)) } else { p.showCan(left: 0, of: 0) }
+        }
+    }
     /// 한 통 물건의 보관함 열쇠 (사료 봉지는 든 사료, 그 밖엔 물건 이름) — 한 통이 아니면 nil
     func canKey(_ p: Prop) -> String? {
         let k = p.id == "foodbag" ? p.foodId : p.item
@@ -1664,7 +1671,7 @@ final class PlaySession {
         if place != .real {
             guard scan == nil else { return "공간 스캔을 먼저 마쳐 주세요" }
             guard let sid = WalkStore.shared.selected, WalkStore.shared.list.contains(where: { $0.id == sid }) else {
-                return "산책 공간이 없어요 · 설정 › 산책 공간에서 스캔해 주세요"
+                return "산책 공간이 없어요 · 설정 › 산책 및 탐험 공간에서 스캔해 주세요"
             }
             walkWorld?.remove()
             let w = WalkWorld(place: place, spaceId: sid, session: self)
@@ -1708,7 +1715,7 @@ final class PlaySession {
         if pl != .real {
             guard scan == nil else { return "공간 스캔을 먼저 마쳐 주세요" }
             guard let sid = WalkStore.shared.selected, WalkStore.shared.list.contains(where: { $0.id == sid }) else {
-                return "산책 공간이 없어요 · 설정 › 산책 공간에서 스캔해 주세요"
+                return "산책 공간이 없어요 · 설정 › 산책 및 탐험 공간에서 스캔해 주세요"
             }
         }
         // 가상 → 가상: 현실을 거치지 않고 곧바로 바뀜 (0.13.9)
@@ -1732,7 +1739,7 @@ final class PlaySession {
         guard explorePid == nil else { return nil }
         guard scan == nil else { return "공간 스캔을 먼저 마쳐 주세요" }
         guard let sid = WalkStore.shared.selected, WalkStore.shared.list.contains(where: { $0.id == sid }) else {
-            return "탐험할 공간이 없어요 · 설정 › 산책 공간에서 스캔해 주세요"
+            return "탐험할 공간이 없어요 · 설정 › 산책 및 탐험 공간에서 스캔해 주세요"
         }
         guard let d = dog(pid) else { return "먼저 '팸들과 함께하기'를 눌러 주세요" }
         walkWorld?.remove()
@@ -2091,6 +2098,7 @@ final class PlaySession {
         if !spawned { stepStart() }
         showCard()
         guard spawned else { return }
+        canMeters()
         // 바닥 높이가 바뀌면(더 정확한 바닥 면을 알아봄) 놓아 둔 것들도 따라 내려앉힘
         if let fy = room.floorY, abs(fy - lastFloor) > 0.004 {
             lastFloor = fy
@@ -2171,7 +2179,6 @@ final class PlaySession {
         }
         for d in dogs where !(hiddenForWalk && d.pid != outPid) { d.tick(dt) }
         anomalyTick()
-        testOverlay()
         pack(dt)
         let hold = dogs.contains { $0.holding }
         if hold != holding { holding = hold }
@@ -3384,37 +3391,7 @@ final class PlaySession {
         AnomalyLog.shared.tick(now: now)
     }
 
-    // MARK: 테스트 모드 (0.13.68)
-    private var testTags: [String: (e: ModelEntity, tex: TextureResource, text: String)] = [:]
-    private var testAt: Double = 0
-    private func testOverlay() {
-        let on = UserDefaults.standard.bool(forKey: "af.testMode")
-        if !on {
-            if !testTags.isEmpty { for t in testTags.values { t.e.removeFromParent() }; testTags.removeAll() }
-            return
-        }
-        for d in dogs {
-            guard let t = testTags[d.pid] else { continue }
-            t.e.isEnabled = d.entity.isEnabled
-            t.e.position = d.headWorld + SIMD3<Float>(0, 0.16, 0)
-        }
-        // 0.13.72: 글은 0.5초에 한 번, 바뀐 것만 같은 그림에 다시 그림 (새 텍스처·그물을 만들지 않음)
-        guard now > testAt else { return }
-        testAt = now + 0.5
-        for d in dogs where d.entity.isEnabled {
-            let txt = d.dbgText
-            if let t = testTags[d.pid] {
-                if t.text == txt { continue }
-                TestTag.update(t.tex, txt)
-                testTags[d.pid] = (t.e, t.tex, txt)
-            } else if let made = TestTag.make(txt) {
-                let e = made.0, tex = made.1
-                e.position = d.headWorld + SIMD3<Float>(0, 0.16, 0)
-                root.addChild(e)
-                testTags[d.pid] = (e, tex, txt)
-            }
-        }
-    }
+    // 0.14.13: 테스트 모드(머리 위 글) 없앰 — 설정에서 옵션을 지움. 이상 동작 기록이 그 몫을 함
 
     /// 던지거나 삑 소리를 낸 장난감을 쫓을 팸: 놀 수 있는 팸 가운데 가장 놀고 싶고 가까운 팸
     func chaser(for p: Prop) -> Dog? {

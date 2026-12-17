@@ -329,8 +329,25 @@ final class Prop {
     private var kib: [Entity] = []                  // 사료 알갱이 층 (밥그릇)
     private var padStains: [ModelEntity] = []       // 패드: 쓸 때마다 하나씩 생기는 얼룩
     private var padDots: [ModelEntity] = []         // 패드: 흡수 표시 점 3개
+    // 0.14.13 한 통 남은 번 표시 (showCan): 통 크기만큼의 눈금·점 + 남은 양
+    private var canPer = -1, canLeft = -1
+    private var canLevel: ModelEntity?              // 사료 봉지 창의 사료·샴푸 병의 물비누·칫솔 손잡이의 치약
+    private var canMarks: [ModelEntity] = []        // 눈금 (통 크기가 바뀌면 다시 만듦)
+    private var canDots: [ModelEntity] = []         // 귀 세정제 띠의 점 · 모래 화장실 스티커의 점
     /// 패드를 쓴 횟수 (0~3)
     var padUsed: Int { Int((min(1, max(0, fill)) * 3).rounded()) }
+    static func litterDotMat(_ used: Bool) -> RealityKit.Material {
+        used ? Geo.mat(SIMD3<Float>(0.52, 0.42, 0.30), rough: 0.8) : Geo.mat(SIMD3<Float>(0.80, 0.83, 0.86), rough: 0.6)
+    }
+    /// 비치는 플라스틱 (0.14.13 샴푸 병·치약 통·사료 봉지 창)
+    static func clearMat(_ c: SIMD3<Float>, _ a: Float) -> PhysicallyBasedMaterial {
+        var m = PhysicallyBasedMaterial()
+        m.baseColor = .init(tint: UIColor(red: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: 1))
+        m.roughness = .init(floatLiteral: 0.12)
+        m.clearcoat = .init(scale: 0.6)
+        m.blending = .transparent(opacity: .init(floatLiteral: a))
+        return m
+    }
     static func padDotMat(_ wet: Bool) -> RealityKit.Material {
         wet ? Geo.mat(SIMD3<Float>(0.93, 0.74, 0.22), rough: 0.6) : Geo.mat(SIMD3<Float>(0.95, 0.96, 0.97), rough: 0.6)
     }
@@ -548,6 +565,16 @@ final class Prop {
                 entity.addChild(e)
                 padStains.append(e)
             }
+            // 0.14.13: 낮은 쪽(드나드는 쪽) 벽 바깥에 흰 스티커 + 모래 한 번에 쓸 수 있는 만큼(8) 점 — 쓸 때마다 하나씩 모래색으로 짙어짐.
+            // 덩어리는 쓴 번을, 점은 그 가운데 몇 번째인지(최대 몇 번인지)를 보임 (패드 모서리 점과 같은 방식)
+            add(.generateBox(width: 0.116, height: 0.024, depth: 0.0008, cornerRadius: 0.0004), Geo.mat(SIMD3<Float>(0.97, 0.97, 0.96), rough: 0.7), at: SIMD3<Float>(0, 0.05, 0.1806))
+            for k in 0..<PlaySession.litterPer {
+                let d = ModelEntity(mesh: .generateCylinder(height: 0.0008, radius: 0.0042), materials: [Prop.litterDotMat(false)])
+                d.orientation = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(1, 0, 0))
+                d.position = SIMD3<Float>((Float(k) - Float(PlaySession.litterPer - 1) / 2) * 0.0128, 0.05, 0.1812)
+                entity.addChild(d)
+                canDots.append(d)
+            }
             r = 0.24
             shape = ShapeResource.generateBox(size: SIMD3<Float>(0.46, 0.04, 0.36)).offsetBy(translation: SIMD3<Float>(0, 0.02, 0))
             var cs: [ShapeResource] = [shape]
@@ -637,7 +664,11 @@ final class Prop {
             // 칫솔에 치약을 짠 것: 손잡이 + 머리의 흰 솔 + 파르스름한 치약 (머리를 입에 대고 문지름)
             // 0.13.72: 상자 셋이던 것을 실제 칫솔처럼 — 살짝 휜 손잡이(목이 가늘어짐) + 솔 다발(작은 원기둥 여러 개) + 둥글게 짠 치약
             let handle = Geo.mat(SIMD3<Float>(0.35, 0.70, 0.62), rough: 0.35, coat: 0.6)
-            add(Geo.tube([SIMD3<Float>(0, -0.002, 0.07), SIMD3<Float>(0, 0, 0.02), SIMD3<Float>(0, 0.002, -0.02), SIMD3<Float>(0, 0.002, -0.05)], radius: 0.0042, seg: 12), handle)
+            // 0.14.13: 손잡이 뒤쪽은 치약이 든 비치는 통(치약 넣는 칫솔) + 끝의 돌리는 마개 — 통 속 치약 길이와 눈금으로 남은 번을 봄 (showCan)
+            add(Geo.tube([SIMD3<Float>(0, -0.0006, 0.026), SIMD3<Float>(0, 0, 0.02), SIMD3<Float>(0, 0.002, -0.02), SIMD3<Float>(0, 0.002, -0.05)], radius: 0.0042, seg: 12), handle)
+            let along = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(1, 0, 0))
+            add(.generateCylinder(height: 0.046, radius: 0.0057), Prop.clearMat(SIMD3<Float>(0.82, 0.94, 0.92), 0.32), at: SIMD3<Float>(0, -0.001, 0.047), rot: along)
+            add(.generateCylinder(height: 0.005, radius: 0.0059), handle, at: SIMD3<Float>(0, -0.001, 0.0725), rot: along)
             add(.generateBox(width: 0.011, height: 0.005, depth: 0.026, cornerRadius: 0.0024), handle, at: SIMD3<Float>(0, 0.002, -0.042))
             let bristle = Geo.mat(SIMD3<Float>(0.97, 0.97, 0.97), rough: 0.8)
             for ix in -1...1 { for iz in -3...3 {
@@ -669,7 +700,8 @@ final class Prop {
             // 귀 세정제: 흰 병 + 파란 띠 + 가는 주둥이 (앞 -z)
             let lay = simd_quatf(angle: -.pi / 2, axis: SIMD3<Float>(1, 0, 0))
             add(Geo.lathe([(0, 0.0), (0.019, 0.0), (0.02, 0.06), (0.012, 0.072), (0.004, 0.09), (0, 0.092)], seg: 20), Geo.mat(SIMD3<Float>(0.95, 0.95, 0.96), rough: 0.35), rot: lay)
-            add(.generateBox(width: 0.041, height: 0.041, depth: 0.018, cornerRadius: 0.02), Geo.mat(SIMD3<Float>(0.30, 0.58, 0.88), rough: 0.4), at: SIMD3<Float>(0, 0, -0.03))
+            // 0.14.13: 파란 띠를 이름표 크기로 넓힘(1.8 → 4.6cm) — 위쪽에 한 통 횟수만큼 흰 점, 쓸 때마다 하나씩 짙게 (showCan)
+            add(.generateBox(width: 0.041, height: 0.041, depth: 0.046, cornerRadius: 0.02), Geo.mat(SIMD3<Float>(0.30, 0.58, 0.88), rough: 0.4), at: SIMD3<Float>(0, 0, -0.03))
             careTip = SIMD3<Float>(0, 0, -0.092)
             r = 0.06; shape = .generateBox(size: SIMD3<Float>(0.04, 0.04, 0.09)); mass = 0.05; bounce = 0.1
         case "laser":
@@ -1055,14 +1087,17 @@ final class Prop {
             add(Geo.lathe([(0, -0.037), (0.006, -0.035), (0.0065, 0.035), (0, 0.037)], seg: 6), m, rot: simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(0, 0, 1)))
             r = 0.04; mass = 0.015; bounce = 0.1
         case "shampoo":
-            add(Geo.lathe([(0, 0), (0.024, 0), (0.024, 0.09), (0.010, 0.10), (0.010, 0.118), (0, 0.118)], seg: 20), Geo.mat(SIMD3<Float>(0.80, 0.90, 0.96), rough: 0.3), at: SIMD3<Float>(0, -0.055, 0))
+            // 0.14.13: 비치는 병 — 안의 물비누 높이와 옆 눈금(한 번 = 한 칸)으로 남은 번을 봄 (showCan). 뚜껑은 그대로 불투명
+            add(Geo.lathe([(0, 0), (0.024, 0), (0.024, 0.09), (0.010, 0.10), (0.010, 0.106), (0, 0.106)], seg: 24), Prop.clearMat(SIMD3<Float>(0.88, 0.94, 0.98), 0.34), at: SIMD3<Float>(0, -0.055, 0))
+            add(Geo.lathe([(0, 0.104), (0.0105, 0.104), (0.0105, 0.118), (0, 0.118)], seg: 20), Geo.mat(SIMD3<Float>(0.80, 0.90, 0.96), rough: 0.3), at: SIMD3<Float>(0, -0.055, 0))
             r = 0.06; shape = .generateBox(size: SIMD3<Float>(0.048, 0.12, 0.048)); mass = 0.1; bounce = 0.1
         case "foodbag":
             // 지퍼 달린 사료 봉지 (세워 두는 봉지): 사료 종류에 따라 띠 색, 위 왼쪽 모서리를 뜯어 입구 (0.13.9 — 오른손으로 쥐고 왼쪽으로 기울여 부음)
             add(.generateBox(width: 0.12, height: 0.17, depth: 0.05, cornerRadius: 0.012), Geo.mat(SIMD3<Float>(0.93, 0.91, 0.86), rough: 0.55), at: SIMD3<Float>(0, 0, 0))
             add(.generateBox(width: 0.12, height: 0.012, depth: 0.012, cornerRadius: 0.003), Geo.mat(SIMD3<Float>(0.75, 0.73, 0.70), rough: 0.5), at: SIMD3<Float>(0, 0.088, 0))
-            let l = ModelEntity(mesh: .generateBox(width: 0.10, height: 0.07, depth: 0.052, cornerRadius: 0.006), materials: [Geo.mat(SIMD3<Float>(0.85, 0.50, 0.20), rough: 0.6)])
-            l.position = SIMD3<Float>(0, -0.02, 0)
+            // 0.14.13: 띠를 왼쪽으로 좁히고(10 → 6.8cm) 오른쪽에 남은 사료가 보이는 세로 창 (showCan)
+            let l = ModelEntity(mesh: .generateBox(width: 0.068, height: 0.07, depth: 0.052, cornerRadius: 0.006), materials: [Geo.mat(SIMD3<Float>(0.85, 0.50, 0.20), rough: 0.6)])
+            l.position = SIMD3<Float>(-0.018, -0.02, 0)
             entity.addChild(l)
             label = l
             add(.generateSphere(radius: 0.012), Geo.mat(SIMD3<Float>(0.32, 0.20, 0.10), rough: 0.9), at: SIMD3<Float>(-0.044, 0.08, 0))
@@ -1512,6 +1547,7 @@ final class Prop {
             c.model?.materials = [Geo.fabric("plush", fresh + (dirty - fresh) * used)]
             let usedN = Int((used * Float(PlaySession.litterPer)).rounded())
             for (k, e) in padStains.enumerated() { e.isEnabled = usedN > k }
+            for (k, e) in canDots.enumerated() { e.model?.materials = [Prop.litterDotMat(k < usedN)] }
         case "fountain":
             // 물 = 그릇 바닥부터 물 높이까지 찬 덩어리 (물그릇과 같은 방식): 줄면 면이 내려가며 좁아지고 옅어짐, 벽에 닿은 자리에 물 선
             c.isEnabled = fill > 0.02
@@ -2181,5 +2217,106 @@ enum Geo {
         d.textureCoordinates = MeshBuffers.TextureCoordinates(uv)
         d.primitives = .triangles(idx)
         return try? MeshResource.generate(from: [d])
+    }
+}
+
+
+// MARK: - 0.14.13 한 통 남은 번 표시
+// 형선: 한 통으로 쓰는 물건에 최대 횟수와 지금 남은 횟수를, 물건 크기·생김새에 맞게 어렵지 않게 알아볼 수 있도록 (현실성 먼저).
+// 사료 봉지 = 앞면 오른쪽 세로 창(비치는 필름)으로 보이는 남은 사료 + 창 옆 한 끼마다 눈금(5끼마다 길게)
+// 샴푸 = 비치는 병 속 물비누 높이 + 병 둘레 네 곳의 눈금(한 번 = 한 칸)
+// 칫솔(치약) = 손잡이 뒤 비치는 치약 통 속 치약 길이 + 위쪽 눈금(한 번 = 한 칸) — 실제 '치약 넣는 칫솔' 방식
+// 귀 세정제 = 파란 이름표 위 흰 점(한 통 횟수만큼), 쓸 때마다 앞에서부터 하나씩 짙은 남색 (눕혀 쓰는 병이라 물 높이가 맞지 않음)
+// 모래 화장실은 한 통 물건이 아니라 showFill 에서 (스티커 점)
+extension Prop {
+    static let canItems: Set<String> = ["foodbag", "shampoo", "earclean", "toothpaste"]
+
+    /// 통 크기(per)와 남은 번(left). per 가 바뀌면(다른 사료 봉지) 눈금을 다시 만듦. per 0 = 아직 든 것이 없음(눈금 없음)
+    func showCan(left left0: Int, of per0: Int) {
+        guard Prop.canItems.contains(item) else { return }
+        let per = max(0, per0), left = max(0, min(per, left0))
+        if per != canPer {
+            for e in canMarks { e.removeFromParent() }
+            for e in canDots { e.removeFromParent() }
+            canLevel?.removeFromParent()
+            canMarks = []; canDots = []; canLevel = nil
+            canPer = per; canLeft = -1
+            if per > 0 { buildCan(per) }
+        }
+        guard per > 0, left != canLeft else { return }
+        canLeft = left
+        let f = Float(left) / Float(per)
+        if let l = canLevel {
+            l.isEnabled = left > 0
+            let s = max(0.001, f)
+            switch item {
+            case "foodbag": l.scale = SIMD3<Float>(1, s, 1); l.position.y = -0.068 + 0.13 * s / 2
+            case "shampoo": l.scale = SIMD3<Float>(1, s, 1)
+            case "toothpaste": l.scale = SIMD3<Float>(1, s, 1); l.position.z = 0.025 + 0.042 * s / 2
+            default: break
+            }
+        }
+        let usedN = per - left
+        for (k, d) in canDots.enumerated() { d.model?.materials = [Prop.canDotMat(k < usedN)] }
+    }
+
+    static func canDotMat(_ used: Bool) -> RealityKit.Material {
+        used ? Geo.mat(SIMD3<Float>(0.12, 0.20, 0.40), rough: 0.5) : Geo.mat(SIMD3<Float>(0.97, 0.97, 0.97), rough: 0.5)
+    }
+
+    private func buildCan(_ per: Int) {
+        let mark = Geo.mat(SIMD3<Float>(0.22, 0.25, 0.30), rough: 0.6)
+        @discardableResult
+        func put(_ mesh: MeshResource?, _ m: RealityKit.Material, _ p: SIMD3<Float>, _ rot: simd_quatf? = nil, mark keep: Bool = true) -> ModelEntity? {
+            guard let mesh else { return nil }
+            let e = ModelEntity(mesh: mesh, materials: [m])
+            e.position = p
+            if let rot { e.orientation = rot }
+            entity.addChild(e)
+            if keep { canMarks.append(e) }
+            return e
+        }
+        switch item {
+        case "foodbag":
+            // 앞면(+z, 겉면 2.5cm) 오른쪽: 가로 2cm × 세로 13cm 창. 안쪽은 봉지 속 은박, 그 앞에 남은 사료, 맨 앞에 비치는 필름과 눈금
+            let x0: Float = 0.036, y0: Float = -0.068, h: Float = 0.13
+            put(.generateBox(width: 0.018, height: h + 0.002, depth: 0.0006), Geo.mat(SIMD3<Float>(0.78, 0.78, 0.77), rough: 0.35, metal: 0.4), SIMD3<Float>(x0, y0 + h / 2, 0.0251))
+            canLevel = put(.generateBox(width: 0.017, height: h, depth: 0.0008), Geo.mat(SIMD3<Float>(0.55, 0.36, 0.19), rough: 0.95), SIMD3<Float>(x0, y0 + h / 2, 0.0254), mark: false)
+            put(.generateBox(width: 0.02, height: h + 0.004, depth: 0.0006), Prop.clearMat(SIMD3<Float>(0.86, 0.93, 0.96), 0.28), SIMD3<Float>(x0, y0 + h / 2, 0.0262))
+            for k in 1..<per {
+                let w: Float = per > 6 && k % 5 == 0 ? 0.011 : 0.0065
+                put(.generateBox(width: w, height: 0.0007, depth: 0.0004), mark, SIMD3<Float>(0.027 + w / 2, y0 + h * Float(k) / Float(per), 0.0267))
+            }
+        case "shampoo":
+            // 병 몸통 안쪽(바닥 4mm ~ 어깨 아래 8.4cm)에 물비누, 바깥 네 곳에 한 번마다 눈금 (맨 위 눈금 = 가득)
+            let y0: Float = -0.051, h: Float = 0.08
+            canLevel = put(Geo.lathe([(0, 0), (0.0222, 0), (0.0222, h), (0, h)], seg: 24), Geo.mat(SIMD3<Float>(0.96, 0.78, 0.50), rough: 0.3, coat: 0.5), SIMD3<Float>(0, y0, 0), mark: false)
+            for k in 1...per {
+                for a in 0..<4 {
+                    let t = Float(a) * .pi / 2
+                    put(.generateBox(width: 0.008, height: 0.0008, depth: 0.0006), mark, SIMD3<Float>(sin(t) * 0.0243, y0 + h * Float(k) / Float(per), cos(t) * 0.0243),
+                        simd_quatf(angle: t, axis: SIMD3<Float>(0, 1, 0)))
+                }
+            }
+        case "toothpaste":
+            // 손잡이 뒤 통(2.5 ~ 6.7cm): 치약은 머리 쪽부터 차 있고, 쓰면 뒤(마개 쪽)부터 비어 감. 통 위쪽에 한 번마다 눈금
+            let z0: Float = 0.025, len: Float = 0.042
+            canLevel = put(.generateCylinder(height: len, radius: 0.0044), Geo.mat(SIMD3<Float>(0.72, 0.90, 0.97), rough: 0.25), SIMD3<Float>(0, -0.001, z0 + len / 2),
+                           simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(1, 0, 0)), mark: false)
+            for k in 1...per {
+                put(.generateBox(width: 0.0042, height: 0.0006, depth: 0.0007), mark, SIMD3<Float>(0, -0.001 + 0.0059, z0 + len * Float(k) / Float(per)))
+            }
+        case "earclean":
+            // 이름표(띠) 위쪽 둥근 면에 두 줄로 점 — 병 바닥 쪽부터 순서대로 (앞 -z 가 주둥이)
+            let cols = (per + 1) / 2
+            for k in 0..<per {
+                let j = k / 2, x: Float = k % 2 == 0 ? -0.0055 : 0.0055
+                let z: Float = cols > 1 ? -0.012 - 0.036 * Float(j) / Float(cols - 1) : -0.03
+                let n = simd_normalize(SIMD2<Float>(x, 0.0199))
+                if let d = put(.generateCylinder(height: 0.0008, radius: 0.0022), Prop.canDotMat(false), SIMD3<Float>(n.x * 0.0207, n.y * 0.0207, z),
+                               simd_quatf(angle: -atan2(n.x, n.y), axis: SIMD3<Float>(0, 0, 1)), mark: false) { canDots.append(d) }
+            }
+        default: break
+        }
     }
 }

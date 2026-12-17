@@ -1,4 +1,5 @@
 import SwiftUI
+import RealityKit
 
 /// 메인 창: 입양 → 홈(상태)·상점·보관함·설정
 struct HomeView: View {
@@ -115,64 +116,159 @@ struct NoPetView: View {
 }
 
 // MARK: - 보금자리 (입양소)
-/// 입양할 수 있는 팸들을 모아 보여 줌. 같은 종류도 여러 번 입양할 수 있음 (이름·성별·나이가 다른 새 팸)
+/// 입양할 수 있는 팸들을 모아 보여 줌. 같은 종류도 여러 번 입양할 수 있음 (이름·성별·나이가 다른 새 팸).
+/// 0.14.13: 종류(강아지·고양이 …)마다 한 줄, 한 줄에 3칸 — 아직 없는 종 자리는 빈 칸으로 둠. 카드엔 그 종이 다 자란 모습(앱의 몸·털 그대로).
+/// 새 종은 Breeds.all 에 한 줄만 더하면 제 줄의 빈 칸에 들어감 (종마다 따로 둔 화면 코드 없음). 스크롤 없이 기본 창(900×660)에 맞춤
 struct AdoptTab: View {
     @State private var name = ""
     @State private var male = false
     @State private var pick = Breeds.all[0].id
     private var model: AppModel { AppModel.shared }
+    /// 한 줄 칸 수
+    static let perRow = 3
+    /// 줄 차례: 강아지 위, 고양이 아래 (Kind 에 새 종류가 생기면 그 뒤에)
+    static var rows: [[Breed?]] {
+        var kinds: [Kind] = []
+        for b in Breeds.all where !kinds.contains(b.kind) { kinds.append(b.kind) }
+        return kinds.map { k in
+            let list = Breeds.all.filter { $0.kind == k }
+            return (0..<max(perRow, list.count)).map { $0 < list.count ? list[$0] : nil }
+        }
+    }
 
     var body: some View {
         let b = Breeds.of(pick)
-        ScrollView {
-            VStack(spacing: 24) {
-                VStack(spacing: 6) {
-                    Text("보금자리").font(.extraLargeTitle)
-                    Text(model.family.pets.isEmpty ? "가족을 기다리는 팸들이에요"
-                         : (model.family.full ? "우리 집 팸 \(model.family.pets.count) · 최대 \(Sim.maxPets)마리"
-                            : "우리 집 팸 \(model.family.pets.count) · 최대 \(Sim.maxPets)마리"))
-                        .font(.title3).foregroundStyle(.secondary)
-                }
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 230), spacing: 16)], spacing: 16) {
-                    ForEach(Breeds.all) { x in
-                        Button { pick = x.id } label: {
-                            VStack(spacing: 10) {
-                                Image(systemName: x.icon).font(.system(size: 54))
-                                Text(x.name).font(.title3.weight(.semibold))
-                                Text(x.note).font(.caption).foregroundStyle(.secondary)
-                            }
-                            .frame(width: 230, height: 170)
-                            .background(.white.opacity(pick == x.id ? 0.22 : 0.08), in: RoundedRectangle(cornerRadius: 24))
-                            .overlay(RoundedRectangle(cornerRadius: 24).stroke(.white.opacity(pick == x.id ? 0.55 : 0), lineWidth: 1.5))
-                            .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 24))
-                            .hoverEffect(.highlight)
-                            .hoverEffect(isEnabled: true) { e, on, _ in e.scaleEffect(on ? 1.04 : 1) }      // 고리·재주 단추와 같은 바라보기 효과
-                        }
-                        .buttonStyle(RingPress())
-                    }
-                }
-                .frame(maxWidth: 760)
-                Text(b.about).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 620)
-                HStack(spacing: 16) {
-                    TextField("이름", text: $name).textFieldStyle(.roundedBorder).frame(width: 240)
-                    Picker("", selection: $male) {
-                        Text("여자아이").tag(false)
-                        Text("남자아이").tag(true)
-                    }
-                    .pickerStyle(.segmented).frame(width: 240)
-                }
-                Button {
-                    model.adopt(b, name: name, male: male)
-                    name = ""
-                } label: {
-                    Text("\(b.name) 입양하기").font(.title3.weight(.semibold)).padding(.horizontal, 36).padding(.vertical, 8)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(model.family.full)
-                Text("입양하면 \(Sim.startPoints)P와 이름 붙은 물그릇·담요를 받아요").font(.footnote).foregroundStyle(.secondary)
+        VStack(spacing: 14) {
+            VStack(spacing: 2) {
+                Text("보금자리").font(.largeTitle.weight(.bold))
+                Text("최대 \(Sim.maxPets)마리 입양 가능해요").font(.title3).foregroundStyle(.secondary)
             }
-            .padding(36)
-            .frame(maxWidth: .infinity)
+            Grid(horizontalSpacing: 14, verticalSpacing: 14) {
+                ForEach(Array(AdoptTab.rows.enumerated()), id: \.offset) { _, row in
+                    GridRow {
+                        ForEach(Array(row.enumerated()), id: \.offset) { _, x in
+                            if let x { card(x) } else { emptySlot }
+                        }
+                    }
+                }
+            }
+            // 고른 팸 설명: 한 줄로 (줄바꿈 없이 — 길면 조금 줄여 맞춤)
+            Text(b.about).font(.callout).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
+                .frame(maxWidth: 740)
+            HStack(spacing: 16) {
+                TextField("이름", text: $name).textFieldStyle(.roundedBorder).frame(width: 240)
+                Picker("", selection: $male) {
+                    Text("여자아이").tag(false)
+                    Text("남자아이").tag(true)
+                }
+                .pickerStyle(.segmented).frame(width: 240)
+            }
+            Button {
+                model.adopt(b, name: name, male: male)
+                name = ""
+            } label: {
+                Text("\(b.name) 입양하기").font(.title3.weight(.semibold)).padding(.horizontal, 36).padding(.vertical, 6)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(model.family.full)
+        }
+        .padding(.horizontal, 28).padding(.vertical, 20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    static let cardW: CGFloat = 236, cardH: CGFloat = 150
+
+    private func card(_ x: Breed) -> some View {
+        Button { pick = x.id } label: {
+            VStack(spacing: 2) {
+                // 다 자란 모습 (성별에 따라 몸이 다르면 고른 성별로 — 지금은 성별로 몸이 달라지지 않음)
+                AdultPortrait(breed: x, male: male).frame(width: AdoptTab.cardW - 24, height: 92)
+                Text(x.name).font(.headline).lineLimit(1)
+                Text(x.note).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+            }
+            .padding(.horizontal, 12).padding(.bottom, 8)
+            .frame(width: AdoptTab.cardW, height: AdoptTab.cardH)
+            .background(.white.opacity(pick == x.id ? 0.22 : 0.08), in: RoundedRectangle(cornerRadius: 24))
+            .overlay(RoundedRectangle(cornerRadius: 24).stroke(.white.opacity(pick == x.id ? 0.55 : 0), lineWidth: 1.5))
+            .contentShape(.hoverEffect, RoundedRectangle(cornerRadius: 24))
+            .hoverEffect(.highlight)
+            .hoverEffect(isEnabled: true) { e, on, _ in e.scaleEffect(on ? 1.04 : 1) }      // 고리·재주 단추와 같은 바라보기 효과
+        }
+        .buttonStyle(RingPress())
+    }
+
+    /// 아직 없는 종 자리: 자리만 차지 (흐린 테두리)
+    private var emptySlot: some View {
+        RoundedRectangle(cornerRadius: 24).stroke(.white.opacity(0.10), style: StrokeStyle(lineWidth: 1.2, dash: [6, 6]))
+            .frame(width: AdoptTab.cardW, height: AdoptTab.cardH)
+    }
+}
+
+/// 보금자리 카드의 다 자란 모습 (0.14.13): 공간 속 팸과 같은 몸·털·눈 코드(DogData·DogSkin·DogAnimator)로 성견 나이(Breed.adultAge)의
+/// 선 자세를 한 번 만들어 카드 칸에 맞춰 세워 둠 (움직이지 않음). 비스듬히 앞에서 본 모습
+@MainActor
+final class AdultModel {
+    let root = Entity()
+    private let dog = Entity()
+    private(set) var built = false
+    private var skin: DogSkin?
+    let breed: Breed
+    let male: Bool
+
+    init(_ b: Breed, male: Bool) {
+        breed = b; self.male = male
+        root.addChild(dog)
+        guard let d = DogData.of(b), let sk = DogSkin(d) else { return }
+        let a = DogAnimator(d)
+        let age = b.adultAge
+        a.age = age
+        a.wagBoost = 0
+        a.lookOn = 0
+        var job = a.tick(0.05)
+        for _ in 0..<40 { job = a.tick(0.05) }          // 선 자세가 자리 잡을 때까지
+        sk.update(job)                                   // 처음 한 번은 바로 그림
+        sk.setTone(clean: 1, thin: Growth.old(Float(age), b.kind), age: age)
+        sk.setEyeAge(Growth.old(Float(age), b.kind), age: age)
+        // 몸 크기 = 다 자란 크기 (코카 1.55 등) — 카드에 맞출 때 다시 줄이므로 비율만 맞으면 됨
+        sk.entity.scale = SIMD3<Float>(repeating: a.growth.g)
+        sk.entity.orientation = simd_quatf(angle: -0.62, axis: SIMD3<Float>(0, 1, 0))   // 비스듬히 (머리가 보는 사람 왼쪽 앞)
+        dog.addChild(sk.entity)
+        skin = sk
+        built = true
+    }
+
+    /// 칸(이 뿌리 기준 상자)에 몸 전체가 들어가게 크기·자리를 맞춤. 발은 칸 아래쪽, 몸 뒤끝은 창 면에
+    func fit(_ box: BoundingBox) {
+        guard built else { return }
+        dog.transform = .identity
+        let vb = dog.visualBounds(relativeTo: root)
+        let ext = vb.extents
+        guard ext.x > 0.001, ext.y > 0.001, box.extents.x > 0.001, box.extents.y > 0.001 else { return }
+        let s = min(box.extents.x * 0.9 / ext.x, box.extents.y * 0.92 / ext.y)
+        dog.scale = SIMD3<Float>(repeating: s)
+        let c = (vb.min + vb.max) * 0.5
+        dog.position = SIMD3<Float>(box.center.x - c.x * s,
+                                    box.min.y + box.extents.y * 0.04 - vb.min.y * s,
+                                    box.max.z - vb.min.z * s)
+    }
+}
+
+struct AdultPortrait: View {
+    let breed: Breed
+    let male: Bool
+    @State private var m: AdultModel?
+
+    var body: some View {
+        GeometryReader3D { proxy in
+            RealityView { content in
+                let am = AdultModel(breed, male: male)
+                content.add(am.root)
+                am.fit(content.convert(proxy.frame(in: .local), from: .local, to: am.root))
+                m = am
+            } update: { content in
+                guard let am = m else { return }
+                am.fit(content.convert(proxy.frame(in: .local), from: .local, to: am.root))
+            }
         }
     }
 }
@@ -637,7 +733,6 @@ struct SettingsTab: View {
     @State private var volume: Double = UserDefaults.standard.object(forKey: "af.volume") as? Double ?? 0
     @State private var askRemove: PetState?
     @State private var voice = VoiceEar.enabled
-    @State private var testMode = UserDefaults.standard.bool(forKey: "af.testMode")
     private var model: AppModel { AppModel.shared }
 
     var body: some View {
@@ -691,8 +786,7 @@ struct SettingsTab: View {
             }
             WalkSpaceSection()
             Section("시험") {
-                Toggle("테스트 모드", isOn: Binding(get: { testMode }, set: { testMode = $0; UserDefaults.standard.set($0, forKey: "af.testMode") }))
-                Text("팸 머리 위에 지금 하는 일·자세·걸음·최근 판단을 작게 보여 줘요. 이상한 동작을 영상으로 찍을 때만 켜 주세요.").font(.footnote).foregroundStyle(.secondary)
+                // 0.14.13: 테스트 모드(머리 위 글) 옵션 없앰 — 이제 이상 동작 기록으로 봄
                 // 0.14.11 이상 동작 기록: 함께하는 동안 앱이 스스로 잰 것 (AnomalyLog) — 영상 대신 이 글을 보내면 됨
                 TimelineView(.periodic(from: .now, by: 2)) { _ in
                     if AnomalyLog.exists {
@@ -701,7 +795,7 @@ struct SettingsTab: View {
                         LabeledContent("이상 동작 기록", value: "함께하면 적기 시작해요")
                     }
                 }
-                Text("함께하는 동안 팸끼리 겹침·물건에 묻힘·뜸·발 없이 미끄러짐·짧은 동작 되풀이·멈춤을 앱이 스스로 재어 시각과 함께 적어 둬요. 테스트 모드를 켜지 않아도 적어요. 이상한 걸 보셨다면 영상 대신 이 기록을 보내 주세요.").font(.footnote).foregroundStyle(.secondary)
+                Text("함께하는 동안 팸끼리 겹침·물건에 묻힘·뜸·발 없이 미끄러짐·짧은 동작 되풀이·멈춤을 앱이 스스로 재어 시각과 함께 적어 둬요. 이상한 걸 보셨다면 영상 대신 이 기록을 보내 주세요.").font(.footnote).foregroundStyle(.secondary)
             }
             Section("가족") {
                 ForEach(fam.pets, id: \.id) { p in
@@ -726,7 +820,7 @@ struct SettingsTab: View {
     }
 }
 
-/// 설정 > 산책 공간 (0.13.0): 공간 스캔하기 · 어나더 스페이스에서 가져오기 · 저장된 공간 (산책에 쓸 공간 고르기·이름 바꾸기·지우기)
+/// 설정 > 산책 및 탐험 공간 (0.13.0, 0.14.13 이름): 공간 스캔하기 · 어나더 스페이스에서 가져오기 · 저장된 공간 (산책에 쓸 공간 고르기·이름 바꾸기·지우기)
 struct WalkSpaceSection: View {
     @State private var store = WalkStore.shared
     @State private var asList: [ASShare.Entry] = []
@@ -804,9 +898,9 @@ struct WalkSpaceSection: View {
             }
             if store.list.isEmpty { Text("저장된 산책 공간이 없어요").foregroundStyle(.secondary) }
         } header: {
-            Text("산책 공간")
+            Text("산책 및 탐험 공간")
         } footer: {
-            Text("가상 산책은 체크한 공간의 바닥·벽·가구에 맞춰 만들어요. 가구를 옮겼으면 다시 스캔해 주세요.")
+            Text("가상 산책과 고양이 탐험은 체크한 공간의 바닥·벽·가구에 맞춰 만들어요. 가구를 옮겼으면 다시 스캔해 주세요.")
         }
         .confirmationDialog(askDelete.map { "'\($0.name)' 공간을 지울까요?" } ?? "", isPresented: Binding(get: { askDelete != nil }, set: { if !$0 { askDelete = nil } }), titleVisibility: .visible) {
             Button("지우기", role: .destructive) {

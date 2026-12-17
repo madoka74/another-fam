@@ -223,7 +223,7 @@ final class WalkWorld {
                 // 몸 반 폭 15cm 여유 (고양이 설 자리 반경보다 작게 — 좁은 통로·문은 그대로 지나감)
                 return (m, k, am, WalkNavMask.clearGrid(m, furn: m.furnMap, r: 0.2))   // 0.13.55: 15→20cm (몸 앞뒤가 가상 가구·선반에 묻혔음)
             }.value
-            guard let r else { note = "산책 공간을 읽지 못했어요 · 설정 › 산책 공간에서 다시 스캔해 주세요"; phase = .done; return }
+            guard let r else { note = "산책 공간을 읽지 못했어요 · 설정 › 산책 및 탐험 공간에서 다시 스캔해 주세요"; phase = .done; return }
             map = r.0
             alignMap = r.2
             furnCache = r.0.furnMap
@@ -458,7 +458,7 @@ final class WalkWorld {
             } else {
                 note = "저장된 공간과 맞추는 중 · 다른 벽과 모서리도 바라봐 주세요"
             }
-            if waited > 40 { note! += " · 안 되면 설정 › 산책 공간에서 다시 스캔" }
+            if waited > 40 { note! += " · 안 되면 설정 › 산책 및 탐험 공간에서 다시 스캔" }
         }
     }
 

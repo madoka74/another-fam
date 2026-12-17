@@ -146,25 +146,27 @@ struct Breed: Identifiable {
     let kind: Kind
     let icon: String
     let note: String            // 한 줄 소개 (카드)
-    let about: String           // 보금자리에서 고르면 보이는 설명
+    let about: String           // 보금자리에서 고르면 보이는 설명 (0.14.13: 한 줄)
     let lifeYears: Double       // 평균 수명 — 이만큼이 현실 1년 (0.11.0)
     /// 몸 모델 파일 이름 (Model/<이름>.bin·<이름>_anim.bin, 0.12.6) — 같은 종류(강아지)라도 품종마다 모양이 다름
     var model: String { id == "cocker" ? "cocker" : kind.model }
     /// 나이 빠르기: 현실 하루에 먹는 나이(일)
     var rate: Double { lifeYears }
     var maxAge: Double { lifeYears * 365 }
+    /// 다 자란 나이 (0.14.13 보금자리 카드): 몸·긴 털이 다 자라고 아직 늙지 않은 때 — 2살, 수명이 짧은 종은 수명의 1/5
+    var adultAge: Double { min(730, maxAge * 0.2) }
 }
 
 enum Breeds {
     static let all: [Breed] = [
-        Breed(id: "maltese", name: "말티즈", kind: .dog, icon: "dog.fill", note: "희고 작은 친구 · 다 자라면 3kg",
-              about: "하얀 털이 보송한 작은 강아지. 애교가 많고 곁에 붙어 있기를 좋아해요. 갓 태어나 13살까지 자라요",
+        Breed(id: "maltese", name: "말티즈", kind: .dog, icon: "dog.fill", note: "다 자라면 3kg · 하얀 털",
+              about: "하얀 털이 보송한 작은 강아지 · 애교가 많고 곁에 붙어 있기를 좋아해요 · 13살까지",
               lifeYears: 13),
-        Breed(id: "cocker", name: "코카스패니얼", kind: .dog, icon: "dog.fill", note: "황금빛 긴 귀 · 다 자라면 12kg",
-              about: "물결진 긴 귀와 황금빛 털의 중형견. 명랑하고 사람을 좋아하며 냄새 맡기·물어 오기를 즐겨요. 갓 태어나 13살까지 자라요",
+        Breed(id: "cocker", name: "코카스패니얼", kind: .dog, icon: "dog.fill", note: "다 자라면 12kg · 황금빛 긴 귀",
+              about: "황금빛 긴 귀의 중형견 · 명랑하고 냄새 맡기·물어 오기를 즐겨요 · 13살까지",
               lifeYears: 13),
-        Breed(id: "persian_chinchilla", name: "페르시안 친칠라", kind: .cat, icon: "cat.fill", note: "은빛 끝털의 긴 털 고양이 · 다 자라면 4kg",
-              about: "하얀 긴 털 끝이 은빛으로 물든 고양이. 느긋하고 조용히 곁에 머물기를 좋아해요. 갓 태어나 14살까지 자라요",
+        Breed(id: "persian_chinchilla", name: "페르시안 친칠라", kind: .cat, icon: "cat.fill", note: "다 자라면 4kg · 은빛 끝털",
+              about: "은빛 끝털의 긴 털 고양이 · 느긋하고 조용히 곁에 머물기를 좋아해요 · 14살까지",
               lifeYears: 14),
     ]
     static func of(_ id: String) -> Breed { all.first { $0.id == id } ?? all[0] }
