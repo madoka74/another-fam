@@ -91,6 +91,7 @@ enum Needs {
 struct CardButton: View {
     let icon: String
     let title: String
+    var enabled = true                  // 0.14.12: 지금 쓸 수 없는 단추는 흐리게 꺼 둠 (누르면 아무 일 없는 단추를 남기지 않음)
     let action: () -> Void
 
     var body: some View {
@@ -102,6 +103,7 @@ struct CardButton: View {
             .frame(width: 84, height: 66)
         }
         .buttonBorderShape(.roundedRectangle(radius: 18))
+        .disabled(!enabled)
     }
 }
 
@@ -131,8 +133,10 @@ struct StatusCard: View {
                 }
                 if let t = s.ringInfo { Text(t).font(.callout).multilineTextAlignment(.center).frame(maxWidth: 560) }
                 HStack(spacing: 12) {
-                    CardButton(icon: "fork.knife", title: "밥") { s.feed() }
-                    if p.age() >= 21 { CardButton(icon: "drop.fill", title: "물") { s.giveWater() } }
+                    // 0.14.12 (4): 산책·탐험 중인 팸(가상 세계에선 모두)에겐 밥·물을 줄 수 없음 — 단추를 꺼 둠
+                    let blocked = s.feedBlocked(p.id)
+                    CardButton(icon: "fork.knife", title: "밥", enabled: !blocked) { s.feed() }
+                    if p.age() >= 21 { CardButton(icon: "drop.fill", title: "물", enabled: !blocked) { s.giveWater() } }
                     CardButton(icon: "square.grid.2x2.fill", title: "메뉴") { AppModel.shared.showMain(tab: AppModel.shared.tab) }
                 }
             }

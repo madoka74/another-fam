@@ -201,6 +201,7 @@ struct Household: Codable, Equatable {
     var snuffleAt: [Float] = []                                      // 0.13.86: 노즈워크 매트에 숨긴 자리 (매트 기준 x, z 차례로)
     var snuffleOf: [String] = []                                     // 0.13.86: 숨긴 간식 종류 (강아지·고양이 간식 — 제 것만 찾아 먹음)
     var treatballOf: [String] = []                                   // 0.13.86: 공에 든 간식 종류
+    var cans: [String: Int] = [:]                                    // 0.14.12: 뜯어 쓰는 한 통에 남은 번 (보관함 열쇠 → 번, inv 안에 듦)
 
     init() {}
     init(from d: Decoder) throws {
@@ -214,6 +215,7 @@ struct Household: Codable, Equatable {
         padLaidAt = g(.padLaidAt, 0)
         fountain = g(.fountain, 0); snuffle = g(.snuffle, 0); treatball = g(.treatball, 0)
         snuffleAt = g(.snuffleAt, []); snuffleOf = g(.snuffleOf, []); treatballOf = g(.treatballOf, [])
+        cans = g(.cans, [:])
     }
 
     func has(_ k: String) -> Bool { (inv[k] ?? 0) > 0 }
@@ -221,6 +223,22 @@ struct Household: Codable, Equatable {
     mutating func use(_ k: String, _ n: Int = 1) -> Bool {
         guard count(k) >= n else { return false }
         inv[k] = count(k) - n
+        return true
+    }
+    /// 0.14.12 한 통: 뜯은 통에 남은 번 (보관함 수보다 많을 수 없음)
+    func left(_ k: String) -> Int { min(cans[k] ?? 0, count(k)) }
+    /// 꺼낼 때: 뜯은 통이 비었으면 새 통을 뜯음 (한 통 = per 번, 보관함에 그보다 적으면 남은 만큼). 없으면 false
+    mutating func openCan(_ k: String, per: Int) -> Bool {
+        if left(k) > 0 { return true }
+        guard count(k) > 0 else { return false }
+        cans[k] = min(max(1, per), count(k))
+        return true
+    }
+    /// 한 번 씀: 뜯은 통과 보관함에서 하나씩. 통이 비었으면 false (새 통은 넣었다 다시 꺼내야 함)
+    mutating func useOpen(_ k: String) -> Bool {
+        guard left(k) > 0 else { return false }
+        cans[k] = left(k) - 1
+        inv[k] = count(k) - 1
         return true
     }
 }
@@ -928,6 +946,59 @@ enum Catalog {
         if it.cat == .food { return isTreat(i) || isFormula(i) ? ("rustle", -16) : ("kibble", -14) }
         return ("thump", -20)
     }
+    // MARK: 쓰임 갈래 (0.14.12 — 형선 원칙, 화면과 자동 검사가 같은 표를 씀)
+    /// 비소모품: 한 번 꺼내면 넣기 전까지 그대로 (여러 팸에게 이어 씀) ·
+    /// 패키지: 한 번 쓰면 끝 — 다 쓴 것은 놓으면 휴지통으로 (봉투·패드·물티슈·주사기·검진 도구·모래 봉지) ·
+    /// 남는 것 없는 패키지: 효과만 (간식·약 — 먹으면 끝) ·
+    /// 한 통: 한 통에 든 번만큼 이어 씀 (여러 팸에게도). 남았으면 놓으면 바닥에 떨어져 그대로, 다 쓴 통은 놓으면 휴지통으로. 새 통은 다시 꺼냄
+    enum UseKind: String, Equatable { case durable, pack, packGone, can }
+    static let packItems: Set<String> = ["pad", "bag", "wipes", "vaccine", "checkup", "litter"]
+    static let packGoneItems: Set<String> = ["deworm", "heartworm", "joint", "probiotic"]
+    static let canItems: Set<String> = ["shampoo", "earclean", "toothpaste"]
+    static func useKind(_ id: String) -> UseKind {
+        let i = Own.item(id)
+        guard let it = item(i) else { return .durable }
+        if it.permanent { return .durable }
+        if isTreat(i) || packGoneItems.contains(i) { return .packGone }
+        if packItems.contains(i) { return .pack }
+        if canItems.contains(i) || it.cat == .food { return .can }        // 사료·분유: 한 봉지·한 통
+        return .pack
+    }
+    /// 한 통에 든 번 (사료 = 끼, 샴푸·치약·귀 세정제 = 회)
+    static func perCan(_ id: String) -> Int { max(1, item(Own.item(id))?.qty ?? 1) }
+
+    /// 물건 소리 (0.14.12): 글 알림 대신 모든 쓰임에 소리 — 꺼낼 때(handleSound)·넣을 때·효과가 들 때·쓰는 중·마쳤을 때·안 될 때·휴지통·바닥에 떨어질 때.
+    /// 이름은 Sounds/<이름>1.wav (자동 검사가 모든 물건·모든 때의 소리 파일이 있는지 봄)
+    enum SoundAt: CaseIterable { case takeOut, putAway, apply, using, done, deny, trash, drop }
+    static func sound(_ id: String, _ at: SoundAt) -> (name: String, gain: Double) {
+        let i = Own.item(id), b = base(i)
+        let food = item(i)?.cat == .food && !isTreat(i)
+        switch at {
+        case .takeOut: return handleSound(id)
+        case .putAway: return ("stow", -16)
+        case .deny: return ("deny", -12)
+        case .trash: return ("rustle", -14)                 // 휴지통 뚜껑이 닫힐 땐 thump (discard)
+        case .drop:
+            if b == "ball" || b == "squeak" || b == "treatball" { return ("bounce", -18) }
+            if i == "foodbag" || food || i == "padsheet" || i == "pad" || i == "bag" || i == "litterbag" || i == "litter" || i == "wipes" { return ("thump", -20) }
+            return ("drop", -16)
+        case .using:
+            if i == "foodbag" || food { return ("kibble", -10) }
+            if i == "jug" { return ("pour", -12) }
+            if b == "shampoo" || i == "earclean" { return ("lather", -16) }
+            if i == "nailclip" { return ("clink", -20) }
+            if i == "litterbag" || i == "litter" { return ("kibble", -14) }
+            return ("brush", -16)
+        case .apply:
+            if b == "shampoo" || i == "earclean" || i == "toothpaste" { return ("squirt", -14) }
+            if isTreat(i) { return ("chomp", -14) }
+            return ("chime", -14)
+        case .done:
+            if i == "foodbag" || i == "jug" || food { return ("clink", -14) }
+            return ("chime", -14)
+        }
+    }
+
     /// 모래 한 번 깔면 쓰는 번 (화장실 덩어리 수와 같음)
     static let litterPer = 8
     /// 볼일을 보지 않는 곳 (0.13.91): 쉬는 곳(잠자리·담요·쿠션·하우스·캣타워·해먹)과 먹는 곳(그릇·물그릇·노즈워크) — 실제 개·고양이는 제 잠자리·밥자리를

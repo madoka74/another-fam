@@ -97,6 +97,27 @@ final class AnomalyTests: XCTestCase {
         XCTAssertEqual(w.duration(.float), 0)
     }
 
+    /// 0.14.12 사람이 쓰다듬을 때 pet_head 가 손질마다 새로 시작 — 되풀이로 세지 않음. 같은 되풀이가 혼자 하는 일이면 그대로 잡음
+    func testUserLedNotLoop() {
+        let w = AnomalyWatch()
+        var t = 0.0
+        for i in 0..<(60 * 40) {
+            let c = (i / 25) % 2 == 0 ? "pet_head" : "stand"
+            var a = smp("깨몽", SIMD3(0, 0, 0), act: "petted", clip: c)
+            a.userLed = true
+            _ = w.feed([a], t: t)
+            t += dt
+        }
+        XCTAssertNil(w.counts[.loop], "\(w.summary())")
+        // 쓰다듬기가 끝난 뒤 혼자 같은 짓을 되풀이하면 잡음
+        for i in 0..<(60 * 40) {
+            let c = (i / 25) % 2 == 0 ? "sniff_ground" : "stand"
+            _ = w.feed([smp("깨몽", SIMD3(0, 0, 0), act: "scratch(snuffle)", phase: 3, clip: c)], t: t)
+            t += dt
+        }
+        XCTAssertEqual(w.counts[.loop], 1, "\(w.summary())")
+    }
+
     /// 0.14.9 캣휠: 휠에 옆으로 서서 발만 움직임 — 제자리 걸음 (휠을 돌리며 달리는 것은 뺌)
     func testWalkInPlace() {
         let w = AnomalyWatch()

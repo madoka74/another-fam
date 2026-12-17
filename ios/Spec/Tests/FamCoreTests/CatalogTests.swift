@@ -33,6 +33,7 @@ final class CatalogTests: XCTestCase {
         var h = Household()
         h.fountain = 0.6; h.snuffle = 2; h.snuffleAt = [0.1, -0.05, -0.12, 0.08]; h.snuffleOf = ["treat", "treat_cat"]
         h.treatball = 1; h.treatballOf = ["treat"]; h.litterUses = 5
+        h.cans = ["food_adult": 3, "shampoo": 2]
         let d = try JSONEncoder().encode(h)
         let back = try JSONDecoder().decode(Household.self, from: d)
         XCTAssertEqual(back, h)
@@ -40,6 +41,7 @@ final class CatalogTests: XCTestCase {
         let old = try JSONDecoder().decode(Household.self, from: Data("{\"points\": 3}".utf8))
         XCTAssertEqual(old.points, 3)
         XCTAssertTrue(old.snuffleAt.isEmpty)
+        XCTAssertTrue(old.cans.isEmpty)
     }
 
     /// [0.13.87] 모래 화장실 덩어리 = 한 번 깔고 쓰는 번 (8)
@@ -83,6 +85,62 @@ final class CatalogTests: XCTestCase {
         for id in Catalog.items.map(\.id) + ["foodbag", "jug", "padsheet", "litterbag"] {
             let n = Catalog.handleSound(id).name
             XCTAssertTrue(FileManager.default.fileExists(atPath: dir.appendingPathComponent(n + "1.wav").path), "\(id) 소리 '\(n)' 파일이 없음")
+        }
+    }
+
+    /// [0.14.12] 쓰임 갈래 (형선 원칙): 한 번 사면 계속 쓰는 것 = 비소모품, 그 밖엔 패키지·남는 것 없는 패키지·한 통 중 하나.
+    /// 한 통은 여러 번 든 것이어야(사료 끼·샴푸 회), 약·간식은 효과만, 봉투·패드·물티슈·주사기·검진 도구·모래는 패키지
+    func testUseKinds() {
+        for it in Catalog.items {
+            let k = Catalog.useKind(it.id)
+            XCTAssertEqual(k == .durable, it.permanent, "\(it.id): 비소모품은 한 번 사면 계속 쓰는 것과 같아야")
+            if k == .can { XCTAssertGreaterThan(it.qty, 1, "\(it.id): 한 통엔 여러 번이 들어야") }
+        }
+        for id in ["food_puppy", "food_adult_l", "food_cat", "shampoo", "earclean", "toothpaste"] { XCTAssertEqual(Catalog.useKind(id), .can, id) }
+        for id in ["treat", "jerky", "cat_dental", "deworm", "heartworm", "joint", "probiotic"] { XCTAssertEqual(Catalog.useKind(id), .packGone, id) }
+        for id in ["pad", "bag", "wipes", "vaccine", "checkup", "litter"] { XCTAssertEqual(Catalog.useKind(id), .pack, id) }
+        for id in ["nailclip", "brush", "bottle", "ball", "wand", "bowl_food"] { XCTAssertEqual(Catalog.useKind(id), .durable, id) }
+        XCTAssertEqual(Catalog.perCan("food_adult"), 4)
+        XCTAssertEqual(Catalog.perCan("shampoo"), 5)
+    }
+
+    /// [0.14.12] 한 통: 꺼낼 때 새 통을 뜯고(보관함에 세 봉지 = 21끼여도 한 봉지 7끼만), 쓸 때마다 통과 보관함에서 하나씩, 통이 비면 더 못 씀.
+    /// 다시 꺼내면 새 통. 넣었다 꺼내면 뜯은 통 그대로 이어 씀
+    func testCanContainer() {
+        var h = Household()
+        h.inv["food_x"] = 21
+        XCTAssertTrue(h.openCan("food_x", per: 7))
+        XCTAssertEqual(h.left("food_x"), 7)
+        for _ in 0..<5 { XCTAssertTrue(h.useOpen("food_x")) }
+        XCTAssertTrue(h.openCan("food_x", per: 7), "넣었다 다시 꺼냄: 뜯은 통 그대로")
+        XCTAssertEqual(h.left("food_x"), 2)
+        XCTAssertTrue(h.useOpen("food_x")); XCTAssertTrue(h.useOpen("food_x"))
+        XCTAssertFalse(h.useOpen("food_x"), "통이 비면 더 못 씀 (보관함엔 남아도)")
+        XCTAssertEqual(h.count("food_x"), 14)
+        XCTAssertTrue(h.openCan("food_x", per: 7), "새 통")
+        XCTAssertEqual(h.left("food_x"), 7)
+        // 보관함이 통 하나보다 적으면 남은 만큼
+        var g = Household()
+        g.inv["shampoo"] = 3
+        XCTAssertTrue(g.openCan("shampoo", per: 5))
+        XCTAssertEqual(g.left("shampoo"), 3)
+        g.inv["shampoo"] = 0
+        XCTAssertEqual(g.left("shampoo"), 0, "보관함보다 많이 남을 수 없음")
+        XCTAssertFalse(g.openCan("shampoo", per: 5))
+    }
+
+    /// [0.14.12] 모든 물건·모든 때(꺼냄·넣음·효과·쓰는 중·마침·안 됨·휴지통·떨어짐)의 소리 파일이 앱에 있고 소리 목록(index.txt)에 올라 있어야
+    func testItemSoundsExist() throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../AnotherFam/Sounds").standardized
+        let index = Set(try String(contentsOf: dir.appendingPathComponent("index.txt"), encoding: .utf8).split(whereSeparator: \.isWhitespace).map(String.init))
+        for id in Catalog.items.map(\.id) + ["foodbag", "jug", "padsheet", "litterbag"] {
+            for at in Catalog.SoundAt.allCases {
+                let n = Catalog.sound(id, at).name
+                // 소리 이름 = 끝 번호를 뗀 이름 (chime 처럼 번호 없는 하나짜리도 있음)
+                let file = [n + "1", n].first { FileManager.default.fileExists(atPath: dir.appendingPathComponent($0 + ".wav").path) }
+                XCTAssertNotNil(file, "\(id) \(at) 소리 '\(n)' 파일이 없음")
+                if let file { XCTAssertTrue(index.contains(file), "\(id) \(at) 소리 '\(file)' 가 index.txt 에 없음") }
+            }
         }
     }
 

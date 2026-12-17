@@ -32,6 +32,9 @@ struct ToolWork {
     var careT: Float = 0           // 건강 관리 물건을 팸에게 댄 시간 (0.13.9)
     var careOf = ""
     var careTold = ""              // 이 물건을 이 팸에게 '아직 아님'을 알린 적 있음 (물건 uid + 팸 id — 같은 걸 계속 알리지 않게)
+    var careOn = ""                // 0.14.12: 지금 대고 있는 팸 (다른 팸으로 옮기면 댄 시간을 처음부터)
+    var denyAt: Double = 0         // 0.14.12: '안 됨' 소리를 낸 때 (경계에서 닿았다 떨어졌다 해도 자꾸 나지 않게)
+    var pourDenied = false         // 0.14.12: 빈 통으로 붓기를 '안 됨' 소리로 알렸음 (기울이기를 멈추면 다시)
 }
 
 @MainActor
@@ -305,6 +308,7 @@ final class Prop {
     var landPending = false                 // 놓은 뒤 아직 바닥에 멈추지 않음 — 멈추면 근처 팸에게 알림 (0.13.67)
     var throwSpeed: Float = 0               // 놓을 때 손 빠르기
     var chaseSent = false                    // 놓은 뒤 팸에게 '던졌다'를 알렸는지
+    var dropWatch = 0                        // 0.14.12: 놓은 뒤 바닥에 닿는 소리를 기다림 (1 = 떨어지기를 기다림, 2 = 떨어지는 중)
     var fill: Float = 0 { didSet { if fill != oldValue { showFill() } } }
     var foodId = "" { didSet { if foodId != oldValue { paintBag() } } }
     var used = false { didSet { if used != oldValue { showUsed() } } }

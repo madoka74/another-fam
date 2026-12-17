@@ -128,3 +128,13 @@ lather2
 lather3
 trickle1
 trickle2
+deny1
+deny2
+squirt1
+squirt2
+squirt3
+drop1
+drop2
+drop3
+stow1
+stow2

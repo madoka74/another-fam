@@ -44,6 +44,8 @@ final class AnomalyWatch {
         var objPen: Float? = nil        // 이번에 잰 물건 묻힘 깊이 (안 쟀으면 nil)
         var restful = false             // 쉬거나 기다리는 일 (오래 그대로여도 멈춤이 아님)
         var treadmill = false           // 발은 걷는데 몸은 제자리인 게 맞음 (캣휠 달리기)
+        /// 사람이 이끄는 일 (쓰다듬기·당기기·내민 손·간식 재주·안기·깃털 사냥) — 사람 손짓마다 동작이 바뀌는 게 맞아 '되풀이'로 세지 않음 (0.14.12)
+        var userLed = false
 
         init(id: String, name: String, act: String, phase: Int, clip: String, posture: String, gait: String?,
              pos: SIMD3<Float>, yaw: Float, g: Float) {
@@ -96,6 +98,7 @@ final class AnomalyWatch {
         var floatSince: Double?, objSince: Double?, objOn = false, objV: Float = 0
         var walkSince: Double?, walkFrom = SIMD3<Float>(0, 0, 0)
         var pivotSince: Double?, pivotTurn: Float = 0
+        var ledUntil: Double = -1       // 사람이 이끄는 일이 끝나고 3초까지는 되풀이를 세지 않음
     }
 
     private var tracks: [String: Track] = [:]
@@ -204,9 +207,13 @@ final class AnomalyWatch {
             if t - tr.objSince! >= AnomalyWatch.objHold { mark(.object, s.name, t: t, v: tr.objV, ctx: s.ctx, note: "", &out) }
         } else { tr.objSince = nil }
 
+        // 되풀이: 사람이 이끄는 동안(과 끝나고 3초)은 세지 않음 — 0.14.11 로그의 pet_head·pet_chin·pet_sit_lean·tug·hunt 되풀이는 모두 사람이 쓰다듬거나 흔든 것
+        if s.userLed { tr.ledUntil = t + 3 }
+        let led = t <= tr.ledUntil
+        if led { tr.trans.removeAll(); tr.clipStarts.removeAll() }
         // 되풀이 ① 같은 일·단계 바뀜
         if key != tr.key {
-            tr.trans.append((t: t, k: tr.key + "→" + key))
+            if !led { tr.trans.append((t: t, k: tr.key + "→" + key)) }
             tr.key = key; tr.keySince = t; tr.keyPos = s.pos
         }
         tr.trans.removeAll { t - $0.t > AnomalyWatch.loopKeyWin }
@@ -218,7 +225,7 @@ final class AnomalyWatch {
         }
         // 되풀이 ② 같은 동작을 자꾸 새로 시작 (걸음·자세는 뺌)
         if s.clip != tr.clip {
-            if s.gait == nil && s.clip != s.posture { tr.clipStarts.append((t: t, c: s.clip)) }
+            if s.gait == nil && s.clip != s.posture && !led { tr.clipStarts.append((t: t, c: s.clip)) }
             tr.clip = s.clip
         }
         tr.clipStarts.removeAll { t - $0.t > AnomalyWatch.loopClipWin }
@@ -269,7 +276,8 @@ final class AnomalyWatch {
                 if !a.touchOK && !b.touchOK && !(a.held && b.held) && d > AnomalyWatch.overlapDepth {
                     if pairSince[pk] == nil { pairSince[pk] = t }
                     if t - pairSince[pk]! >= AnomalyWatch.overlapHold {
-                        let ctx = "\(a.name) \(a.held ? "안김" : a.ctx) / \(b.name) \(b.held ? "안김" : b.ctx)"
+                        let dh = Int((abs(a.pos.y - b.pos.y) * 100).rounded())
+                        let ctx = "\(a.name) \(a.held ? "안김" : a.ctx) / \(b.name) \(b.held ? "안김" : b.ctx)\(dh >= 5 ? " · 높이 차 \(dh)cm" : "")"
                         mark(.overlap, a.name + "·" + b.name, t: t, v: d, ctx: ctx, note: "", &out, pets: [a.name, b.name])
                     }
                 } else { pairSince[pk] = nil }

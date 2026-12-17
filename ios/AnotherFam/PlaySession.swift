@@ -1513,12 +1513,19 @@ final class PlaySession {
         // (테마가 켜질 때 한 번만 숨겨서, 그 뒤에 생긴 것은 숨겨지지 않았음). 손에 드는 것(간식·봉투·건강 관리)은 산책 중에도 씀
         if hiddenForWalk && (kindProbe.kind == .fixed || kindProbe.kind == .toy || PlaySession.keepOut.contains(item)) { return "산책 중엔 꺼내 둘 수 없어요 — 산책을 마친 뒤에 꺼내 주세요" }
         if key == "foodbag" {
-            if let b = prop("foodbag") { if !foodId.isEmpty { b.foodId = foodId }; return nil }
+            // 0.14.12: 사료는 한 봉지씩 — 다른 사료를 꺼내면 손에 있던 봉지는 넣고(남은 끼는 그대로) 새 봉지를 꺼냄.
+            // 전엔 꺼내 둔 봉지의 이름표만 바꿔, 한 봉지에서 여러 사료가 나왔음
+            if let b = prop("foodbag") {
+                if foodId.isEmpty || b.foodId == foodId { return nil }
+                if b.heldBy != nil { sfx("foodbag", .deny, on: b.entity); return nil }      // 손에 든 봉지는 그대로 (놓은 뒤 바꿈)
+                sfx("foodbag", .putAway, at: b.pos)
+                removeProp(b)
+            }
             if foodId.isEmpty {
                 let age = cardPet?.age() ?? 60
                 foodId = Catalog.foodFor(age, cardPet?.breed.kind ?? .dog).first(where: { !Catalog.isFormula($0) && home.count($0) > 0 }) ?? ""
             }
-            guard !foodId.isEmpty else { return "맞는 사료가 없어요" }
+            guard !foodId.isEmpty, home.openCan(foodId, per: Catalog.perCan(foodId)) else { return "맞는 사료가 없어요" }
             kindProbe.foodId = foodId
         } else if key == "litterbag" {
             // 붓는 동안 한 포를 씀 (pourLitter)
@@ -1535,8 +1542,13 @@ final class PlaySession {
             if props.contains(where: { $0.id == key }) { return "이미 꺼내 두었어요" }
             // 0.13.84: 한 번 사면 계속 쓰는 것(발톱깎이)은 줄지 않음
             if Catalog.item(item)?.permanent == true { guard home.has(item) else { return "없어요" } }
+            else if Catalog.useKind(item) == .can { guard home.openCan(item, per: Catalog.perCan(item)) else { return "남은 것이 없어요" } }      // 0.14.12 한 통: 쓸 때마다 줄어듦
             else { guard home.use(item) else { return "남은 것이 없어요" } }
         } else if props.contains(where: { $0.id == key }) { return "이미 꺼내 두었어요" }
+        else if Catalog.useKind(item) == .can {
+            // 0.14.12 한 통(샴푸): 뜯은 통이 비었으면 새 통을 뜯어 꺼냄
+            guard home.openCan(item, per: Catalog.perCan(item)) else { return "남은 것이 없어요" }
+        }
         // 손에 쥘 것은 오른손 앞 아래에 (0.5.0: 바로 앞 가슴 높이라 강아지 위 카드와 겹쳐 보였음)
         // 손이 보이면 그 손 바로 위에 띄워 잡기 쉽게 (0.9: 작은 간식을 공중에서 잡기 어려웠음)
         // 0.13.44: 손이 보이면 손바닥 바로 위에 띄웠는데, 꺼내기 버튼을 누른 손은 보관함 판 앞(눈높이·가까이)에 있어 패드처럼 큰 것이
@@ -1570,6 +1582,31 @@ final class PlaySession {
         DispatchQueue.main.asyncAfter(deadline: .now() + 3) { e.removeFromParent() }
     }
 
+    /// 0.14.12 물건 소리 (어느 때 어떤 소리인지는 Catalog.sound 한 곳에서 — 글 알림 대신)
+    func sfx(_ id: String, _ w: Catalog.SoundAt, on e: Entity) {
+        let (n, g) = Catalog.sound(id, w)
+        SoundBank.shared.play(n, on: e, gain: g)
+    }
+    func sfx(_ id: String, _ w: Catalog.SoundAt, at q: SIMD3<Float>) {
+        let e = Entity()
+        e.position = q
+        root.addChild(e)
+        sfx(id, w, on: e)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { e.removeFromParent() }
+    }
+    /// 한 통 물건의 보관함 열쇠 (사료 봉지는 든 사료, 그 밖엔 물건 이름) — 한 통이 아니면 nil
+    func canKey(_ p: Prop) -> String? {
+        let k = p.id == "foodbag" ? p.foodId : p.item
+        return !k.isEmpty && Catalog.useKind(k) == .can ? k : nil
+    }
+    /// 0.14.12 (4): 카드의 밥·물 단추를 쓸 수 없는 때 — 산책·탐험 중인 그 팸, 또는 가상 세계(산책 테마·탐험)라 집 그릇을 꺼낼 수 없을 때
+    func feedBlocked(_ pid: String) -> Bool {
+        guard outPid != nil else { return false }
+        return pid == outPid || virtualOut
+    }
+    /// 가상 세계(산책 테마·탐험)에 나가 있음 — 집 물건(바닥 물건·장난감)을 꺼낼 수 없음
+    var virtualOut: Bool { (walkPid != nil && walkPlace != .real) || explorePid != nil }
+
     func putBack(_ id: String) {
         commitHome()
         let item = Own.item(id)
@@ -1579,8 +1616,9 @@ final class PlaySession {
         if item == "bag" { keys = ["bag"] }
         if item == "litter" { keys = ["litterbag"] }
         for p in props.filter({ keys.contains($0.id) }) {
-            itemSound(p.item, at: p.pos)
-            if Catalog.isTreat(p.id) || (p.id == "padsheet" && !p.used) || (p.id == "bag" && !p.used) || (Prop.careItems.contains(p.item) && !p.used && Catalog.item(p.item)?.permanent != true) {
+            sfx(p.item, .putAway, at: p.pos)
+            // 0.14.12: 한 통(사료·샴푸·치약·귀 세정제)은 꺼낼 때 줄지 않으므로 넣어도 돌려받지 않음 — 뜯은 통에 남은 번은 그대로 (다음에 이어 씀)
+            if Catalog.isTreat(p.id) || (p.id == "padsheet" && !p.used) || (p.id == "bag" && !p.used) || (Prop.careItems.contains(p.item) && !p.used && Catalog.useKind(p.item) != .can && Catalog.item(p.item)?.permanent != true) {
                 let inv = p.id == "padsheet" ? "pad" : p.item
                 home.inv[inv] = home.count(inv) + 1
             }
@@ -2009,18 +2047,18 @@ final class PlaySession {
         switch p.base {
         // 그릇 탭: 봉지·물병을 저절로 꺼내지 않고 하는 법만 알려 줌 (0.10.2 요청 — 도구는 보관함에서 꺼냄)
         // 0.13.98: 양·쓴 횟수는 물건 모양(사료 더미·물 높이·패드 얼룩과 모서리 점·모래 덩어리)으로 보이므로 탭해도 알림을 띄우지 않음 —
-        // 모양으로 알 수 없는 것(아직 젖만 먹음 · 채울 것이 하나도 없음)만 짧게
+        // 모양으로 알 수 없는 것(아직 젖만 먹음 · 채울 것이 하나도 없음)만 짧게. 0.14.12: 그때 '안 됨' 소리도 함께 (상점 안내는 소리로 전할 수 없어 글은 남김)
         case "bowl_food":
-            if baby { toast("\(nm)아직 젖만 먹어요") }
-            else if p.fill < 0.95 && !isOut("foodbag") && !Catalog.foodFor(o?.age() ?? 60, o?.breed.kind ?? .dog).contains(where: { !Catalog.isFormula($0) && home.count($0) > 0 }) { toast("사료가 없어요 · 상점에서 살 수 있어요") }
+            if baby { sfx(p.item, .deny, on: p.entity); toast("\(nm)아직 젖만 먹어요") }
+            else if p.fill < 0.95 && !isOut("foodbag") && !Catalog.foodFor(o?.age() ?? 60, o?.breed.kind ?? .dog).contains(where: { !Catalog.isFormula($0) && home.count($0) > 0 }) { sfx(p.item, .deny, on: p.entity); toast("사료가 없어요 · 상점에서 살 수 있어요") }
         case "bowl_water":
-            if baby { toast("\(nm)아직 젖만 먹어요") }
+            if baby { sfx(p.item, .deny, on: p.entity); toast("\(nm)아직 젖만 먹어요") }
         case "pad":
-            if (home.padTears > 0 || p.padUsed >= 3) && home.count("pad") == 0 && !isOut("padsheet") { toast("새 패드가 없어요 · 상점에서 살 수 있어요") }
+            if (home.padTears > 0 || p.padUsed >= 3) && home.count("pad") == 0 && !isOut("padsheet") { sfx(p.item, .deny, on: p.entity); toast("새 패드가 없어요 · 상점에서 살 수 있어요") }
         case "litterbox":
-            if home.litterUses == 0 && home.count("litter") == 0 && !isOut("litterbag") { toast("고양이 모래가 없어요 · 상점에서 살 수 있어요") }
-        case "poop": if home.count("bag") == 0 && !isOut("bag") { toast("배변 봉투가 없어요 · 상점에서 살 수 있어요") }
-        case "pee": if home.count("pad") == 0 && !isOut("padsheet") { toast("닦을 패드가 없어요 · 상점에서 살 수 있어요") }
+            if home.litterUses == 0 && home.count("litter") == 0 && !isOut("litterbag") { sfx(p.item, .deny, on: p.entity); toast("고양이 모래가 없어요 · 상점에서 살 수 있어요") }
+        case "poop": if home.count("bag") == 0 && !isOut("bag") { sfx(p.item, .deny, on: p.entity); toast("배변 봉투가 없어요 · 상점에서 살 수 있어요") }
+        case "pee": if home.count("pad") == 0 && !isOut("padsheet") { sfx(p.item, .deny, on: p.entity); toast("닦을 패드가 없어요 · 상점에서 살 수 있어요") }
         default: break
         }
         publish()
@@ -2372,9 +2410,7 @@ final class PlaySession {
                 let m = handFrame(h) * p.grabRel.matrix
                 p.entity.setTransformMatrix(m, relativeTo: nil)
                 if let load = boxLoad[i] { for t in load where t.p.heldBy == nil && !t.p.inMouth { t.p.entity.setTransformMatrix(m * t.rel, relativeTo: nil) } }
-                if p.id == "shampoo", let d = dogs.first(where: { $0.foam <= 0 && simd_distance(p.pos, $0.headWorld) < 0.22 * $0.entity.scale.x + 0.08 }) {
-                    if home.use("shampoo") { d.foam = 1; toast("손으로 문질러 주세요"); SoundBank.shared.play("rustle", on: p.entity, gain: -14) }
-                }
+                if p.id == "shampoo" { shampooTouch(p) }
             } else if grab && !wasGrab[i] {
                 // 쥔 자리가 물건 겉에 닿을 만큼 가까울 때만 잡힘 (멀리서는 안 잡힘).
                 // 바닥에 놓아 둔 것(담요·그릇…)은 엄지·검지로 집을 때만, 강아지를 만지는 손·강아지가 올라가 있는 잠자리는 안 잡힘
@@ -2527,6 +2563,19 @@ final class PlaySession {
             publish()
             return
         }
+        // 0.14.12 한 통 (사료 봉지·샴푸·치약·귀 세정제): 다 쓴 통은 놓으면 휴지통으로. 남았으면 아래에서 바닥으로 떨어져 그대로 (넣기 전까지 여러 팸에게 이어 씀)
+        if let ck = canKey(p), home.left(ck) == 0 {
+            p.showStream(nil, nil, water: false)
+            discard(p)
+            publish()
+            return
+        }
+        // 0.14.12 다 부은 모래 봉지도 빈 봉투처럼 휴지통으로 (전엔 다 부으면 손에서 그냥 사라졌음)
+        if p.id == "litterbag" && p.used {
+            discard(p)
+            publish()
+            return
+        }
         if p.id == "padsheet" || p.id == "bag" {
             if p.used {
                 // 닦은 패드·채운 봉투는 놓으면 그 아래에 작은 휴지통이 나타나 그 안으로 버려짐 (0.12.8: 예전엔 그냥 사라졌음)
@@ -2549,6 +2598,7 @@ final class PlaySession {
         }
         p.thrownAt = now
         p.releasePos = p.pos
+        p.dropWatch = 1                  // 0.14.12: 바닥에 닿으면 떨어지는 소리 (dropSounds)
         p.chaseSent = sp > 1.1
         // 0.13.67 장난감 시나리오 다시: 전엔 놓는 순간 '가장 하고 싶어 하는 한 팸'을 골라 무조건 맡겼는데, 그 팸이 하필 공을 든 손을 보며
         // 엉덩이를 들고 조르던 팸이라 그 자세가 안 풀려 움직이지 못했고, 나머지는 아예 반응하지 않았음.
@@ -2561,6 +2611,19 @@ final class PlaySession {
     }
 
     // MARK: 손에 든 도구 (0.10.0) — 봉지·물병을 그릇 위에서 기울여 붓기, 패드로 오줌 닦기, 봉투로 똥 줍기
+    /// 0.14.12: 놓은 물건이 떨어져 바닥(가구 위)에 닿는 순간 소리 — 아래로 떨어지던 것이 멈추거나 튀어 오르면 닿은 것 (한 번만)
+    private func dropSounds() {
+        for p in props where p.dropWatch > 0 {
+            if p.heldBy != nil || p.inMouth { p.dropWatch = 0; continue }
+            let vy = p.velocity.y
+            if p.dropWatch == 1 {
+                if vy < -0.6 { p.dropWatch = 2 } else if now - p.thrownAt > 3 { p.dropWatch = 0 }
+                continue
+            }
+            if vy > -0.1 { p.dropWatch = 0; sfx(p.item, .drop, on: p.entity) }
+        }
+    }
+
     private func toolsWork(_ dt: Float) {
         let fy = room.floorY ?? 0
         for p in props where p.heldBy != nil {
@@ -2572,6 +2635,7 @@ final class PlaySession {
             default: if Prop.careItems.contains(p.item) { careWork(p, dt) }
             }
         }
+        dropSounds()
         animateChores(dt)
         animateHeals(dt)
         // 낚싯대: 끝에 달린 깃털이 줄에 매달려 흔들림 (손에 들었든 바닥에 놓였든)
@@ -2864,6 +2928,7 @@ final class PlaySession {
 
     /// 모래 봉지를 모래 화장실 위에서 기울이면 새 모래로 바뀜 (한 포를 다 부으면 8번)
     private func pourLitter(_ p: Prop, _ dt: Float) {
+        guard !p.used else { return }                          // 0.14.12: 다 부은 봉지 — 놓으면 휴지통으로
         let up = p.entity.convert(direction: SIMD3<Float>(0, 1, 0), to: nil)
         let tilt = acos(min(1, max(-1, up.y)))
         let mouth = p.entity.convert(position: p.spout, to: nil)
@@ -2876,7 +2941,11 @@ final class PlaySession {
         let l = box.entity.convert(position: land, from: nil)
         let h = mouth.y - box.pos.y
         guard abs(l.x) < 0.2 && abs(l.z) < 0.15 && h > 0.05 && h < 0.7 else { p.showStream(nil, nil, water: false); tools.litterT = 0; return }
-        guard home.count("litter") > 0 else { p.showStream(nil, nil, water: false); tell("고양이 모래가 다 떨어졌어요"); return }
+        guard home.count("litter") > 0 else {
+            p.showStream(nil, nil, water: false)
+            if now > tools.denyAt { tools.denyAt = now + 1.5; sfx("litter", .deny, on: p.entity) }       // 0.14.12: 글 대신 '안 됨' 소리
+            return
+        }
         p.showStream(mouth, land, water: false, litter: true, v0: v0, dt: dt)
         if now > tools.soundAt { tools.soundAt = now + 0.55; SoundBank.shared.play("kibble", on: box.entity, gain: -14) }
         tools.litterT += dt
@@ -2887,8 +2956,8 @@ final class PlaySession {
             for i in fam.pets.indices { fam.pets[i].litterUses = home.litterUses }
             fillFromState(box)
             p.showStream(nil, nil, water: false)
-            removeProp(p)
-            SoundBank.shared.play("rustle", on: box.entity, gain: -14)
+            p.used = true                                       // 0.14.12: 빈 봉지는 손에 남고, 놓으면 휴지통으로 (전엔 손에서 그냥 사라짐)
+            sfx("litter", .done, on: box.entity)
             saveLayout()
             publish()
         }
@@ -2915,7 +2984,7 @@ final class PlaySession {
         }
         guard let b = bowl, b.fill < 0.999 else {
             p.showStream(nil, nil, water: water)
-            if bowl == nil { tools.fullTold = false }
+            if bowl == nil { tools.fullTold = false; tools.pourDenied = false }
             return
         }
         let oi = ownerPet(b).flatMap { idx($0.id) }
@@ -2925,18 +2994,23 @@ final class PlaySession {
             else if let i = oi { fam.pets[i].waterBowl = b.fill }
         } else {
             if tools.credit <= 0.0001 {
-                let age = oi.map { fam.pets[$0].age() } ?? 365
                 let kd = oi.map { fam.pets[$0].breed.kind } ?? .dog
                 // 0.13.55: 봉지 사료가 그 그릇 주인 종류에 맞지 않으면(강아지 사료를 고양이 그릇에) 붓지 않음 — 그 팸 사료 봉지를 따로 꺼내야 함.
                 // (전엔 맞는 사료로 몰래 바꿔 부어, 한 봉지로 강아지·고양이 그릇을 다 채울 수 있었음. 같은 종끼리는 같은 사료라 그대로)
+                // 0.14.12: 글 대신 '안 됨' 소리 (기울이기를 멈췄다 다시 기울이면 또)
                 if !p.foodId.isEmpty, let kinds = Catalog.item(p.foodId)?.kinds, !kinds.contains(kd) {
                     p.showStream(nil, nil, water: false)
-                    if !tools.fullTold { tools.fullTold = true; tell(kd == .cat ? "강아지 사료예요 · 고양이 사료를 꺼내 주세요" : "고양이 사료예요 · 강아지 사료를 꺼내 주세요") }
+                    if !tools.pourDenied { tools.pourDenied = true; sfx("foodbag", .deny, on: p.entity) }
                     return
                 }
-                let fits = !p.foodId.isEmpty && home.count(p.foodId) > 0
-                let fid = fits ? p.foodId : (Catalog.foodFor(age, kd).first(where: { !Catalog.isFormula($0) && home.count($0) > 0 }) ?? "")
-                guard !fid.isEmpty, home.use(fid) else { p.showStream(nil, nil, water: false); tell("사료가 다 떨어졌어요"); return }
+                // 0.14.12 한 봉지: 이 봉지에 든 사료만, 봉지에 남은 끼만큼 — 다 비면 '안 됨' 소리, 놓으면 휴지통 (새 봉지는 다시 꺼냄).
+                // 전엔 봉지 사료가 떨어지면 보관함의 다른 사료로 몰래 바꿔 부었고, 봉지 크기와 상관없이 보관함이 빌 때까지 나왔음
+                let fid = p.foodId
+                guard !fid.isEmpty, home.useOpen(fid) else {
+                    p.showStream(nil, nil, water: false)
+                    if !tools.pourDenied { tools.pourDenied = true; sfx("foodbag", .deny, on: p.entity) }
+                    return
+                }
                 if let i = oi { fam.pets[i].foodKind = fid }
                 tools.credit = 1                       // 한 끼 = 빈 그릇 하나 가득
             }
@@ -3004,8 +3078,29 @@ final class PlaySession {
     // MARK: 건강 관리 (0.13.9) — 보관함에서 그 팸 몫으로 꺼낸 것을 손에 들고 그 팸에게 직접 씀
     /// 주사·청진기는 몸에 대고 잠깐, 물티슈는 몸에·칫솔은 입에 대고 문지르고, 약은 입에 대면 받아먹음.
     /// 다 쓰면 팸 둘레에 초록 십자가 피어오르고(건강이 좋아짐) 건강 고리가 오름. 그 물건이 필요 없는 팸(때가 아님·종류가 다름)에겐 아무 일도 없음
+    /// 0.14.12 (5): 거품 샴푸는 병이 팸 몸(털 겉)에 닿을 때 그 한 팸에게만 — 전엔 손에 든 병이 머리에서 30cm 남짓 안에 들어온 팸이면
+    /// 누구든(병을 옮기는 길에 스친 곁 팸까지) 거품이 나고 한 번씩 줄었음 (형선: 도카에게 썼는데 곁의 타샤에게도 발림 — 앱 문제).
+    /// 같은 팸에 대고 있는 동안은 한 번만, 몸에서 뗐다가 다시 대야 다음 팸에게. 통이 비었으면 '안 됨' 소리
+    @ObservationIgnored private var shampooAt: String?
+    private func shampooTouch(_ p: Prop) {
+        let touching = dogs.filter { $0.entity.isEnabled && $0.nearBody(p.pos, pad: 0) }
+        guard let d = touching.min(by: { simd_distance(p.pos, $0.pos) < simd_distance(p.pos, $1.pos) }) else { shampooAt = nil; return }
+        guard shampooAt != d.pid else { return }
+        shampooAt = d.pid
+        if d.foam > 0 { return }                         // 이미 거품 — 손으로 문지르면 됨
+        guard home.useOpen("shampoo") else { sfx("shampoo", .deny, on: p.entity); return }
+        d.foam = 1
+        sfx("shampoo", .apply, on: p.entity)
+        publish()
+    }
+
+    /// 건강 관리 물건을 팸에게 씀. 0.14.12 쓰임 갈래 (Catalog.useKind):
+    /// 비소모품(발톱깎이) = 넣기 전까지 그대로, 여러 팸에게 이어 씀 · 한 통(치약·귀 세정제) = 통에 남은 번만큼 여러 팸에게 이어 씀 ·
+    /// 패키지(물티슈·주사기·검진 도구) = 한 번 쓰면 끝(놓으면 휴지통) · 남는 것 없는 패키지(약) = 먹이면 사라짐.
+    /// 안 될 때(필요 없는 팸·빈 통)는 글 대신 '안 됨' 소리 한 번 (같은 팸에 대고 있는 동안은 한 번만)
     private func careWork(_ p: Prop, _ dt: Float) {
         guard !p.used, let hi = p.heldBy else { return }
+        let use = Catalog.useKind(p.item)
         let tip = p.entity.convert(position: p.careTip, to: nil)
         let mouth = Prop.careMouth.contains(p.item)
         let atHead = mouth || p.item == "earclean"            // 귀 세정제는 머리(귀)에 (0.13.84)
@@ -3013,11 +3108,12 @@ final class PlaySession {
             d.entity.isEnabled && (atHead ? simd_distance(tip, d.headWorld) < 0.10 * d.entity.scale.x + 0.05 : d.nearBody(tip, pad: 0.03))
         }
         if tools.careOf != p.uid { tools.careOf = p.uid; tools.careT = 0 }
-        guard let d = near, let st = fam.pets.first(where: { $0.id == d.pid }) else { return }
-        guard Care.needs(p.item, st) else {
-            // 필요 없는 팸: 물건은 그대로 두고 이유를 한 번 알림 (같은 물건·같은 팸엔 다시 안 알림)
-            let k = p.uid + "|" + st.id
-            if tools.careTold != k { tools.careTold = k; toast(Care.whyNot(p.item, st)) }
+        guard let d = near, let st = fam.pets.first(where: { $0.id == d.pid }) else { tools.careTold = ""; return }
+        let k = p.uid + "|" + st.id
+        if tools.careOn != st.id { tools.careOn = st.id; tools.careT = 0 }          // 다른 팸으로 옮기면 처음부터
+        guard Care.needs(p.item, st), use != .can || home.left(p.item) > 0 else {
+            // 필요 없는 팸·빈 통: 물건은 그대로 두고 '안 됨' 소리 한 번 (0.14.12 — 전엔 까닭을 글로 띄웠음). 떼었다 다시 대면 또
+            if tools.careTold != k && now > tools.denyAt { tools.careTold = k; tools.denyAt = now + 1.2; sfx(p.item, .deny, on: p.entity) }
             return
         }
         let rub = p.item == "wipes" || p.item == "toothpaste" || p.item == "earclean"
@@ -3031,9 +3127,14 @@ final class PlaySession {
         let need: Float = mouth && !rub ? 0.25 : (rub ? 1.2 : (p.item == "checkup" ? 1.5 : 0.7))
         guard tools.careT >= need else { return }
         tools.careT = 0
-        p.used = true
+        switch use {
+        case .durable: break                               // 발톱깎이: 그대로 다음 팸에게
+        case .can: guard home.useOpen(p.item) else { return }       // 치약·귀 세정제: 통에서 한 번
+        case .pack, .packGone: p.used = true
+        }
         d.cared(p.item)
         careFX(d, kind: p.item == "wipes" || p.item == "earclean" ? 2 : (p.item == "toothpaste" ? 1 : 0))
+        if use == .can { sfx(p.item, .apply, on: p.entity) }
         if mouth && !rub { removeProp(p) }                 // 약은 받아먹음
         publish()
     }

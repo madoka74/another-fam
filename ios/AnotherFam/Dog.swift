@@ -55,6 +55,7 @@ final class Dog {
     var perchedAt: SIMD3<Float>? { onPerch?.center }
     private var vy: Float = 0
     private var nextVoice: Double = 0
+    private var mealFailUntil: Double = 0         // 0.14.12: 그릇 곁까지 못 간 뒤 스스로 다시 안 가는 때까지
     private var nextFidget: Double = 0
     private var nextChat: Double = 0                 // 혼잣소리 (가만있을 때도 소리를 냄)
     private var idleFidgetAt: Double = 0
@@ -1379,7 +1380,10 @@ final class Dog {
             return
         }
         lieTurn = nil
-        push += sp.push
+        // 0.14.12: 자세가 바뀌는 중(선 채→엎드림 등)이나 짧은 동작(냄새 맡기 등)을 하는 동안은 물건에 밀어내지 않음 — 그동안 초당 15cm로
+        // 발 없이 밀려, 엎드리던 도카가 18cm·산책 중 냄새 맡던 도카가 13cm 미끄러졌음(0.14.11 로그). 동작이 끝나면 위 '누운 채 묻힘'
+        // 처리(몸 틀기·일어서기)나 걸어서 비키기가 맡음. 다른 팸과 겹침은 그대로 떼어 놓음
+        if !anim.busy { push += sp.push }
         for p in s.props where p.heldBy == nil && !p.inMouth && p.id == "poop" {
             let c = SIMD2<Float>(p.pos.x, p.pos.z)
             let ab = b - a
@@ -3364,14 +3368,14 @@ final class Dog {
         // 배고프거나 목마른데 그릇에 있으면 먹고 나서 잠 (0.9: 밤엔 그릇에 사료가 가득해도 굶은 채 계속 잤음)
         let foodThere = (s.own("bowl_food", pid)?.fill ?? 0) > 0.05, waterThere = (s.own("bowl_water", pid)?.fill ?? 0) > 0.05 && age >= 21
         if sleepy && !(p.food < 0.45 && foodThere) && !(p.water < 0.45 && waterThere) { p.asleep = true; pet = p; sleepTries = 0; begin(.sleep); return }
-        if p.food < 0.5, let b = s.own("bowl_food", pid) {
+        if p.food < 0.5, now > mealFailUntil, let b = s.own("bowl_food", pid) {
             if b.fill > 0.05 { target = b; begin(.eat); return }
             if p.food < 0.3 && now > nextVoice { nextVoice = now + 25; target = b; begin(.eat); return }       // 빈 그릇 앞에서 조름
         }
         // 흐르는 물그릇 (0.13.84): 있으면 거기서 — 흐르는 물을 좋아해 더 일찍(고양이 62%·강아지 55%) 마시러 감 (고양이가 물을 더 마시게 하는 까닭)
         if p.water < (cat ? 0.62 : 0.55), age >= 21, let f = s.props.first(where: { $0.base == "fountain" && $0.heldBy == nil && $0.fill > 0.05 }),
            simd_distance(f.pos, pos) < 8, !others.contains(where: { $0.act == .drink && $0.drinkingFrom === f }) { target = f; begin(.drink); return }
-        if p.water < 0.5, let b = s.own("bowl_water", pid), b.fill > 0.05, age >= 21 { target = b; begin(.drink); return }
+        if p.water < 0.5, now > mealFailUntil, let b = s.own("bowl_water", pid), b.fill > 0.05, age >= 21 { target = b; begin(.drink); return }
         // 0.13.85: 목마른데 물그릇이 비었으면 밥그릇처럼 빈 그릇 앞에 가서 코로 밀고 사람을 보며 조름 (전엔 그냥 사람에게 와서 낑낑만)
         if p.water < 0.3, age >= 21, now > nextVoice, let b = s.own("bowl_water", pid), b.fill <= 0.05,
            !s.props.contains(where: { $0.base == "fountain" && $0.fill > 0.05 }) { nextVoice = now + 25; target = b; begin(.drink); return }
@@ -4121,7 +4125,9 @@ final class Dog {
             if found == nil, nudgeBowl(b, rim) != nil { return }
             let stand = found ?? (bc - SIMD2<Float>(d.x, d.z) / l * rim)
             let r = travel(dt, to: stand, reach: 0.05, fast: pet.food < 0.3 ? 1 : 0)
-            if r == -1 { begin(.idle, for: 3); return }
+            // 0.14.12: 그릇 곁까지 못 가면 20초 동안은 스스로 다시 그 그릇에 가지 않음 — 전엔 3초 쉬고 곧 다시 가다 막히길 되풀이
+            // (0.14.11 로그: 도카 'eat 0→idle 0 8번/60초', 48초). 사람이 부어 주면(foodComing) 그대로 다시 감
+            if r == -1 { mealFailUntil = s.now + 20; begin(.idle, for: 3); return }
             if r == 1 { phase = 1 }
         case 1:
             if !face(b.pos, dt, rate: 3) { return }
@@ -4644,7 +4650,17 @@ final class Dog {
             tugBite = nil; tugGait = nil
             if anim.moving { anim.setGait(nil) }
             anim.stop()
-            if phase == 1, let t = target, t.heldBy == nil { grab(t); target = t; act = .toy; phase = 2; until = s.now + 3; anim.hold("shake_toy"); return }
+            // 0.14.12 (6): 물고 당기던 장난감을 사람이 놓았을 때 — 입이 실제로 그 장난감에 닿아 있고 그냥 놓은 것(던지지 않음)일 때만 물고 있음.
+            // 전엔 30cm 안이면 놓는 순간 무조건 입으로 붙여(옮겨 오는 시간도 없이) 가까이 있는 팸에게 던진 장난감이 날아가지 않고 바로 입에
+            // '자석처럼' 붙었음. 던졌으면 날아가게 두고, 이 팸은 그대로 쫓아감(물어 오기)
+            if phase == 1, let t = target, t.heldBy == nil, !t.inMouth {
+                let thrown = s.now - t.thrownAt < 0.6 && t.throwSpeed > 1.1
+                if !thrown && simd_distance(t.bitePoint(from: pos), mouthWorld) < 0.05 + 0.04 * g {
+                    carryFrom = t.pos; carryBlend = 0
+                    grab(t); target = t; act = .toy; phase = 2; until = s.now + 3; anim.hold("shake_toy"); return
+                }
+                if thrown && !cat && s.claim(t, pid) { target = t; begin(.fetch); return }
+            }
             begin(.idle, for: 1)
             return
         }
@@ -5354,6 +5370,7 @@ final class Dog {
         guard let pc = list.first(where: inside) else { seatFallback("툭툭: 두드린 곳에 올라설 면을 못 찾음"); return }
         guard canClimb(pc, fy) else { seatFallback("툭툭: 그 자리는 못 오를 높이"); return }
         if pc.lap {
+            if lapTaken(pc) { seatFallback("툭툭: 무릎에 다른 팸"); return }
             onPerch = nil; perchGoal = pc; perchAim = SIMD3<Float>(q.x, pc.center.y, q.z)
             begin(.perch)
             dbg("툭툭: 무릎 위로")
@@ -5388,6 +5405,7 @@ final class Dog {
         var lapNote: String
         if let lap = s.lapPerch {
             if !canClimb(lap, fy) { lapNote = " (무릎은 못 오를 높이)" }
+            else if lapTaken(lap) { lapNote = " (무릎에 다른 팸)" }
             else if Float.random(in: 0..<1) < (cat ? 0.75 : (cocker ? 0.45 : 0.65)) {
                 perchGoal = lap; perchAim = nil
                 begin(.perch)
@@ -5835,6 +5853,13 @@ final class Dog {
             if pc.lap {
                 let inset: Float = min(hl, 0.30)
                 toP = SIMD3<Float>(pos.x + dir.x * inset, pc.center.y, pos.z + dir.y * inset)
+                // 0.14.12 (2): 무릎에 다른 팸이 있으면 오르지 않음 (내 곁으로)
+                if lapTaken(pc) || !landFree(toP) {
+                    dbg("오르기: 무릎에 다른 팸이 있어 그만둠")
+                    perchGoal = nil; perchAim = nil; perchCalled = false
+                    begin(.come); phase = 0
+                    return
+                }
             } else {
                 // 0.13.31: 면 가장자리에서 몸 길이 반 + 10cm 안쪽에 내려앉음 (예전엔 가장자리 앞 바닥에서 30cm 만 들어가, 면 경계에 반쯤 걸쳤음).
                 // 네 발이 다 면 위인지 스캔 면으로 확인해 모자라면 더 안쪽으로
@@ -5887,6 +5912,11 @@ final class Dog {
                 badPerches.append((pc.center, s.now + 300)); onPerch = nil; perchGoal = nil; perchAim = nil; begin(.idle, for: 0.5); return
             }
             if !turnTo(toP, dt, tol: 0.25, giveUp: actT > 6) { return }
+            // 0.14.12 (2): 뛰기 바로 전에 내려앉을 자리를 한 번 더 — 돌아서는 사이 다른 팸이 그 자리로 왔을 수 있음 (계단 칸은 칸이 좁아 따로 안 봄)
+            if pc.stair == 0 && !landFree(toP) {
+                dbg("오르기: 뛰기 직전 내려앉을 자리에 다른 팸")
+                perchGoal = nil; perchAim = nil; perchCalled = false; begin(.idle, for: 1.5); return
+            }
             if pos.y - (s.room.floorY ?? pos.y) < 0.1 { floorRef = xz }     // 0.13.81: 바닥에서 뛰어오른 자리 — 내려앉을 바닥이 이어져 있는지 볼 기준
             playHop(toP.y - pos.y)
             phase = 3; actT = 0
@@ -6431,6 +6461,14 @@ final class Dog {
         jumpDown(toward: f + az * 0.35)
     }
     /// 그 자리에 다른 팸이 없는지 (같은 높이 둘레)
+    /// 0.14.12 (2): 무릎 자리에 다른 팸이 이미 있는지 (안긴 팸 포함 — 무릎 위에 안고 있을 수 있음). 전엔 무릎으로 오를 때 다른 팸을 보지 않아,
+    /// 무릎에서 쓰다듬받던 도카 위로 깨몽이 그대로 뛰어올라 18~19cm 겹친 채 10~18초 있었음 (0.14.11 기기 기록)
+    func lapTaken(_ lap: Perch) -> Bool {
+        others.contains { o in
+            o.entity.isEnabled && abs(o.pos.y - lap.center.y) < 0.2
+                && simd_distance(o.xz, SIMD2<Float>(lap.center.x, lap.center.z)) < 0.2 * o.size + 0.17 * size + 0.05
+        }
+    }
     private func landFree(_ q: SIMD3<Float>) -> Bool {
         // 온실 작업대 토분은 피해 내려앉음 (0.13.64). 0.13.70: 몸 길이까지 — 전엔 몸 가운데만 재서(반지름 10cm×크기+4cm) 뛰어든 쪽으로
         // 길게 놓인 몸 앞·뒤 1/3 이 토분과 겹쳤음. 뛰는 방향(지금 자리 → 내려앉을 곳)으로 놓일 몸의 앞·가운데·뒤를 봄
@@ -6439,7 +6477,12 @@ final class Dog {
         for k: Float in [-0.15, 0, 0.13] {
             if s.walkWorld?.nearPot(SIMD3<Float>(q.x + jd.x * k * g, q.y, q.z + jd.y * k * g), 0.06 * g + 0.03) ?? false { return false }
         }
-        for o in others where o.act != .held && abs(o.pos.y - q.y) < 0.15 {
+        // 0.14.12 (2): 같은 높이(15cm 안)만 보던 것을 '몸 높이 띠가 겹치는 팸'까지 — 소파 가장자리 아래 바닥에 선 큰 팸의 머리·등이
+        // 내려앉을 자리 높이까지 올라와 있으면 그 위로 내려앉지 않음 (이상 동작 감시가 겹침을 세는 기준과 같음: 띠가 3cm 넘게 겹침)
+        // 안긴 팸은 내려앉을 자리 높이에서 몸 띠가 겹칠 때만 (무릎 위에 안긴 팸 위로 내려앉지 않게)
+        for o in others where o.entity.isEnabled {
+            let band = min(q.y + 0.28 * size, o.pos.y + 0.28 * o.size) - max(q.y, o.pos.y)
+            guard (o.act != .held && abs(o.pos.y - q.y) < 0.15) || band > 0.03 else { continue }
             if simd_distance(o.xz, SIMD2<Float>(q.x, q.z)) < 0.2 * o.size + 0.17 * size { return false }
         }
         return true
@@ -6492,7 +6535,7 @@ final class Dog {
         lapNext = s.now + Double.random(in: 20...45)
         let want = (0.2 + 0.4 * p.bond + 0.25 * p.love) * (0.3 + 0.7 * (1 - aloof))
         guard Float.random(in: 0...1) < want else { return false }
-        if let lap = s.lapPerch, canClimb(lap, s.room.floorY ?? pos.y), Float.random(in: 0...1) < (cat ? 0.7 : 0.6) {
+        if let lap = s.lapPerch, !lapTaken(lap), canClimb(lap, s.room.floorY ?? pos.y), Float.random(in: 0...1) < (cat ? 0.7 : 0.6) {
             lapNext = s.now + Double.random(in: 60...150)
             onPerch = nil; perchGoal = lap
             begin(.perch)
@@ -8563,14 +8606,14 @@ extension Dog {
         if p.potty < 0.22 || (needPoop && p.potty < 0.6) { begin(.potty); return }
         let foodThere = (s.own("bowl_food", pid)?.fill ?? 0) > 0.05, waterThere = (s.own("bowl_water", pid)?.fill ?? 0) > 0.05 && age >= 21
         if sleepy && !(p.food < 0.45 && foodThere) && !(p.water < 0.45 && waterThere) { p.asleep = true; pet = p; sleepTries = 0; begin(.sleep); return }
-        if p.food < 0.5, let b = s.own("bowl_food", pid) {
+        if p.food < 0.5, now > mealFailUntil, let b = s.own("bowl_food", pid) {
             if b.fill > 0.05 { target = b; begin(.eat); return }
             if p.food < 0.3 && now > nextVoice { nextVoice = now + 25; target = b; begin(.eat); return }
         }
         // 흐르는 물그릇 (0.13.84): 있으면 거기서 — 흐르는 물을 좋아해 더 일찍(고양이 62%·강아지 55%) 마시러 감 (고양이가 물을 더 마시게 하는 까닭)
         if p.water < (cat ? 0.62 : 0.55), age >= 21, let f = s.props.first(where: { $0.base == "fountain" && $0.heldBy == nil && $0.fill > 0.05 }),
            simd_distance(f.pos, pos) < 8, !others.contains(where: { $0.act == .drink && $0.drinkingFrom === f }) { target = f; begin(.drink); return }
-        if p.water < 0.5, let b = s.own("bowl_water", pid), b.fill > 0.05, age >= 21 { target = b; begin(.drink); return }
+        if p.water < 0.5, now > mealFailUntil, let b = s.own("bowl_water", pid), b.fill > 0.05, age >= 21 { target = b; begin(.drink); return }
         // 0.13.85: 목마른데 물그릇이 비었으면 밥그릇처럼 빈 그릇 앞에 가서 코로 밀고 사람을 보며 조름 (전엔 그냥 사람에게 와서 낑낑만)
         if p.water < 0.3, age >= 21, now > nextVoice, let b = s.own("bowl_water", pid), b.fill <= 0.05,
            !s.props.contains(where: { $0.base == "fountain" && $0.fill > 0.05 }) { nextVoice = now + 25; target = b; begin(.drink); return }
@@ -9786,6 +9829,8 @@ extension Dog {
         }
         let restActs: [Act] = [.idle, .sleep, .eat, .drink, .petted, .held, .hand, .nurse, .perch, .watch, .ask, .gate, .potty, .trick, .heel, .greet, .come]
         w.restful = restActs.contains(act) || anim.posture != standName
+        // 0.14.12: 사람이 이끄는 일은 되풀이로 세지 않음 (쓰다듬기·당기기·내민 손·간식 재주·안기·깃털 사냥)
+        w.userLed = [.petted, .tug, .hand, .trick, .held, .hunt].contains(act)
         return w
     }
 }

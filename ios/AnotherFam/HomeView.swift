@@ -513,7 +513,9 @@ extension StorageTab {
             return (out ? nil : take("bag", h.count("bag") > 0), out ? put("bag") : nil)
         case .takeOut:
             let out = s?.isOut(key) == true
-            return (out ? nil : take(key, true), out ? put(key) : nil)
+            // 0.14.12 (4): 가상 세계(산책 테마·탐험)에 나가 있는 동안엔 바닥 물건·장난감을 꺼낼 수 없음 — 단추를 꺼 둠 (전엔 누르면 글로 알림)
+            let away = s?.virtualOut == true && Catalog.placeable.contains(it.id)
+            return (out ? nil : take(key, !away), out ? put(key) : nil)
         case .elsewhere, nil:
             return (nil, nil)
         }
