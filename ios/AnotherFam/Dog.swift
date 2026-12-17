@@ -2510,6 +2510,7 @@ final class Dog {
             let low = mw.y < bp.y + max(tolH, 0.05) || (dipLowest && mw.y < bp.y + 0.14)
             let alive = s.props.contains(where: { $0 === t }) && t.heldBy == nil
             if alive && dh < tolH && low {
+                s.simLog?.append(String(format: "%@ 물기 %ld번째 닿음 (옆 %.3f 높이 %.3f 숙임 %.2f)", pet.name, pickTries + 1, dh, mw.y - bp.y, anim.dip))
                 pickTarget = nil; pickBest = nil
                 carryFrom = t.pos; carryBlend = 0
                 grab(t)
@@ -2580,7 +2581,15 @@ final class Dog {
             let dm: SIMD3<Float> = dn * 0.55 + dhd * 0.45
             let slope = entity.orientation.act(dm).y                      // 숙임 1 당 입 높이 변화 (몸 크기 1 기준, − 면 숙이면 내려감)
             let k = -slope / max(abs(slope), 0.03)
-            anim.dip = max(-0.25, min(0.9, anim.dip + (my - y) * 9 * dt * k))
+            if let t = pickTarget, pickStarted {
+                // 0.14.11 (28) 물기: 높이만 맞추지 않고 입과 무는 자리 사이 거리(높이·앞뒤)가 줄어드는 쪽으로 — 목을 뻗은 무는 자세에서 더 숙이면
+                // 입이 몇 mm 내려가는 대신 4~5cm 뒤로 와, 높이만 보면 공 앞 6~7cm 에 멈췄음(시뮬레이션 (27) '입 앞 0.12~0.14 · 공 앞 0.18~0.20')
+                let e: SIMD3<Float> = mouthWorld - t.bitePoint(from: pos)
+                let dw: SIMD3<Float> = entity.orientation.act(dm)
+                anim.dip = max(-0.25, min(0.9, anim.dip - simd_dot(e, dw) / max(simd_length(dw), 0.03) * 9 * dt))
+            } else {
+                anim.dip = max(-0.25, min(0.9, anim.dip + (my - y) * 9 * dt * k))
+            }
             dipLowest = my > y + 0.005 && (abs(slope) < 0.012 || (anim.dip > 0.89 && slope < 0) || (anim.dip < -0.24 && slope > 0))
         } else { anim.dip *= max(0, 1 - 5 * dt); dipLowest = false }
         if dropAt > 0 && s.now >= dropAt { dropCarry(soft: true) }
@@ -4401,6 +4410,7 @@ final class Dog {
                 pet.energy = max(0, pet.energy - 0.02)
                 // 유대가 깊을수록 물어 옴, 아니면 물고 달아나 흔듦
                 phase = Float.random(in: 0...1) < (cat ? 0.12 + 0.3 * pet.bond : (cocker ? 0.6 + 0.4 * pet.bond : 0.3 + 0.55 * pet.bond)) ? 1 : 3      // 0.13.67: 코카는 물어 옴이 본능
+                s.simLog?.append("\(pet.name) 물었음 → \(phase == 1 ? "가져옴" : "물고 놂")")      // 0.14.11 (28) 시뮬레이션 기록만
                 until = s.now + 4
                 // 고양이: 물어 오지 않으면 잡은 것을 물고 조금 떨어진 곳으로 가져가 내려놓음 (사냥감을 옮기듯)
                 if cat && phase == 3, let q = s.room.nav.randomSpot(near: xz, rMin: 0.5, rMax: 1.4) { spot = q }
