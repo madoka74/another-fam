@@ -150,6 +150,21 @@ struct Clip: Sendable {
     var dur: Float { Float(loop ? n : max(1, n - 1)) / fps }
 }
 
+/// 품종 빛깔·얼굴 값 (0.14.16): 몸 파일(.bin)에 있으면 그 값을, 없으면 종류 기본값을 씀 — 말티즈·코카·페르시안 파일엔 없어 지금 그대로.
+/// 새 종은 만들기 도구가 이 값을 써 넣으면 앱 코드를 종마다 따로 고치지 않아도 됨 (샴이 처음)
+struct DogPaint: Sendable {
+    /// 구역마다 다 자란 털 빛깔 (zones 와 같은 차례) · 새끼 때 빛깔 (나이에 따라 섞음, 없으면 다 자란 빛깔)
+    var zoneRGB: [SIMD3<Float>] = []
+    var zoneRGBYoung: [SIMD3<Float>] = []
+    /// 털 뿌리 그늘 (겹 0 에서 이만큼 어둡고 끝으로 갈수록 제 빛깔)
+    var rootK: Float = 0.85
+    /// 눈 빛깔 (다 자란·새끼) · 코 빛깔
+    var eyeRGB: SIMD3<Float>?, eyeRGBYoung: SIMD3<Float>?, noseRGB: SIMD3<Float>?
+    /// 눈 꼴 (가로·세로·깊이 비 — 고양이 기본 눈 크기에 곱함) · 눈꼬리 올림 (라디안, 바깥이 위로)
+    var eyeShape: SIMD3<Float>?
+    var eyeTilt: Float = 0
+}
+
 /// 읽기 전용 자료 (다른 스레드에서도 씀)
 final class DogData: @unchecked Sendable {
     static let fps: Float = 30
@@ -210,6 +225,8 @@ final class DogData: @unchecked Sendable {
 
     /// 땅에 닿는지 볼 겉면 점들
     let ground: [Int]
+    /// 품종 빛깔·얼굴 값 (0.14.16, 파일에 없으면 빈 값 = 종류 기본)
+    private(set) var paint = DogPaint()
 
     private static func v3(_ a: Any?) -> SIMD3<Float> {
         guard let l = a as? [Any], l.count >= 3 else { return .zero }
@@ -280,7 +297,17 @@ final class DogData: @unchecked Sendable {
         var zones = ((m["zones"] as? [NSNumber]) ?? []).map(\.intValue)
         if zones.reduce(0, +) != nt { zones = [nt] }
         func v3d(_ key: String, _ d: SIMD3<Float>) -> SIMD3<Float> { m[key] == nil ? d : v3(m[key]) }
-        return DogData(kind: k, look: (m["look"] as? String) ?? model, zones: zones,
+        func v3o(_ key: String) -> SIMD3<Float>? { m[key] == nil ? nil : v3(m[key]) }
+        var paint = DogPaint()
+        paint.zoneRGB = ((m["zoneRGB"] as? [Any]) ?? []).map { v3($0) }
+        paint.zoneRGBYoung = ((m["zoneRGBYoung"] as? [Any]) ?? []).map { v3($0) }
+        if paint.zoneRGB.count != zones.count { paint.zoneRGB = [] }
+        if paint.zoneRGBYoung.count != paint.zoneRGB.count { paint.zoneRGBYoung = paint.zoneRGB }
+        if let r = m["rootK"] as? NSNumber { paint.rootK = r.floatValue }
+        paint.eyeRGB = v3o("eyeRGB"); paint.eyeRGBYoung = v3o("eyeRGBYoung"); paint.noseRGB = v3o("noseRGB")
+        paint.eyeShape = v3o("eyeShape")
+        if let r = m["eyeTilt"] as? NSNumber { paint.eyeTilt = r.floatValue }
+        let data = DogData(kind: k, look: (m["look"] as? String) ?? model, zones: zones,
                        mouthP: v3d("mouth", SIMD3<Float>(0, 0.2165, 0.176)), mouthS: v3d("mouthS", SIMD3<Float>(0.0135, 0.0055, 0.017)),
                        tongueP: v3d("tongue", SIMD3<Float>(0, 0.2215, 0.176)), tongueS: v3d("tongueS", SIMD3<Float>(0.0078, 0.0028, 0.014)),
                        furTex: (m["fur"] as? String) ?? "fur",
@@ -288,6 +315,8 @@ final class DogData: @unchecked Sendable {
                        parent: parent, rest: rest, group: group, eye: v3(m["eye"]), eyeR: Float((m["eyeR"] as? NSNumber)?.doubleValue ?? 0.01),
                        nose: v3(m["nose"]), noseS: v3(m["noseS"]), pawFront: v3(m["pawFront"]), pawHind: v3(m["pawHind"]),
                        hipY: Float((m["hipY"] as? NSNumber)?.doubleValue ?? 0.137), stride: stride, frames: frames, clips: clips)
+        data.paint = paint
+        return data
     }
 
     private func read(_ c: Clip, _ f: Int, _ p: inout Pose) {

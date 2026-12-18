@@ -6,6 +6,8 @@
 --cat: 페르시안 친칠라 → cat_anim.bin (같은 뼈 이름·같은 동작 이름 + 고양이다운 자세·고양이만의 동작, 0.12.0)"""
 import os, sys, json, struct, copy
 if '--cat' in sys.argv: os.environ["AF_SPECIES"] = "cat"
+# --siamese (0.14.16): 샴 — 고양이 뼈대 이름·고양이 동작 그대로, 샴 뼈 자리(dogrig AF_LOOK=siamese) → siamese_anim.bin
+if '--siamese' in sys.argv: os.environ["AF_SPECIES"] = "cat"; os.environ["AF_LOOK"] = "siamese"
 # --cocker (0.12.6): 코카스패니얼 — 말티즈 뼈대·동작 그대로, 꼬리만 곧은 꼬리에 맞게 (말티즈 꼬리 각은 등 위로 말린 꼬리 기준)
 COCKER = '--cocker' in sys.argv
 if COCKER: os.environ["AF_LOOK"] = "cocker"     # 0.13.81: 코카 뒷다리 뼈 (dogrig)
@@ -999,7 +1001,7 @@ def write():
             blob += np.round(a).astype('<i2').tobytes()
     js = json.dumps(dict(v=1, fps=FPS, nj=NJ, stride=3 + NJ * 4 + 4, clips=meta)).encode()
     js += b' ' * ((4 - len(js) % 4) % 4)
-    fn = 'cat_anim.bin' if CAT else ('cocker_anim.bin' if COCKER else 'dog_anim.bin')
+    fn = (LOOK or ('cat' if CAT else 'dog')) + '_anim.bin'      # 0.14.16: 모양 이름 그대로 (cocker·siamese)
     with open(os.path.join(OUT, fn), 'wb') as f:
         f.write(b'AFA1' + struct.pack('<I', len(js)) + js + bytes(blob))
     nf = sum(c["n"] for c in CLIPS)

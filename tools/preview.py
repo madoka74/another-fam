@@ -2,7 +2,8 @@
 import os, sys, json, numpy as np, subprocess, time, http.server, threading, functools
 from dogrig import *
 LOOK = os.environ.get("AF_LOOK", "")        # 'cocker' = 코카스패니얼 (개 뼈대에 다른 모양·빛깔, 0.12.6)
-C = np.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), '_cat_cache.npz' if CAT else ('_cocker_cache.npz' if LOOK == 'cocker' else '_dog_cache.npz')))
+# 0.14.16: AF_LOOK=siamese → _siamese_cache.npz (몸 만들기 도구가 쓴 이름 = 모양 이름)
+C = np.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), f'_{LOOK}_cache.npz' if LOOK and LOOK != 'cocker' else ('_cat_cache.npz' if CAT else ('_cocker_cache.npz' if LOOK == 'cocker' else '_dog_cache.npz'))))
 PV = '/home/claude/prev'
 NSH = 18
 
@@ -57,6 +58,13 @@ def export(name, rot, root_pos=(0, 0, 0), age=None, extra=None):
         d["age"] = age; d["dark"] = float(np.interp(age if age is not None else 400, [0, 90, 365], [1, .5, 0]))
     if LOOK == 'cocker':
         d["cocker"] = 1; d["zones"] = np.bincount(C['TZ'], minlength=3).tolist()
+    if LOOK and LOOK != 'cocker':
+        # 0.14.16: .bin 의 빛깔 값(zoneRGB·zoneRGBYoung·eyeRGB·noseRGB)으로 — 앱과 같은 식 (겹마다 뿌리 그늘 rootK → 1)
+        md = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'ios', 'AnotherFam', 'Model')
+        raw = open(os.path.join(md, LOOK + '.bin'), 'rb').read(); m = json.loads(raw[8:8 + int.from_bytes(raw[4:8], 'little')])
+        dk = d.get("dark", 0); rk = m.get("rootK", .85)
+        zc = [[[(a * (1 - dk) + b * dk) * (rk + (1 - rk) * k / (NSH - 1)) for a, b in zip(m["zoneRGB"][z], m["zoneRGBYoung"][z])] for k in range(NSH)] for z in range(len(m["zoneRGB"]))]
+        d.update({"fur": m["fur"], "zcol": zc, "eyecol": [a * (1 - dk) + b * dk for a, b in zip(m["eyeRGB"], m.get("eyeRGBYoung", m["eyeRGB"]))], "nosecol": m["noseRGB"], "open": m.get("eyeShape", [1, 1])[1]})
     if extra: d.update(extra)
     os.makedirs(PV + '/data', exist_ok=True)
     sh.astype('<f4').tofile(f'{PV}/data/{name}.pos'); n.astype('<f4').tofile(f'{PV}/data/{name}.nrm')

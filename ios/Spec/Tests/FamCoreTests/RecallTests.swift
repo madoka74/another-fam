@@ -8,6 +8,20 @@ final class RecallTests: XCTestCase {
         Recall.State(breed: b, energy: energy, love: love, bond: bond)
     }
 
+    /// 0.14.16 사람을 따르는 종(샴 people 1.5)은 같은 고양이보다 잘 오고, 그래도 95% 를 넘지 않음. people 1(다른 종)은 그대로
+    func testPeopleLovingBreed() {
+        for bond: Float in [0, 0.5, 1] {
+            let base = st(.cat, bond: bond, love: 0.6)
+            var sia = base
+            sia.people = 1.5
+            XCTAssertGreaterThan(Recall.chance(sia), Recall.chance(base))
+            XCTAssertLessThanOrEqual(Recall.chance(sia), Recall.hi)
+            var one = base
+            one.people = 1
+            XCTAssertEqual(Recall.chance(one), Recall.chance(base))
+        }
+    }
+
     /// 무조건은 없음: 어떤 상태든 3~95% (하던 일 hard 면 0)
     func testNeverCertain() {
         let vals: [Float] = [0, 0.25, 0.5, 0.75, 1]

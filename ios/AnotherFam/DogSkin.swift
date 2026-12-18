@@ -166,7 +166,7 @@ final class DogSkin {
     /// 뿌리는 조금 짙고 끝으로 갈수록 밝음
     private static let cockerZone: [SIMD3<Float>] = [SIMD3<Float>(0.94, 0.80, 0.58), SIMD3<Float>(0.90, 0.70, 0.44), SIMD3<Float>(0.82, 0.52, 0.25)]
 
-    private static func shellMat(_ k: Int, clean: Float, thin: Float, kind: Kind = .dog, zone: Int = 0, dark: Float = 0, fur: String = "fur", look: String = "") -> RealityKit.Material {
+    private static func shellMat(_ k: Int, clean: Float, thin: Float, kind: Kind = .dog, zone: Int = 0, dark: Float = 0, fur: String = "fur", look: String = "", paint: DogPaint = DogPaint()) -> RealityKit.Material {
         let t = Float(k) / Float(N - 1)
         // 0.13.85 더러움 20단계 (clean 은 setTone 에서 0.05 단위로 맞춰 옴): 전엔 가장 더러워도 흰 털이 살짝 누레지는 정도(10단계)라 거의 구분이 안 갔음.
         // 이제 더러울수록 ① 흙빛(회갈색)으로 어두워지고 ② 털끝이 뭉쳐 듬성해 보이며(가닥 문턱 ↑) ③ 끝으로 갈수록 덜 밝아짐(먼지가 앉은 끝털)
@@ -194,6 +194,13 @@ final class DogSkin {
             }
         }
         if look == "cocker" { base = cockerZone[max(0, min(2, zone))] * (0.82 + 0.18 * t) }
+        // 0.14.16 품종 빛깔 값이 몸 파일에 있으면 (샴): 구역 빛깔을 새끼(dark 1)~다 자란(dark 0) 사이로 섞고, 뿌리는 rootK 만큼 그늘
+        var painted: SIMD3<Float>?
+        if !paint.zoneRGB.isEmpty {
+            let z = max(0, min(paint.zoneRGB.count - 1, zone))
+            painted = paint.zoneRGB[z] + (paint.zoneRGBYoung[z] - paint.zoneRGB[z]) * dark
+            base = painted! * (paint.rootK + (1 - paint.rootK) * t)
+        }
         // 흙먼지 빛: 흰·밝은 털은 누런 잿빛 흙색으로 어두워지고, 짙은 털(코카)은 윤기가 빠져 잿빛으로 칙칙해짐 — 털 끝일수록 조금 더
         func grimed(_ b: SIMD3<Float>, _ tt: Float) -> SIMD3<Float> {
             let lum = simd_dot(b, SIMD3<Float>(0.3, 0.59, 0.11))
@@ -205,7 +212,8 @@ final class DogSkin {
         m.roughness = .init(floatLiteral: 0.92)
         m.metallic = .init(floatLiteral: 0)
         if k == 0 {
-            let skin0: SIMD3<Float> = look == "cocker" ? cockerZone[max(0, min(2, zone))] * 0.82 : (kind == .cat ? SIMD3<Float>(0.80, 0.76, 0.71) : SIMD3<Float>(0.90, 0.86, 0.82))
+            var skin0: SIMD3<Float> = look == "cocker" ? cockerZone[max(0, min(2, zone))] * 0.82 : (kind == .cat ? SIMD3<Float>(0.80, 0.76, 0.71) : SIMD3<Float>(0.90, 0.86, 0.82))
+            if let pc = painted { skin0 = pc * paint.rootK }
             m.baseColor = .init(tint: color(grimed(skin0, 0)))
             return m
         }
@@ -237,7 +245,7 @@ final class DogSkin {
 
     /// 이 몸의 재질 (겹마다 구역 수만큼)
     private func mats(_ k: Int, clean: Float, thin: Float) -> [RealityKit.Material] {
-        (0..<max(1, D.zones.count)).map { z in DogSkin.shellMat(k, clean: clean, thin: thin, kind: D.kind, zone: z, dark: dark, fur: D.furTex, look: D.look) }
+        (0..<max(1, D.zones.count)).map { z in DogSkin.shellMat(k, clean: clean, thin: thin, kind: D.kind, zone: z, dark: dark, fur: D.furTex, look: D.look, paint: D.paint) }
     }
     /// 아기 고양이 끝털 짙음 (0 ~ 1)
     private var dark: Float = 0
@@ -299,7 +307,8 @@ final class DogSkin {
         var em = PhysicallyBasedMaterial()
         if D.kind == .cat {
             // 0.13.6: 사용자가 준 친칠라 사진(다 자란 고양이)처럼 맑은 하늘빛 파란 눈 — 아기 땐 조금 짙은 파랑. (0.13.5 까지 다 자라면 올리브빛 초록)
-            let green = SIMD3<Float>(0.42, 0.60, 0.74), blue = SIMD3<Float>(0.33, 0.47, 0.66), cloud = SIMD3<Float>(0.55, 0.60, 0.64)
+            // 0.14.16: 몸 파일에 눈 빛깔(eyeRGB·eyeRGBYoung)이 있으면 그 빛깔 (샴: 깊은 파랑)
+            let green = D.paint.eyeRGB ?? SIMD3<Float>(0.42, 0.60, 0.74), blue = D.paint.eyeRGBYoung ?? (D.paint.eyeRGB ?? SIMD3<Float>(0.33, 0.47, 0.66)), cloud = SIMD3<Float>(0.55, 0.60, 0.64)
             let b = (baby * 10).rounded() / 10
             let c0 = green + (blue - green) * b
             em.baseColor = .init(tint: DogSkin.color(c0 + (cloud - c0) * (0.35 * o)))
@@ -349,11 +358,12 @@ final class DogSkin {
             if cat {
                 // 고양이 눈 (0.12.0, tools/preview.py 와 같음): 앞이 납작한 초록 홍채 + 세로로 긴 검은 동공 + 눈 둘레 검은 테(친칠라의 '아이라인').
                 // 홍채·동공은 감을 때 더 빨리 납작해져, 다 감으면 검은 테만 가는 선으로 남음
-                holder.orientation = Q.ry(s * 0.10)
+                holder.orientation = Q.ry(s * 0.10) * Q.rz(s * D.paint.eyeTilt)      // 0.14.16 눈꼬리 올림 (샴 아몬드 눈 — 다른 고양이 0)
                 // 0.13.26: 눈을 85% 크기로 — 사진 속 친칠라보다 눈이 얼굴에서 너무 커 보였음 (눈 자리·감기 계산은 그대로)
                 // 0.13.81: 85%·아몬드 꼴 → 92%·거의 둥글게 (사진 2장: 친칠라 눈은 얼굴에서 크고 동그랗게 앞을 봄 — 작은 아몬드 눈이 털에 묻혀
                 // 옆을 보는 구슬처럼 보였음). 눈 지름도 tools/dogrig.py EYE_R .0115 → .0128
                 eyeS = SIMD3<Float>(0.92, 0.9, 0.92)                   // 지름 ≈ 털 포함 얼굴 너비의 15% (사진 비율). 감기 계산(매 화면 holder 크기)에 곱함
+                if let es = D.paint.eyeShape { eyeS *= es }            // 0.14.16 품종 눈 꼴 (샴: 가로로 긴 아몬드)
                 let iris = ModelEntity(mesh: .generateSphere(radius: D.eyeR), materials: [em])
                 iris.scale = SIMD3<Float>(1, 1, 0.6)
                 holder.addChild(iris)
@@ -409,7 +419,8 @@ final class DogSkin {
         if cat {
             // 친칠라 코 (0.12.8, tools/preview.py 와 같음): 위가 넓고 아래가 좁은 둥근 세모 + 콧구멍 둘 + 코 밑 인중 선.
             // 0.12.7 까지는 작은 타원 하나라 '코가 너무 작고 이상'했음
-            nm.baseColor = .init(tint: DogSkin.color(SIMD3<Float>(0.85, 0.55, 0.58)))
+            let noseC = D.paint.noseRGB ?? SIMD3<Float>(0.85, 0.55, 0.58)      // 0.14.16 품종 코 빛깔 (샴: 짙은 밤색)
+            nm.baseColor = .init(tint: DogSkin.color(noseC))
             nose.model?.materials = [nm]
             let ns = D.noseS
             nose.scale = SIMD3<Float>(ns.x, ns.y * 0.71, ns.z)
@@ -418,7 +429,7 @@ final class DogSkin {
             lo.position = D.nose - hr + SIMD3<Float>(0, -ns.y * 0.375, -ns.z * 0.1)
             lo.scale = SIMD3<Float>(ns.x * 0.55, ns.y * 0.71, ns.z * 0.86)
             headPivot.addChild(lo)
-            let dk = DogSkin.plain(SIMD3<Float>(0.54, 0.29, 0.32), rough: 0.5)
+            let dk = DogSkin.plain(D.paint.noseRGB.map { $0 * 0.45 } ?? SIMD3<Float>(0.54, 0.29, 0.32), rough: 0.5)
             for sx: Float in [1, -1] {
                 let h = ModelEntity(mesh: .generateSphere(radius: 1), materials: [dk])
                 h.position = D.nose - hr + SIMD3<Float>(sx * ns.x * 0.40, -ns.y * 0.11, ns.z * 0.71)

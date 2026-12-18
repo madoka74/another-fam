@@ -152,8 +152,9 @@ struct Breed: Identifiable {
     let kgFemale: Double
     let about: String           // 보금자리에서 고르면 보이는 설명 (0.14.13: 한 줄)
     let lifeYears: Double       // 평균 수명 — 이만큼이 현실 1년 (0.11.0)
-    /// 몸 모델 파일 이름 (Model/<이름>.bin·<이름>_anim.bin, 0.12.6) — 같은 종류(강아지)라도 품종마다 모양이 다름
-    var model: String { id == "cocker" ? "cocker" : kind.model }
+    /// 몸 모델 파일 이름 (Model/<이름>.bin·<이름>_anim.bin, 0.12.6) — 같은 종류(강아지)라도 품종마다 모양이 다름.
+    /// 0.14.16: 품종마다 modelFile 로 (없으면 종류 기본 모델 dog·cat) — 전엔 id == "cocker" 하나만 따로 봤음
+    var model: String { modelFile ?? kind.model }
     /// 나이 빠르기: 현실 하루에 먹는 나이(일)
     var rate: Double { lifeYears }
     var maxAge: Double { lifeYears * 365 }
@@ -161,6 +162,17 @@ struct Breed: Identifiable {
     var adultAge: Double { min(730, maxAge * 0.2) }
     /// 성별 크기 (0.14.13, 형선님 '크기 차이 넣기'): 수컷 1, 암컷 (암컷kg/수컷kg)^(1/3). 종마다 몸무게 두 값뿐이라 새 종도 같은 규칙.
     /// 수컷을 지금 크기로 둬서 어떤 팸도 지금까지 검사한 가장 큰 몸보다 커지지 않음(가구·캣휠·해먹 맞춤 검사 범위 안)
+    // 0.14.16 품종마다 다른 값 (새 종은 이 값들만 정하면 같은 몸·행동 코드로 움직임 — 종마다 따로 쓴 앱 코드 없이). 기본 1 = 지금까지와 같음
+    /// 몸 모델 파일 이름 (없으면 종류 기본 모델)
+    var modelFile: String? = nil
+    /// 혼잣소리 잦기 (샴 2: 말이 많은 고양이)
+    var vocal: Double = 1
+    /// 사람 좋아하는 정도 — 사람 곁에서 하는 일과(바라보기·배 보이기)와 부르면 오는 확률에 곱함 (샴 1.5)
+    var people: Float = 1
+    /// 활발함 — 사냥·옆걸음·뒤쫓기·순찰 일과에 곱함 (샴 1.4)
+    var active: Float = 1
+    /// 목소리 높낮이 (코카 0.84: 큰 몸이라 낮게, 샴 0.94: 낮고 굵게 우는 샴 울음)
+    var voice: Double = 1
     func sizeMul(male: Bool) -> Float { male || kgMale <= 0 ? 1 : Float(pow(kgFemale / kgMale, 1.0 / 3.0)) }
     func adultNote(male: Bool) -> String {
         let kg = male ? kgMale : kgFemale
@@ -176,10 +188,14 @@ enum Breeds {
               lifeYears: 13),
         Breed(id: "cocker", name: "코카스패니얼", kind: .dog, icon: "dog.fill", note: "황금빛 긴 귀", kgMale: 14, kgFemale: 12,
               about: "황금빛 긴 귀의 중형견 · 명랑하고 냄새 맡기·물어 오기를 즐겨요 · 13살까지",
-              lifeYears: 13),
+              lifeYears: 13, modelFile: "cocker", voice: 0.84),
         Breed(id: "persian_chinchilla", name: "페르시안 친칠라", kind: .cat, icon: "cat.fill", note: "은빛 끝털", kgMale: 5, kgFemale: 4,
               about: "은빛 끝털의 긴 털 고양이 · 느긋하고 조용히 곁에 머물기를 좋아해요 · 14살까지",
               lifeYears: 14),
+        // 0.14.16 샴: 크림빛 몸에 짙은 밤색 얼굴·귀·발·꼬리, 파란 아몬드 눈, 아주 짧은 털. 말이 많고 사람을 따르며 활발함
+        Breed(id: "siamese", name: "샴", kind: .cat, icon: "cat.fill", note: "짙은 포인트 무늬", kgMale: 5, kgFemale: 3.5,
+              about: "파란 눈에 얼굴·귀·발이 짙은 짧은 털 고양이 · 수다스럽고 사람을 졸졸 따라요 · 15살까지",
+              lifeYears: 15, modelFile: "siamese", vocal: 2, people: 1.5, active: 1.4, voice: 0.94),
     ]
     static func of(_ id: String) -> Breed { all.first { $0.id == id } ?? all[0] }
 }

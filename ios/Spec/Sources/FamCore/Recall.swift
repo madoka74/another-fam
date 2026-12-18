@@ -29,6 +29,7 @@ struct Recall {
         var named = false               // 이름을 불렀음 (자기를 부른 줄 앎)
         var patted = false              // 손바닥으로 곁을 툭툭
         var nature: Float = 0.5         // 팸마다 타고난 몫 0~1
+        var people: Float = 1           // 0.14.16 종마다 사람 좋아하는 정도 (Breed.people — 샴 1.5, 다른 종 1). 종 기본 확률에 곱함
     }
 
     static let lo: Float = 0.03, hi: Float = 0.95
@@ -43,6 +44,7 @@ struct Recall {
         case .cocker:  p = 0.24 + 0.32 * bond + 0.16 * love      // 사람을 좋아하지만 코·호기심이 앞섬
         case .cat:     p = 0.06 + 0.30 * bond + 0.18 * love      // 마음 내킬 때
         }
+        p *= min(2, max(0.3, s.people))                         // 0.14.16 사람을 따르는 종(샴)은 더 잘 옴 — 다른 종은 1 이라 그대로
         if s.patted { p += s.breed == .cat ? 0.16 : 0.12 }      // 손짓(자리)까지 보이면 더 잘 옴 — 고양이는 '여기 자리 있어'에 더 끌림
         if s.named { p += 0.05 }
         if s.again { p += s.breed == .cat ? 0.10 : 0.15 }

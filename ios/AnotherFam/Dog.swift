@@ -102,6 +102,8 @@ final class Dog {
     /// 품종 모양 (0.12.6: "cocker" 코카스패니얼은 몸이 커서 목소리가 조금 낮음)
     let look: String
     var cocker: Bool { look == "cocker" }
+    /// 품종 (0.14.16): 품종마다 다른 값(울음 잦기·사람 좋아함·활발함·목소리)을 여기서 읽음 — 종마다 따로 쓴 코드 없이
+    let breed: Breed
     // 고양이
     var purrUntil: Double = 0, nextPurr: Double = 0
     var escapeUntil: Double = 0                     // 안긴 채 버둥거려 빠져나온 뒤 잠깐은 다시 안기지 않음
@@ -141,6 +143,7 @@ final class Dog {
         guard let d = DogData.of(br), let sk = DogSkin(d) else { return nil }
         kind = k
         look = d.look
+        breed = br
         s = session
         self.pid = pid
         anim = DogAnimator(d)
@@ -316,7 +319,7 @@ final class Dog {
         let young = base == "yip" || base == "mewl" || base == "cat/mew" || name.hasSuffix("_pup")
         var sp = !young && age < 90 ? min(1.12, pitch) * Double.random(in: 0.97...1.03) : Double.random(in: 0.96...1.04)
         if cat && stage == .senior { sp *= 0.93 }                   // 늙은 고양이는 조금 낮고 쉰 목소리
-        if look == "cocker" { sp *= 0.84 }                           // 코카스패니얼: 말티즈보다 큰 몸이라 낮은 목소리 (같은 소리를 낮춰 냄)
+        sp *= breed.voice                                            // 품종 목소리 (코카 0.84: 말티즈보다 큰 몸이라 낮게 · 샴 0.94, 0.14.16 Breed.voice)
         // 0.13.64: 소리가 실제로 날 때만 짖는·으르렁 머리 동작 — 동시에 나는 소리 한도에 걸려 소리가 안 나도 입·머리만 움직여,
         // 동작과 소리가 따로 노는 것처럼 보였음
         if let n = bank.play(name, on: mouth, gain: gain, speed: sp) {
@@ -3667,16 +3670,18 @@ final class Dog {
         if cat {
             add("sniff", 0.8, 60)
             if !doors.isEmpty { add("door", 0.35, 180) }
-            if !senior && st.rawValue <= Stage.adult.rawValue && e > 0.4 { add("hunt", young ? 0.9 : 0.5, 120) }
-            if young && e > 0.5 { add("crab", 0.5, 200) }
-            if kid && e > 0.5 { add("chase", 0.35, 240) }
+            // 0.14.16 품종 값: 활발함(Breed.active)은 사냥·옆걸음·뒤쫓기·순찰에, 사람 좋아함(Breed.people)은 사람 곁 일과에 곱함 (샴 1.4·1.5, 다른 종 1)
+            let actv = breed.active, ppl = breed.people
+            if !senior && st.rawValue <= Stage.adult.rawValue && e > 0.4 { add("hunt", (young ? 0.9 : 0.5) * actv, 120) }
+            if young && e > 0.5 { add("crab", 0.5 * actv, 200) }
+            if kid && e > 0.5 { add("chase", 0.35 * actv, 240) }
             if p.mood > 0.55 && s.bed(pid) != nil { add("knead", 0.35, 300) }
-            if p.mood > 0.6 && p.bond > 0.35 && dUser < 3 && !senior { add("roll", 0.35 * warm, 240) }
-            if p.bond > 0.3 && dUser < 3.5 { add("eyes", 0.5 * lonely, 90) }
+            if p.mood > 0.6 && p.bond > 0.35 && dUser < 3 && !senior { add("roll", 0.35 * warm * ppl, 240) }
+            if p.bond > 0.3 && dUser < 3.5 { add("eyes", 0.5 * lonely * ppl, 90) }
             add("groom", 0.6 * (1 + 3 * dirty), dirty > 0.3 ? 45 : 120)
             add("stretch", senior ? 0.5 : 0.35, 180)
             if day && !wins.isEmpty { add("nap", senior ? 0.6 : 0.35, 300) }
-            if e > 0.35 { add("patrol", 0.3, 150) }
+            if e > 0.35 { add("patrol", 0.3 * actv, 150) }
         } else {
             let maltese = !cocker
             add("sniff", (cocker ? 1.0 : 0.55) * (senior ? 0.6 : 1), 60)
@@ -5543,6 +5548,7 @@ final class Dog {
     }
     private func recallState(named: Bool, patted: Bool, again: Bool, to q: SIMD3<Float>) -> Recall.State {
         var st = Recall.State(breed: cat ? .cat : (cocker ? .cocker : .maltese), energy: pet.energy, love: pet.love, bond: pet.bond)
+        st.people = breed.people
         st.mood = pet.mood
         st.young = stage.rawValue <= Stage.juvenile.rawValue
         st.senior = stage == .senior
@@ -7082,7 +7088,7 @@ extension Dog {
     func catChatter() {
         guard s.now > nextChat else { return }
         // 0.13.55: 고양이도 제 울음으로 — 12~30초마다(전엔 25~60초에 곁에 있을 때만, 그래서 골골 소리만 들렸음)
-        nextChat = s.now + (baby ? Double.random(in: 6...14) : Double.random(in: 12...30) * tempo)
+        nextChat = s.now + (baby ? Double.random(in: 6...14) : Double.random(in: 12...30) * tempo / max(0.5, breed.vocal))      // 0.14.16 말 많은 종(샴 vocal 2)은 6~15초마다
         guard act != .sleep, act != .eat, act != .drink, act != .nurse, act != .potty, act != .fall, act != .hunt, act != .petted, act != .held else { return }
         let p = pet
         if baby { say("mewl", gain: -17, head: "meow"); return }
