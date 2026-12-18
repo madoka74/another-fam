@@ -59,7 +59,9 @@ struct PhoneView: View {
 
     // MARK: 위 줄: 팸 이름들(둘 이상일 때) + 오른쪽 설정
     private var topBar: some View {
-        HStack(spacing: 8) {
+        // 0.14.17: 팸이 넷 이상이면 한 줄에 다 안 들어가 마지막 이름표가 설정 단추 옆에서 반쯤 잘려 보였음(옆으로 밀리는 줄이라
+        // 밀면 보였지만 그런 줄 모름). 이름표 크기는 그대로, 자리가 모자라면 다음 줄로 넘김 — 6마리(임시 한도)면 두 줄. 설정은 첫 줄 오른쪽 그대로
+        HStack(alignment: .top, spacing: 8) {
             if let p = m.pet, m.pets.count > 1 { petRow(p.id) } else { Spacer(minLength: 0) }
             Button { settings = true } label: {
                 Image(systemName: "gearshape.fill").font(.title3).foregroundStyle(.secondary)
@@ -67,7 +69,7 @@ struct PhoneView: View {
             }
             .buttonStyle(.plain)
         }
-        .frame(height: 44)
+        .frame(minHeight: 44)
     }
 
     // MARK: 넘겨 보기 (0.13.44)
@@ -145,28 +147,28 @@ struct PhoneView: View {
 
     // MARK: 우리 집 팸들 (0.10.15): 둘 이상이면 위에 이름 줄 — 누르면 그 팸을 봄 (알림은 모든 팸 것)
     private func petRow(_ sel: String) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(m.pets, id: \.id) { q in
-                    let on = q.id == sel
-                    Button {
-                        m.sel = q.id
-                        info = nil
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: Breeds.of(q.species).icon).font(.footnote)
-                            Text(q.name).font(.subheadline.weight(.semibold))
-                        }
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(.white.opacity(on ? 0.22 : 0.07), in: Capsule())
-                        .overlay(Capsule().stroke(.white.opacity(on ? 0.5 : 0), lineWidth: 1.2))
-                        .foregroundStyle(on ? Color.primary : Color.secondary)
+        WrapRow(spacing: 8, rowSpacing: 8) {
+            ForEach(m.pets, id: \.id) { q in
+                let on = q.id == sel
+                Button {
+                    m.sel = q.id
+                    info = nil
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: Breeds.of(q.species).icon).font(.footnote)
+                        Text(q.name).font(.subheadline.weight(.semibold))
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(.white.opacity(on ? 0.22 : 0.07), in: Capsule())
+                    .overlay(Capsule().stroke(.white.opacity(on ? 0.5 : 0), lineWidth: 1.2))
+                    .foregroundStyle(on ? Color.primary : Color.secondary)
                 }
+                .buttonStyle(.plain)
             }
-            .padding(.horizontal, 2)
         }
+        .padding(.horizontal, 2)
+        .padding(.vertical, 2)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: 지금 모습
@@ -357,6 +359,47 @@ struct Ring: View {
         .frame(width: 54, height: 54)
         .overlay(alignment: .topTrailing) {
             if let badge { Circle().fill(badge).frame(width: 13, height: 13).overlay(Circle().stroke(.black.opacity(0.5), lineWidth: 1.5)).offset(x: 3, y: -3) }
+        }
+    }
+}
+
+/// 0.14.17: 왼쪽부터 차례로 놓고 자리가 모자라면 다음 줄로 넘기는 줄 (팸 이름표). 이름표 크기는 바꾸지 않음
+struct WrapRow: Layout {
+    var spacing: CGFloat = 8
+    var rowSpacing: CGFloat = 8
+
+    private func rows(_ width: CGFloat, _ subviews: Subviews) -> [[(Int, CGSize)]] {
+        var out: [[(Int, CGSize)]] = [[]]
+        var x: CGFloat = 0
+        for (i, v) in subviews.enumerated() {
+            let sz = v.sizeThatFits(.unspecified)
+            if !out[out.count - 1].isEmpty && x + spacing + sz.width > width {
+                out.append([]); x = 0
+            }
+            x += (out[out.count - 1].isEmpty ? 0 : spacing) + sz.width
+            out[out.count - 1].append((i, sz))
+        }
+        return out
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let w = proposal.width ?? .infinity
+        let rs = rows(w, subviews)
+        let h = rs.map { r in r.map { $0.1.height }.max() ?? 0 }.reduce(0, +) + rowSpacing * CGFloat(max(0, rs.count - 1))
+        let used = rs.map { r in r.map { $0.1.width }.reduce(0, +) + spacing * CGFloat(max(0, r.count - 1)) }.max() ?? 0
+        return CGSize(width: proposal.width ?? used, height: h)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for r in rows(bounds.width, subviews) {
+            var x = bounds.minX
+            let rh = r.map { $0.1.height }.max() ?? 0
+            for (i, sz) in r {
+                subviews[i].place(at: CGPoint(x: x, y: y + (rh - sz.height) / 2), proposal: ProposedViewSize(sz))
+                x += sz.width + spacing
+            }
+            y += rh + rowSpacing
         }
     }
 }
