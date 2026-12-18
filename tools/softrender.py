@@ -144,7 +144,12 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
             th = 0. if k == 0 else min(0.97, 0.14 + 0.84 * t)
             P = proj(pos[k] * g)
             alb = np.zeros((len(tri), 3))
-            if J.get('cat') and zones:
+            if zones and 'zcol' in J:                 # 0.14.18: 몸 파일 빛깔 값이 있으면 종류와 상관없이 (샴·닥스훈트)
+                o = 0
+                for z, nz in enumerate(zones):
+                    alb[o:o + nz] = J['zcol'][z][k]
+                    o += nz
+            elif J.get('cat') and zones:
                 o = 0
                 for z, nz in enumerate(zones):
                     alb[o:o + nz] = J['zcol'][z][k] if 'zcol' in J else cat_color(t, z, J.get('dark', 0))
@@ -173,7 +178,8 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
         if cat:
             parts.append((*_sphere(np.array(J['nose']) * g + [0, .0015 * ns, 0], 1, (.0068 * ns, .0032 * ns, .0034 * ns)), J.get('nosecol', [.85, .55, .58])))
         else:
-            parts.append((*_sphere(np.array(J['nose']) * g, 1, (.0125 * ns, .0095 * ns, .0085 * ns)), [.06, .055, .055]))
+            nd = J.get('noseDims') or [.0125, .0095, .0085]       # 0.14.18: 몸 파일 noseS (앱과 같은 코 크기)
+            parts.append((*_sphere(np.array(J['nose']) * g, 1, (nd[0] * ns, nd[1] * ns, nd[2] * ns)), [.06, .055, .055]))
         for p, n, tr, col in parts:
             _raster(proj(p), n, np.zeros((len(p), 2)), tr, np.tile(col, (len(tr), 1)), hi, ci, 0., zb, cb, cw, ch, False, L, amb, dif + .2)
         x0 = (i % cols) * cw; y0 = (i // cols) * ch

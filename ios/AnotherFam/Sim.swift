@@ -196,6 +196,11 @@ enum Breeds {
         Breed(id: "siamese", name: "샴", kind: .cat, icon: "cat.fill", note: "짙은 포인트 무늬", kgMale: 5, kgFemale: 3.5,
               about: "파란 눈에 얼굴·귀·발이 짙은 짧은 털 고양이 · 수다스럽고 사람을 졸졸 따라요 · 15살까지",
               lifeYears: 15, modelFile: "siamese", vocal: 2, people: 1.5, active: 1.4, voice: 0.94),
+        // 0.14.18 닥스훈트 (미니어처, 블랙 앤 탄): 짧은 다리에 긴 허리, 길고 곧은 주둥이, 높게 붙어 늘어진 둥근 귀.
+        // 행동은 다른 작은 개(말티즈)와 같은 일과 · 몸집에 비해 굵은 목소리
+        Breed(id: "dachshund", name: "닥스훈트", kind: .dog, icon: "dog.fill", note: "블랙 앤 탄 긴 허리", kgMale: 5, kgFemale: 4.5,
+              about: "짧은 다리에 허리가 긴 블랙 앤 탄 강아지 · 냄새 맡기를 좋아하고 씩씩해요 · 14살까지",
+              lifeYears: 14, modelFile: "dachshund", voice: 0.9),
     ]
     static func of(_ id: String) -> Breed { all.first { $0.id == id } ?? all[0] }
 }

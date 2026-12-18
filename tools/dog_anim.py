@@ -11,6 +11,9 @@ if '--siamese' in sys.argv: os.environ["AF_SPECIES"] = "cat"; os.environ["AF_LOO
 # --cocker (0.12.6): 코카스패니얼 — 말티즈 뼈대·동작 그대로, 꼬리만 곧은 꼬리에 맞게 (말티즈 꼬리 각은 등 위로 말린 꼬리 기준)
 COCKER = '--cocker' in sys.argv
 if COCKER: os.environ["AF_LOOK"] = "cocker"     # 0.13.81: 코카 뒷다리 뼈 (dogrig)
+# --dachshund (0.14.18): 닥스훈트 — 말티즈 뼈 이름·동작 그대로, 닥스훈트 뼈 자리(dogrig AF_LOOK=dachshund) → dachshund_anim.bin
+DACH = '--dachshund' in sys.argv
+if DACH: os.environ["AF_LOOK"] = "dachshund"
 import numpy as np
 from dogrig import *
 
@@ -20,6 +23,8 @@ FPS = 30
 LEGS = ("FL", "FR", "HL", "HR")
 # 몸 높이(dy)는 말티즈 다리 길이(엉덩 관절 높이 .137)로 적었음 — 다리 길이가 다른 종은 그 비율만큼 (고양이 .128 → 0.93)
 DYK = REST[IDX["HL0"]][1] / .137
+# 0.14.18 발 자리(디딤 앞뒤·드는 높이·걸음 보폭)도 다리 길이 비율만큼 — 닥스훈트만 (말티즈·코카·고양이는 1, 지금 동작 그대로)
+LK = DYK if DACH else 1.
 D = dict(dx=0., dy=0., dz=0., pitch=0., yaw=0., roll=0., sp=(0., 0., 0.), ch=(0., 0., 0.), nk=(0., 0., 0.), hd=(0., 0., 0.),
          jaw=0., ear=(0., 0.), tail=(0., 0.), FL=(0., 0., 0., 0.), FR=(0., 0., 0., 0.), HL=(0., 0., 0., 0.), HR=(0., 0., 0., 0.),
          lid=0., tongue=0., wag=.3, sq=0., tailY=0., raw=0.)
@@ -61,7 +66,7 @@ def solve(s, pre=0., skip={}):
         # raw=1 은 고양이를 위해 적은 값 그대로 — 둘 사이를 잇는 동작에서 꼬리가 툭 바뀌지 않게 이어서 섞음
         k = 1 - min(1., max(0., s["raw"]))
         eo *= 1 - .65 * k; eb *= 1 - .5 * k; L *= 1 - .55 * k; C *= 1 - .5 * k
-    if COCKER:
+    if COCKER or DACH:
         # 말티즈 꼬리는 쉴 때 등 위로 말려 있어 '+' 가 꼬리를 내리는 쪽. 코카의 곧은 꼬리는 쉴 때 수평이라 같은 '+' 가 꼬리를 쳐들게 됨
         # → 반대쪽으로, 작게 (엎드리면 바닥에 살짝 내려놓고, 겁먹으면 다리 사이로 내림)
         L = float(np.clip(-.4 * L, -.7, .4)); C = 0.
@@ -83,7 +88,7 @@ def solve(s, pre=0., skip={}):
                 q[i0] = qmul(rz(side * v[2]), rx(v[1])); q[i0 + 1] = rx(v[3]); q[i0 + 2] = rx(v[4])
             else:
                 paw = PAW_FRONT if leg[0] == "F" else PAW_HIND
-                c = STANCE[leg] + np.array([side * v[0], v[1], v[2]])
+                c = STANCE[leg] + np.array([side * v[0], v[1] * LK, v[2] * LK])
                 tgt = c - qmat(rx(v[3])) @ paw
                 pj = T[par] + R[par] @ (REST[i0] - REST[par])
                 q[i0], q[i0 + 1], q[i0 + 2] = leg_ik(leg, R[par], pj, tgt, v[3])
@@ -537,7 +542,7 @@ def loco(name, base, T, stride, duty, offs, **kw):
     # 0.13.35: 걸음 박자는 예전 그대로(빨라 보였음) 두고 빠르기를 조금 낮춤 (뛰기 3.45→2.0m/s, 종종걸음 1.0→0.9). 걸음은 60장/초 (빠른 걸음의 장 사이가 너무 벌어지지 않게)
     g = gait(T, stride, duty, offs, **{k: v for k, v in kw.items() if k not in ("tag", "extra", "fps")})
     m = chain(g, kw["extra"]) if "extra" in kw else g
-    clip(name, [(0, base), (T, base)], loop=True, speed=stride / (duty * T), mod=m, events=steps(T, offs), tag="loco", lin=True, fps=kw.get("fps", 60))
+    clip(name, [(0, base), (T, base)], loop=True, speed=stride * LK / (duty * T), mod=m, events=steps(T, offs), tag="loco", lin=True, fps=kw.get("fps", 60))
 
 
 loco("walk", S(tail=(.05, 0), wag=.35), .46, .105, .62, LAT, lift=.018, bob=.0025, rollA=.025, yawA=.03, headA=.02)
@@ -567,7 +572,7 @@ def pivot(name, sgn, T=.44):
                 th = sgn * TH * (-.5 + (.5 - .5 * np.cos(np.pi * u))); y = .016 * np.sin(np.pi * u) ** .8
             d = rot(p0, th) - p0
             b = s[leg]
-            s[leg] = (b[0] + d[0] * side, b[1] + y, b[2] + d[1], b[3])
+            s[leg] = (b[0] + d[0] * side, b[1] + y, b[2] + d[1] / LK, b[3])     # 도는 발 자리는 실제 거리 (LK 로 다시 곱해짐)
         s["sp"] = (s["sp"][0], sgn * .08, s["sp"][2]); s["nk"] = (s["nk"][0], sgn * .18, s["nk"][2])
         return s
     clip(name, [(0, S(wag=.35)), (T, S(wag=.35))], loop=True, speed=0., mod=m, events=steps(T, LAT), tag="loco", lin=True)

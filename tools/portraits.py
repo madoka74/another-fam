@@ -12,7 +12,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, '..', 'ios', 'AnotherFam', 'Model')
 # 종 id (Sim.swift Breeds.all) → dog_anim.py 인자 (뼈대·움직임 고르기)
-BREEDS = {"maltese": [], "cocker": ["--cocker"], "persian_chinchilla": ["--cat"], "siamese": ["--siamese"]}
+BREEDS = {"maltese": [], "cocker": ["--cocker"], "persian_chinchilla": ["--cat"], "siamese": ["--siamese"], "dachshund": ["--dachshund"]}
 # 카드 그림 칸 (HomeView AdoptTab: 212×92pt) 의 2배 픽셀
 W, H = 424, 184
 

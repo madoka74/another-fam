@@ -319,7 +319,8 @@ final class DogSkin {
             return
         }
         // 말티즈는 거의 검은 눈, 코카스패니얼은 짙은 밤색 눈 (0.12.6)
-        let young = D.look == "cocker" ? SIMD3<Float>(0.10, 0.055, 0.03) : SIMD3<Float>(0.035, 0.022, 0.016), cloud = SIMD3<Float>(0.34, 0.38, 0.44)
+        // 0.14.18: 몸 파일에 눈 빛깔(eyeRGB)이 있으면 개도 그 빛깔 (닥스훈트: 짙은 밤색 — 검은 털 위에서 보이게)
+        let young = D.paint.eyeRGB ?? (D.look == "cocker" ? SIMD3<Float>(0.10, 0.055, 0.03) : SIMD3<Float>(0.035, 0.022, 0.016)), cloud = SIMD3<Float>(0.34, 0.38, 0.44)
         em.baseColor = .init(tint: DogSkin.color(young + (cloud - young) * (0.6 * o)))
         em.roughness = .init(floatLiteral: 0.06 + 0.25 * o)
         em.clearcoat = .init(scale: 1)
