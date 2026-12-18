@@ -376,17 +376,31 @@ struct WrapRow: Layout {
             if !out[out.count - 1].isEmpty && x + spacing + sz.width > width {
                 out.append([]); x = 0
             }
-            x += (out[out.count - 1].isEmpty ? 0 : spacing) + sz.width
+            if !out[out.count - 1].isEmpty { x += spacing }
+            x += sz.width
             out[out.count - 1].append((i, sz))
         }
         return out
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let w = proposal.width ?? .infinity
+        // 0.14.17: 줄마다 높이·너비를 풀어 셈 (한 식으로 쓰면 컴파일러가 형을 제때 못 정해 아이폰 빌드가 실패했음)
+        let w: CGFloat = proposal.width ?? .infinity
         let rs = rows(w, subviews)
-        let h = rs.map { r in r.map { $0.1.height }.max() ?? 0 }.reduce(0, +) + rowSpacing * CGFloat(max(0, rs.count - 1))
-        let used = rs.map { r in r.map { $0.1.width }.reduce(0, +) + spacing * CGFloat(max(0, r.count - 1)) }.max() ?? 0
+        var h: CGFloat = 0
+        var used: CGFloat = 0
+        for (k, r) in rs.enumerated() {
+            var rh: CGFloat = 0
+            var rw: CGFloat = 0
+            for (j, item) in r.enumerated() {
+                rh = max(rh, item.1.height)
+                rw += item.1.width
+                if j > 0 { rw += spacing }
+            }
+            h += rh
+            if k > 0 { h += rowSpacing }
+            used = max(used, rw)
+        }
         return CGSize(width: proposal.width ?? used, height: h)
     }
 
@@ -394,7 +408,8 @@ struct WrapRow: Layout {
         var y = bounds.minY
         for r in rows(bounds.width, subviews) {
             var x = bounds.minX
-            let rh = r.map { $0.1.height }.max() ?? 0
+            var rh: CGFloat = 0
+            for item in r { rh = max(rh, item.1.height) }
             for (i, sz) in r {
                 subviews[i].place(at: CGPoint(x: x, y: y + (rh - sz.height) / 2), proposal: ProposedViewSize(sz))
                 x += sz.width + spacing
