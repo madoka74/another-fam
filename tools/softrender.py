@@ -1,0 +1,199 @@
+"""헤드리스 크롬 없이 그려 보기 (0.14.15, 도구 전용): preview.export 가 쓴 자료(PV/data/<이름>.json·.pos·.nrm)를
+numba 로 짠 작은 소프트웨어 래스터라이저로 그림. preview.shot 과 같은 인자·같은 빛깔 식(말티즈·코카·고양이 구역 물듦·샴 포인트)
+— 이 컨테이너엔 크롬이 없어서 만듦. 앱 화면과 똑같지는 않지만(빛·털 반짝임 다름) 몸 모양·자세·빛깔을 보기엔 충분.
+
+쓰기:  import preview, softrender; softrender.patch()   # preview.shot 을 이것으로
+       또는 softrender.shot([...], out, ...)
+alpha=True 면 바탕을 투명하게 (보금자리 카드 그림, PortraitBuild)."""
+import os, json, math
+import numpy as np
+import numba
+from PIL import Image
+
+PV = '/home/claude/prev'
+
+
+@numba.njit(cache=True)
+def _raster(P, N, UV, TRI, ALB, texh, texc, th, zb, cb, W, H, use_tex, Ldir, amb, dif):
+    tw = texh.shape[1]; tht = texh.shape[0]
+    for t in range(TRI.shape[0]):
+        i0 = TRI[t, 0]; i1 = TRI[t, 1]; i2 = TRI[t, 2]
+        x0 = P[i0, 0]; y0 = P[i0, 1]; z0 = P[i0, 2]
+        x1 = P[i1, 0]; y1 = P[i1, 1]; z1 = P[i1, 2]
+        x2 = P[i2, 0]; y2 = P[i2, 1]; z2 = P[i2, 2]
+        if z0 <= 0 or z1 <= 0 or z2 <= 0:
+            continue
+        area = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0)
+        if abs(area) < 1e-9:
+            continue
+        mnx = max(0, int(math.floor(min(x0, min(x1, x2)))))
+        mxx = min(W - 1, int(math.ceil(max(x0, max(x1, x2)))))
+        mny = max(0, int(math.floor(min(y0, min(y1, y2)))))
+        mxy = min(H - 1, int(math.ceil(max(y0, max(y1, y2)))))
+        for y in range(mny, mxy + 1):
+            py = y + 0.5
+            for x in range(mnx, mxx + 1):
+                px = x + 0.5
+                w0 = ((x1 - px) * (y2 - py) - (x2 - px) * (y1 - py)) / area
+                w1 = ((x2 - px) * (y0 - py) - (x0 - px) * (y2 - py)) / area
+                w2 = 1.0 - w0 - w1
+                if w0 < 0 or w1 < 0 or w2 < 0:
+                    continue
+                z = w0 * z0 + w1 * z1 + w2 * z2
+                if z >= zb[y, x]:
+                    continue
+                tr = 1.0; tg = 1.0; tb = 1.0
+                if use_tex:
+                    u = w0 * UV[i0, 0] + w1 * UV[i1, 0] + w2 * UV[i2, 0]
+                    v = w0 * UV[i0, 1] + w1 * UV[i1, 1] + w2 * UV[i2, 1]
+                    tx = int(math.floor(u * tw)) % tw
+                    ty = int(math.floor((1.0 - v) * tht)) % tht
+                    if texh[ty, tx] < th:
+                        continue
+                    tr = texc[ty, tx, 0]; tg = texc[ty, tx, 1]; tb = texc[ty, tx, 2]
+                nx = w0 * N[i0, 0] + w1 * N[i1, 0] + w2 * N[i2, 0]
+                ny = w0 * N[i0, 1] + w1 * N[i1, 1] + w2 * N[i2, 1]
+                nz = w0 * N[i0, 2] + w1 * N[i1, 2] + w2 * N[i2, 2]
+                nl = math.sqrt(nx * nx + ny * ny + nz * nz) + 1e-9
+                nx /= nl; ny /= nl; nz /= nl
+                ld = nx * Ldir[0] + ny * Ldir[1] + nz * Ldir[2]
+                if ld < 0: ld = 0.0
+                hemi = 0.5 + 0.5 * ny
+                sh = amb * (0.55 + 0.45 * hemi) + dif * ld
+                zb[y, x] = z
+                cb[y, x, 0] = ALB[t, 0] * tr * sh
+                cb[y, x, 1] = ALB[t, 1] * tg * sh
+                cb[y, x, 2] = ALB[t, 2] * tb * sh
+
+
+def _sphere(c, r, sc=(1, 1, 1), n=18):
+    us = np.linspace(0, np.pi, n); vs = np.linspace(0, 2 * np.pi, 2 * n)
+    U, V = np.meshgrid(us, vs, indexing='ij')
+    nrm = np.stack([np.sin(U) * np.cos(V), np.cos(U), np.sin(U) * np.sin(V)], -1).reshape(-1, 3)
+    p = np.asarray(c) + nrm * r * np.asarray(sc)
+    nn = nrm / np.asarray(sc); nn /= np.linalg.norm(nn, axis=1, keepdims=True)
+    tri = []
+    for i in range(n - 1):
+        for j in range(2 * n - 1):
+            a = i * 2 * n + j; b = a + 1; c2 = a + 2 * n; d = c2 + 1
+            tri += [(a, c2, b), (b, c2, d)]
+    return p, nn, np.array(tri, dtype=np.int64)
+
+
+def _srgb(c):
+    return np.asarray(c, dtype=np.float64)
+
+
+# 앱 DogSkin 과 같은 식의 바깥 겹 빛깔 (preview.HTML 을 옮김)
+TS = [2, .70, .60, .50, 2]; TL = .30; TC = [[0, 0, 0], [.86, .82, .77], [.79, .75, .70], [.70, .66, .61], [0, 0, 0]]
+
+
+def cat_color(t, z, dk):
+    w = np.array([.80 + .18 * t, .76 + .21 * t, .71 + .24 * t])
+    if z == 4 or t < TS[z] - .04 * dk: return w
+    u = min(1, (t - TS[z] + .04 * dk) / TL)
+    c = np.array(TC[z]) * (1 - .12 * dk)
+    return w + (c - w) * u
+
+
+def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fit=False, sk=False, cz=0.0, ss=2, alpha=False, fov=30, bg=(0.54, 0.56, 0.59), floor=True):
+    md = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'ios', 'AnotherFam', 'Model')
+    cols = cols or len(names)
+    rows = (len(names) + cols - 1) // cols
+    W, H = w * ss, h * ss
+    cw, ch = W // cols, H // rows
+    img = np.zeros((H, W, 4))
+    for i, nm in enumerate(names):
+        name, _, azo = nm.partition('@')
+        J = json.load(open(f'{PV}/data/{name}.json'))
+        pre = J.get('fur', 'cat_fur' if J.get('cat') else ('cocker_fur' if J.get('cocker') else 'fur'))
+        ci = np.asarray(Image.open(os.path.join(md, pre + '_c.png')).convert('RGB'), dtype=np.float64) / 255
+        hi = np.asarray(Image.open(os.path.join(md, pre + '_h.png')).convert('L'), dtype=np.float64) / 255
+        nsh, nv = J['nsh'], J['nv']
+        pos = np.fromfile(f'{PV}/data/{name}.pos', '<f4').reshape(nsh, nv, 3).astype(np.float64)
+        nrm = np.fromfile(f'{PV}/data/{name}.nrm', '<f4').reshape(nv, 3).astype(np.float64)
+        uv = np.fromfile(f'{PV}/data/uv.bin', '<f4').reshape(nv, 2).astype(np.float64)
+        tri = np.fromfile(f'{PV}/data/tri.bin', '<u4').reshape(-1, 3).astype(np.int64)
+        g = J['g']
+        a = math.radians(az + float(azo or 0)); e = math.radians(el)
+        cyy = cy * g; dd = d * (g if fit else 1); czz = cz * g
+        cam = np.array([math.sin(a) * math.cos(e) * dd, cyy + math.sin(e) * dd, czz + math.cos(a) * math.cos(e) * dd])
+        tgt = np.array([0, cyy, czz])
+        fwd = tgt - cam; fwd /= np.linalg.norm(fwd)
+        rt = np.cross(fwd, [0, 1, 0]); rt /= np.linalg.norm(rt)
+        up = np.cross(rt, fwd)
+        f = 0.5 * ch / math.tan(math.radians(fov) / 2)
+
+        def proj(p):
+            q = (p - cam)
+            x = q @ rt; y = q @ up; z = q @ fwd
+            return np.stack([cw / 2 + f * x / np.maximum(z, 1e-6), ch / 2 - f * y / np.maximum(z, 1e-6), z], -1)
+
+        zb = np.full((ch, cw), np.inf); cb = np.zeros((ch, cw, 3))
+        cb[:] = bg
+        L = np.array([1, 2, 1.5]) / np.linalg.norm([1, 2, 1.5])
+        amb, dif = 0.62, 0.62
+        # 바닥
+        if floor and not alpha:
+            fl = np.array([[-1.5, 0, -1.5], [1.5, 0, -1.5], [1.5, 0, 1.5], [-1.5, 0, 1.5]])
+            _raster(proj(fl), np.tile([0, 1., 0], (4, 1)), np.zeros((4, 2)), np.array([[0, 1, 2], [0, 2, 3]], dtype=np.int64),
+                    np.tile([.60, .56, .50], (2, 1)), hi, ci, 0., zb, cb, cw, ch, False, L, amb, dif)
+        zones = J.get('zones')
+        for k in range(nsh):
+            t = k / (nsh - 1)
+            th = 0. if k == 0 else min(0.97, 0.14 + 0.84 * t)
+            P = proj(pos[k] * g)
+            alb = np.zeros((len(tri), 3))
+            if J.get('cat') and zones:
+                o = 0
+                for z, nz in enumerate(zones):
+                    alb[o:o + nz] = J['zcol'][z][k] if 'zcol' in J else cat_color(t, z, J.get('dark', 0))
+                    o += nz
+            elif J.get('cocker') and zones:
+                ZC = [[.94, .80, .58], [.90, .70, .44], [.82, .52, .25]]; fct = 0.82 + 0.18 * t; o = 0
+                for z in range(3):
+                    alb[o:o + zones[z]] = np.array(ZC[z]) * fct; o += zones[z]
+            else:
+                alb[:] = [0.80 + 0.20 * t, 0.75 + 0.24 * t, 0.70 + 0.27 * t]
+            _raster(P, nrm, uv, tri, alb, hi, ci, th, zb, cb, cw, ch, True, L, amb, dif)
+        # 눈·코 (preview 와 같은 꼴, 단순하게)
+        parts = []
+        cat = bool(J.get('cat'))
+        eyecol = J.get("eyecol") or ([.42, .60, .74] if cat else ([.11, .06, .03] if J.get('cocker') else [.04, .03, .02]))
+        for ep in J['eyes']:
+            ep = np.array(ep) * g
+            op = J.get('open', 1); op = max(.12, op if op is not None else 1)
+            es = .92 if cat else (1 if J.get('cocker') else .86)
+            r = J['eyeR'] * g * es
+            parts.append((*_sphere(ep + [0, 0, -r * .3], r * 1.14, (1, op, .62)), [.08, .07, .07]))
+            parts.append((*_sphere(ep, r, (1, op, .6)), eyecol))
+            if cat:
+                parts.append((*_sphere(ep + [0, 0, r * .52], r, (.30, .44 * op, .16)), [.02, .02, .02]))
+        ns = J['noseS'] * g
+        if cat:
+            parts.append((*_sphere(np.array(J['nose']) * g + [0, .0015 * ns, 0], 1, (.0068 * ns, .0032 * ns, .0034 * ns)), J.get('nosecol', [.85, .55, .58])))
+        else:
+            parts.append((*_sphere(np.array(J['nose']) * g, 1, (.0125 * ns, .0095 * ns, .0085 * ns)), [.06, .055, .055]))
+        for p, n, tr, col in parts:
+            _raster(proj(p), n, np.zeros((len(p), 2)), tr, np.tile(col, (len(tr), 1)), hi, ci, 0., zb, cb, cw, ch, False, L, amb, dif + .2)
+        x0 = (i % cols) * cw; y0 = (i // cols) * ch
+        img[y0:y0 + ch, x0:x0 + cw, :3] = cb
+        img[y0:y0 + ch, x0:x0 + cw, 3] = np.isfinite(zb)
+    # 밝기 → sRGB 비슷하게, 줄여서 부드럽게
+    rgb = np.clip(img[..., :3], 0, 1)
+    if alpha:
+        a = img[..., 3:4]
+        out_a = np.concatenate([rgb * a, a], -1)
+        im = Image.fromarray((out_a * 255).astype(np.uint8), 'RGBA').resize((w, h), Image.LANCZOS)
+        arr = np.asarray(im).astype(np.float64)
+        al = arr[..., 3:4] / 255
+        arr[..., :3] = np.where(al > 0, arr[..., :3] / np.maximum(al, 1e-6), 0)
+        Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), 'RGBA').save(out)
+    else:
+        Image.fromarray((rgb * 255).astype(np.uint8)).resize((w, h), Image.LANCZOS).save(out)
+    return out
+
+
+def patch():
+    import preview
+    preview.shot = shot

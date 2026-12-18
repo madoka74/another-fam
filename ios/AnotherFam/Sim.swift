@@ -388,6 +388,9 @@ struct PetState: Codable, Equatable {
     }
     var stage: Stage { Stage.of(age(), breed.kind) }
     var stageTitle: String { stage.title(breed.kind) }
+    /// 정보 표시 (0.14.15, 형선님 2번): '♂ 말티즈 · 성견' — 성별 기호(글자 모양으로, 그림 문자가 아님)와 종·자람을 한 테두리 안에
+    var sexMark: String { male ? "\u{2642}\u{FE0E}" : "\u{2640}\u{FE0E}" }
+    var tagText: String { breed.name + " · " + stageTitle }
 
     static func ageText(_ a: Double) -> String {
         if a < 14 { return "생후 \(Int(a))일" }
@@ -1343,5 +1346,21 @@ enum PetNote {
             if !Care.dues(p).isEmpty { return .orange }
         }
         return get(p, key) != nil ? .orange : nil
+    }
+}
+
+
+/// 성별 기호 + 종 · 자람 (0.14.15): 비전 홈 카드와 아이폰 정보에 같은 모양으로. 남자아이 파랑, 여자아이 분홍 기호
+struct PetTag: View {
+    let pet: PetState
+    var font: Font = .callout
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(pet.sexMark).fontWeight(.heavy)
+                .foregroundStyle(pet.male ? Color(red: 0.50, green: 0.74, blue: 1.0) : Color(red: 1.0, green: 0.58, blue: 0.74))
+                .accessibilityLabel(pet.male ? "남자아이" : "여자아이")
+            Text(pet.tagText).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .font(font)
     }
 }

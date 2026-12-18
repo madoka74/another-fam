@@ -117,7 +117,7 @@ struct NoPetView: View {
 
 // MARK: - 보금자리 (입양소)
 /// 입양할 수 있는 팸들을 모아 보여 줌. 같은 종류도 여러 번 입양할 수 있음 (이름·성별·나이가 다른 새 팸).
-/// 0.14.13: 종류(강아지·고양이 …)마다 한 줄, 한 줄에 3칸 — 아직 없는 종 자리는 빈 칸으로 둠. 카드엔 그 종이 다 자란 모습(앱의 몸·털 그대로).
+/// 0.14.13: 종류(강아지·고양이 …)마다 한 줄, 한 줄에 3칸 — 아직 없는 종 자리는 빈 칸으로 둠. 카드엔 그 종이 다 자란 모습 — 0.14.15부터 tools/portraits.py 로 앱의 몸·털을 미리 그린 그림(Model/portrait_<종 id>.png).
 /// 새 종은 Breeds.all 에 한 줄만 더하면 제 줄의 빈 칸에 들어감 (종마다 따로 둔 화면 코드 없음). 스크롤 없이 기본 창(900×660)에 맞춤
 struct AdoptTab: View {
     @State private var name = ""
@@ -181,8 +181,8 @@ struct AdoptTab: View {
     private func card(_ x: Breed) -> some View {
         Button { pick = x.id } label: {
             VStack(spacing: 2) {
-                // 다 자란 모습 — 고른 성별로 (0.14.13: 암컷은 조금 작게). 성별을 바꾸면 새로 만듦(.id)
-                AdultPortrait(breed: x, male: male).frame(width: AdoptTab.cardW - 24, height: 92).id("\(x.id)-\(male)")
+                // 다 자란 모습 — 고른 성별로 (0.14.13: 암컷은 조금 작게). 0.14.15: 미리 그린 그림
+                AdultPortrait(breed: x, male: male).frame(width: AdoptTab.cardW - 24, height: 92)
                 Text(x.name).font(.headline).lineLimit(1)
                 Text(x.adultNote(male: male)).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
             }
@@ -204,75 +204,33 @@ struct AdoptTab: View {
     }
 }
 
-/// 보금자리 카드의 다 자란 모습 (0.14.13): 공간 속 팸과 같은 몸·털·눈 코드(DogData·DogSkin·DogAnimator)로 성견 나이(Breed.adultAge)의
-/// 선 자세를 한 번 만들어 카드 칸에 맞춰 세워 둠 (움직이지 않음). 비스듬히 앞에서 본 모습
-@MainActor
-final class AdultModel {
-    let root = Entity()
-    private let dog = Entity()
-    private(set) var built = false
-    private var skin: DogSkin?
-    let breed: Breed
-    let male: Bool
-
-    init(_ b: Breed, male: Bool) {
-        breed = b; self.male = male
-        root.addChild(dog)
-        guard let d = DogData.of(b), let sk = DogSkin(d) else { return }
-        let a = DogAnimator(d)
-        let age = b.adultAge
-        a.sizeMul = b.sizeMul(male: male)               // 암컷은 조금 작게 — fit 이 수컷 크기를 기준으로 맞춰 그 차이가 카드에 그대로 보임
-        a.age = age
-        a.wagBoost = 0
-        a.lookOn = 0
-        var job = a.tick(0.05)
-        for _ in 0..<40 { job = a.tick(0.05) }          // 선 자세가 자리 잡을 때까지
-        sk.update(job)                                   // 처음 한 번은 바로 그림
-        sk.setTone(clean: 1, thin: Growth.old(Float(age), b.kind), age: age)
-        sk.setEyeAge(Growth.old(Float(age), b.kind), age: age)
-        // 몸 크기 = 다 자란 크기 (코카 1.55 등) — 카드에 맞출 때 다시 줄이므로 비율만 맞으면 됨
-        sk.entity.scale = SIMD3<Float>(repeating: a.growth.g)
-        sk.entity.orientation = simd_quatf(angle: -0.62, axis: SIMD3<Float>(0, 1, 0))   // 비스듬히 (머리가 보는 사람 왼쪽 앞)
-        dog.addChild(sk.entity)
-        skin = sk
-        built = true
-    }
-
-    /// 칸(이 뿌리 기준 상자)에 몸 전체가 들어가게 크기·자리를 맞춤. 발은 칸 아래쪽, 몸 뒤끝은 창 면에
-    func fit(_ box: BoundingBox) {
-        guard built else { return }
-        dog.transform = .identity
-        let vb = dog.visualBounds(relativeTo: root)
-        let ext = vb.extents
-        guard ext.x > 0.001, ext.y > 0.001, box.extents.x > 0.001, box.extents.y > 0.001 else { return }
-        // 수컷 몸 크기를 칸에 맞춘 배율을 암컷에도 씀 (암컷 몸은 sizeMul 만큼 작음) — 성별을 바꿔 누르면 그 차이만큼 작아·커 보임
-        let ref = ext / max(0.5, breed.sizeMul(male: male))
-        let s = min(box.extents.x * 0.9 / ref.x, box.extents.y * 0.92 / ref.y)
-        dog.scale = SIMD3<Float>(repeating: s)
-        let c = (vb.min + vb.max) * 0.5
-        dog.position = SIMD3<Float>(box.center.x - c.x * s,
-                                    box.min.y + box.extents.y * 0.04 - vb.min.y * s,
-                                    box.max.z - vb.min.z * s)
-    }
-}
-
+/// 보금자리 카드의 다 자란 모습 (0.14.15, 형선님 1번): 미리 그린 그림 (Model/portrait_<종 id>.png — tools/portraits.py 가
+/// 앱과 같은 몸·털 겹을 선 자세로 그려 둠). 0.14.13 엔 카드마다 공간 속 팸과 같은 3D 몸(털 겹 18장)을 RealityView 로 띄워,
+/// 비전에선 몸이 창 밖으로 튀어나와 엉뚱한 자리·크기로 보이고(페르시안은 털 덩어리만) 보금자리를 열 때마다 몸 셋을 새로 지어 느렸음.
+/// 그림은 수컷(다 자란 크기 1) 기준으로 칸에 맞춰 그렸고, 암컷은 그 종의 크기 비(sizeMul)만큼 아래를 기준으로 작게.
+/// 그림이 없는 종(새로 더했는데 아직 안 그림)은 종 그림 기호
 struct AdultPortrait: View {
     let breed: Breed
     let male: Bool
-    @State private var m: AdultModel?
 
     var body: some View {
-        GeometryReader3D { proxy in
-            RealityView { content in
-                let am = AdultModel(breed, male: male)
-                content.add(am.root)
-                am.fit(content.convert(proxy.frame(in: .local), from: .local, to: am.root))
-                m = am
-            } update: { content in
-                guard let am = m else { return }
-                am.fit(content.convert(proxy.frame(in: .local), from: .local, to: am.root))
-            }
+        if let im = AdultPortrait.image(breed.id) {
+            Image(uiImage: im).resizable().scaledToFit()
+                .scaleEffect(CGFloat(breed.sizeMul(male: male)), anchor: .bottom)
+                .animation(.easeOut(duration: 0.2), value: male)
+        } else {
+            Image(systemName: breed.icon).font(.system(size: 44)).foregroundStyle(.secondary)
         }
+    }
+
+    /// 한 번 읽은 그림은 다시 읽지 않음 (보금자리를 열 때마다 파일을 읽지 않게)
+    @MainActor private static var cache: [String: UIImage] = [:]
+    @MainActor static func image(_ id: String) -> UIImage? {
+        if let im = cache[id] { return im }
+        guard let url = Bundle.main.url(forResource: "portrait_" + id, withExtension: "png", subdirectory: "Model"),
+              let im = UIImage(contentsOfFile: url.path) else { return nil }
+        cache[id] = im
+        return im
     }
 }
 
@@ -342,7 +300,7 @@ struct HomeTab: View {
                 Image(systemName: p.breed.icon).font(.title3)
                 Text(p.name).font(.title2.weight(.bold))
                 Text(PetState.ageText(age)).font(.headline).foregroundStyle(.secondary)
-                Text(p.breed.name + " · " + p.stageTitle).font(.callout).padding(.horizontal, 10).padding(.vertical, 3).background(.white.opacity(0.12), in: Capsule())
+                PetTag(pet: p).padding(.horizontal, 10).padding(.vertical, 3).background(.white.opacity(0.12), in: Capsule())
                 if p.asleep { Label("자는 중", systemImage: "zzz").font(.callout).foregroundStyle(.secondary) }
                 Spacer()
                 Text("함께한 지 \(days)일").font(.caption).foregroundStyle(.secondary)

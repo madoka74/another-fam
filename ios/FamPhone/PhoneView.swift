@@ -197,7 +197,7 @@ struct PhoneView: View {
                     Text(p.name).font(.system(size: 32, weight: .bold))
                     Text(PetState.ageText(p.age())).font(.subheadline).foregroundStyle(.secondary)
                     Spacer()
-                    Text(p.stageTitle).font(.caption.weight(.medium))
+                    PetTag(pet: p, font: .caption.weight(.medium))
                         .padding(.horizontal, 10).padding(.vertical, 4)
                         .background(.white.opacity(0.14), in: Capsule())
                 }

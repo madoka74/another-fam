@@ -2775,7 +2775,8 @@ final class Dog {
             // 동작에 붙은 소리 (0.10.9): 실제로 귀에 들리는 것만 — 발소리(걸음마다 '틱' 소리)·눕는 '쿵'·귀 펄럭·앞발 톡은
             // 무슨 소리인지 알 수 없는 잡음으로 가장 자주 났음 → 없앰. 핥기·씹기·킁킁은 간격을 둬 덜 잦게
             switch e {
-            case "squeak": if carry?.base == "squeak" || target?.base == "squeak" { fx("squeak", gain: -8) }
+            // 0.14.15: 입에 문 삑삑이만 삑 — 전엔 target 이 삑삑이면(사람이 손에 든 삑삑이로 당기기에 다가가는 중 등) 물지 않았는데도 났음
+            case "squeak": if carry?.base == "squeak" || (act == .tug && phase >= 1 && target?.base == "squeak") || (act == .toy && phase == 3 && target?.base == "squeak") { fx("squeak", gain: -8) }
             case "whimper": if !cat { say("whimper", gain: -16) }
             case "yawn": say("yawn", gain: -18)
             case "sneeze": say("sneeze", gain: -14)
@@ -2788,7 +2789,9 @@ final class Dog {
             }
         }
         // 삑삑이를 물고 있는 동안(들고 다니기·흔들기·당기기·물어 오기) 씹을 때마다 삑 (0.10.2 까지: 주울 때 한 번만 났음)
-        let squeaky = carry?.base == "squeak" || (act == .tug && target?.base == "squeak")
+        // 0.14.15 (형선님 5번): 당기기는 실제로 문 뒤(phase 1)부터만. 전엔 사람이 삑삑이를 들고 있으면 다가가는 중·닿게 내려 주길 기다리며
+        // 깡충거리는 중(phase 0)에도 1~3초마다 삑삑 소리와 그에 맞춘 입 벌림이 나, 짖을 때 장난감 무는 소리가 나는 것처럼 들렸음
+        let squeaky = carry?.base == "squeak" || (act == .tug && phase >= 1 && target?.base == "squeak")
         if squeaky && s.now > nextSqueak {
             let rough = anim.current == "shake_toy" || act == .tug
             nextSqueak = s.now + Double.random(in: rough ? 0.5...1.4 : 1.0...3.0)
