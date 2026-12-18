@@ -59,9 +59,9 @@ struct PhoneView: View {
 
     // MARK: 위 줄: 팸 이름들(둘 이상일 때) + 오른쪽 설정
     private var topBar: some View {
-        // 0.14.17: 팸이 넷 이상이면 한 줄에 다 안 들어가 마지막 이름표가 설정 단추 옆에서 반쯤 잘려 보였음(옆으로 밀리는 줄이라
-        // 밀면 보였지만 그런 줄 모름). 이름표 크기는 그대로, 자리가 모자라면 다음 줄로 넘김 — 6마리(임시 한도)면 두 줄. 설정은 첫 줄 오른쪽 그대로
-        HStack(alignment: .top, spacing: 8) {
+        // 0.14.19: 팸 이름표는 늘 한 줄 — 넘치면 좌우로 밀어 봄(이름표 크기 그대로). 0.14.17 의 두 줄 넘김은 형선님이 되돌림
+        // ('우측으로 안 보여도 이어져 있어야지', 아이폰 앱 관례). 설정은 오른쪽 그대로
+        HStack(spacing: 8) {
             if let p = m.pet, m.pets.count > 1 { petRow(p.id) } else { Spacer(minLength: 0) }
             Button { settings = true } label: {
                 Image(systemName: "gearshape.fill").font(.title3).foregroundStyle(.secondary)
@@ -69,7 +69,7 @@ struct PhoneView: View {
             }
             .buttonStyle(.plain)
         }
-        .frame(minHeight: 44)
+        .frame(height: 44)
     }
 
     // MARK: 넘겨 보기 (0.13.44)
@@ -146,29 +146,43 @@ struct PhoneView: View {
     }
 
     // MARK: 우리 집 팸들 (0.10.15): 둘 이상이면 위에 이름 줄 — 누르면 그 팸을 봄 (알림은 모든 팸 것)
+    // 0.14.19: 한 줄 좌우 스크롤. 고른 팸 이름표는 늘 보이게 밀어 줌(처음 열 때·바꿀 때), 오른쪽 끝은 살짝 흐리게 해 뒤에 더 있음을 알림.
+    // 끝까지 밀면 마지막 이름표가 흐린 곳을 벗어나도록 오른쪽 여백. (0.14.16 까지: 한 줄이었지만 고른 이름표가 가려져도 그대로였고 끝이 딱 잘림)
     private func petRow(_ sel: String) -> some View {
-        WrapRow(spacing: 8, rowSpacing: 8) {
-            ForEach(m.pets, id: \.id) { q in
-                let on = q.id == sel
-                Button {
-                    m.sel = q.id
-                    info = nil
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: Breeds.of(q.species).icon).font(.footnote)
-                        Text(q.name).font(.subheadline.weight(.semibold))
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(m.pets, id: \.id) { q in
+                        let on = q.id == sel
+                        Button {
+                            m.sel = q.id
+                            info = nil
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: Breeds.of(q.species).icon).font(.footnote)
+                                Text(q.name).font(.subheadline.weight(.semibold))
+                            }
+                            .padding(.horizontal, 14).padding(.vertical, 8)
+                            .background(.white.opacity(on ? 0.22 : 0.07), in: Capsule())
+                            .overlay(Capsule().stroke(.white.opacity(on ? 0.5 : 0), lineWidth: 1.2))
+                            .foregroundStyle(on ? Color.primary : Color.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .id(q.id)
                     }
-                    .padding(.horizontal, 14).padding(.vertical, 8)
-                    .background(.white.opacity(on ? 0.22 : 0.07), in: Capsule())
-                    .overlay(Capsule().stroke(.white.opacity(on ? 0.5 : 0), lineWidth: 1.2))
-                    .foregroundStyle(on ? Color.primary : Color.secondary)
                 }
-                .buttonStyle(.plain)
+                .padding(.vertical, 2)
             }
+            .scrollBounceBehavior(.basedOnSize)
+            .contentMargins(.leading, 2, for: .scrollContent)
+            .contentMargins(.trailing, 18, for: .scrollContent)
+            .mask(HStack(spacing: 0) {
+                Rectangle()
+                LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .leading, endPoint: .trailing).frame(width: 18)
+            })
+            .onAppear { DispatchQueue.main.async { proxy.scrollTo(sel, anchor: nil) } }      // 줄이 놓인 뒤에 밀어야 함
+            .onChange(of: sel) { _, v in withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(v, anchor: nil) } }
         }
-        .padding(.horizontal, 2)
-        .padding(.vertical, 2)
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: 지금 모습
@@ -359,62 +373,6 @@ struct Ring: View {
         .frame(width: 54, height: 54)
         .overlay(alignment: .topTrailing) {
             if let badge { Circle().fill(badge).frame(width: 13, height: 13).overlay(Circle().stroke(.black.opacity(0.5), lineWidth: 1.5)).offset(x: 3, y: -3) }
-        }
-    }
-}
-
-/// 0.14.17: 왼쪽부터 차례로 놓고 자리가 모자라면 다음 줄로 넘기는 줄 (팸 이름표). 이름표 크기는 바꾸지 않음
-struct WrapRow: Layout {
-    var spacing: CGFloat = 8
-    var rowSpacing: CGFloat = 8
-
-    private func rows(_ width: CGFloat, _ subviews: Subviews) -> [[(Int, CGSize)]] {
-        var out: [[(Int, CGSize)]] = [[]]
-        var x: CGFloat = 0
-        for (i, v) in subviews.enumerated() {
-            let sz = v.sizeThatFits(.unspecified)
-            if !out[out.count - 1].isEmpty && x + spacing + sz.width > width {
-                out.append([]); x = 0
-            }
-            if !out[out.count - 1].isEmpty { x += spacing }
-            x += sz.width
-            out[out.count - 1].append((i, sz))
-        }
-        return out
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        // 0.14.17: 줄마다 높이·너비를 풀어 셈 (한 식으로 쓰면 컴파일러가 형을 제때 못 정해 아이폰 빌드가 실패했음)
-        let w: CGFloat = proposal.width ?? .infinity
-        let rs = rows(w, subviews)
-        var h: CGFloat = 0
-        var used: CGFloat = 0
-        for (k, r) in rs.enumerated() {
-            var rh: CGFloat = 0
-            var rw: CGFloat = 0
-            for (j, item) in r.enumerated() {
-                rh = max(rh, item.1.height)
-                rw += item.1.width
-                if j > 0 { rw += spacing }
-            }
-            h += rh
-            if k > 0 { h += rowSpacing }
-            used = max(used, rw)
-        }
-        return CGSize(width: proposal.width ?? used, height: h)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var y = bounds.minY
-        for r in rows(bounds.width, subviews) {
-            var x = bounds.minX
-            var rh: CGFloat = 0
-            for item in r { rh = max(rh, item.1.height) }
-            for (i, sz) in r {
-                subviews[i].place(at: CGPoint(x: x, y: y + (rh - sz.height) / 2), proposal: ProposedViewSize(sz))
-                x += sz.width + spacing
-            }
-            y += rh + rowSpacing
         }
     }
 }
