@@ -217,6 +217,47 @@ final class FamSimTests: XCTestCase {
         try lines.joined(separator: "\n").write(to: dir.appendingPathComponent("fam-sim.txt"), atomically: true, encoding: .utf8)
     }
 
+    /// 0.14.22 젖병 시험: 모든 종 아기(생후 20일, 배고픔)에게 차례로 제 젖병을 입에 대고 10초 — 분유는 집 보관함에만 있음(사서 받는 곳).
+    /// 0.11.0 공용 살림 뒤로 젖병이 분유를 팸 몫에서 꺼내려 해 '젖병을 대도 안 먹음'(형선님, 샴 아기). 배가 차는지, 분유가 집 보관함에서 줄었는지 봄
+    func testNurseAllBreeds() async throws {
+        let now = Date().timeIntervalSince1970
+        var f = Self.family(now: now)
+        for i in f.pets.indices {
+            f.pets[i].born = now - 20 / max(0.01, f.pets[i].breed.rate) * 86400
+            f.pets[i].food = 0.2; f.pets[i].bottle = 0
+        }
+        f.home.inv["formula"] = 8; f.home.inv["formula_cat"] = 8
+        let s = PlaySession()
+        guard s.simBegin(f, t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+        try await host(s.root)
+        let dt: Float = 1.0 / 60
+        var lines: [String] = []
+        for d in s.dogs {
+            guard let i = s.fam.pets.firstIndex(where: { $0.id == d.pid }) else { continue }
+            let p0 = s.fam.pets[i]
+            let fk = Catalog.formula(p0.breed.kind)
+            let have0 = s.home.count(fk)
+            let b = s.simAdd(Own.key("bottle", p0.key), at: d.mouthWorld + SIMD3<Float>(0, 0, 0.02), yaw: 0)
+            try await Task.sleep(nanoseconds: 100_000_000)
+            for n in 0..<600 {
+                s.simLift(b, at: d.mouthWorld + SIMD3<Float>(0, 0.005, 0))
+                s.simStep(dt)
+                if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+            }
+            b.heldBy = nil
+            b.entity.setPosition(SIMD3<Float>(4, 0, 4), relativeTo: nil)
+            for _ in 0..<120 { s.simStep(dt) }
+            let p1 = s.fam.pets[i]
+            let used = have0 - s.home.count(fk)
+            let line = "\(p0.name)(\(p0.species)) 배 \(Int(p0.food * 100))→\(Int(p1.food * 100)) 집 분유 \(used)회 씀"
+            lines.append(line); print("SIMNURSE " + line)
+            XCTAssertGreaterThan(p1.food, p0.food + 0.05, "\(p0.name)(\(p0.species)): 젖병을 입에 대도 먹지 않음")
+            XCTAssertGreaterThanOrEqual(used, 1, "\(p0.name)(\(p0.species)): 집 보관함 분유를 쓰지 않음")
+        }
+        XCTAssertEqual(lines.count, Breeds.all.count, "모든 종을 시험하지 못함")
+        s.simEnd()
+    }
+
     /// 0.14.11 시간 흐름 시험: 꺼내 둔 밥그릇·물그릇·흐르는 물그릇·패드·모래 화장실이 있는 집에서 12시간을 앞당겨 셈(안 켠 동안·공간이 멈춘 동안과
     /// 같은 Family.catchUp). 그릇이 시간만큼 줄고, 흐르는 물그릇도 쓰고, 화장실도 쓰는지 — '반나절 뒤에 봐도 물이 그대로' 같은 것을 막음
     func testTimeLapse12h() {

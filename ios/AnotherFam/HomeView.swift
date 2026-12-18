@@ -127,14 +127,8 @@ struct AdoptTab: View {
     /// 한 줄 칸 수
     static let perRow = 3
     /// 줄 차례: 강아지 위, 고양이 아래 (Kind 에 새 종류가 생기면 그 뒤에)
-    static var rows: [[Breed?]] {
-        var kinds: [Kind] = []
-        for b in Breeds.all where !kinds.contains(b.kind) { kinds.append(b.kind) }
-        return kinds.map { k in
-            let list = Breeds.all.filter { $0.kind == k }
-            return (0..<max(perRow, list.count)).map { $0 < list.count ? list[$0] : nil }
-        }
-    }
+    /// 0.14.22: 종류마다 3칸씩 끊은 줄 (Breeds.adoptRows) — 한 종류가 셋을 넘으면 그 종류 줄이 하나 더 (전엔 한 줄에 다 넣어 창 밖으로 나갔을 것)
+    static var rows: [[Breed?]] { Breeds.adoptRows(perRow: perRow) }
 
     var body: some View {
         let b = Breeds.of(pick)
@@ -143,14 +137,10 @@ struct AdoptTab: View {
                 Text("보금자리").font(.largeTitle.weight(.bold))
                 Text("최대 \(Sim.maxPets)마리 입양 가능해요").font(.title3).foregroundStyle(.secondary)
             }
-            Grid(horizontalSpacing: 14, verticalSpacing: 14) {
-                ForEach(Array(AdoptTab.rows.enumerated()), id: \.offset) { _, row in
-                    GridRow {
-                        ForEach(Array(row.enumerated()), id: \.offset) { _, x in
-                            if let x { card(x) } else { emptySlot }
-                        }
-                    }
-                }
+            // 0.14.22: 줄이 늘어 창 높이를 넘으면 카드 칸만 위아래로 스크롤 (지금 두 줄은 스크롤 없이 그대로)
+            ViewThatFits(in: .vertical) {
+                breedGrid
+                ScrollView { breedGrid.padding(.vertical, 4) }
             }
             // 고른 팸 설명: 한 줄로 (줄바꿈 없이 — 길면 조금 줄여 맞춤)
             Text(b.about).font(.callout).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
@@ -177,6 +167,18 @@ struct AdoptTab: View {
     }
 
     static let cardW: CGFloat = 236, cardH: CGFloat = 150
+
+    private var breedGrid: some View {
+        Grid(horizontalSpacing: 14, verticalSpacing: 14) {
+            ForEach(Array(AdoptTab.rows.enumerated()), id: \.offset) { _, row in
+                GridRow {
+                    ForEach(Array(row.enumerated()), id: \.offset) { _, x in
+                        if let x { card(x) } else { emptySlot }
+                    }
+                }
+            }
+        }
+    }
 
     private func card(_ x: Breed) -> some View {
         Button { pick = x.id } label: {
@@ -400,36 +402,45 @@ struct ShopTab: View {
                     ForEach(Catalog.items.filter { $0.cat == cat && $0.price > 0 }) { it in
                         let who = fam.pets.filter { it.fits($0) }
                         let fits = who.contains { $0.age() >= it.ageMin - 14 && $0.age() <= it.ageMax }
-                        HStack(spacing: 14) {
-                            Image(systemName: it.icon).font(.title2).frame(width: 44)
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 8) {
-                                    Text(it.name + (it.permanent ? "" : " \(it.qty)\(it.unit)")).font(.headline)
-                                    ScopeBadge(it)
+                        // 0.14.22: 팸마다 사는 물건은 팸 단추 줄을 물건 이름 아래 한 줄로 (PetStrip) — 전엔 이름 오른쪽에 팸마다 150pt 칸을 늘어놓아,
+                        // 팸 여섯이면 줄이 창보다 넓어져 물건 이름·그림이 왼쪽 밖으로, 마지막 팸 단추가 오른쪽 밖으로 잘려 못 눌렀음 (형선님 화면)
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 14) {
+                                Image(systemName: it.icon).font(.title2).frame(width: 44)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 8) {
+                                        Text(it.name + (it.permanent ? "" : " \(it.qty)\(it.unit)")).font(.headline)
+                                        ScopeBadge(it)
+                                    }
+                                    // 0.13.21: 흐린 줄은 이유(나이)를 같이 — 흐리기만 하면 못 사는 줄로 보였음 (살 수는 있음)
+                                    Text(it.note + (fits || who.isEmpty || ShopTab.saysAge(it.note) ? "" : (who.contains { $0.age() > it.ageMax } ? " · 생후 \(Int(it.ageMax))일까지" : " · 생후 \(Int(it.ageMin))일부터"))).font(.caption).foregroundStyle(.secondary)
                                 }
-                                // 0.13.21: 흐린 줄은 이유(나이)를 같이 — 흐리기만 하면 못 사는 줄로 보였음 (살 수는 있음)
-                                Text(it.note + (fits || who.isEmpty || ShopTab.saysAge(it.note) ? "" : (who.contains { $0.age() > it.ageMax } ? " · 생후 \(Int(it.ageMax))일까지" : " · 생후 \(Int(it.ageMin))일부터"))).font(.caption).foregroundStyle(.secondary)
+                                Spacer()
+                                if !it.personal {
+                                    if fam.home.count(it.id) > 0 {
+                                        Text(it.permanent ? "있음" : "\(fam.home.count(it.id))\(it.unit)").font(.callout).foregroundStyle(.secondary)
+                                    }
+                                    Button { model.buy(it) } label: { Text("\(it.price)").frame(width: 70) }
+                                        .disabled(!model.canBuy(it) || who.isEmpty)
+                                }
                             }
-                            Spacer()
                             if it.personal {
                                 // 팸마다: 이미 있으면 '있음', 없으면 그 팸 이름으로 사기.
-                                // 0.12.2: 팸마다 자리를 정해 두고(가족 순서), 그 물건을 못 쓰는 팸 자리는 비워 둠 — 줄마다 같은 팸이 같은 칸에
-                                ForEach(fam.pets, id: \.id) { p in
-                                    Group {
-                                        if it.fits(p) {
-                                            let have = fam.home.has(Own.key(it.id, p.key))
-                                            Button { model.buy(it, for: p.key) } label: { Text(have ? "\(p.name) 있음" : "\(p.name) \(it.price)").lineLimit(1).frame(width: 112) }
-                                                .disabled(!model.canBuy(it, for: p.key))
-                                        } else { Color.clear.frame(height: 1) }
-                                    }
-                                    .frame(width: 150)
+                                // 0.12.2: 팸마다 자리를 정해 두고(가족 순서), 그 물건을 못 쓰는 팸 자리는 비워 둠 — 줄마다 같은 팸이 같은 칸에.
+                                // 0.14.22: 칸 너비는 150 → 124 → 104 중 한 줄에 다 들어가는 가장 넓은 것 (모든 줄이 같은 팸 수·같은 창 너비라 같은 너비가 됨),
+                                // 104 로도 안 들어가면 한 줄 좌우 스크롤
+                                PetStrip(fam.pets, key: \.id, slots: [150, 124, 104], spacing: 8, padV: 6) { p, w in
+                                    if it.fits(p) {
+                                        let have = fam.home.has(Own.key(it.id, p.key))
+                                        Button { model.buy(it, for: p.key) } label: {
+                                            Text(have ? "\(p.name) 있음" : "\(p.name) \(it.price)")
+                                                .font((w ?? 150) < 140 ? .callout : .body)
+                                                .lineLimit(1).minimumScaleFactor(0.75)
+                                                .frame(maxWidth: .infinity)
+                                        }
+                                        .disabled(!model.canBuy(it, for: p.key))
+                                    } else { Color.clear.frame(height: 1) }
                                 }
-                            } else {
-                                if fam.home.count(it.id) > 0 {
-                                    Text(it.permanent ? "있음" : "\(fam.home.count(it.id))\(it.unit)").font(.callout).foregroundStyle(.secondary)
-                                }
-                                Button { model.buy(it) } label: { Text("\(it.price)").frame(width: 70) }
-                                    .disabled(!model.canBuy(it) || who.isEmpty)
                             }
                         }
                         .padding(.horizontal, 18).padding(.vertical, 10)

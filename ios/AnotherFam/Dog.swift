@@ -2858,6 +2858,14 @@ final class Dog {
         guard act != .held, act != .fall, act != .potty else { return }
         // 젖병: 젖꼭지가 입 가까이. 자고 있어도 배고프면 깨어 먹음
         // (0.4.0: 갓난 강아지는 늘 자는 상태라 자는 중엔 젖병을 대도 안 먹었음)
+        // 0.14.22: 다른 팸 이름이 붙은 젖병을 입에 대면 아무 반응이 없었음 — 배고픈 젖먹이면 누구 젖병인지 알려 줌
+        if act != .nurse, age < Double(Catalog.weanAge), pet.food < 0.95,
+           let o = s.props.first(where: { $0.base == "bottle" && $0.heldBy != nil && $0.owner != nil && $0.owner != s.petKey(pid) }),
+           !s.props.contains(where: { $0.base == "bottle" && $0.heldBy != nil && $0.owner == s.petKey(pid) }),
+           simd_distance(o.pos, mouthWorld) < 0.10 {
+            let who = s.fam.pets.first { $0.key == o.owner }?.name ?? "다른 팸"
+            tell("\(who) 젖병이에요 · \(pet.name) 젖병으로 주세요")
+        }
         if act != .nurse, let b = s.props.first(where: { $0.base == "bottle" && $0.heldBy != nil && ($0.owner == nil || $0.owner == s.petKey(pid)) }),
            simd_distance(b.pos, mouthWorld) < 0.10 {
             // 젖떼기: 5주가 지나면 젖병을 거절 (0.9: 7주차에도 젖병을 먹어 게이지가 찼음 — 젖병은 4주까지)
@@ -5715,7 +5723,10 @@ final class Dog {
         }
         if cat { purrUntil = s.now + 0.5 }
         if p.bottle <= 0.001 {
-            guard p.use(Catalog.formula(kind)) else { anim.stop(); begin(.idle, for: 2); tell("분유가 없어요"); return }
+            // 0.14.22: 분유는 집 보관함(공용 살림 home)에서 꺼냄 — 전엔 팸 몫(pet.inv, 그릇·잠자리 같은 그 팸 물건만 있음)에서 꺼내려 해,
+            // 분유를 사 두어도 젖병을 대자마자 '분유가 없어요'로 멈췄음 (먹기 시작은 공용 살림까지 보는 mine 으로 봐서 시작은 했음).
+            // 형선님 '샴 아기에게 젖병을 대도 안 먹음' — 모든 종 아기가 같았음 (시뮬레이션 testNurseAllBreeds)
+            guard s.home.use(Catalog.formula(kind)) else { anim.stop(); begin(.idle, for: 2); tell("분유가 없어요"); return }
             p.bottle = 1
         }
         // 1회분을 40초쯤에 먹음. 1회분 = 한 끼(갓난 0.7) — 바닥에서 먹이면 게이지가 70% 참

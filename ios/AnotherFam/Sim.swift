@@ -188,6 +188,8 @@ struct Breed: Identifiable {
     var pace: Float = 1
     /// 느긋함 — 한 가지 일·자리·잠에 머무는 시간에 곱함. 페르시안 1.3 · 벵갈 0.8
     var linger: Double = 1
+    /// 늘어진 귀 (0.14.22) — 귀를 자주 닦아야 하고(7일) 안 닦으면 외이염이 잘 생김. 코카·닥스훈트
+    var dropEars: Bool = false
     func sizeMul(male: Bool) -> Float { male || kgMale <= 0 ? 1 : Float(pow(kgFemale / kgMale, 1.0 / 3.0)) }
     func adultNote(male: Bool) -> String {
         let kg = male ? kgMale : kgFemale
@@ -203,7 +205,7 @@ enum Breeds {
               lifeYears: 13),
         Breed(id: "cocker", name: "코카스패니얼", kind: .dog, icon: "dog.fill", note: "황금빛 긴 귀", kgMale: 14, kgFemale: 12,
               about: "황금빛 긴 귀의 중형견 · 명랑하고 냄새 맡기·물어 오기를 즐겨요 · 13살까지",
-              lifeYears: 13, modelFile: "cocker", voice: 0.84, scent: 1, retrieve: 1, bark: 1, romp: 1),
+              lifeYears: 13, modelFile: "cocker", voice: 0.84, scent: 1, retrieve: 1, bark: 1, romp: 1, dropEars: true),
         // 0.14.20 페르시안: 조용하고(혼잣소리 반) 덜 뛰어다니며(활발함 0.6) 움직임이 느릿하고(0.86) 한 자리에 오래 머묾(1.3)
         Breed(id: "persian_chinchilla", name: "페르시안 친칠라", kind: .cat, icon: "cat.fill", note: "은빛 끝털", kgMale: 5, kgFemale: 4,
               about: "은빛 끝털의 긴 털 고양이 · 느긋하고 조용히 곁에 머물기를 좋아해요 · 14살까지",
@@ -216,7 +218,7 @@ enum Breeds {
         // 0.14.20: 냄새 사냥개라 코카만큼 킁킁·땅 파기·짖음, 물어 오기는 덜(0.25), 들뜸은 중간(0.4), 짧은 다리로 종종 빠르게(1.08)
         Breed(id: "dachshund", name: "닥스훈트", kind: .dog, icon: "dog.fill", note: "블랙 앤 탄 긴 허리", kgMale: 5, kgFemale: 4.5,
               about: "짧은 다리에 허리가 긴 블랙 앤 탄 강아지 · 냄새 맡기를 좋아하고 씩씩해요 · 14살까지",
-              lifeYears: 14, modelFile: "dachshund", voice: 0.9, scent: 1, retrieve: 0.25, bark: 1, romp: 0.4, pace: 1.08),
+              lifeYears: 14, modelFile: "dachshund", voice: 0.9, scent: 1, retrieve: 0.25, bark: 1, romp: 0.4, pace: 1.08, dropEars: true),
         // 0.14.20 벵갈: 짧고 윤기 나는 금빛 털에 로제트·마블 무늬, 길고 가는 몸, 초록빛 눈. 가장 활발하고(1.8) 빠르며(1.12) 한곳에 오래 있지 않음(0.8),
         // 사람과 잘 놀고(1.2) 샴보다는 덜 수다스러움(1.3)
         Breed(id: "bengal", name: "벵갈", kind: .cat, icon: "cat.fill", note: "로제트 무늬", kgMale: 6, kgFemale: 4.5,
@@ -224,6 +226,17 @@ enum Breeds {
               lifeYears: 15, modelFile: "bengal", vocal: 1.3, people: 1.2, active: 1.8, voice: 0.97, pace: 1.12, linger: 0.8),
     ]
     static func of(_ id: String) -> Breed { all.first { $0.id == id } ?? all[0] }
+    /// 보금자리 카드 줄 (0.14.22): 종류(강아지·고양이 …)마다 perRow 칸씩 끊어 줄을 만듦 — 한 종류가 perRow 보다 많으면 그 종류 줄이 하나 더 생김
+    /// (전엔 한 종류가 한 줄이라 넷째 강아지가 생기면 줄이 창 밖으로 나갔음). 빈 칸은 nil. 자동 검사(LayoutLintTests)가 모든 줄이 perRow 칸인지 봄
+    static func adoptRows(perRow: Int) -> [[Breed?]] { rows(all, perRow: perRow) }
+    static func rows(_ list: [Breed], perRow: Int) -> [[Breed?]] {
+        var kinds: [Kind] = []
+        for b in list where !kinds.contains(b.kind) { kinds.append(b.kind) }
+        return kinds.flatMap { k -> [[Breed?]] in
+            let l = list.filter { $0.kind == k }
+            return stride(from: 0, to: max(1, l.count), by: perRow).map { i in (i..<i + perRow).map { $0 < l.count ? l[$0] : nil } }
+        }
+    }
 }
 
 /// 팸마다 따로 쓰는 물건의 열쇠: "bowl_food:ab12cd" (물건:팸 열쇠). 공용 물건은 물건 이름 그대로 (0.11.0)
@@ -1236,7 +1249,7 @@ enum Care {
         add("teeth", "toothpaste", teethAt(p.teethAge), 14, "양치해 줄 때예요")
         add("checkup", "checkup", checkupAt(p.checkupAge), 30, "건강 검진 때예요")
         add("nails", "nailclip", nailAt(p.nailAge), 14, "발톱을 깎아 줄 때예요")
-        let ck = p.species == "cocker"
+        let ck = p.breed.dropEars           // 0.14.22: 늘어진 귀(코카·닥스훈트) — 전엔 코카만 봐 닥스훈트 귀 닦기가 30일마다였음
         add("ears", "earclean", earAt(p.earAge, cocker: ck), ck ? 7 : 30, "귀를 닦아 줄 때예요")
         if Stage.of(a, p.breed.kind) == .senior && p.jointUntil < Date().timeIntervalSince1970 {
             r.append(Due(id: "joint", item: "joint", text: "관절 영양제가 필요해요", late: true))
@@ -1259,7 +1272,7 @@ enum Care {
         if ag >= max(dewormAt(p.dewormAge), p.careFrom) + 14 { c.append(("worms", baby ? 0.0015 : 0.0007)) }
         if ag >= max(teethAt(p.teethAge), p.careFrom) + 30 && ag >= 365 { c.append(("teeth", 0.0004 * (ag > 2400 ? 2 : 1))) }
         // 귀: 덮인 귀(코카)는 닦지 않으면 외이염이 잘 생김, 다른 팸은 드묾 (0.13.84)
-        let ck = p.species == "cocker"
+        let ck = p.breed.dropEars
         if ag >= max(earAt(p.earAge, cocker: ck), p.careFrom) + 14 { c.append(("ear", ck ? 0.0008 : 0.0001)) }
         for (id, perH) in c where Float.random(in: 0...1) < perH * h {
             p.ill = id

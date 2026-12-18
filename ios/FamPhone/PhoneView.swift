@@ -149,39 +149,23 @@ struct PhoneView: View {
     // 0.14.19: 한 줄 좌우 스크롤. 고른 팸 이름표는 늘 보이게 밀어 줌(처음 열 때·바꿀 때), 오른쪽 끝은 살짝 흐리게 해 뒤에 더 있음을 알림.
     // 끝까지 밀면 마지막 이름표가 흐린 곳을 벗어나도록 오른쪽 여백. (0.14.16 까지: 한 줄이었지만 고른 이름표가 가려져도 그대로였고 끝이 딱 잘림)
     private func petRow(_ sel: String) -> some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(m.pets, id: \.id) { q in
-                        let on = q.id == sel
-                        Button {
-                            m.sel = q.id
-                            info = nil
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: Breeds.of(q.species).icon).font(.footnote)
-                                Text(q.name).font(.subheadline.weight(.semibold))
-                            }
-                            .padding(.horizontal, 14).padding(.vertical, 8)
-                            .background(.white.opacity(on ? 0.22 : 0.07), in: Capsule())
-                            .overlay(Capsule().stroke(.white.opacity(on ? 0.5 : 0), lineWidth: 1.2))
-                            .foregroundStyle(on ? Color.primary : Color.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .id(q.id)
-                    }
+        // 0.14.22: 줄 놓기는 공통 틀 PetStrip 으로 (비전 상점 살림 줄과 같은 틀) — 모습·스크롤·흐린 끝·고른 이름표 밀어 주기는 0.14.19 그대로
+        PetStrip(m.pets, key: \.id, selected: sel) { q, _ in
+            let on = q.id == sel
+            Button {
+                m.sel = q.id
+                info = nil
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: Breeds.of(q.species).icon).font(.footnote)
+                    Text(q.name).font(.subheadline.weight(.semibold))
                 }
-                .padding(.vertical, 2)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(.white.opacity(on ? 0.22 : 0.07), in: Capsule())
+                .overlay(Capsule().stroke(.white.opacity(on ? 0.5 : 0), lineWidth: 1.2))
+                .foregroundStyle(on ? Color.primary : Color.secondary)
             }
-            .scrollBounceBehavior(.basedOnSize)
-            .contentMargins(.leading, 2, for: .scrollContent)
-            .contentMargins(.trailing, 18, for: .scrollContent)
-            .mask(HStack(spacing: 0) {
-                Rectangle()
-                LinearGradient(colors: [.black, .black.opacity(0)], startPoint: .leading, endPoint: .trailing).frame(width: 18)
-            })
-            .onAppear { DispatchQueue.main.async { proxy.scrollTo(sel, anchor: nil) } }      // 줄이 놓인 뒤에 밀어야 함
-            .onChange(of: sel) { _, v in withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo(v, anchor: nil) } }
+            .buttonStyle(.plain)
         }
     }
 

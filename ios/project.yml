@@ -74,6 +74,8 @@ targets:
       # 시간 흐름·저장 규칙은 비전 앱과 같은 파일을 그대로 씀 (알림 시각을 같은 계산으로 맞추려고)
       - path: AnotherFam/Sim.swift
       - path: AnotherFam/Cloud.swift
+      # 팸마다 하나씩 놓는 가로 줄 틀 (0.14.22) — 비전 상점과 같은 파일
+      - path: AnotherFam/PetStrip.swift
       # 지금 모습을 3D 로 보여 주려고 강아지 그물·털·움직임도 비전 앱과 같은 파일·같은 자료를 씀 (0.4.0)
       - path: AnotherFam/DogRig.swift
       - path: AnotherFam/DogAnim.swift
