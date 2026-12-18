@@ -185,7 +185,7 @@ final class SceneRecorder {
     static func line(_ f: Frame, t0: Double) -> String {
         func c(_ v: Float) -> String { "\(Int((v * 100).rounded()))" }
         var s = String(format: "%+.2f ", f.t - t0)
-        s += "(\(c(f.pos.x)),\(c(f.pos.y)),\(c(f.pos.z)))cm \(Int((f.yaw * 57.2958).rounded()))° "
+        s += "(\(c(f.pos.x)),\(c(f.pos.y)),\(c(f.pos.z)))cm \(Int((angle(f.yaw) * 57.2958).rounded()))° "
         s += "\(f.act) \(f.phase) · \(f.gait ?? f.clip)\(f.gait == nil ? "" : "(\(f.clip))") · 자세 \(f.posture)"
         if let su = f.support { s += " · 면 \(c(su - f.pos.y))" }
         if let fl = f.floor, abs(fl - (f.support ?? fl)) > 0.005 { s += " 바닥 \(c(fl - f.pos.y))" }

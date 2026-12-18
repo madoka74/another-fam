@@ -254,6 +254,12 @@ final class FamSimTests: XCTestCase {
                         t += Double(dt); n += 1
                         if n % 20 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
                     }
+                    // 다시 돌리기가 제대로 됐는지: 이상에 든 팸이 어디서 어디로 갔는지 (걸은 거리) — 0번이어도 팸이 움직였는지 보려고
+                    for d in s.dogs {
+                        guard let rp = rc.pets.first(where: { $0.name == (s.fam.pet(d.pid)?.name ?? "") }), rp.focus, rp.p.count == 3 else { continue }
+                        let a = SIMD2<Float>(rp.p[0], rp.p[2]), b = SIMD2<Float>(d.pos.x, d.pos.z)
+                        print(String(format: "SIMREPLAY %@#%d %d번째 | %@ (%.0f,%.0f)cm → (%.0f,%.0f)cm, %.0fcm 옮김", name, ci, k + 1, rp.name, a.x * 100, a.y * 100, b.x * 100, b.y * 100, simd_distance(a, b) * 100))
+                    }
                     let hit = focus.contains { (s.watch.byPet[$0]?[kind] ?? 0) > 0 }
                     if hit { hits += 1 }
                     counts.append(AnomalyWatch.Kind.allCases.map { "\($0.key)=\(s.watch.counts[$0] ?? 0)" }.joined(separator: " "))

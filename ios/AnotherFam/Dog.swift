@@ -6429,9 +6429,14 @@ final class Dog {
         hamGoal = taken ? nil : (SIMD2<Float>(pc.center.x, pc.center.z), atan2(la.x, la.z))
         phase = 13; actT = 0
         until = s.now + Double.random(in: cat && pc.window ? 120...400 : 30...120)
-        anim.setPosture(baby ? "newborn" : (taken ? "sit" : (cat ? (Bool.random() ? "loaf" : "curl") : (Bool.random() ? "rest" : "down"))))
+        // 0.14.25: 먼저 쉬던 팸 몸 위에 놓였으면(몸 높이 띠가 3cm 넘게 겹치고 몸 사이가 −3cm 아래 — 자리 겹침 셈과 같음) 앉지 않고 곧 내려감.
+        // 전엔 그 자리에 앉았다가 0.5초 겹침을 센 뒤 일어나 돌아 뛰어내려, 놓을 때마다 두 몸이 10~14cm 2.2~2.4초 겹쳤음 (시뮬레이션 hammock 장면 기록)
+        let onTop = taken && !baby && others.contains { $0.perchedAt != nil && gap(to: $0) < -0.03
+            && min(pos.y + 0.28 * size, $0.pos.y + 0.28 * $0.size) - max(pos.y, $0.pos.y) > 0.03 }
+        anim.setPosture(baby ? "newborn" : (onTop ? "stand" : (taken ? "sit" : (cat ? (Bool.random() ? "loaf" : "curl") : (Bool.random() ? "rest" : "down")))))
+        if onTop { until = s.now }
         if hard { anim.play(g < 0.7 ? "plop" : "startle"); say(baby ? "mewl" : "yip", gain: -10); pet.love = max(0, pet.love - 0.05) }
-        dbg("해먹에 놓임 — \(taken ? "자리 있음, 그대로" : "가운데로")")
+        dbg("해먹에 놓임 — \(onTop ? "다른 팸 위라 곧 내려감" : (taken ? "자리 있음, 그대로" : "가운데로"))")
         return true
     }
     /// 해먹 가운데로 미끄러져 들어갈 자리·방향 (perch 13)
@@ -8529,7 +8534,9 @@ extension Dog {
             case .blocked where simd_distance(SIMD2<Float>(mouthWorld.x, mouthWorld.z), sniffAt) < 0.06:
                 settle()
             case .blocked:
-                dbg("간식 매트: 입 맞추기 막힘")
+                // 0.14.26: 장면 기록에서 무엇이 막았는지 보이게 — 입과 냄새 자리 사이, 가장 가까운 다른 팸까지 (몸 사이)
+                let gapN = others.map { gap(to: $0) }.min() ?? 9
+                dbg(String(format: "간식 매트: 입 맞추기 막힘 (입-냄새 %.0fcm, 곁 팸 몸 사이 %.0fcm)", simd_distance(SIMD2<Float>(mouthWorld.x, mouthWorld.z), sniffAt) * 100, gapN * 100))
                 sniffFails += 1
                 if sniffFails >= 3, let n = nearest(sniffAt) { sniffSkip.append(n.w); sniffFails = 0 }
                 settle()
