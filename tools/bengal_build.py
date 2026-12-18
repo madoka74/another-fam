@@ -18,6 +18,12 @@
 등고선을 따라 잘라 구역 경계가 무늬 선을 그대로 따라감 (샴의 '무작위 섞기'와 달리 매끄러운 경계).
 점 수: 앱은 점마다 털 겹을 매 장면 휘어 그리므로 무늬 크기·간격·자르는 등고선 수를 골라 약 9.7천 점 (몸 전체를 잘게 나누면 5만 점 넘음)
 앱은 구역 빛깔을 .bin 의 zoneRGB(다 자란)·zoneRGBYoung(새끼)에서 읽음 — 종마다 따로 둔 앱 코드 없음.
+0.14.24 (형선님: 무늬가 더 많아야 함, 노랑에 가까운 무늬 → 고동색으로 더 진하게, 옆에서 얼굴이 너무 김, 빛깔 빼면 샴과 똑같음):
+- 얼굴: 머리 가운데(z .112)보다 앞을 .76배로 줄임 (fz) — 코 z .175 → .160, 눈·입·턱 뼈도 같이. 머리뼈는 더 높고 넓게
+- 몸: 몸통·가슴·엉덩이·어깨·목·넓적다리를 8~10% 굵게 (샴은 가늘고 벵갈은 탄탄)
+- 무늬: 로제트를 작게(몸 길이의 6~8%) 촘촘히, 몸 길이 쪽으로 더 띄워 서로 붙지 않게, 속이 고동색인 닫힌 로제트를 많이, 다리 띠 더 이어지게
+- 빛깔: 바탕은 노랑이 아닌 따뜻한 금빛·호박빛, 로제트 속 고동색, 테는 검은 고동색. 눈가 고글은 흰빛 대신 옅은 금빛, 눈알 조금 작게
+- 점 수 약 9.7천 → 11.4천 (무늬가 작아져 몸 삼각형을 2.1 → 1.8cm 로)
 사용: python3 tools/bengal_build.py"""
 import os, sys, json, struct
 os.environ["AF_SPECIES"] = "cat"
@@ -35,11 +41,12 @@ OUT = DB.OUT
 # ---------------- 빛깔 사다리 ----------------
 # 짙음 값(0~1)과 그 빛깔. 바탕은 흰 크림(0)·금빛(2)·주황빛 금색(4) 세 구역 — 금빛과 등 빛을 가깝게 해 경계가 띠로 보이지 않게. 다 자란: 흰 크림 → 금빛 → 짙은 주황 → 로제트 속 밤색 → 검은 밤색 (검정 아님, 사진의 무늬 끝도 짙은 밤색)
 LV_D = [0.0, .14, .27, .39, .50, .62, .75, .87, 1.0]
-LV_RGB = [(0.95, 0.92, 0.84), (0.93, 0.84, 0.66), (0.90, 0.74, 0.49), (0.88, 0.69, 0.42), (0.86, 0.64, 0.36),
-          (0.60, 0.37, 0.18), (0.40, 0.25, 0.13), (0.23, 0.15, 0.09), (0.12, 0.085, 0.06)]
+# 0.14.24 (형선님: 무늬가 노랑에 가까움 → 고동색에 가깝게 더 진하게): 바탕은 노랑이 아닌 따뜻한 금빛·호박빛, 로제트 속은 고동색, 테는 검은 고동색
+LV_RGB = [(0.93, 0.88, 0.76), (0.90, 0.79, 0.60), (0.85, 0.64, 0.38), (0.80, 0.57, 0.31), (0.74, 0.50, 0.25),
+          (0.40, 0.24, 0.12), (0.30, 0.18, 0.10), (0.19, 0.115, 0.065), (0.105, 0.068, 0.045)]
 # 새끼(퍼지 시기): 바탕이 옅은 잿빛 베이지, 무늬도 흐린 잿밤색 (자라며 또렷해짐 — 앱이 나이에 맞춰 섞음)
-LV_RGB_YOUNG = [(0.94, 0.92, 0.88), (0.88, 0.84, 0.77), (0.80, 0.74, 0.65), (0.74, 0.67, 0.57), (0.69, 0.61, 0.51),
-                (0.55, 0.47, 0.39), (0.43, 0.37, 0.31), (0.33, 0.28, 0.24), (0.25, 0.21, 0.18)]
+LV_RGB_YOUNG = [(0.93, 0.90, 0.85), (0.87, 0.81, 0.72), (0.78, 0.69, 0.57), (0.73, 0.63, 0.50), (0.68, 0.57, 0.44),
+                (0.47, 0.38, 0.30), (0.38, 0.30, 0.24), (0.28, 0.22, 0.18), (0.21, 0.17, 0.14)]
 NZ = len(LV_D)
 G_CUTS = [.135, .385]                                              # 바탕 경계 둘: 흰 크림(사다리 0) · 금빛(2) · 짙은 주황(4) — 등고선마다 점이 늘어 셋만 씀
 G_ZONE = np.array([0, 2, 4])
@@ -47,22 +54,37 @@ M_LEVEL = 5                                                        # 로제트 �
 EDGE_ROUNDS = 0
 EDGE_L = .0075                                                     # 무늬 가장자리를 지나는 삼각형의 변 한계 (m)
 
+# 얼굴 길이 (0.14.24): 형선님 — 옆에서 보면 얼굴이 너무 길고 샴과 같아 보임. 사진(특히 4·5 옆모습)의 벵갈은 머리 길이가 높이의 1.3배 남짓으로
+# 둥글고 짧은 주둥이. 머리뼈 가운데(z .112)보다 앞쪽을 FACE_K 배로 줄임 — 얼굴 모양 값은 줄이기 전 자리로 적고 fz 로 옮김 (뼈·눈·코 자리도 같이)
+FACE_PIV, FACE_K = .112, .76
+
+
+def fz(z):
+    return np.where(np.asarray(z) > FACE_PIV, FACE_PIV + (np.asarray(z) - FACE_PIV) * FACE_K, z)
+
+
+def unfz(p):
+    q = np.array(p, float, copy=True)
+    q[:, 2] = np.where(q[:, 2] > FACE_PIV, FACE_PIV + (q[:, 2] - FACE_PIV) / FACE_K, q[:, 2])
+    return q
+
 
 # ---------------- 몸 모양 ----------------
 def sdf_core(p):
     """몸통·가슴·엉덩이 (꼬리·다리·머리 빼고) — 꼬리 무게를 몸에서 튀어나온 꼬리에만 주려고"""
-    d = sd_cone(p, (0, .168, -.094), (0, .163, .046), .042, .043)                 # 긴 몸통
-    d = smin(d, sd_ell(p, (0, .151, .048), (.038, .048, .042)), .02)              # 깊은 가슴
-    d = smin(d, sd_ell(p, (0, .158, -.024), (.040, .036, .078)), .02)             # 배 (허리가 김)
-    d = smin(d, sd_ell(p, (0, .169, -.090), (.042, .043, .047)), .02)             # 엉덩이 (어깨보다 조금 높음)
+    d = sd_cone(p, (0, .168, -.094), (0, .163, .046), .046, .047)                 # 긴 몸통 (0.14.24: 샴보다 굵고 탄탄하게)
+    d = smin(d, sd_ell(p, (0, .149, .048), (.042, .052, .044)), .02)              # 깊은 가슴
+    d = smin(d, sd_ell(p, (0, .157, -.024), (.044, .040, .080)), .02)             # 배 (허리가 김)
+    d = smin(d, sd_ell(p, (0, .169, -.090), (.046, .046, .050)), .02)             # 엉덩이 (어깨보다 조금 높음, 굵은 넓적다리 근육)
     for s in (1, -1):
-        d = smin(d, sd_ell(p, (s * .022, .176, .040), (.016, .018, .030)), .016)  # 어깨뼈 근육
+        d = smin(d, sd_ell(p, (s * .024, .178, .040), (.018, .019, .032)), .016)  # 어깨뼈 근육
     return d
 
 
 def sdf_head(p):
-    """작고 둥근 쐐기 머리 + 도톰한 수염 패드·넓은 주둥이 + 굵은 볼"""
-    d = sd_ell(p, (0, .216, .108), (.0285, .0235, .0300))                        # 머리뼈 (둥글고 살짝 납작)
+    """작고 둥근 머리 + 짧고 넓은 주둥이(도톰한 수염 패드) + 굵은 볼 — 앞쪽은 fz 로 줄임 (얼굴 길이)"""
+    p = unfz(p)
+    d = sd_ell(p, (0, .217, .108), (.0300, .0262, .0300))              # 머리뼈 (둥글고 높음, 0.14.24 — 샴보다 넓고 둥긂)
     d = smin(d, sd_cone(p, (0, .212, .118), (0, .200, .158), .0245, .0135), .012) # 얼굴: 앞으로 좁아짐 (둥근 쐐기)
     d = smin(d, sd_ell(p, (0, .2155, .134), (.0255, .0170, .0235)), .010)         # 눈 둘레
     for s in (1, -1):
@@ -76,17 +98,17 @@ def sdf_head(p):
 
 def sdf_body(p):
     d = sdf_core(p)
-    d = smin(d, sd_cone(p, (0, .172, .058), (0, .198, .098), .030, .0235), .016)  # 굵은 목
+    d = smin(d, sd_cone(p, (0, .172, .058), (0, .198, .098), .032, .0255), .016)  # 굵은 목
     d = smin(d, sdf_head(p), .012)
     for s in (1, -1):
         # 앞다리: 굵은 어깨 → 팔꿈치 → 손목 → 크고 둥근 발
-        d = smin(d, sd_cone(p, (s * .033, .146, .064), (s * .037, .088, .054), .0225, .0148), .016)
-        d = smin(d, sd_cone(p, (s * .037, .088, .054), (s * .037, .034, .064), .0130, .0100), .005)
+        d = smin(d, sd_cone(p, (s * .033, .146, .064), (s * .037, .088, .054), .0240, .0158), .016)
+        d = smin(d, sd_cone(p, (s * .037, .088, .054), (s * .037, .034, .064), .0140, .0108), .005)
         d = smin(d, sd_cone(p, (s * .037, .034, .064), (s * .037, .015, .070), .0100, .0094), .004)   # 손목 → 발 (이어짐)
         d = smin(d, sd_ell(p, (s * .037, .0112, .073), (.0124, .0112, .0172)), .008)
         # 뒷다리: 굵은 넓적다리 → 무릎 → 정강이 → 높은 비절 → 발
-        d = smin(d, sd_cone(p, (s * .035, .162, -.098), (s * .041, .101, -.071), .0315, .0168), .018)
-        d = smin(d, sd_cone(p, (s * .041, .101, -.071), (s * .041, .050, -.112), .0142, .0096), .005)
+        d = smin(d, sd_cone(p, (s * .035, .162, -.098), (s * .041, .101, -.071), .0340, .0178), .018)
+        d = smin(d, sd_cone(p, (s * .041, .101, -.071), (s * .041, .050, -.112), .0150, .0102), .005)
         d = smin(d, sd_cone(p, (s * .041, .050, -.112), (s * .041, .016, -.104), .0096, .0090), .004)
         d = smin(d, sd_ell(p, (s * .041, .0110, -.094), (.0118, .0110, .0178)), .008)
     tp = [REST[IDX[n]] for n in ("tail1", "tail2", "tail3", "tail4")] + [np.array(TIPS["tail4"])]
@@ -99,7 +121,7 @@ def sdf_body(p):
 
 
 def sdf_jaw(p):
-    return sd_cone(p, (0, .1895, .134), (0, .1875, .1600), .0112, .0080)          # 굵은 턱
+    return sd_cone(unfz(p), (0, .1895, .134), (0, .1875, .1600), .0118, .0086)   # 굵은 턱 (얼굴과 같이 줄임)
 
 
 def ear_frame(s):
@@ -293,17 +315,17 @@ def spot_layout(V, N):
         belly = nrm[1] < -.55
         shoulder = (p[2] > .010) & (p[2] < .070) & (p[1] > .150)
         spine = abs(p[0]) < .016 and nrm[1] > .8
-        gap = .034 if belly else (.023 if shoulder or spine else .026)
-        if pts and np.min(np.linalg.norm(np.array(pts) - p, axis=1)) < gap: continue
+        gap = .026 if belly else (.0165 if shoulder or spine else .0180)        # 0.14.24: 형선님 — 무늬가 더 많아야 함 (사진처럼 촘촘히)
+        if pts and np.min(np.linalg.norm((np.array(pts) - p) * np.array([1, 1, 1 / 1.55]), axis=1)) < gap: continue   # 몸 길이 쪽은 길쭉한 꼴만큼 더 띄움 (서로 붙어 큰 얼룩이 되지 않게)
         pts.append(p)
         r = rng.random()
         if belly: kind = 2
         elif shoulder: kind = 3 if r < .55 else (2 if r < .80 else 1)
         elif spine: kind = 3 if r < .45 else (2 if r < .75 else 0)
-        else: kind = 0 if r < .45 else (1 if r < .70 else (2 if r < .85 else 3))
-        size = (.0080 if belly else .0118) * (.80 + .40 * rng.random())
+        else: kind = 0 if r < .62 else (1 if r < .80 else (2 if r < .90 else 3))     # 속이 고동색인 닫힌 로제트를 많이 (사진 1·3·5)
+        size = (.0068 if belly else .0098) * (.80 + .40 * rng.random())   # 사진: 로제트 하나가 몸 길이의 6~8% — 많되 서로 붙지 않고 사이 금빛이 보이게
         if p[2] < -.060 and p[1] > .120: size *= 1.05                               # 엉덩이 로제트가 조금 큼 (사진 3·4·6)
-        tone = 7. if (kind == 3 or rng.random() < .3) else 8.                     # 마블 줄·일부 점은 짙은 밤색, 나머지는 검은 밤색
+        tone = 7. if (kind == 3 or rng.random() < .25) else 8.                     # 마블 줄·일부 점은 짙은 밤색, 나머지는 검은 밤색
         spots.append(dict(i=int(i), p=p, n=nrm, kind=kind, size=size, tone=tone, ph=rng.random(4) * 6.28, open=rng.random() * 6.28,
                           ang=rng.normal(0, .25) + (1.25 if kind == 3 and shoulder else 0.)))
     return spots
@@ -383,7 +405,8 @@ def _snap_lines():
             for t in np.linspace(0, 1, 8, endpoint=False):
                 dense.append(pts[i] * (1 - t) + pts[i + 1] * t)
         dense.append(pts[-1])
-        out.append((project(sdf_body, np.array(dense)), w, k))
+        dense = np.array(dense); dense[:, 2] = fz(dense[:, 2])
+        out.append((project(sdf_body, dense), w, k))
     return out
 
 
@@ -443,13 +466,13 @@ def darkness(v, n, part, spots=None, lines=None):
     gh = .39 + .11 * topk
     for s in (1, -1):
         de = np.linalg.norm(v - E * np.array([s, 1, 1]), axis=1)
-        gh = blend(gh, 0., 1 - ss(de, EYE_R * 1.40, EYE_R * 1.72))          # 눈가 밝은 고글
+        gh = blend(gh, .12, 1 - ss(de, EYE_R * 1.30, EYE_R * 1.62))          # 눈가 밝은 고글
     pad = np.zeros(N)
     for s in (1, -1):
-        pad = np.maximum(pad, 1 - ss(np.linalg.norm((v - np.array([s * .0085, .1955, .1610])) / np.array([.012, .010, .012]), axis=1), .7, 1.15))
+        pad = np.maximum(pad, 1 - ss(np.linalg.norm((v - np.array([s * .0085, .1955, float(fz(.1610))])) / np.array([.012, .010, .012]), axis=1), .7, 1.15))
     gh = blend(gh, 0., pad)                                                   # 수염 패드 흰빛
     gh = blend(gh, 0., ss(-up, .20, .50))                                     # 턱 밑
-    gh = blend(gh, 0., ss(z, .122, .132) * (1 - ss(y, .192, .199)))           # 턱·입가
+    gh = blend(gh, 0., ss(z, fz(.122), fz(.132)) * (1 - ss(y, .192, .199)))           # 턱·입가
     hw = ss(z, .085, .097)
     g = blend(g, gh, hw)
     # ----- 꼬리 바탕 -----
@@ -467,8 +490,8 @@ def darkness(v, n, part, spots=None, lines=None):
     # 다리 바깥 가로 띠 (끊어짐) — 정강이·팔뚝
     yy = y + .25 * np.where(z > 0, z - .06, -(z + .10))
     bar = .5 + .5 * np.sin(yy * 2 * np.pi / .028 + 1.3 * np.sign(x))
-    br = ss(bar, .68, .84) * ss(noise3(v, 200, 7), -.40, .0)
-    put(br * legw * (1 - s_in) * ss(y, .028, .040) * (1 - ss(y, .100, .112)), 8.)
+    br = ss(bar, .60, .78) * ss(noise3(v, 200, 7), -.55, -.15)              # 0.14.24: 다리 띠를 더 이어지게·더 많이 (사진 4·5)
+    put(br * legw * (1 - .6 * s_in) * ss(y, .026, .036) * (1 - ss(y, .112, .124)), 8.)
     # 뒷발 뒤 (비절 ~ 발꿈치) 짙은 밤색
     put(ss(-n[:, 2], .55, .80) * ss(-z, .090, .100) * (1 - ss(y, .040, .052)) * ss(y, .014, .020) * ss(np.abs(x), .024, .030), 7.)
     # 가슴 목걸이 (끊어진 가로 띠 둘)
@@ -478,7 +501,7 @@ def darkness(v, n, part, spots=None, lines=None):
     put(band, 7.)
     # 꼬리: 고리 띠 + 검은 끝
     tz = -z
-    ring = ss(.5 + .5 * np.sin(tz * 2 * np.pi / .027 + 1.0), .64, .82) * ss(tz, .158, .172)
+    ring = ss(.5 + .5 * np.sin(tz * 2 * np.pi / .027 + 1.0), .64, .82) * ss(tz, .146, .158)
     put(ring * tw, 8.)
     tipd = np.linalg.norm(v - np.array(TIPS["tail4"]), axis=1)
     put((1 - ss(tipd, .015, .021)) * tw, 8.)
@@ -489,7 +512,7 @@ def darkness(v, n, part, spots=None, lines=None):
         de = np.linalg.norm(v - E * np.array([s, 1, 1]), axis=1)
         put((1 - ss(de, EYE_R * 1.08, EYE_R * 1.24)), 8.)
     dn = np.linalg.norm((v - np.array(NOSE)) / np.array([1, 1, .8]), axis=1)
-    put((1 - ss(np.abs(dn - .0084), .0013, .0026)) * ss(z, .163, .168), 7.)
+    put((1 - ss(np.abs(dn - .0076), .0011, .0022)) * ss(z, fz(.163), fz(.168)), 7.)
     return np.clip(g, 0, .55), np.clip(D, 0, 1), np.clip(B, 0, 1), K
 
 
@@ -517,7 +540,7 @@ def fur_fields(v, n, part):
         head = z > .090
         L = np.where(head, .0019, L)
         comb[head] = np.stack([np.sign(x[head]) * .25, np.full(head.sum(), .15), np.full(head.sum(), -.9)], 1)
-        face = (z > .132)
+        face = (z > fz(.132))
         L = np.where(face, .0013, L)
         for s in (1, -1):
             de = np.linalg.norm(v - np.array([s * EYE[0], EYE[1], EYE[2]]), axis=1)
@@ -547,7 +570,7 @@ def fur_texture(size=512, seed=29):
 def lmax_fn(p):
     """나눌 변 길이 한계 (m): 무늬가 잔 얼굴은 잘게, 몸 옆·등은 무늬 크기에 맞게"""
     z = p[:, 2]; y = p[:, 1]
-    L = np.full(len(p), .021)
+    L = np.full(len(p), .018)                           # 0.14.24: 무늬가 작고 많아져 몸도 조금 잘게 (점보다 큰 삼각형은 무늬를 놓침)
     L = np.where(z > .090, .0085, L)                    # 머리·얼굴 (줄·눈 테두리)
     return L
 
@@ -615,7 +638,7 @@ def main():
             bw[tl] = w4 / (w4.sum(1, keepdims=True) + 1e-12)
         elif name == "jaw":
             bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = IDX["jaw"]; bi[:, 1] = IDX["head"]
-            k = ss(v[:, 2], .137, .147); bw[:, 0] = k; bw[:, 1] = 1 - k
+            k = ss(v[:, 2], fz(.137), fz(.147)); bw[:, 0] = k; bw[:, 1] = 1 - k
         else:
             e = IDX[bones[0]]
             bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = e; bi[:, 1] = IDX["head"]
@@ -635,12 +658,12 @@ def main():
             "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE), "eyeR": EYE_R, "nose": list(NOSE),
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
-            "noseS": [.0070, .0046, .0036], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones,
-            "mouth": [0, .1935, .1480], "mouthS": [.0072, .0026, .0088], "tongue": [0, .1950, .1480], "tongueS": [.0044, .0016, .0074],
+            "noseS": [.0064, .0042, .0034], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones,
+            "mouth": [0, .1935, float(fz(.1480))], "mouthS": [.0072, .0026, .0072], "tongue": [0, .1950, float(fz(.1480))], "tongueS": [.0044, .0016, .0060],
             "fur": "bengal_fur",
             # 빛깔·얼굴 값: 구역 빛깔(다 자란·새끼), 털 뿌리 그늘, 눈(연두·금빛 / 새끼 푸른 잿빛)·코(벽돌빛) 빛깔, 눈 꼴·기울기
             "zoneRGB": [list(c) for c in LV_RGB], "zoneRGBYoung": [list(c) for c in LV_RGB_YOUNG], "rootK": .84,
-            "eyeRGB": [.52, .62, .20], "eyeRGBYoung": [.36, .46, .58], "noseRGB": [.60, .32, .27],
+            "eyeRGB": [.56, .58, .26], "eyeRGBYoung": [.38, .46, .54], "noseRGB": [.55, .30, .25],
             "eyeShape": [1.06, .84, .92], "eyeTilt": .16}
     js = json.dumps(meta).encode()
     js += b' ' * ((4 - len(js) % 4) % 4)
