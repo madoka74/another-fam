@@ -3372,6 +3372,11 @@ final class PlaySession {
     /// 화면 없는 시뮬레이션 (0.14.11, ios/SimTests): 정해 준 시계 · 이상 동작 글을 모아 둘 곳. 앱에선 늘 nil
     @ObservationIgnored var simClock: Double?
     @ObservationIgnored var simLog: [String]?
+    /// 0.14.23 알아듣고도 하지 않은 재주 (Dog.cmdCheck) — 이상 동작 기록에 한 줄
+    func noteTrickMiss(_ line: String) {
+        AnomalyLog.shared.add(line)
+        simLog?.append(line)
+    }
     /// 화면 없는 시뮬레이션: 팸이 장난감을 물어 내 앞에 내려놓은 수 (앱에서도 세기만 하고 쓰지 않음)
     @ObservationIgnored var simFetched = 0
     @ObservationIgnored private var watchMeasureAt: Double = 0

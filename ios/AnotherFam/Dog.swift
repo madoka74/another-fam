@@ -1089,6 +1089,26 @@ final class Dog {
     private var hitchAt: [Double] = []
     private var pivoting = false                     // 길 가다 크게 틀어져 제자리에서 도는 중 (0.13.45)
 
+    /// 몸이 얹힐 높이 (바닥·방석·매트 위, 걸음·멈춤 공통 — 0.14.23 에 이상 동작 감시도 같은 셈을 쓰도록 떼어 냄)
+    private func bodyRestY() -> Float {
+        let L: Float = 0.12 * g
+        let fp = pos + fwd * L, bp = pos - fwd * L
+        let yf = supportY(fp.x, fp.z), yb = supportY(bp.x, bp.z), yc = supportY(pos.x, pos.z)
+        // 0.13.81: 서서 걷는 동안엔 앞·뒷발이 디딘 높이로만 — 전엔 몸 가운데가 면 위면 그 높이(max)로 받쳐, 스크래처(5cm)·화장실을 길이로
+        // 걸어 나갈 때 앞발은 이미 바닥으로 내려섰는데 몸 가운데가 면을 벗어날 때까지 네 발이 다 면 높이에 떠서 걸었음(사용자: 떠서 움직이다 나중에 내려옴).
+        // 앉거나 누운 자세는 그대로 (몸 가운데가 방석·잠자리에 얹힘)
+        let lying = anim.posture != standName || anim.current.hasPrefix("sleep")
+        var sy = lying ? max(yc, (yf + yb) * 0.5) : (yf + yb) * 0.5
+        // 0.13.71: 누운 자세는 배·옆구리가 몸 자리보다 2cm 남짓 아래까지 내려옴(눌린 살) — 맨바닥에선 바닥에 가려 안 보이지만, 방석·매트·담요
+        // 위에선 그 면이 몸을 가려 몸이 매트 속으로 가라앉아 보였음 → 면 위에 누우면 그만큼 올려 면에 얹힘 (1cm 는 눌린 채로)
+        let pn = anim.posture
+        if ["down", "rest", "side", "curl", "belly", "loaf"].contains(pn) || anim.current.hasPrefix("sleep") {
+            let fl = s.room.floorAt(pos.x, pos.z) ?? (s.room.floorY ?? pos.y)
+            if yc > fl + 0.004 { sy += 0.013 * g }
+        }
+        return sy
+    }
+
     private func supportY(_ x: Float, _ z: Float) -> Float {
         let fy = s.room.floorY ?? pos.y
         if let p = onPerch { return p.center.y }
@@ -2409,6 +2429,14 @@ final class Dog {
         if anim.canPlay == nil { anim.canPlay = { [weak self] n in self?.roomForClip(n) ?? true } }
         senseHands(dt)
         chaseGoCheck()
+        // 0.14.23 알아듣고 시작한 재주가 9초 안에 되지 않았으면 이상 동작 기록에 까닭과 함께 한 줄 (도카 '낮은포복')
+        if let c = cmdCheck, now > c.at + 9 {
+            cmdCheck = nil
+            if (trickDone[c.k] ?? -99) < c.at {
+                s.noteTrickMiss("\(pet.name) · 재주 '\(Dog.trickTitle(c.k, cat: cat))' 알아들었는데 하지 않음 · \(String(describing: act)) \(anim.posture)"
+                                + (recentWhy(within: 10).map { " · 앞서: " + $0 } ?? ""))
+            }
+        }
         let g0 = (xz, yaw, anim.posture)
         react(dt)
         step(dt)
@@ -2481,20 +2509,8 @@ final class Dog {
         if act != .held && act != .fall && (act != .perch || perchGround) && hopMove == nil && !wheelAir {
             let L: Float = 0.12 * g
             let fp = pos + fwd * L, bp = pos - fwd * L
-            let yf = supportY(fp.x, fp.z), yb = supportY(bp.x, bp.z), yc = supportY(pos.x, pos.z)
-            // 0.13.81: 서서 걷는 동안엔 앞·뒷발이 디딘 높이로만 — 전엔 몸 가운데가 면 위면 그 높이(max)로 받쳐, 스크래처(5cm)·화장실을 길이로
-            // 걸어 나갈 때 앞발은 이미 바닥으로 내려섰는데 몸 가운데가 면을 벗어날 때까지 네 발이 다 면 높이에 떠서 걸었음(사용자: 떠서 움직이다 나중에 내려옴).
-            // 앉거나 누운 자세는 그대로 (몸 가운데가 방석·잠자리에 얹힘)
-            let lying = anim.posture != standName || anim.current.hasPrefix("sleep")
-            var sy = lying ? max(yc, (yf + yb) * 0.5) : (yf + yb) * 0.5
-            // 0.13.71: 누운 자세는 배·옆구리가 몸 자리보다 2cm 남짓 아래까지 내려옴(눌린 살) — 맨바닥에선 바닥에 가려 안 보이지만, 방석·매트·담요
-            // 위에선 그 면이 몸을 가려 몸이 매트 속으로 가라앉아 보였음 → 면 위에 누우면 그만큼 올려 면에 얹힘 (1cm 는 눌린 채로)
-            let pn = anim.posture
-            if ["down", "rest", "side", "curl", "belly", "loaf"].contains(pn) || anim.current.hasPrefix("sleep") {
-                let fl = s.room.floorAt(pos.x, pos.z) ?? (s.room.floorY ?? pos.y)
-                if yc > fl + 0.004 { sy += 0.013 * g }
-            }
-            pos.y += (sy - pos.y) * min(1, dt * 10)
+            let yf = supportY(fp.x, fp.z), yb = supportY(bp.x, bp.z)
+            pos.y += (bodyRestY() - pos.y) * min(1, dt * 10)
             tilt = max(-0.45, min(0.45, atan2(yf - yb, 2 * L)))
         }
         bodyTilt += (tilt - bodyTilt) * min(1, dt * 8)
@@ -3112,15 +3128,28 @@ final class Dog {
             if phase >= 20 {
                 // 말로 시킨 재주: 사람을 보며 자세를 잡고, 이어 할 동작(굴러·손)이 있으면 함
                 // 앉아·엎드려 등 자세를 잡은 뒤엔 고개로만 사람을 봄 (0.12.0 까지: 사람이 옆에 있으면 몸을 돌리려고 시킨 자세에서 일어섰음)
-                if anim.posture == standName { _ = face(s.userPos, dt, rate: 4) }
-                if let k = pendingTrick, anim.settled {
+                // 0.14.23 기어: 앞이 막혀(앉은 내 다리·물건·벽·다른 팸) 못 기면 일어서 트인 쪽으로 돌아 다시 엎드려 김 (crawlTurn)
+                if let cf = crawlFace {
+                    if anim.posture != standName { if anim.settled && !anim.busy { anim.setPosture(standName) } }
+                    else if face(cf, dt, rate: 4) && anim.settled {
+                        crawlFace = nil
+                        anim.setPosture("down"); pendingTrick = "crawl"
+                        until = max(until, now + 3)
+                    }
+                } else if anim.posture == standName { _ = face(s.userPos, dt, rate: 4) }
+                // 0.14.23 시킨 자세 재주가 실제로 됐는지 (기록·시뮬레이션 testTricksAllBreeds)
+                if ["sit", "down", "beg", "hind"].contains(commandTrick), anim.posture == commandTrick, anim.settled, trickDone[commandTrick].map({ $0 < commandAt }) ?? true {
+                    trickDone[commandTrick] = now
+                }
+                if let k = pendingTrick, anim.settled, crawlFace == nil {
                     pendingTrick = nil
                     if k == "roll" { anim.play("roll_over", then: "down"); rolledAt = now + 1.6 }
                     if k == "paw" { anim.play(Bool.random() ? "paw_l" : "paw_r", then: "sit"); pawAt = now }
                     if k == "spin" { anim.play(Bool.random() ? "spin_l" : "spin_r", then: "stand"); spunAt = now + 2.6 }
                     if k == "speak" { bark(); barkedAt = now }
-                    if k == "crawl" { crawlCmdT = crawlCmdDur; crawledAt = now + Double(crawlCmdDur); until = max(until, now + Double(crawlCmdDur) + 0.4) }
+                    if k == "crawl" { startCmdCrawl() }
                     if k == "five" { anim.play(Bool.random() ? "five_l" : "five_r", then: "sit"); fiveAt = now }
+                    if k != "crawl" { trickDone[k] = now }
                 }
                 if commandCrawl(dt) { return }
                 if now > until { begin(.idle, for: 1) }
@@ -3378,6 +3407,9 @@ final class Dog {
         if (s.walkPid == pid) && !baby { begin(.heel); return }
         if baby {
             if p.food < 0.35 && now > nextVoice { nextVoice = now + Double.random(in: 4...9); say("mewl", gain: -12, head: "whine"); anim.play("nb_root", then: "newborn"); begin(.idle, for: 3); return }
+            // 0.14.23: 배고파 깬 아기는(잠에서 깨는 셈 food < 0.3) 젖을 먹을 때까지 깨어 꼬물거리며 보챔 — 전엔 깨자마자 다시 '기운 < 0.8 → 잠'으로
+            // 들어가 곧바로 또 배고파 깨기를 되풀이 (스타 0.14.20 기록: idle↔sleep 95초). 기운이 바닥(0.15)이면 그대로 잠
+            if p.food < 0.3 && p.energy > 0.15 { anim.play(Bool.random() ? "nb_squirm" : "nb_root", then: "newborn"); begin(.idle, for: 4); return }
             if sleepy || p.energy < 0.8 { begin(.sleep); return }
             // 따뜻한 곳(담요·손) 쪽으로 꼬물꼬물
             if let b = s.bed(pid), simd_distance(b.pos, pos) > 0.15 { spot = SIMD2<Float>(b.pos.x, b.pos.z); begin(.wander); return }
@@ -5194,8 +5226,26 @@ final class Dog {
     private func commandCrawl(_ dt: Float) -> Bool {
         guard crawlCmdT > 0 else { return false }
         crawlCmdT -= dt
-        if crawlCmdT <= 0 || anim.posture != "down" { crawlCmdT = 0; if anim.moving { anim.setGait(nil) }; return false }
-        return crawlMove(dt, limit: 1)
+        if crawlCmdT <= 0 || anim.posture != "down" {
+            crawlCmdT = 0; if anim.moving { anim.setGait(nil) }
+            if crawlDist - crawlFrom > 0.08 { trickDone["crawl"] = s.now }
+            return false
+        }
+        let moved = crawlMove(dt, limit: 1)
+        if crawlDist - crawlFrom > 0.08 { trickDone["crawl"] = s.now }
+        if !moved && crawlCmdT == 0 {
+            // 0.14.23: 막혀 멈춤 — 거의 못 기었으면 (8cm 안) 트인 쪽으로 돌아 다시 (두 번까지). 전엔 엎드린 채 그대로 끝나 '알아듣고도 안 함'으로 보였음
+            let gone = crawlDist - crawlFrom
+            if gone < 0.08 && crawlTries < 2, let h = crawlHeading(), abs(Q.adiff(h, yaw)) > 0.35 {
+                crawlTries += 1
+                crawlFace = SIMD3<Float>(pos.x + sin(h), pos.y, pos.z + cos(h))
+                until = max(until, s.now + 5)
+                dbg("기어: \(crawlBlock)에 막혀 \(Int(gone * 100))cm → 트인 쪽으로 돌아 다시")
+            } else if gone < 0.08 {
+                dbg("기어: \(crawlBlock)에 막혀 \(Int(gone * 100))cm · 돌 곳도 없어 못 함")
+            }
+        }
+        return moved
     }
 
     /// 배를 바닥에 붙이고 앞으로 김 — 걸음 동작(army)의 실제 빠르기만큼만 몸을 옮김(미끄러지지 않게). 막히면 멈춤
@@ -5210,7 +5260,13 @@ final class Dog {
         // 길 칸도 간식을 따라 길 때는 내 몸 어림 자리를 빼고 봄 (0.13.1: 0.12.12 는 몸 겹침만 풀고, 길찾기 칸에 넣어 둔 내 다리 어림 원(반지름 21cm)이
         // 그대로 남아 앉은 내 쪽으로는 여전히 첫 걸음에 막혔음 — 20번에 1번꼴로만 기던 원인)
         let nav = s.room.nav
-        if (nav.ready && !nav.open && !nav.walkable(np.x, np.y, body: !lured) && nav.walkable(pos.x, pos.z, body: !lured)) || intoPack(np) || intoFixed(np, goal: xz) || blockedByMe { anim.setGait(nil); crawlT = 0; crawlCmdT = 0; return false }
+        let navBlock = nav.ready && !nav.open && !nav.walkable(np.x, np.y, body: !lured) && nav.walkable(pos.x, pos.z, body: !lured)
+        let packBlock = !navBlock && intoPack(np)
+        let fixBlock = !navBlock && !packBlock && intoFixed(np, goal: xz)
+        if navBlock || packBlock || fixBlock || blockedByMe {
+            crawlBlock = navBlock ? "벽·바닥 끝" : packBlock ? "다른 팸" : fixBlock ? "물건" : "내 몸·다리"
+            anim.setGait(nil); crawlT = 0; crawlCmdT = 0; return false
+        }
         pos.x = np.x; pos.z = np.y
         crawlDist += v
         lastCrawlAt = s.now
@@ -5606,6 +5662,7 @@ final class Dog {
     /// 0.12.0 까지는 손에 간식을 들면 말을 아예 듣지 않았음
     private func obeyHolding(_ k: String) -> Heard {
         if act == .tug { begin(.idle, for: 0.5) }
+        cmdCheck = nil          // 간식을 든 채 시킨 재주는 간식 쪽 셈이 따로라 '안 함' 기록에서 뺌
         commandAt = s.now
         commandTrick = k
         switch k {
@@ -5618,7 +5675,8 @@ final class Dog {
             if anim.posture == "stand" && !anim.busy { anim.play(Bool.random() ? "spin_l" : "spin_r", then: "stand"); spunAt = s.now + 2.6 } else { anim.setPosture("stand") }
         case "speak": bark(); barkedAt = s.now
         case "crawl":
-            if anim.posture == "down" { crawlCmdT = crawlCmdDur; crawledAt = s.now + Double(crawlCmdDur); until = max(until, s.now + Double(crawlCmdDur) + 0.4) } else { anim.setPosture("down") }
+            crawlTries = 0; crawlFace = nil
+            if anim.posture == "down" { startCmdCrawl() } else { anim.setPosture("down") }
         case "five":
             if anim.posture == "sit" && !anim.busy { anim.play(Bool.random() ? "five_l" : "five_r", then: "sit"); fiveAt = s.now } else { anim.setPosture("sit") }
         default: break
@@ -5626,7 +5684,13 @@ final class Dog {
         return .doing(Dog.trickTitle(k, cat: cat))
     }
 
+    /// 0.14.23 시뮬레이션: 말로 시킨 것과 같은 길로 재주를 시킴 (말 알아듣기는 건너뜀)
+    func simCommand(_ k: String) { commandAt = s.now; obey(k) }
+    /// 시킨 재주가 되었는지 볼 것 (재주, 시킨 때)
+    private var cmdCheck: (k: String, at: Double)?
+
     private func obey(_ k: String) {
+        cmdCheck = (k, s.now)
         begin(.ask, for: 6)
         phase = 20
         commandAt = s.now
@@ -5639,10 +5703,60 @@ final class Dog {
         case "paw": anim.setPosture("sit"); pendingTrick = "paw"
         case "spin": anim.setPosture("stand"); pendingTrick = "spin"
         case "speak": pendingTrick = "speak"
-        case "crawl": anim.setPosture("down"); pendingTrick = "crawl"
+        case "crawl":
+            // 0.14.23: 엎드리기 전에 앞이 트였는지 봄 — 막혔으면 먼저 트인 쪽으로 돌아섬 (도카 '낮은포복' 여러 번에 한 번도 안 김)
+            crawlTries = 0; crawlFace = nil
+            if let h = crawlHeading(), abs(Q.adiff(h, yaw)) > 0.35 {
+                crawlFace = SIMD3<Float>(pos.x + sin(h), pos.y, pos.z + cos(h))
+                until = max(until, s.now + 9)
+                dbg("기어: 앞이 막힘 (\(crawlWhy(yaw))) → 트인 쪽으로 돌아서 김")
+            } else { anim.setPosture("down"); pendingTrick = "crawl" }
         case "five": anim.setPosture("sit"); pendingTrick = "five"
         default: break
         }
+    }
+
+    /// 0.14.23 시킨 재주가 실제로 된 때 (재주 → 시각). 자세 재주는 그 자세를 잡았을 때, 동작 재주는 그 동작을 했을 때, 기어는 8cm 넘게 기었을 때.
+    /// 이상 동작 기록·시뮬레이션(FamSimTests.testTricksAllBreeds)이 '알아듣고도 안 함'을 찾는 데 씀
+    private(set) var trickDone: [String: Double] = [:]
+    private var crawlFace: SIMD3<Float>?
+    private var crawlTries = 0
+    private var crawlFrom: Float = 0
+    private var crawlBlock = ""
+
+    /// 말로 시킨 기어 시작 (엎드린 뒤)
+    private func startCmdCrawl() {
+        crawlCmdT = crawlCmdDur; crawledAt = s.now + Double(crawlCmdDur); until = max(until, s.now + Double(crawlCmdDur) + 0.4)
+        crawlFrom = crawlDist
+    }
+
+    /// 이 방향으로 기면 처음 막히는 까닭 ("" = 트임). 기는 길이(약 25cm)를 3cm 마다, crawlMove 와 같은 막는 셈
+    /// (길 칸·다른 팸·물건·내 몸 — 모두 몸 방향을 쓰므로 잠깐 그 방향으로 돌려 놓고 봄)
+    private func crawlWhy(_ h: Float, len: Float = 0.25) -> String {
+        let y0 = yaw
+        yaw = h
+        defer { yaw = y0 }
+        let f = SIMD2<Float>(sin(h), cos(h))
+        let nav = s.room.nav
+        var d: Float = 0.03
+        while d <= len + 1e-4 {
+            let np = xz + f * d
+            if nav.ready && !nav.open && !nav.walkable(np.x, np.y, body: true) && nav.walkable(pos.x, pos.z, body: true) { return "벽·바닥 끝" }
+            if intoPack(np) { return "다른 팸" }
+            if intoFixed(np, goal: xz) { return "물건" }
+            if intoUser(np) { return "내 몸·다리" }
+            d += 0.03
+        }
+        return ""
+    }
+    /// 기어로 김 방향: 지금 방향이 트였으면 그대로, 아니면 덜 돌아도 되는 트인 쪽 (돌 곳이 없으면 nil)
+    private func crawlHeading() -> Float? {
+        if crawlWhy(yaw).isEmpty { return yaw }
+        for o: Float in [0.6, -0.6, 1.2, -1.2, 1.8, -1.8, .pi] {
+            let h = yaw + o
+            if crawlWhy(h).isEmpty { return h }
+        }
+        return nil
     }
 
     /// 재주를 해서 간식을 받음: 그 재주를 더 익히고, 6초 안에 들은 낱말을 그 재주와 짝지음 (다른 재주와의 짝은 조금 약해짐)
@@ -8636,6 +8750,9 @@ extension Dog {
         }
         if baby {
             if p.food < 0.35 && now > nextVoice { nextVoice = now + Double.random(in: 4...9); say("mewl", gain: -12, head: "meow"); anim.play("nb_root", then: "newborn"); begin(.idle, for: 3); return }
+            // 0.14.23: 배고파 깬 아기는(잠에서 깨는 셈 food < 0.3) 젖을 먹을 때까지 깨어 꼬물거리며 보챔 — 전엔 깨자마자 다시 '기운 < 0.8 → 잠'으로
+            // 들어가 곧바로 또 배고파 깨기를 되풀이 (스타 0.14.20 기록: idle↔sleep 95초). 기운이 바닥(0.15)이면 그대로 잠
+            if p.food < 0.3 && p.energy > 0.15 { anim.play(Bool.random() ? "nb_squirm" : "nb_root", then: "newborn"); begin(.idle, for: 4); return }
             if sleepy || p.energy < 0.8 { begin(.sleep); return }
             if let b = s.bed(pid), simd_distance(b.pos, pos) > 0.15 { spot = SIMD2<Float>(b.pos.x, b.pos.z); begin(.wander); return }
             if stage == .transitional && Bool.random() { anim.play("wobble", then: "newborn") }
@@ -9870,7 +9987,9 @@ extension Dog {
             // '뜸 105cm'로 잘못 셈 (0.14.10 기기 기록, 타샤 캣타워)
             w.support = p.center.y
         } else {
-            w.support = supportY(pos.x, pos.z)
+            // 0.14.23: 몸을 얹는 셈(bodyRestY — 서 있으면 앞·뒷발 자리 높이)과 같게. 전엔 몸 가운데 아래 높이와 견줘, 선 채 몸 가운데가
+            // 낮은 물건 위에 있으면(발은 바닥) 실제로는 바닥에 바로 선 몸을 '가라앉음 6~7cm'로 셈 (깨몽 0.14.20 먹기 43.8초·어울리기)
+            w.support = bodyRestY()
         }
         if measure && !w.held && !w.airborne && onPerch == nil && !virtual {
             w.objPen = solidScan(at: xz, yaw: yaw, wide: lying).pen

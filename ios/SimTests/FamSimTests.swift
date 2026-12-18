@@ -258,6 +258,64 @@ final class FamSimTests: XCTestCase {
         s.simEnd()
     }
 
+    /// 0.14.23 재주 시험 (도카 '낮은포복' — 말은 알아들었는데 여러 번에 한 번도 기지 않음): 여섯 종 모두, 그 종이 배우는 재주마다
+    /// 말로 시킨 것과 같은 길(simCommand → obey)로 시키고 10초 안에 그 재주가 실제로 됐는지(Dog.trickDone) 봄.
+    /// 기어는 앞이 트인 바닥과, 코앞에 물건(모래 화장실)이 있어 곧장 기면 막히는 자리 둘 다 — 막히면 트인 쪽으로 돌아 기어야 함
+    func testTricksAllBreeds() async throws {
+        let now = Date().timeIntervalSince1970
+        var f = Self.family(now: now)
+        for i in f.pets.indices { f.pets[i].energy = 1; f.pets[i].food = 0.9; f.pets[i].water = 0.9; f.pets[i].potty = 1 }
+        let s = PlaySession()
+        guard s.simBegin(f, t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+        try await host(s.root)
+        let dt: Float = 1.0 / 60
+        func run(_ sec: Float, until done: () -> Bool = { false }) async throws {
+            var n = 0
+            while Float(n) * dt < sec {
+                s.simStep(dt); n += 1
+                if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                if done() { break }
+            }
+        }
+        let spots: [SIMD3<Float>] = [SIMD3<Float>(-1.2, 0.05, -1.0), SIMD3<Float>(1.2, 0.05, -1.0), SIMD3<Float>(-1.2, 0.05, -2.4),
+                                     SIMD3<Float>(1.2, 0.05, -2.4), SIMD3<Float>(0, 0.05, -2.8), SIMD3<Float>(0, 0.05, -0.6)]
+        var fails: [String] = [], tested = 0
+        for (di, d) in s.dogs.enumerated() {
+            guard let p = s.fam.pets.first(where: { $0.id == d.pid }) else { continue }
+            tested += 1
+            let home = spots[di % spots.count]
+            var ok: [String] = [], miss: [String] = []
+            for t in TrickChips.list(d.kind) {
+                d.simDrop(at: home)
+                try await run(1.5)
+                let at = s.now
+                d.simCommand(t.key)
+                try await run(10, until: { (d.trickDone[t.key] ?? -1) >= at })
+                if (d.trickDone[t.key] ?? -1) >= at { ok.append(t.title) } else { miss.append(t.title); fails.append("\(p.name)(\(p.species)) \(t.title)") }
+                try await run(1)
+            }
+            // 기어: 코앞에 물건이 있어 곧장은 못 기는 자리
+            if TrickChips.list(d.kind).contains(where: { $0.key == "crawl" }) {
+                d.simDrop(at: home)
+                try await run(1.5)
+                let box = s.simAdd("litterbox", at: home + SIMD3<Float>(0, -0.05, 0.42), yaw: 0)
+                d.yaw = 0
+                try await run(0.2)
+                let at = s.now
+                d.simCommand("crawl")
+                try await run(14, until: { (d.trickDone["crawl"] ?? -1) >= at })
+                if (d.trickDone["crawl"] ?? -1) >= at { ok.append("기어(앞 막힘)") } else { miss.append("기어(앞 막힘)"); fails.append("\(p.name)(\(p.species)) 기어(앞 막힘)") }
+                s.removeProp(box)
+                try await run(1)
+            }
+            print("SIMTRICK \(p.name)(\(p.species)) 됨 \(ok.joined(separator: "·"))" + (miss.isEmpty ? "" : " · 안 됨 \(miss.joined(separator: "·"))"))
+        }
+        for l in (s.simLog ?? []) where l.contains("재주") || l.contains("기어") { print("SIMTRICK 기록 " + l) }
+        XCTAssertEqual(tested, Breeds.all.count, "모든 종을 시험하지 못함")
+        XCTAssertTrue(fails.isEmpty, "시켜도 하지 않은 재주: " + fails.joined(separator: ", "))
+        s.simEnd()
+    }
+
     /// 0.14.11 시간 흐름 시험: 꺼내 둔 밥그릇·물그릇·흐르는 물그릇·패드·모래 화장실이 있는 집에서 12시간을 앞당겨 셈(안 켠 동안·공간이 멈춘 동안과
     /// 같은 Family.catchUp). 그릇이 시간만큼 줄고, 흐르는 물그릇도 쓰고, 화장실도 쓰는지 — '반나절 뒤에 봐도 물이 그대로' 같은 것을 막음
     func testTimeLapse12h() {
