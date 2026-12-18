@@ -3194,7 +3194,10 @@ final class Dog {
                     target = w
                     begin(.scratch)
                     wheelPlaced = true
-                    phase = cat && fitsIn("catwheel") ? 4 : 6; actT = 0
+                    // 0.14.20: 다른 팸이 이 바퀴를 쓰고 있으면(타는 중·오르는 중) 고양이도 타지 않고 옆으로 내려섬 — 전엔 바퀴에서 달리는 벵갈 위에
+                    // 페르시안을 내려놓으면 같이 타기 시작해 두 몸이 10cm 겹친 채 26초 (시뮬레이션 catwheel)
+                    let busy = others.contains { $0.usingProp === w }
+                    phase = cat && fitsIn("catwheel") && !busy ? 4 : 6; actT = 0
                     return
                 }
                 let hard = vy < -1.6
