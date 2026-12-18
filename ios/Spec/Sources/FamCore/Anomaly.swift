@@ -110,6 +110,9 @@ final class AnomalyWatch {
     private(set) var seconds: Double = 0
     private var closedDur: [Kind: Double] = [:]
     private var firstT: Double?
+    /// 0.14.25 이번 화면에 새로 시작된 일 (기록 줄과 따로 — 장면 기록 SceneRecorder 가 이 순간의 앞뒤를 남기려고 씀).
+    /// 겹침·묻힘·뜸은 기록 줄이 끝날 때만 나와, 끝난 순간만으론 시작 앞을 볼 수 없었음
+    private(set) var begun: [Event] = []
 
     init() {}
 
@@ -118,6 +121,7 @@ final class AnomalyWatch {
     /// 한 화면 (t = 앱 시각 초). 반환: 새로 생긴·끝난 일의 글
     func feed(_ ss: [Sample], t: Double) -> [Event] {
         var out: [Event] = []
+        begun = []
         if firstT == nil { firstT = t }
         seconds = t - (firstT ?? t)
         for s in ss { pet(s, t, &out) }
@@ -321,6 +325,7 @@ final class AnomalyWatch {
             return
         }
         open[ek] = Ep(kind: k, who: who, start: t, lastTrue: t, maxV: v, ctx: ctx, note: note)
+        begun.append(Event(kind: k, pet: who, line: "\(who) · \(k.title) 시작\(note.isEmpty ? "" : " · " + note) · \(ctx)"))
         for p in pets ?? [who] { byPet[p, default: [:]][k, default: 0] += 1 }
         counts[k, default: 0] += 1
         if k != .stuck && k != .loop { worst[k] = max(worst[k] ?? 0, v) }

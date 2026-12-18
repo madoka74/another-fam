@@ -3,6 +3,8 @@ import Foundation
 /// 0.14.11 이상 동작 기록 파일 (Documents/fam-anomaly.txt) — 설정 › 시험 › '이상 동작 기록 보내기' 로 보냄.
 /// 맨 위에 이번에 함께한 기록(요약 + 일어난 일 한 줄씩, 시각은 기기 시계), 그 아래 지난 기록들 (모두 120KB 까지).
 /// 일이 생기면 2초 안에, 없어도 30초마다 파일을 새로 씀 (요약의 잰 시간이 맞게)
+/// 0.14.25: 일어난 일 줄 아래에 '이상 장면'(SceneRecorder — 이상 순간 앞 4초·뒤 3초, 다시 돌릴 자리 한 줄)을 이번에 8개까지(모두 70KB 까지) 덧붙임.
+/// 지난 기록은 100KB 까지 (장면이 들어가 이번 기록이 길어진 만큼 줄임 — 파일이 모두 200KB 남짓을 넘지 않게)
 @MainActor
 final class AnomalyLog {
     static let shared = AnomalyLog()
@@ -14,6 +16,7 @@ final class AnomalyLog {
     private var older = ""
     private var header = ""
     private var lines: [String] = []
+    private var scenes: [[String]] = []
     private weak var watch: AnomalyWatch?
     private var dirty = false
     private var writeAt: Double = 0
@@ -27,12 +30,13 @@ final class AnomalyLog {
     /// 함께하기 시작 (팸들을 놓은 뒤)
     func begin(_ w: AnomalyWatch, pets: [String], now: Double) {
         if let old = try? String(contentsOf: AnomalyLog.url, encoding: .utf8) {
-            var o = String(old.prefix(120_000))
-            if let cut = o.range(of: "\n", options: .backwards), o.count == 120_000 { o = String(o[..<cut.lowerBound]) }
+            var o = String(old.prefix(100_000))
+            if let cut = o.range(of: "\n", options: .backwards), o.count == 100_000 { o = String(o[..<cut.lowerBound]) }
             older = o
         }
         watch = w
         lines = []
+        scenes = []
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
         let day = DateFormatter()
@@ -47,6 +51,21 @@ final class AnomalyLog {
         lines.append(clock.string(from: Date()) + " " + line)
         if lines.count > 800 { lines.removeFirst(lines.count - 800) }
         dirty = true
+    }
+
+    /// 0.14.25 이상 장면 하나 (줄 묶음). 8개·70KB 를 넘으면 오래된 것부터 뺌
+    func addScene(_ l: [String]) {
+        guard let head = l.first else { return }
+        scenes.append([clock.string(from: Date()) + " " + head] + Array(l.dropFirst()))      // 시각 = 장면이 끝난 때 (이상이 잡힌 지 3초 뒤)
+        while scenes.count > 8 { scenes.removeFirst() }
+        while scenes.count > 1 && sceneBytes() > 70_000 { scenes.removeFirst() }
+        dirty = true
+    }
+
+    private func sceneBytes() -> Int {
+        var n = 0
+        for sc in scenes { for l in sc { n += l.utf8.count + 1 } }
+        return n
     }
 
     func tick(now: Double) {
@@ -70,6 +89,10 @@ final class AnomalyLog {
         var t = header + "\n"
         if let w = watch { t += w.summary().joined(separator: "\n") + "\n" }
         t += lines.isEmpty ? "(일어난 일 없음)\n" : lines.joined(separator: "\n") + "\n"
+        if !scenes.isEmpty {
+            t += "-- 이상 장면 (앞 4초 · 뒤 3초, 자리 cm · 몸 기준 높이 cm) --\n"
+            for sc in scenes { t += sc.joined(separator: "\n") + "\n" }
+        }
         if !older.isEmpty { t += "\n" + older }
         try? t.write(to: AnomalyLog.url, atomically: true, encoding: .utf8)
     }

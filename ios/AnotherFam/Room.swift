@@ -153,6 +153,24 @@ final class NavGrid {
     /// 문·벽 앞에서 나를 기다리며 앉아 있었음(거의 안 움직이고 벽에서 쉬는 것처럼 보인 까닭). 보이는 세계 = 저장한 공간이니 그것만 따름
     var savedOnly = false
 
+    /// 화면 없는 시뮬레이션 (0.14.25 다시 돌리기): 기기에서 남긴 둘레 칸 조각을 그대로 씀 — '.' 바닥 · '#' 막힘 · '_' 안 본 곳.
+    /// 조각 밖은 안 본 곳(못 감)이라, 좁은 방·가구 사이를 기기와 같게 흉내 냄. 격자 크기가 다르면 false
+    func simPatch(_ v: ReplayCase.Nav) -> Bool {
+        guard v.n == NavGrid.n, abs(v.cell - NavGrid.cell) < 1e-4 else { return false }
+        open = false
+        reset(x: v.ox, z: v.oz)
+        for (dj, row) in v.rows.enumerated() {
+            for (di, ch) in row.enumerated() where ch != "_" {
+                let i = v.i0 + di, j = v.j0 + dj
+                guard i >= 0, j >= 0, i < NavGrid.n, j < NavGrid.n else { continue }
+                let c = j * NavGrid.n + i
+                if seen[c] == 0 { seen[c] = 1; seenCount += 1 }
+                if ch == "#" { block[c] = 1 }
+            }
+        }
+        return true
+    }
+
     /// 몸이 지나갈 수 있는 칸 (둘레 한 칸까지 빔)
     func walkable(_ c: Int, body useBody: Bool = true) -> Bool {
         guard free(c, body: useBody) else { return false }

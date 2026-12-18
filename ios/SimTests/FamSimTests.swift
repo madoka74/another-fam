@@ -207,6 +207,13 @@ final class FamSimTests: XCTestCase {
             lines.append(contentsOf: s.watch.summary())
             lines.append(contentsOf: ls)
             print("SIMRESULT \(sc.name) " + c.keys.sorted().filter { !$0.hasPrefix("_") }.map { "\($0)=\(c[$0] ?? 0)" }.joined(separator: " "))
+            // 0.14.25 이상 장면 (앞 4초·뒤 3초 + 다시 돌릴 자리 한 줄) — 고칠 때 보는 글. 장면 하나는 160줄까지, 시험 장면마다 6개까지
+            var shown = 0
+            for l in s.simScenes ?? [] {
+                if l.hasPrefix("### ") { shown += 1 }
+                if shown > 6 { break }
+                print("SIMSCENE \(sc.name) " + l)
+            }
             s.simEnd()
         }
         for l in lines { print("SIMLINE " + l) }
@@ -215,6 +222,51 @@ final class FamSimTests: XCTestCase {
         let data = try JSONSerialization.data(withJSONObject: out, options: [.prettyPrinted, .sortedKeys])
         try data.write(to: dir.appendingPathComponent("fam-sim.json"))
         try lines.joined(separator: "\n").write(to: dir.appendingPathComponent("fam-sim.txt"), atomically: true, encoding: .utf8)
+    }
+
+    /// 0.14.25 이상 장면 다시 돌리기: ios/SimTests/replays/*.txt 안의 '@replay {…}' 줄(기기 이상 동작 기록의 장면 끝 줄을 그대로 붙여 넣음)마다
+    /// 같은 팸·물건·길찾기 칸으로 25초씩 3번 돌려, 같은 종류의 이상이 그 팸에게 다시 생기는지 셈. 파일에 '@expect none' 이 있으면
+    /// (고친 뒤 되돌아오지 않게 지키는 시험) 한 번이라도 생기면 실패. 장면 파일이 없으면 아무것도 안 함
+    func testReplays() async throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("replays")
+        let all = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        let files = all.filter { $0.pathExtension == "txt" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        guard !files.isEmpty else { print("SIMREPLAY 장면 파일 없음 (\(dir.path))"); return }
+        for fu in files {
+            guard let text = try? String(contentsOf: fu, encoding: .utf8) else { continue }
+            let cases = ReplayCase.parse(text)
+            let guardNone = text.contains("@expect none")
+            let name = fu.deletingPathExtension().lastPathComponent
+            if cases.isEmpty { print("SIMREPLAY \(name) 읽은 장면 없음") }
+            for (ci, rc) in cases.enumerated() {
+                guard let kind = AnomalyWatch.Kind.allCases.first(where: { $0.key == rc.kind }) else { continue }
+                let focus = rc.pets.filter { $0.focus }.map { $0.name }
+                var hits = 0, counts: [String] = []
+                for k in 0..<3 {
+                    let s = PlaySession()
+                    guard s.simBeginReplay(rc) else { XCTFail("\(name)#\(ci): 팸 몸을 만들지 못함"); break }
+                    try await host(s.root)
+                    try await Task.sleep(nanoseconds: 300_000_000)
+                    let dt: Float = 1.0 / 60
+                    var t = 0.0, n = 0
+                    while t < 25 {
+                        s.simStep(dt)
+                        t += Double(dt); n += 1
+                        if n % 20 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                    }
+                    let hit = focus.contains { (s.watch.byPet[$0]?[kind] ?? 0) > 0 }
+                    if hit { hits += 1 }
+                    counts.append(AnomalyWatch.Kind.allCases.map { "\($0.key)=\(s.watch.counts[$0] ?? 0)" }.joined(separator: " "))
+                    // 다시 생긴 일과 그 장면 머리 (처음 한 번만 자세히)
+                    let mine = (s.simLog ?? []).filter { l in focus.contains { l.contains($0) } }
+                    for l in mine.prefix(k == 0 ? 20 : 6) { print("SIMREPLAY \(name)#\(ci) \(k + 1)번째 | " + l) }
+                    if k == 0 { for l in (s.simScenes ?? []).prefix(120) { print("SIMREPLAY \(name)#\(ci) 장면 | " + l) } }
+                    s.simEnd()
+                }
+                print("SIMREPLAY \(name)#\(ci) \(kind.title) (\(focus.joined(separator: "·"))) 3번 중 \(hits)번 다시 생김 · " + counts.joined(separator: " / "))
+                if guardNone { XCTAssertEqual(hits, 0, "\(name)#\(ci): 고친 \(kind.title)이(가) 다시 생김") }
+            }
+        }
     }
 
     /// 0.14.22 젖병 시험: 모든 종 아기(생후 20일, 배고픔)에게 차례로 제 젖병을 입에 대고 10초 — 분유는 집 보관함에만 있음(사서 받는 곳).

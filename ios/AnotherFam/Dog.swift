@@ -10001,3 +10001,94 @@ extension Dog {
         return w
     }
 }
+
+// MARK: - 이상 장면 기록 (0.14.25 — FamCore/AnomalyScene.swift)
+// 이상이 생긴 순간 앞뒤를 다시 볼 수 있게 0.25초마다 팸마다 한 줄 (종·팸마다 따로 정한 것 없음 — 새 종도 그대로 기록됨)
+extension Dog {
+    /// 이번 표본. detail 이면(장면을 만드는 중인 팸) 곁 물건마다 몸이 들어간 깊이를 하나하나 잼
+    func sceneFrame(_ w: AnomalyWatch.Sample, t: Double, detail: Bool) -> SceneRecorder.Frame {
+        var f = SceneRecorder.Frame(t: t, id: pid, name: pet.name, act: w.act, phase: phase, clip: anim.current, posture: anim.posture,
+                                    gait: anim.gait, pos: pos, yaw: yaw, floor: s.room.floorAt(pos.x, pos.z), support: w.support)
+        f.lying = w.lying
+        let onFeet = !w.held && !w.airborne && !w.carried && onPerch == nil
+        if onFeet {
+            let L: Float = 0.12 * g
+            let fp = pos + fwd * L, bp = pos - fwd * L
+            f.footY = SIMD2<Float>(supportY(fp.x, fp.z), supportY(bp.x, bp.z))
+        }
+        f.planted = footLock.legs.map { (l: FootLock.Leg) -> SIMD3<Float>? in (l.planted && l.have) ? l.W : nil }
+        if !f.planted.contains(where: { $0 != nil }) { f.planted = [] }
+        // 가려는 곳: 지난 0.5초 안에 걸음(travel)이 받은 목표
+        if s.now - travSeen < 0.5 {
+            f.goal = travGoal
+            if let tg = target, simd_distance(SIMD2<Float>(tg.pos.x, tg.pos.z), travGoal) < 0.7 { f.goalWhat = tg.item }
+            else if act == .social, let m = mate { f.goalWhat = m.pet.name }
+        } else if let tg = target {
+            f.goalWhat = tg.item
+        } else if act == .social, let m = mate {
+            f.goalWhat = m.pet.name
+        }
+        var why: [String] = []
+        if s.now - travSeen < 0.5 && travWhy != "걷는중" { why.append("걷기 \(lastTravR) \(travWhy)") }
+        if stuckN > 0 { why.append("막힘 \(stuckN)") }
+        if let e = dbgEvents.last, s.now - e.1 < 3, !e.0.hasPrefix("이상:") { why.append(e.0) }
+        f.why = why.joined(separator: " / ")
+        // 곁: 1.2m 안 물건 (가까운 차례), 막힌 칸(가구·벽), 1m 안 다른 팸
+        var near: [SceneRecorder.Near] = []
+        let pose = Fit.Pose(at: xz, yaw: yaw, footY: pos.y, lying: w.lying)
+        for p in s.props where p.heldBy == nil && !p.inMouth && p.kind != .tool {
+            let c = SIMD2<Float>(p.pos.x, p.pos.z)
+            let d = simd_distance(c, xz)
+            guard d < 1.2 else { continue }
+            var n = SceneRecorder.Near(what: p.item, d: d, ok: solidFree(p))
+            if detail, let pl = p.placed, !pl.spec.blocks.isEmpty { n.pen = Fit.overlap(petBody, pose, [pl]).pen }
+            near.append(n)
+        }
+        let nav = s.room.nav
+        if nav.ready && !nav.open, let c0 = nav.index(pos.x, pos.z) {
+            var best: (d: Float, v: SIMD2<Float>)?
+            let i0 = c0 % NavGrid.n, j0 = c0 / NavGrid.n
+            for dj in -8...8 {
+                for di in -8...8 {
+                    let i = i0 + di, j = j0 + dj
+                    guard i >= 0, j >= 0, i < NavGrid.n, j < NavGrid.n else { continue }
+                    let c = j * NavGrid.n + i
+                    if nav.free(c, body: false) { continue }
+                    let v = nav.center(c) - xz
+                    let d = simd_length(v)
+                    if d < 0.65 && (best == nil || d < best!.d) { best = (d, v) }
+                }
+            }
+            if let b = best {
+                let fw = SIMD2<Float>(sin(yaw), cos(yaw))
+                let ahead = simd_dot(b.v, fw), left = -(b.v.x * fw.y - b.v.y * fw.x)
+                let side = abs(ahead) > abs(left) ? (ahead > 0 ? "앞" : "뒤") : (left > 0 ? "왼쪽" : "오른쪽")
+                near.append(SceneRecorder.Near(what: "막힌 칸(\(side))", d: b.d))
+            }
+        }
+        for o in s.dogs where o !== self && o.entity.isEnabled {
+            let d = simd_distance(SIMD2<Float>(o.pos.x, o.pos.z), xz)
+            if d < 1.0 { near.append(SceneRecorder.Near(what: o.pet.name, d: d)) }
+        }
+        near.sort { $0.d < $1.d }
+        f.near = near
+        return f
+    }
+
+    /// 화면 없는 시뮬레이션 (0.14.25 다시 돌리기): 그 자리·방향에 세우고, 걷던 중이었으면 같은 목표로 걷기 시작
+    func simPlace(_ p: SIMD3<Float>, yaw y: Float, act a: String, goal: SIMD2<Float>?) {
+        onPerch = nil
+        begin(.idle, for: 0.5)
+        pos = p
+        yaw = y
+        lastPos = p
+        path = []
+        pathGoal = SIMD2<Float>(9e9, 9e9)
+        footLock.reset()
+        anim.setPosture(standName)
+        if let q = goal, ["wander", "zoom", "social", "come"].contains(a) {
+            spot = q
+            begin(.wander)
+        }
+    }
+}

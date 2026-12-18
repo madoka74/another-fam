@@ -3372,6 +3372,10 @@ final class PlaySession {
     /// 화면 없는 시뮬레이션 (0.14.11, ios/SimTests): 정해 준 시계 · 이상 동작 글을 모아 둘 곳. 앱에선 늘 nil
     @ObservationIgnored var simClock: Double?
     @ObservationIgnored var simLog: [String]?
+    /// 0.14.25 이상 장면 기록 (FamCore/AnomalyScene.swift) — 이상이 잡힌 순간 앞 4초·뒤 3초
+    @ObservationIgnored let scenes = SceneRecorder()
+    /// 화면 없는 시뮬레이션: 끝난 장면 글을 모아 둘 곳 (앱에선 nil)
+    @ObservationIgnored var simScenes: [String]?
     /// 0.14.23 알아듣고도 하지 않은 재주 (Dog.cmdCheck) — 이상 동작 기록에 한 줄
     func noteTrickMiss(_ line: String) {
         AnomalyLog.shared.add(line)
@@ -3384,7 +3388,27 @@ final class PlaySession {
         let measure = now > watchMeasureAt
         if measure { watchMeasureAt = now + 0.2 }
         let on = dogs.filter { $0.entity.isEnabled && !(hiddenForWalk && $0.pid != outPid) }
-        let ev = watch.feed(on.map { $0.watchSample(measure: measure) }, t: now)
+        let smp = on.map { $0.watchSample(measure: measure) }
+        let ev = watch.feed(smp, t: now)
+        // 0.14.25 이상 장면 기록: 0.25초마다 모든 팸 한 줄씩 (앞 4초를 늘 들고 있음) — 끝난 장면은 기록 파일에
+        if scenes.due(now) {
+            let wch = scenes.watching
+            var fs: [SceneRecorder.Frame] = []
+            for (k, d) in on.enumerated() { fs.append(d.sceneFrame(smp[k], t: now, detail: wch.contains(d.pid))) }
+            for sc in scenes.push(fs, t: now) {
+                AnomalyLog.shared.addScene(sc)
+                simScenes?.append(contentsOf: sc)
+            }
+        }
+        let idsOf = { (who: String) -> [String] in
+            let names = who.split(separator: "·").map { String($0) }
+            return on.filter { d in names.contains(self.fam.pet(d.pid)?.name ?? "\u{0}") }.map { $0.pid }
+        }
+        // 새로 시작된 일(겹침·묻힘·뜸·되풀이·멈춤)과 미끄러짐(끝나야 거리를 앎)은 장면을 엶, 끝난 줄은 열린 장면에 더하기만
+        for e in watch.begun + ev.filter({ $0.kind == .slide }) {
+            let ids = idsOf(e.pet)
+            if !ids.isEmpty { scenes.trigger(kind: e.kind.key, title: e.kind.title, ids: ids, line: e.line, t: now) { self.sceneReplay(e.kind.key, focus: ids) } }
+        }
         for e in ev {
             AnomalyLog.shared.add(e.line)
             simLog?.append(e.line)
@@ -3393,8 +3417,55 @@ final class PlaySession {
                 if let w = d.recentWhy() { AnomalyLog.shared.add("  ↳ \(fam.pet(d.pid)?.name ?? "") 앞서: \(w)") }
                 d.dbg("이상: \(e.kind.title)")
             }
+            if e.kind != .slide && !watch.begun.contains(where: { $0.kind == e.kind && $0.pet == e.pet }) {
+                let ids = idsOf(e.pet)
+                if !ids.isEmpty { scenes.trigger(kind: e.kind.key, title: e.kind.title, ids: ids, line: e.line, t: now, canOpen: false) { nil } }
+            }
         }
         AnomalyLog.shared.tick(now: now)
+    }
+
+    /// 0.14.25 이상 장면을 시뮬레이션에서 다시 돌릴 자리 (JSON 한 줄): 팸(종·나이·4초 앞 자리·하던 일·목표), 둘레 2.5m 물건, 둘레 길찾기 칸
+    private func sceneReplay(_ kind: String, focus: [String]) -> String? {
+        guard let fy = room.floorY else { return nil }
+        let fd = dogs.filter { focus.contains($0.pid) }
+        guard !fd.isEmpty else { return nil }
+        var cx: Float = 0, cz: Float = 0
+        for d in fd { cx += d.pos.x; cz += d.pos.z }
+        cx /= Float(fd.count); cz /= Float(fd.count)
+        let c = SIMD2<Float>(cx, cz)
+        var pets: [ReplayCase.Pet] = []
+        for d in dogs where d.entity.isEnabled {
+            guard let p = fam.pet(d.pid) else { continue }
+            let f0 = scenes.oldest(d.pid)
+            let at = f0?.pos ?? d.pos
+            guard focus.contains(d.pid) || simd_distance(SIMD2<Float>(at.x, at.z), c) < 2.5 else { continue }
+            pets.append(ReplayCase.Pet(species: p.species, name: p.name, male: p.male, age: d.age, p: [at.x, at.y, at.z], yaw: f0?.yaw ?? d.yaw,
+                                       act: f0?.act ?? "idle", phase: f0?.phase ?? 0, goal: f0?.goal.map { [$0.x, $0.y] }, focus: focus.contains(d.pid)))
+        }
+        var items: [ReplayCase.Item] = []
+        for p in props where p.heldBy == nil && !p.inMouth && p.kind != .tool {
+            let w = p.pos
+            guard simd_distance(SIMD2<Float>(w.x, w.z), c) < 2.5 else { continue }
+            var y: Float = 0
+            if let pl = p.placed { y = atan2(pl.az.x, pl.az.y) } else { y = PlaySession.yawOf(p.entity.transformMatrix(relativeTo: nil)) }
+            items.append(ReplayCase.Item(id: p.item, p: [w.x, w.y, w.z], yaw: y))
+        }
+        var nav: ReplayCase.Nav?
+        let g = room.nav
+        if g.ready && !g.open && !g.savedOnly, let c0 = g.index(cx, cz) {
+            let r = 20
+            let i0 = max(0, c0 % NavGrid.n - r), j0 = max(0, c0 / NavGrid.n - r)
+            let w = min(NavGrid.n, c0 % NavGrid.n + r + 1) - i0, h = min(NavGrid.n, c0 / NavGrid.n + r + 1) - j0
+            let rows = ReplayCase.navRows(i0: i0, j0: j0, w: w, h: h) { i, j -> Character in
+                let k = j * NavGrid.n + i
+                if g.seen[k] == 0 { return "_" }
+                return g.block[k] > 0 ? "#" : "."
+            }
+            nav = ReplayCase.Nav(ox: g.ox, oz: g.oz, cell: NavGrid.cell, n: NavGrid.n, i0: i0, j0: j0, rows: rows)
+        }
+        let rc = ReplayCase(kind: kind, floorY: fy, pets: pets, props: items, nav: nav, user: [userPos.x, userPos.y, userPos.z])
+        return rc.json()
     }
 
     // 0.14.13: 테스트 모드(머리 위 글) 없앰 — 설정에서 옵션을 지움. 이상 동작 기록이 그 몫을 함
@@ -3763,6 +3834,7 @@ extension PlaySession {
         Store.frozen = true
         simClock = t0
         simLog = []
+        simScenes = []
         now = t0
         hour = 14
         fam = f
@@ -3783,6 +3855,41 @@ extension PlaySession {
         spawnAll()
         return spawned
     }
+    /// 0.14.25 이상 장면 다시 돌리기 (ios/SimTests/replays): 장면의 팸(종·성별·나이)으로 가족을 꾸려 시작하고, 둘레 물건과 길찾기 칸을
+    /// 기기에서 남긴 그대로 놓고, 팸을 이상 4초 앞 자리·방향에 세움 (걷던 팸은 같은 목표로). 바닥은 0 으로 옮김
+    func simBeginReplay(_ rc: ReplayCase, t0: Double = 1000) -> Bool {
+        let wall = Date().timeIntervalSince1970
+        var f = Family()
+        var ids: [String] = []
+        for rp in rc.pets {
+            var p = PetState()
+            p.species = rp.species
+            p.name = rp.name
+            p.male = rp.male
+            p.born = wall - rp.age / max(0.01, Breeds.of(rp.species).rate) * 86400
+            p.lastSim = wall
+            p.bond = 0.6; p.love = 0.8; p.energy = 0.9; p.fun = 0.5; p.food = 0.7; p.water = 0.8; p.potty = 0.9
+            p.together = true
+            f.pets.append(p)
+            ids.append(p.id)
+        }
+        f.active = f.pets.first?.id ?? ""
+        guard !f.pets.isEmpty, simBegin(f, t0: t0) else { return false }
+        let dy = rc.floorY
+        if let v = rc.nav { _ = room.nav.simPatch(v) }
+        for it in rc.props where it.p.count == 3 {
+            simAdd(it.id, at: SIMD3<Float>(it.p[0], it.p[1] - dy, it.p[2]), yaw: it.yaw)
+        }
+        for (k, rp) in rc.pets.enumerated() where rp.p.count == 3 && k < ids.count {
+            guard let d = dogs.first(where: { $0.pid == ids[k] }) else { continue }
+            var goal: SIMD2<Float>?
+            if let g = rp.goal, g.count == 2 { goal = SIMD2<Float>(g[0], g[1]) }
+            d.simPlace(SIMD3<Float>(rp.p[0], rp.p[1] - dy, rp.p[2]), yaw: rp.yaw, act: rp.act, goal: goal)
+        }
+        if let u = rc.user, u.count == 3 { userPos = SIMD3<Float>(u[0], u[1] - dy, u[2]) }
+        return true
+    }
+
     /// 물건 하나를 그 자리에 놓음 (보관함에서 꺼내 놓은 것과 같게)
     @discardableResult
     func simAdd(_ id: String, at: SIMD3<Float>, yaw: Float) -> Prop {
