@@ -1,0 +1,659 @@
+#!/usr/bin/env python3
+"""벵갈 고양이 몸 그물 만들기 → ios/AnotherFam/Model/bengal.bin (+ bengal_fur_c.png·bengal_fur_h.png 털 무늬) (0.14.20)
+샴(siamese_build.py)과 같은 방식·같은 뼈 이름: 거리장(SDF)으로 몸을 빚어 마칭큐브 → 줄이기 → 뼈 무게·털 길이·털 결·무늬 좌표.
+벵갈의 생김새 (형선님 사진 6장을 고루 + 품종 기준):
+- 길고 탄탄한 몸(허리가 길고 근육질), 엉덩이가 어깨보다 조금 높음, 중간 길이 굵은 다리, 크고 둥근 발, 굵고 끝이 둥근 꼬리
+- 몸에 비해 작은 머리: 둥근 쐐기꼴, 도톰한 수염 패드와 넓은 주둥이, 넓은 코, 굵은 턱. 밑이 넓고 끝이 둥근 중간 크기 귀가 머리 옆쪽에
+- 눈: 크고 살짝 아몬드꼴인 연두·금빛 눈(사진 2·4), 새끼는 푸른 잿빛
+- 털은 짧고 촘촘함 (몸 3mm 남짓)
+빛깔·무늬 (사진마다 보인 것을 함께):
+- 바탕: 등은 짙은 금빛 주황(사진 1·3·6), 옆구리로 갈수록 옅은 금빛, 배·가슴·턱·수염 패드·눈가(고글)는 크림·흰빛
+- 무늬: 옆구리·등·엉덩이에 속이 밤색이고 테가 짙은 로제트(사진 1·3·4·6) — 닫힌 것·한쪽이 트인 것,
+  사이사이 속이 찬 점(사진 2), 어깨·등줄을 따라 이어진 마블 줄(사진 5). 무늬는 몸 길이 쪽으로 길쭉하게 흐름
+- 가슴 앞 끊어진 가로 띠(목걸이, 사진 1·4), 배에 성긴 점, 다리 바깥에 가로 띠·점, 꼬리에 고리 띠와 검은 끝
+- 얼굴: 이마의 M 줄과 머리 위를 지나 목으로 이어지는 세로 줄, 눈꼬리에서 귀 밑으로 가는 마스카라 줄과 볼 줄,
+  눈 테두리 짙게(아이라인)·그 바깥은 밝게, 코 테두리 짙게. 귀 뒤는 끝·테두리가 짙고 가운데가 밝음(엄지 자국)
+빛깔 구역 (zone): 바탕 셋(0 흰 크림 · 2 금빛 · 4 주황빛 금색) + 5 로제트 속 밤색 + 7 짙은 밤색 · 8 검은 밤색 무늬.
+무늬 경계가 삼각형 모양으로 들쭉날쭉하지 않게, 고르게 나눈 그물(몸 2.1cm·얼굴 8.5mm 변)을 바탕 경계 둘·로제트 속 경계·무늬 경계(값 .5)의
+등고선을 따라 잘라 구역 경계가 무늬 선을 그대로 따라감 (샴의 '무작위 섞기'와 달리 매끄러운 경계).
+점 수: 앱은 점마다 털 겹을 매 장면 휘어 그리므로 무늬 크기·간격·자르는 등고선 수를 골라 약 9.7천 점 (몸 전체를 잘게 나누면 5만 점 넘음)
+앱은 구역 빛깔을 .bin 의 zoneRGB(다 자란)·zoneRGBYoung(새끼)에서 읽음 — 종마다 따로 둔 앱 코드 없음.
+사용: python3 tools/bengal_build.py"""
+import os, sys, json, struct
+os.environ["AF_SPECIES"] = "cat"
+os.environ["AF_LOOK"] = "bengal"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import numpy as np
+from PIL import Image
+import dog_build as DB
+from dogrig import *
+from dog_build import sd_cone, sd_ell, smin, mesh_of, box_uv, ss, seg_dist
+
+assert CAT and LOOK == "bengal"
+OUT = DB.OUT
+
+# ---------------- 빛깔 사다리 ----------------
+# 짙음 값(0~1)과 그 빛깔. 바탕은 흰 크림(0)·금빛(2)·주황빛 금색(4) 세 구역 — 금빛과 등 빛을 가깝게 해 경계가 띠로 보이지 않게. 다 자란: 흰 크림 → 금빛 → 짙은 주황 → 로제트 속 밤색 → 검은 밤색 (검정 아님, 사진의 무늬 끝도 짙은 밤색)
+LV_D = [0.0, .14, .27, .39, .50, .62, .75, .87, 1.0]
+LV_RGB = [(0.95, 0.92, 0.84), (0.93, 0.84, 0.66), (0.90, 0.74, 0.49), (0.88, 0.69, 0.42), (0.86, 0.64, 0.36),
+          (0.60, 0.37, 0.18), (0.40, 0.25, 0.13), (0.23, 0.15, 0.09), (0.12, 0.085, 0.06)]
+# 새끼(퍼지 시기): 바탕이 옅은 잿빛 베이지, 무늬도 흐린 잿밤색 (자라며 또렷해짐 — 앱이 나이에 맞춰 섞음)
+LV_RGB_YOUNG = [(0.94, 0.92, 0.88), (0.88, 0.84, 0.77), (0.80, 0.74, 0.65), (0.74, 0.67, 0.57), (0.69, 0.61, 0.51),
+                (0.55, 0.47, 0.39), (0.43, 0.37, 0.31), (0.33, 0.28, 0.24), (0.25, 0.21, 0.18)]
+NZ = len(LV_D)
+G_CUTS = [.135, .385]                                              # 바탕 경계 둘: 흰 크림(사다리 0) · 금빛(2) · 짙은 주황(4) — 등고선마다 점이 늘어 셋만 씀
+G_ZONE = np.array([0, 2, 4])
+M_LEVEL = 5                                                        # 로제트 속 밤색 구역
+EDGE_ROUNDS = 0
+EDGE_L = .0075                                                     # 무늬 가장자리를 지나는 삼각형의 변 한계 (m)
+
+
+# ---------------- 몸 모양 ----------------
+def sdf_core(p):
+    """몸통·가슴·엉덩이 (꼬리·다리·머리 빼고) — 꼬리 무게를 몸에서 튀어나온 꼬리에만 주려고"""
+    d = sd_cone(p, (0, .168, -.094), (0, .163, .046), .042, .043)                 # 긴 몸통
+    d = smin(d, sd_ell(p, (0, .151, .048), (.038, .048, .042)), .02)              # 깊은 가슴
+    d = smin(d, sd_ell(p, (0, .158, -.024), (.040, .036, .078)), .02)             # 배 (허리가 김)
+    d = smin(d, sd_ell(p, (0, .169, -.090), (.042, .043, .047)), .02)             # 엉덩이 (어깨보다 조금 높음)
+    for s in (1, -1):
+        d = smin(d, sd_ell(p, (s * .022, .176, .040), (.016, .018, .030)), .016)  # 어깨뼈 근육
+    return d
+
+
+def sdf_head(p):
+    """작고 둥근 쐐기 머리 + 도톰한 수염 패드·넓은 주둥이 + 굵은 볼"""
+    d = sd_ell(p, (0, .216, .108), (.0285, .0235, .0300))                        # 머리뼈 (둥글고 살짝 납작)
+    d = smin(d, sd_cone(p, (0, .212, .118), (0, .200, .158), .0245, .0135), .012) # 얼굴: 앞으로 좁아짐 (둥근 쐐기)
+    d = smin(d, sd_ell(p, (0, .2155, .134), (.0255, .0170, .0235)), .010)         # 눈 둘레
+    for s in (1, -1):
+        d = smin(d, sd_ell(p, (s * .0165, .2045, .124), (.0128, .0130, .0200)), .010)   # 볼 (넓은 광대)
+        d = smin(d, sd_ell(p, (s * .0082, .1960, .1600), (.0098, .0088, .0105)), .006)  # 도톰한 수염 패드
+        d = smin(d, sd_ell(p, (s * .0150, .2230, .1405), (.0095, .0050, .0115)), .006)  # 눈썹 뼈 (눈을 살짝 덮는 이마 — 깊은 눈)
+    d = smin(d, sd_ell(p, (0, .1985, .1640), (.0125, .0100, .0118)), .008)        # 주둥이 끝 (넓음)
+    d = smin(d, sd_ell(p, (0, .2065, .1590), (.0078, .0062, .0120)), .006)        # 콧등 (이마에서 코로 완만한 곡선)
+    return d
+
+
+def sdf_body(p):
+    d = sdf_core(p)
+    d = smin(d, sd_cone(p, (0, .172, .058), (0, .198, .098), .030, .0235), .016)  # 굵은 목
+    d = smin(d, sdf_head(p), .012)
+    for s in (1, -1):
+        # 앞다리: 굵은 어깨 → 팔꿈치 → 손목 → 크고 둥근 발
+        d = smin(d, sd_cone(p, (s * .033, .146, .064), (s * .037, .088, .054), .0225, .0148), .016)
+        d = smin(d, sd_cone(p, (s * .037, .088, .054), (s * .037, .034, .064), .0130, .0100), .005)
+        d = smin(d, sd_cone(p, (s * .037, .034, .064), (s * .037, .015, .070), .0100, .0094), .004)   # 손목 → 발 (이어짐)
+        d = smin(d, sd_ell(p, (s * .037, .0112, .073), (.0124, .0112, .0172)), .008)
+        # 뒷다리: 굵은 넓적다리 → 무릎 → 정강이 → 높은 비절 → 발
+        d = smin(d, sd_cone(p, (s * .035, .162, -.098), (s * .041, .101, -.071), .0315, .0168), .018)
+        d = smin(d, sd_cone(p, (s * .041, .101, -.071), (s * .041, .050, -.112), .0142, .0096), .005)
+        d = smin(d, sd_cone(p, (s * .041, .050, -.112), (s * .041, .016, -.104), .0096, .0090), .004)
+        d = smin(d, sd_ell(p, (s * .041, .0110, -.094), (.0118, .0110, .0178)), .008)
+    tp = [REST[IDX[n]] for n in ("tail1", "tail2", "tail3", "tail4")] + [np.array(TIPS["tail4"])]
+    tr = [.0132, .0120, .0107, .0094, .0080]                                       # 굵고 고르게 가늘어지는 꼬리
+    d = smin(d, sd_cone(p, (0, .170, -.126), tp[0], .019, tr[0]), .010)
+    for i in range(4):
+        d = smin(d, sd_cone(p, tp[i], tp[i + 1], tr[i], tr[i + 1]), .003)
+    d = smin(d, sd_ell(p, tp[4], (.0080, .0080, .0080)), .004)                     # 둥근 꼬리 끝
+    return d
+
+
+def sdf_jaw(p):
+    return sd_cone(p, (0, .1895, .134), (0, .1875, .1600), .0112, .0080)          # 굵은 턱
+
+
+def ear_frame(s):
+    base = np.array([s * .024, .228, .105]); tip = np.array([s * .046, .259, .103])   # 머리 옆쪽에 붙은 중간 크기 귀
+    u = tip - base; u /= np.linalg.norm(u)
+    n = np.array([s * .25, .05, 1.0]); n -= n.dot(u) * u; n /= np.linalg.norm(n)     # 귀 앞면: 앞·조금 바깥
+    b = np.cross(u, n)
+    return base, u, n, b
+
+
+def sdf_ear(s):
+    base, u, n, b = ear_frame(s)
+    def f(p):
+        q = p - base
+        a, w, c = q @ u, q @ b, q @ n
+        loc = np.stack([w, a, c], 1)
+        # 밑이 넓고(2cm) 끝이 둥근 귀. 얇은 판, 앞면은 오목(귓속)
+        d1 = sd_ell(loc, (0, .009, -.0004), (.0170, .0135, .0042))
+        d2 = sd_ell(loc, (0, .021, -.0008), (.0108, .0125, .0036))
+        d3 = sd_ell(loc, (0, .031, -.0010), (.0062, .0062, .0030))
+        d = smin(smin(d1, d2, .006), d3, .005)
+        cup = sd_ell(loc, (0, .017, .0034), (.0128, .0175, .0030))              # 귓속 오목
+        return np.maximum(d, -cup)
+    return f
+
+
+def bone_segs():
+    """뼈마다 선분 — 벵갈 머리·몸통 덧선"""
+    segs = {i: [] for i in range(NJ)}
+    for i, n in enumerate(NAMES):
+        for j in range(NJ):
+            if PARENT[j] == i and not NAMES[j].startswith(("ear", "jaw", "FL0", "FR0", "HL0", "HR0", "tail1")):
+                segs[i].append((REST[i], REST[j]))
+        if n in TIPS: segs[i].append((REST[i], np.array(TIPS[n])))
+    segs[IDX["head"]].append((np.array([0, .218, .110]), np.array([0, .199, .166])))
+    segs[IDX["head"]].append((np.array([.019, .208, .126]), np.array([-.019, .208, .126])))
+    segs[IDX["root"]].append((REST[IDX["root"]], np.array([0, .168, -.124])))
+    segs[IDX["chest"]].append((REST[IDX["chest"]], np.array([0, .155, .080])))
+    return segs
+
+
+DB.bone_segs = bone_segs
+
+
+# ---------------- 그물 다듬기: 잘게 나누기·등고선 자르기 ----------------
+def grad(f, p, e=1e-4):
+    return np.stack([f(p + np.eye(3)[i] * e) - f(p - np.eye(3)[i] * e) for i in range(3)], 1) / (2 * e)
+
+
+def project(f, p, it=3):
+    """점을 거리장 0 면 위로 (뉴턴 걸음)"""
+    for _ in range(it):
+        g = grad(f, p)
+        p = p - (f(p) / (np.einsum('ij,ij->i', g, g) + 1e-12))[:, None] * g
+    return p
+
+
+def refine(f, v, t, lmax_fn, rounds=8, only=None, lmax=None):
+    """긴 변 나누기 (빨강-초록 나누기): 한계보다 긴 변을 가운데에서 나누고 새 점은 몸 면 위로. 이웃 삼각형도 같은 변을 나눠 틈이 없음"""
+    for _ in range(rounds):
+        e = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]])
+        L = np.linalg.norm(v[e[:, 0]] - v[e[:, 1]], axis=1)
+        mid = (v[e[:, 0]] + v[e[:, 1]]) / 2
+        if only is not None:
+            mark = (L > lmax) & np.tile(only, 3)
+        else:
+            mark = L > lmax_fn(mid)
+        if not mark.any(): break
+        # 삼각형마다 가장 긴 변이 표시되면 그 변을 나눔 (가장 긴 변을 나눠 삼각형이 가늘어지지 않게)
+        nt = len(t)
+        L3 = L.reshape(3, nt).T; M3 = mark.reshape(3, nt).T
+        longest = np.argmax(L3, 1)
+        want = M3.any(1)
+        key = {}
+        newp = []
+        def kid(a, b):
+            k = (a, b) if a < b else (b, a)
+            if k not in key:
+                key[k] = len(v) + len(newp); newp.append((v[a] + v[b]) / 2)
+            return key[k]
+        split = np.zeros((nt, 3), bool)
+        split[np.arange(nt)[want], longest[want]] = True
+        # 이웃과 맞추기: 나눈 변은 그 변을 쓰는 모든 삼각형에서 나눔 (두 번 돌려 가장 긴 변 규칙을 지킴)
+        for _r in range(4):
+            es = set()
+            for fi, k in zip(*np.nonzero(split)):
+                a, b = t[fi, k], t[fi, (k + 1) % 3]
+                es.add((min(a, b), max(a, b)))
+            changed = False
+            for fi in range(nt):
+                for k in range(3):
+                    a, b = t[fi, k], t[fi, (k + 1) % 3]
+                    if not split[fi, k] and (min(a, b), max(a, b)) in es:
+                        split[fi, k] = True; changed = True
+                # 다른 변이 나뉘면 가장 긴 변도 나눔 (모양 좋게)
+                if split[fi].any() and not split[fi, longest[fi]]:
+                    split[fi, longest[fi]] = True; changed = True
+            if not changed: break
+        out = []
+        for fi in range(nt):
+            a, b, c = t[fi]
+            sp = split[fi]
+            if not sp.any():
+                out.append((a, b, c)); continue
+            # 가장 긴 변부터 나눔: 가장 긴 변 (k) 가운데 m 과 맞은편 꼭짓점으로 둘로, 나머지 나뉜 변은 그 반쪽에서 다시
+            k = longest[fi]
+            q = [t[fi, k], t[fi, (k + 1) % 3], t[fi, (k + 2) % 3]]          # q0-q1 이 가장 긴 변
+            sk = [sp[k], sp[(k + 1) % 3], sp[(k + 2) % 3]]
+            m = kid(q[0], q[1])
+            # 반쪽 1: (q0, m, q2), 반쪽 2: (m, q1, q2)
+            if sk[2]:     # 변 q2-q0
+                m2 = kid(q[2], q[0]); out += [(q[0], m, m2), (m, q[2], m2)]
+            else:
+                out.append((q[0], m, q[2]))
+            if sk[1]:     # 변 q1-q2
+                m1 = kid(q[1], q[2]); out += [(m, q[1], m1), (m, m1, q[2])]
+            else:
+                out.append((m, q[1], q[2]))
+        if newp:
+            P = project(f, np.array(newp))
+            v = np.concatenate([v, P])
+        t = np.array(out, int)
+    nr = grad(f, v)
+    nr /= np.linalg.norm(nr, axis=1, keepdims=True) + 1e-12
+    return v, nr, t
+
+
+def cut(v, n, t, F, c, L):
+    """삼각형을 F[:, c] = L 등고선을 따라 자름 (등고선 위 점은 이웃 삼각형과 같이 씀) → 구역 경계가 등고선 그대로.
+    새 점의 다른 값(F 의 다른 열·법선)은 변 위에서 같은 비율로 섞음"""
+    d = F[:, c].copy()
+    d = np.where(np.abs(d - L) < 1e-7, L + 1e-7, d)
+    F = F.copy(); F[:, c] = d
+    up = d[t] > L
+    cnt = up.sum(1)
+    mixed = (cnt == 1) | (cnt == 2)
+    if not mixed.any(): return v, n, t, F
+    key = {}; ea = []; eb = []; ew = []
+    def ep(a, b):
+        k = (a, b) if a < b else (b, a)
+        if k not in key:
+            key[k] = len(v) + len(ea)
+            ea.append(a); eb.append(b); ew.append((L - d[a]) / (d[b] - d[a]))
+        return key[k]
+    out = [tuple(x) for x in t[~mixed]]
+    for fi in np.nonzero(mixed)[0]:
+        tri = t[fi]; u = up[fi]
+        lone = int(np.nonzero(u if cnt[fi] == 1 else ~u)[0][0])
+        a, b, c3 = tri[lone], tri[(lone + 1) % 3], tri[(lone + 2) % 3]
+        pab, pac = ep(a, b), ep(a, c3)
+        out += [(a, pab, pac), (pab, b, c3), (pab, c3, pac)]
+    ea = np.array(ea); eb = np.array(eb); w = np.array(ew)[:, None]
+    nv = v[ea] + (v[eb] - v[ea]) * w
+    nn = n[ea] + (n[eb] - n[ea]) * w; nn /= np.linalg.norm(nn, axis=1, keepdims=True) + 1e-12
+    nf = F[ea] + (F[eb] - F[ea]) * w; nf[:, c] = L
+    return np.concatenate([v, nv]), np.concatenate([n, nn]), np.array(out, int), np.concatenate([F, nf])
+
+
+# ---------------- 무늬 ----------------
+def body_frame():
+    """몸 무늬를 놓을 자리 (로제트·점의 가운데) — 같은 씨앗이라 늘 같은 무늬"""
+    rng = np.random.default_rng(20)
+    return rng
+
+
+def noise3(p, k, seed):
+    """부드러운 값 잡음 (사인 겹침) — 무늬 가장자리를 고르지 않게"""
+    r = np.random.default_rng(seed)
+    out = np.zeros(len(p))
+    for i in range(6):
+        w = r.normal(0, 1, 3); w /= np.linalg.norm(w)
+        out += np.sin(p @ w * k * (1 + .35 * i) + r.random() * 6.28) / (1 + .5 * i)
+    return out / 2.2
+
+
+def spot_layout(V, N):
+    """몸 무늬 점 고르기 (포아송 원반): 옆구리·등·엉덩이·어깨·배 — 자리마다 크기·꼴·간격이 다름.
+    꼴: 0 닫힌 로제트, 1 한쪽이 트인 로제트, 2 속이 찬 점, 3 마블 줄 (길쭉하고 이어짐)"""
+    rng = np.random.default_rng(20)
+    x, y, z = V[:, 0], V[:, 1], V[:, 2]
+    ok = (z > -.150) & (z < .080) & (y > .100)
+    ok &= ~((np.abs(x) > .018) & (y < .125) & (z > .025))                       # 앞다리 (따로 띠)
+    ok &= ~((np.abs(x) > .022) & (y < .115))                                     # 뒷다리 아래 (따로 띠)
+    ok &= ~((z > .060) & (N[:, 2] > .55))                                        # 가슴 앞 (목걸이)
+    cand = np.nonzero(ok)[0]
+    rng.shuffle(cand)
+    spots = []
+    pts = []
+    for i in cand:
+        p = V[i]; nrm = N[i]
+        belly = nrm[1] < -.55
+        shoulder = (p[2] > .010) & (p[2] < .070) & (p[1] > .150)
+        spine = abs(p[0]) < .016 and nrm[1] > .8
+        gap = .034 if belly else (.023 if shoulder or spine else .026)
+        if pts and np.min(np.linalg.norm(np.array(pts) - p, axis=1)) < gap: continue
+        pts.append(p)
+        r = rng.random()
+        if belly: kind = 2
+        elif shoulder: kind = 3 if r < .55 else (2 if r < .80 else 1)
+        elif spine: kind = 3 if r < .45 else (2 if r < .75 else 0)
+        else: kind = 0 if r < .45 else (1 if r < .70 else (2 if r < .85 else 3))
+        size = (.0080 if belly else .0118) * (.80 + .40 * rng.random())
+        if p[2] < -.060 and p[1] > .120: size *= 1.05                               # 엉덩이 로제트가 조금 큼 (사진 3·4·6)
+        tone = 7. if (kind == 3 or rng.random() < .3) else 8.                     # 마블 줄·일부 점은 짙은 밤색, 나머지는 검은 밤색
+        spots.append(dict(i=int(i), p=p, n=nrm, kind=kind, size=size, tone=tone, ph=rng.random(4) * 6.28, open=rng.random() * 6.28,
+                          ang=rng.normal(0, .25) + (1.25 if kind == 3 and shoulder else 0.)))
+    return spots
+
+
+def spot_field(v, n, spots):
+    """몸 무늬 → (짙음 D 0~1, 밤색 속 B 0~1, 짙은 빛 단계 K 7~8).
+    로제트: 짙은 테 + 밤색 속 · 트인 로제트(화살촉·반달): 테만 · 점: 속이 찬 짙은 점 · 마블 줄: 길쭉하게 이어진 짙은 줄"""
+    D = np.zeros(len(v)); B = np.zeros(len(v)); K = np.full(len(v), 8.)
+    ez = np.array([0, 0, 1.]); ey = np.array([0, 1., 0])
+    for s in spots:
+        c = s["p"]; nc = s["n"]
+        dv = v - c
+        near = (np.abs(dv).max(1) < .045)
+        if not near.any(): continue
+        idx = np.nonzero(near)[0]
+        q = dv[idx]
+        h = q @ nc
+        keep = (np.abs(h) < .010) & ((n[idx] @ nc) > .35)
+        idx = idx[keep]; q = q[keep]
+        if not len(idx): continue
+        tz = ez - nc * (ez @ nc)
+        if np.linalg.norm(tz) < .3: tz = ey - nc * (ey @ nc)
+        tz /= np.linalg.norm(tz); tw = np.cross(nc, tz)
+        ca, sa = np.cos(s["ang"]), np.sin(s["ang"])
+        a1 = ca * tz + sa * tw; a2 = -sa * tz + ca * tw
+        u = q @ a1; w = q @ a2
+        k = s["kind"]; sz = s["size"]
+        el = {0: 1.45, 1: 1.45, 2: 1.30, 3: 2.7}[k]                                # 몸 길이 쪽으로 길쭉
+        ru, rw = sz * np.sqrt(el), sz / np.sqrt(el)
+        th = np.arctan2(w / rw, u / ru)
+        wob = 1 + .13 * np.sin(3 * th + s["ph"][0]) + .05 * np.sin(5 * th + s["ph"][1]) + .06 * np.sin(2 * th + s["ph"][2])
+        e = np.sqrt((u / ru) ** 2 + (w / rw) ** 2) / wob
+        if k in (2, 3):
+            dv_ = 1 - ss(e, .80, 1.0)
+            bv = np.zeros(len(idx))
+        else:
+            dv_ = 1 - ss(np.abs(e - .82), .12, .22)
+            if k == 1:   # 트인 로제트 (테의 한쪽이 끊김 — 화살촉·반달 꼴), 속은 바탕 빛
+                dv_ = dv_ * (1 - ss(np.cos(th - s["open"]), .30, .70))
+                bv = np.zeros(len(idx))
+            else:
+                bv = 1 - ss(e, .70, .80)                                           # 밤색 속 (테 안쪽 가장자리 밑까지)
+        tone = s["tone"]
+        upd = dv_ > D[idx]
+        K[idx] = np.where(upd & (dv_ > .3), tone, K[idx])
+        D[idx] = np.maximum(D[idx], dv_)
+        B[idx] = np.maximum(B[idx], bv)
+    return D, B, K
+
+
+def head_lines():
+    """얼굴·머리 줄 (휜 선, 선마다 굵기 m). 점은 몸 면 위로 붙여 씀"""
+    L = []
+    def add(pts, w, k=1.0, sym=True):
+        pts = np.array(pts, float)
+        L.append((pts, w, k))
+        if sym and np.any(np.abs(pts[:, 0]) > 1e-6):
+            m = pts.copy(); m[:, 0] *= -1; L.append((m, w, k))
+    # 이마 M: 가운데 줄 — 콧등 위에서 이마·머리 위를 지나 목까지 (목에서는 끊어진 줄)
+    add([(0, .2140, .1500), (0, .2260, .1380), (0, .2340, .1240), (0, .2390, .1080), (0, .2350, .0920), (0, .2200, .0800)], .0016, sym=False)
+    # M 옆 다리 둘
+    add([(.0085, .2210, .1440), (.0105, .2320, .1260), (.0120, .2380, .1090), (.0130, .2330, .0910), (.0125, .2160, .0790)], .0015)
+    add([(.0150, .2245, .1410), (.0185, .2330, .1250), (.0215, .2350, .1120)], .0013)
+    # 마스카라 (눈꼬리 → 귀 밑) 와 볼 줄
+    add([(.0255, .2170, .1375), (.0290, .2185, .1270), (.0315, .2210, .1150)], .0015)
+    add([(.0215, .2060, .1365), (.0270, .2070, .1240), (.0305, .2095, .1110)], .0014)
+    return L
+
+
+# 얼굴 줄 점을 몸 면 위로 붙임
+def _snap_lines():
+    out = []
+    for pts, w, k in head_lines():
+        dense = []
+        for i in range(len(pts) - 1):
+            for t in np.linspace(0, 1, 8, endpoint=False):
+                dense.append(pts[i] * (1 - t) + pts[i + 1] * t)
+        dense.append(pts[-1])
+        out.append((project(sdf_body, np.array(dense)), w, k))
+    return out
+
+
+def line_field(v, lines):
+    out = np.zeros(len(v))
+    for pts, w, k in lines:
+        dm = np.full(len(v), 9.)
+        for i in range(len(pts) - 1):
+            dm = np.minimum(dm, seg_dist(v, pts[i], pts[i + 1]))
+        out = np.maximum(out, k * (1 - ss(dm, w * .55, w * 1.35)))
+    return out
+
+
+def blend(a, b, w):
+    return a * (1 - w) + b * w
+
+
+def darkness(v, n, part, spots=None, lines=None):
+    """값 네 가지: 바탕 짙음 g(0 흰빛 ~ .5 짙은 주황, 부드럽게 바뀜) · 무늬 짙음 D · 로제트 밤색 속 B · 무늬 빛 단계 K(7 짙은 밤색, 8 검은 밤색).
+    바탕: 배·가슴·턱·수염 패드·눈가는 흰 크림, 옆구리 옅은 금빛, 등은 짙은 주황"""
+    x, y, z = v[:, 0], v[:, 1], v[:, 2]
+    N = len(v)
+    up = np.clip(n[:, 1], -1, 1)
+    D = np.zeros(N); B = np.zeros(N); K = np.full(N, 8.)
+    if part == "ear":
+        g = np.zeros(N)
+        for s in (1, -1):
+            sel = (x * s > 0)
+            if not sel.any(): continue
+            base, u, nf, b = ear_frame(s)
+            q = v[sel] - base
+            a, w, c = q @ u, q @ b, q @ nf
+            fw = ss(n[sel] @ nf, -.05, .35)                                 # 귀 앞(귓속) 1, 뒤 0
+            half = np.maximum(.0170 * (1 - a / .040), .002)
+            edge = ss(np.abs(w) / half, .72, .92)
+            thumb = 1 - ss(np.sqrt(((a - .016) / .0075) ** 2 + (w / .0060) ** 2), .7, 1.1)
+            back = blend(.46, .18, thumb)                                     # 귀 뒤: 머리 빛, 가운데 밝은 엄지 자국
+            g[sel] = blend(back, .05 + .25 * edge, fw)                       # 귓속: 크림
+            # 귀 뒤 끝·가장자리 짙게
+            D[sel] = (1 - fw) * np.maximum(ss(a, .022, .029), edge * ss(a, .008, .016)) * (1 - thumb)
+        return g, D, B, K
+    if part == "jaw":
+        return np.full(N, .03), D, B, K                                     # 턱 흰빛
+    # ----- 몸 바탕 -----
+    side = ss(up + .22 * noise3(v, 28, 3), -.55, .15)                       # 흰 배 ~ 금빛 옆: 경계를 털결처럼 굽이지게 (곧은 줄이면 띠처럼 보임)
+    topk = ss(up + .16 * noise3(v, 24, 5), .15, .85)
+    g = .27 * side + .23 * topk                                                # 배 0 · 옆 .27 (금빛) · 등 .50 (짙은 주황) — 단계 값에 맞춰 등고선이 넓은 면을 헤매지 않게
+    wch = ss(n[:, 2], .25, .55) * ss(z, .045, .075) * (1 - ss(y, .178, .196)) * (1 - ss(np.abs(x), .020, .036))
+    g = blend(g, 0., wch)                                                     # 가슴 앞 흰 크림
+    g = blend(g, 0., ss(z, .072, .092) * ss(-up, .05, .40))                   # 목 아래
+    legw = (1 - ss(y, .108, .128)) * ss(np.abs(x), .012, .020)
+    s_in = ss(-np.sign(x) * n[:, 0], -.05, .40)
+    g = blend(g, .05, legw * s_in)                                            # 다리 안쪽 밝게 (크림)
+    g = blend(g, .27, legw * (1 - s_in))               # 다리 바깥 옅은 금빛
+    # ----- 머리 -----
+    E = np.array(EYE)
+    gh = .39 + .11 * topk
+    for s in (1, -1):
+        de = np.linalg.norm(v - E * np.array([s, 1, 1]), axis=1)
+        gh = blend(gh, 0., 1 - ss(de, EYE_R * 1.40, EYE_R * 1.72))          # 눈가 밝은 고글
+    pad = np.zeros(N)
+    for s in (1, -1):
+        pad = np.maximum(pad, 1 - ss(np.linalg.norm((v - np.array([s * .0085, .1955, .1610])) / np.array([.012, .010, .012]), axis=1), .7, 1.15))
+    gh = blend(gh, 0., pad)                                                   # 수염 패드 흰빛
+    gh = blend(gh, 0., ss(-up, .20, .50))                                     # 턱 밑
+    gh = blend(gh, 0., ss(z, .122, .132) * (1 - ss(y, .192, .199)))           # 턱·입가
+    hw = ss(z, .085, .097)
+    g = blend(g, gh, hw)
+    # ----- 꼬리 바탕 -----
+    tw = ss(-z, .135, .147) * ss(y, .07, .085)
+    g = blend(g, .39 + .11 * topk - .12 * (1 - side), tw)
+    # ----- 무늬 -----
+    if spots is not None:
+        Ds, Bs, Ks = spot_field(v, n, spots)
+        wsp = (1 - hw) * (1 - tw)
+        D = Ds * wsp; B = Bs * wsp; K = Ks
+    def put(val, tone):
+        nonlocal D, K
+        upd = val > D
+        K = np.where(upd & (val > .3), tone, K); D = np.maximum(D, val)
+    # 다리 바깥 가로 띠 (끊어짐) — 정강이·팔뚝
+    yy = y + .25 * np.where(z > 0, z - .06, -(z + .10))
+    bar = .5 + .5 * np.sin(yy * 2 * np.pi / .028 + 1.3 * np.sign(x))
+    br = ss(bar, .68, .84) * ss(noise3(v, 200, 7), -.40, .0)
+    put(br * legw * (1 - s_in) * ss(y, .028, .040) * (1 - ss(y, .100, .112)), 8.)
+    # 뒷발 뒤 (비절 ~ 발꿈치) 짙은 밤색
+    put(ss(-n[:, 2], .55, .80) * ss(-z, .090, .100) * (1 - ss(y, .040, .052)) * ss(y, .014, .020) * ss(np.abs(x), .024, .030), 7.)
+    # 가슴 목걸이 (끊어진 가로 띠 둘)
+    yc = y + 1.6 * x ** 2 / .03
+    band = np.maximum(1 - ss(np.abs(yc - .1715), .0026, .0042), 1 - ss(np.abs(yc - .1505), .0024, .0040))
+    band *= ss(noise3(v, 180, 11), -.30, .05) * ss(n[:, 2], .20, .40) * ss(z, .048, .060) * (1 - hw)
+    put(band, 7.)
+    # 꼬리: 고리 띠 + 검은 끝
+    tz = -z
+    ring = ss(.5 + .5 * np.sin(tz * 2 * np.pi / .027 + 1.0), .64, .82) * ss(tz, .158, .172)
+    put(ring * tw, 8.)
+    tipd = np.linalg.norm(v - np.array(TIPS["tail4"]), axis=1)
+    put((1 - ss(tipd, .015, .021)) * tw, 8.)
+    # 머리 줄·눈 테두리(아이라인)·코 테두리
+    if lines is not None:
+        put(line_field(v, lines) * ss(z, .072, .080), 8.)
+    for s in (1, -1):
+        de = np.linalg.norm(v - E * np.array([s, 1, 1]), axis=1)
+        put((1 - ss(de, EYE_R * 1.08, EYE_R * 1.24)), 8.)
+    dn = np.linalg.norm((v - np.array(NOSE)) / np.array([1, 1, .8]), axis=1)
+    put((1 - ss(np.abs(dn - .0084), .0013, .0026)) * ss(z, .163, .168), 7.)
+    return np.clip(g, 0, .55), np.clip(D, 0, 1), np.clip(B, 0, 1), K
+
+
+def brighten_eye_pos():
+    """눈 가운데를 얼굴 면 3mm 안으로 (눈이 튀어나오지 않게, 0.13.26) — 눈 둘레 면을 재어 확인용으로 출력"""
+    p = np.array([[EYE[0], EYE[1], .120]])
+    for zz in np.linspace(.120, .175, 2000):
+        p[0, 2] = zz
+        if sdf_body(p)[0] > 0: break
+    return p[0, 2]
+
+
+def fur_fields(v, n, part):
+    """털 길이(다 자란 고양이, m)·긴 털 정도(0~1)·결. 벵갈은 짧고 촘촘한 털 (몸 3mm, 얼굴·발 1.5mm 남짓)"""
+    N = len(v)
+    x, y, z = v[:, 0], v[:, 1], v[:, 2]
+    L = np.full(N, .0030); lg = np.full(N, .06)
+    comb = np.tile(np.array([0, -.30, -.85]), (N, 1)) + n * np.array([.05, 0, 0])
+    if part == "body":
+        leg = (y < .118) & (np.abs(x) > .014)
+        L = np.where(leg, .0018 + .0010 * ss(y, .03, .11), L)
+        comb[leg] = (0, -.9, -.1)
+        belly = (y < .135) & (np.abs(x) < .03)
+        L = np.where(belly, .0034, L)
+        head = z > .090
+        L = np.where(head, .0019, L)
+        comb[head] = np.stack([np.sign(x[head]) * .25, np.full(head.sum(), .15), np.full(head.sum(), -.9)], 1)
+        face = (z > .132)
+        L = np.where(face, .0013, L)
+        for s in (1, -1):
+            de = np.linalg.norm(v - np.array([s * EYE[0], EYE[1], EYE[2]]), axis=1)
+            L *= .1 + .9 * ss(de, .011, .018)
+        dn = np.linalg.norm(v - np.array(NOSE), axis=1)
+        L *= .1 + .9 * ss(dn, .006, .014)
+        tail = z < -.130
+        L = np.where(tail, .0032, L)
+        comb[tail] = (0, -.15, -.95)
+    elif part == "jaw":
+        L[:] = .0014; comb[:] = (0, -.6, .2)
+    else:
+        fr = np.stack([np.sign(x) * .25, np.full(N, .05), np.ones(N)], 1)
+        fr /= np.linalg.norm(fr, axis=1, keepdims=True)
+        inner = (n * fr).sum(1) > 0.2
+        L[:] = .0011
+        L = np.where(inner, .0018, L)
+        comb[:] = (0, .4, -.2)
+    return L, lg, comb
+
+
+def fur_texture(size=512, seed=29):
+    """벵갈 털: 가늘고 촘촘한 짧은 털 (매끈하게 윤기 나는 결)"""
+    return DB.strand_texture(size, seed, n=20000, r0=.0044, r1=.0030, nc=4600, spread=.0048, tint=(255, 252, 246), lum0=.92)
+
+
+def lmax_fn(p):
+    """나눌 변 길이 한계 (m): 무늬가 잔 얼굴은 잘게, 몸 옆·등은 무늬 크기에 맞게"""
+    z = p[:, 2]; y = p[:, 1]
+    L = np.full(len(p), .021)
+    L = np.where(z > .090, .0085, L)                    # 머리·얼굴 (줄·눈 테두리)
+    return L
+
+
+def main():
+    os.makedirs(OUT, exist_ok=True)
+    ez = brighten_eye_pos()
+    print('눈 앞 얼굴 면 z', round(float(ez), 4), '→ 눈 가운데 z', EYE[2], '(면에서', round(float(ez - EYE[2]) * 1000, 1), 'mm 안)')
+    parts = [("body", sdf_body, (-.085, -.004, -.285), (.085, .262, .190), 5000, None),
+             ("jaw", sdf_jaw, (-.022, .174, .118), (.022, .204, .172), 200, ["jaw"]),
+             ("earL", sdf_ear(1), (.004, .214, .088), (.070, .276, .126), 260, ["earL", "head"]),
+             ("earR", sdf_ear(-1), (-.070, .214, .088), (-.004, .276, .126), 260, ["earR", "head"])]
+    V = []; Nn = []; UV = []; T = []; BI = []; BW = []; FL = []; LG = []; CB = []; PT = []; TZ = []
+    off = 0
+    tails = [IDX[k] for k in ("tail1", "tail2", "tail3", "tail4")]
+    lines = _snap_lines()
+    spots = None
+    for pi, (name, f, lo, hi, target, bones) in enumerate(parts):
+        v, n, t = mesh_of(f, lo, hi, target)
+        nt0 = len(t)
+        if name == "body":
+            v, n, t = refine(f, v, t, lmax_fn)
+            print('  나누기', len(t))
+            spots = spot_layout(v, n)
+        elif name != "jaw":
+            v, n, t = refine(f, v, t, lambda p: np.full(len(p), .0085))
+        kind = "body" if bones is None else ("jaw" if name == "jaw" else "ear")
+        g, Dk, Br, K = darkness(v, n, kind, spots if kind == "body" else None, lines if kind == "body" else None)
+        if kind == "body":
+            # 무늬 가장자리만 잘게: 무늬 선이 지나는 삼각형(꼭짓점·변 가운데·무게중심 중 짙음 .5 를 넘나드는 것)의 긴 변을 나눔.
+            # 몸 전체를 잘게 하면 점이 너무 많아짐 (앱은 점마다 겹 18장을 매 장면 휘어 그림)
+            for _ in range(EDGE_ROUNDS):
+                S = [v[t[:, 0]], v[t[:, 1]], v[t[:, 2]], (v[t[:, 0]] + v[t[:, 1]]) / 2, (v[t[:, 1]] + v[t[:, 2]]) / 2,
+                     (v[t[:, 2]] + v[t[:, 0]]) / 2, v[t].mean(1)]
+                SN = [n[t[:, 0]], n[t[:, 1]], n[t[:, 2]]] + [n[t].mean(1)] * 4
+                P = project(f, np.concatenate(S), 1); PN = np.concatenate(SN)
+                PN /= np.linalg.norm(PN, axis=1, keepdims=True) + 1e-12
+                dd = darkness(P, PN, kind, spots, lines)[1].reshape(7, len(t)).T
+                hit = (dd.min(1) < .5) & (dd.max(1) > .5)
+                nt0 = len(t)
+                v, n, t = refine(f, v, t, None, rounds=1, only=hit, lmax=EDGE_L)
+                print('  무늬 가장자리', int(hit.sum()), '→', len(t))
+                if len(t) == nt0: break
+            g, Dk, Br, K = darkness(v, n, kind, spots, lines)
+        # 등고선 자르기: 바탕 사다리 0~4 사이 넷 (먼저 — 무늬 자르기로 생긴 가는 삼각형을 또 자르지 않게) + 무늬 경계(D = .5) 한 번
+        F = np.stack([g, Dk, Br, K], 1)
+        for L in G_CUTS:
+            v, n, t, F = cut(v, n, t, F, 0, L); print('  바탕', L, len(t), len(v))
+        v, n, t, F = cut(v, n, t, F, 2, .5); print('  밤색', len(t), len(v))
+        v, n, t, F = cut(v, n, t, F, 1, .5); print('  무늬', len(t), len(v))
+        Ft = F[t].mean(1)
+        z = np.where(Ft[:, 1] > .5, np.where(Ft[:, 3] > 7.5, 8, 7), np.where(Ft[:, 2] > .5, M_LEVEL, G_ZONE[np.searchsorted(np.array(G_CUTS), Ft[:, 0])]))
+        src, uv, t2 = box_uv(v, n, t)
+        if bones is None:
+            # 몸: 꼬리 뼈는 빼고 무게를 줌 → 몸에서 튀어나온 꼬리 점만 꼬리 뼈(+뿌리에서 엉덩이와 섞음) (0.13.69)
+            allowed = [i for i, nm in enumerate(NAMES) if nm not in ("jaw", "earL", "earR", "tail1", "tail2", "tail3", "tail4")]
+            bi, bw = DB.weights(v, allowed)
+            tl = (v[:, 2] < -.118) & (v[:, 1] > .040) & (sdf_core(v) > .001)
+            bt, wt = DB.weights(v[tl], tails + [IDX["root"]])
+            k = ss(-v[tl, 2], .126, .144)[:, None]
+            wt = wt * k; bw0 = bw[tl] * (1 - k)
+            bi_t = np.concatenate([bt, bi[tl]], 1); bw_t = np.concatenate([wt, bw0], 1)
+            o = np.argsort(-bw_t, 1)[:, :4]
+            bi[tl] = np.take_along_axis(bi_t, o, 1); w4 = np.take_along_axis(bw_t, o, 1)
+            bw[tl] = w4 / (w4.sum(1, keepdims=True) + 1e-12)
+        elif name == "jaw":
+            bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = IDX["jaw"]; bi[:, 1] = IDX["head"]
+            k = ss(v[:, 2], .137, .147); bw[:, 0] = k; bw[:, 1] = 1 - k
+        else:
+            e = IDX[bones[0]]
+            bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = e; bi[:, 1] = IDX["head"]
+            k = ss(v[:, 1], .231, .245); bw[:, 0] = k; bw[:, 1] = 1 - k
+        L, lg, cb = fur_fields(v, n, kind)
+        V.append(v[src]); Nn.append(n[src]); UV.append(uv + pi * .37); T.append(t2 + off); TZ.append(z)
+        BI.append(bi[src]); BW.append(bw[src]); FL.append(L[src]); LG.append(lg[src]); CB.append(cb[src]); PT.append(np.full(len(src), pi))
+        off += len(src)
+        print(name, nt0, '→', len(t), '삼각형', len(src), '점', '구역', np.bincount(z, minlength=NZ))
+    V = np.concatenate(V); Nn = np.concatenate(Nn); UV = np.concatenate(UV); T = np.concatenate(T); TZ = np.concatenate(TZ)
+    BI = np.concatenate(BI); BW = np.concatenate(BW); FL = np.concatenate(FL); LG = np.concatenate(LG); CB = np.concatenate(CB); PT = np.concatenate(PT)
+    order = np.argsort(TZ, kind='stable')
+    T = T[order]; TZ = TZ[order]
+    zones = np.bincount(TZ, minlength=NZ).tolist()
+    nv, nt = len(V), len(T)
+    meta = {"v": 1, "kind": "cat", "look": "bengal", "nv": nv, "nt": nt,
+            "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
+            "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE), "eyeR": EYE_R, "nose": list(NOSE),
+            "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
+            "noseS": [.0070, .0046, .0036], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones,
+            "mouth": [0, .1935, .1480], "mouthS": [.0072, .0026, .0088], "tongue": [0, .1950, .1480], "tongueS": [.0044, .0016, .0074],
+            "fur": "bengal_fur",
+            # 빛깔·얼굴 값: 구역 빛깔(다 자란·새끼), 털 뿌리 그늘, 눈(연두·금빛 / 새끼 푸른 잿빛)·코(벽돌빛) 빛깔, 눈 꼴·기울기
+            "zoneRGB": [list(c) for c in LV_RGB], "zoneRGBYoung": [list(c) for c in LV_RGB_YOUNG], "rootK": .84,
+            "eyeRGB": [.52, .62, .20], "eyeRGBYoung": [.36, .46, .58], "noseRGB": [.60, .32, .27],
+            "eyeShape": [1.06, .84, .92], "eyeTilt": .16}
+    js = json.dumps(meta).encode()
+    js += b' ' * ((4 - len(js) % 4) % 4)
+    with open(os.path.join(OUT, 'bengal.bin'), 'wb') as f:
+        f.write(b'AFD1' + struct.pack('<I', len(js)) + js)
+        rec = np.concatenate([V, Nn, UV, CB, FL[:, None], LG[:, None], BI.astype(float), BW], 1).astype('<f4')
+        f.write(rec.tobytes())
+        f.write(T.astype('<u4').tobytes())
+    np.savez(os.path.join(os.path.dirname(os.path.abspath(__file__)), '_bengal_cache.npz'), V=V, N=Nn, UV=UV, T=T, BI=BI, BW=BW, FL=FL, LG=LG, CB=CB, PT=PT, TZ=TZ)
+    c, h = fur_texture()
+    c.save(os.path.join(OUT, 'bengal_fur_c.png')); h.save(os.path.join(OUT, 'bengal_fur_h.png'))
+    print('bengal.bin', nv, '점', nt, '삼각형', os.path.getsize(os.path.join(OUT, 'bengal.bin')) // 1024, 'KB', '구역', zones)
+
+
+if __name__ == '__main__':
+    main()

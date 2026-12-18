@@ -8,6 +8,9 @@ import os, sys, json, struct, copy
 if '--cat' in sys.argv: os.environ["AF_SPECIES"] = "cat"
 # --siamese (0.14.16): 샴 — 고양이 뼈대 이름·고양이 동작 그대로, 샴 뼈 자리(dogrig AF_LOOK=siamese) → siamese_anim.bin
 if '--siamese' in sys.argv: os.environ["AF_SPECIES"] = "cat"; os.environ["AF_LOOK"] = "siamese"
+# --bengal (0.14.20): 벵갈 — 고양이 뼈대 이름·고양이 동작 그대로, 벵갈 뼈 자리(dogrig AF_LOOK=bengal) + 벵갈만의 유연한 걸음 → bengal_anim.bin
+BENGAL = '--bengal' in sys.argv
+if BENGAL: os.environ["AF_SPECIES"] = "cat"; os.environ["AF_LOOK"] = "bengal"
 # --cocker (0.12.6): 코카스패니얼 — 말티즈 뼈대·동작 그대로, 꼬리만 곧은 꼬리에 맞게 (말티즈 꼬리 각은 등 위로 말린 꼬리 기준)
 COCKER = '--cocker' in sys.argv
 if COCKER: os.environ["AF_LOOK"] = "cocker"     # 0.13.81: 코카 뒷다리 뼈 (dogrig)
@@ -995,6 +998,27 @@ if CAT:
     head("chatter", [(0, dict(raw=1, nk=(-.2, 0, 0), hd=(-.15, 0, 0), ear=(-.1, -.2))), (1.2, dict(raw=1, nk=(-.2, 0, 0), hd=(-.15, 0, 0), ear=(-.1, -.2)))], loop=True,
          mod=lambda s, t: dict(s, jaw=.08 + .06 * np.sin(2 * np.pi * 4 * t)))
     head("purr", [(0, dict(lid=.6)), (1.0, dict(lid=.6))], loop=True, mod=osc("hd", .015, 1.2, idx=2))
+
+
+
+if BENGAL:
+    # 0.14.20 벵갈: 몸이 길고 가늘어 걸을 때 등뼈가 좌우로 물결치듯 휘고(어깨가 먼저, 허리가 뒤따름) 머리는 그 반대로 돌아 앞을 똑바로 봄.
+    # 몸 위아래 출렁임은 작게(발을 부드럽게 내려놓음), 달릴 땐 등을 크게 접었다 폄. 빠르기: 걷기는 다른 고양이와 비슷, 종종걸음·뛰기는 조금 빠름.
+    def flex(T, a, nb=1):
+        def m(s, t):
+            w = 2 * np.pi * nb * t / T
+            sp, ch, nk, hd = s["sp"], s["ch"], s["nk"], s["hd"]
+            s["sp"] = (sp[0], sp[1] + a * np.sin(w), sp[2] + .25 * a * np.sin(w))
+            s["ch"] = (ch[0], ch[1] - .7 * a * np.sin(w + .8), ch[2])
+            s["nk"] = (nk[0], nk[1] + .45 * a * np.sin(w + 1.6), nk[2])
+            s["hd"] = (hd[0], hd[1] - .35 * a * np.sin(w + 2.2), hd[2])
+            return s
+        return m
+    drop("walk", "trot", "run", "bound")
+    loco("walk", S(tail=(.15, 0), wag=.3), .48, .108, .63, LAT, lift=.019, bob=.0016, rollA=.018, yawA=.04, headA=.012, extra=flex(.48, .07))
+    loco("trot", S(nk=(-.06, 0, 0), tail=(.15, 0), wag=.4), .32, .12, .40, TROT, lift=.024, bob=.004, pitchA=.010, rollA=.010, headA=.015, extra=flex(.32, .045))
+    loco("bound", S(nk=(-.1, 0, 0), tail=(.1, 0), ear=(.4, .3), wag=.6), .34, .10, .30, BND, lift=.032, bob=.012, pitchA=.10, spineA=.16, nb=1, fp=.7, extra=flex(.34, .03))
+    loco("run", S(dy=-.008, nk=(.1, 0, 0), hd=(-.12, 0, 0), tail=(-.4, -.2), ear=(.5, .5), wag=.2), .28, .13, .22, GAL, lift=.030, bob=.010, pitchA=.08, spineA=.24, nb=1, fp=.9)
 
 
 def write():
