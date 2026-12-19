@@ -441,6 +441,10 @@ final class FamSimTests: XCTestCase {
                 }
                 s.removeProp(t)
                 try await run(8)
+                // 0.14.28: 시험 끝 무렵 막 내려온 고양이의 바퀴는 아직 천천히 멈추는 중일 수 있음 (0.14.28 첫 시험: 내려온 직후 −0.44 rad/s 로 실패 —
+                // 타는 팸 없이 돈 시간은 0.2초). 타는 팸이 없는 채로 10초까지 더 보아 멈추는지 봄 — 멈추지 않으면 실패 (끝없이 돎)
+                var extra: Float = 0
+                while !cat.ridesWheel(w) && abs(w.wheelW) > 0.05 && extra < 10 { try await run(0.5); extra += 0.5 }
                 print("SIMCARE 캣휠 \(s.fam.pet(cat.pid)?.name ?? "?") 탔음 \(rode) · 지금 타는 중 \(cat.ridesWheel(w)) · 바퀴 빠르기 \(w.wheelW) · 아무도 안 탄 채 가장 오래 돈 시간 \(String(format: "%.1f", s.simWheelFreeMax))초")
                 if !cat.ridesWheel(w) && abs(w.wheelW) > 0.05 { fails.append("캣휠: 고양이가 내려온 뒤에도 바퀴가 계속 돎 (\(w.wheelW) rad/s)") }
                 if s.simWheelFreeMax > 12 { fails.append("캣휠: 아무도 안 탄 바퀴가 \(Int(s.simWheelFreeMax))초 이어서 돎") }
