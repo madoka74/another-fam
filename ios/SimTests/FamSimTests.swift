@@ -459,6 +459,61 @@ final class FamSimTests: XCTestCase {
         XCTAssertTrue(fails.isEmpty, "돌봄 시험: " + fails.joined(separator: " / "))
     }
 
+    /// 0.14.28 혼자 사는 팸의 화장실·패드 (형선님 6번 — 고양이 1마리 · 강아지 패드). 돌봄 시험에서 고양이가 '화장실까지 못 감 (길 −1)'으로
+    /// 바닥에 실수한 까닭을 가르려고: 물건 열네 개가 몰린 돌봄 장면이 아닌, 트인 바닥에 화장실·패드만 둔 장면.
+    /// ① 고양이 혼자 + 앞이 트인 화장실 → 모래에 봐야 함 ② 같은 화장실 앞(들어가는 쪽)을 물건으로 막음 → 무엇을 하는지 기록만
+    /// ③ 배변 훈련 다 된 강아지 혼자 + 패드 → 패드에 봐야 함
+    func testPottyAlone() async throws {
+        let now = Date().timeIntervalSince1970
+        var fails: [String] = []
+        let dt: Float = 1.0 / 60
+        func scene(_ bid: String, blockFront: Bool) async throws {
+            var f = Self.family(now: now)
+            f.pets = f.pets.filter { $0.species == bid }
+            guard !f.pets.isEmpty else { return }
+            f.active = f.pets[0].id
+            f.pets[0].potty = 0.12; f.pets[0].food = 0.9; f.pets[0].water = 0.9; f.pets[0].energy = 0.9; f.pets[0].train = 1
+            f.home.litterUses = 8; f.home.padUses = 3
+            let s = PlaySession()
+            guard s.simBegin(f, t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+            try await host(s.root)
+            guard let d = s.dogs.first else { return }
+            let cat = d.kind == .cat
+            let box = s.simAdd(cat ? "litterbox" : "pad", at: SIMD3<Float>(0.7, 0, -1.9), yaw: 0.6)
+            var blockName = ""
+            if blockFront && cat {
+                let gg = d.anim.growth.g
+                let e = box.entity.convert(position: SIMD3<Float>(0, 0, 0.174 + 0.10 * gg + 0.06), to: nil)
+                _ = s.simAdd("toybox", at: SIMD3<Float>(e.x, 0, e.z), yaw: 0.6)
+                blockName = " · 앞을 장난감 상자로 막음"
+            }
+            d.simDrop(at: SIMD3<Float>(-0.5, 0, -1.2))
+            let uses0 = s.home.litterUses, pad0 = s.home.padUses
+            for n in 0..<(50 * 60) {
+                s.simStep(dt)
+                if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+            }
+            let p = s.fam.pet(d.pid)
+            let notes = (s.simLog ?? []).filter { $0.hasPrefix("돌봄 ") && ($0.contains(" 쉬 ") || $0.contains(" 똥 ")) }
+            let gg = d.anim.growth.g
+            let e = box.entity.convert(position: SIMD3<Float>(0, 0, 0.174 + 0.10 * gg + 0.06), to: nil)
+            print("SIMPOTTY \(p?.name ?? bid)(\(bid)) 혼자\(blockName) · 볼일 \(notes.count)번 · 모래 \(uses0)→\(s.home.litterUses) · 패드 \(pad0)→\(s.home.padUses) · 배변 게이지 \(Int((p?.potty ?? 0) * 100))%"
+                  + (cat ? String(format: " · 들어갈 자리 (%.2f, %.2f) 화장실에서 %.2fm", e.x, e.z, simd_distance(SIMD2<Float>(e.x, e.z), SIMD2<Float>(box.pos.x, box.pos.z))) : ""))
+            for l in notes { print("SIMPOTTY   " + l) }
+            for l in (s.simLog ?? []) where l.contains("길") && (l.contains("못") || l.contains("없")) { print("SIMPOTTY   길 " + l) }
+            if !blockFront {
+                if notes.isEmpty { fails.append("\(bid): 50초 동안 볼일을 안 봄 (게이지 12%에서 시작)") }
+                else if cat && s.home.litterUses >= uses0 { fails.append("\(bid): 혼자 사는 고양이가 앞이 트인 화장실을 두고 바닥에 봄") }
+                else if !cat && s.home.padUses >= pad0 && !notes.contains(where: { $0.contains(" 패드 ·") }) { fails.append("\(bid): 훈련 다 된 강아지가 트인 패드를 두고 바닥에 봄") }
+            }
+            s.simEnd()
+        }
+        for b in Breeds.all { try await scene(b.id, blockFront: false) }
+        for b in Breeds.all where b.kind == .cat { try await scene(b.id, blockFront: true) }
+        for l in fails { print("SIMPOTTY 실패 " + l) }
+        XCTAssertTrue(fails.isEmpty, "혼자 볼일 시험: " + fails.joined(separator: " / "))
+    }
+
     /// 0.14.23 재주 시험 (도카 '낮은포복' — 말은 알아들었는데 여러 번에 한 번도 기지 않음): 여섯 종 모두, 그 종이 배우는 재주마다
     /// 말로 시킨 것과 같은 길(simCommand → obey)로 시키고 10초 안에 그 재주가 실제로 됐는지(Dog.trickDone) 봄.
     /// 기어는 앞이 트인 바닥과, 코앞에 물건(모래 화장실)이 있어 곧장 기면 막히는 자리 둘 다 — 막히면 트인 쪽으로 돌아 기어야 함
