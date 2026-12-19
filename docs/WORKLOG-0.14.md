@@ -1779,7 +1779,10 @@
   크기 제각각(0.62~1.38배), 몸통 방향 따라 가로로 흐르듯(기울기 흔들림을 줄임). 무늬 가장자리를 지나는 삼각형만 한 번 잘게 나눠(0.14.24 엔 꺼져 있었음) 테가 토막 나지 않게.
   꼬리 가로 고리 · 다리 작은 점과 줄 · 이마 M 줄 · 눈꼬리에서 뺨으로 가는 가는 줄은 그대로.
   **털끝 금빛 광택(글리터):** `furRough .62` · `tipTint (1.12, 1.03, 0.84)`.
-- **점 수:** 몸 그물 점 11,397 → 16,801 (무늬 테를 또렷하게 하려고). 다른 종(4,400~5,900)보다 많음 — 여섯 팸이 같이 있을 때 비전에서 끊김이 느껴지면 알려 주시면 줄이겠음.
+- **그물 틈 고침 (빌드 전 검사가 잡음):** 첫 0.14.28 커밋 8c09592 의 실행 #241 에서 spec 의 MeshTests 가 '벵갈 그물에 구멍 — 가장자리 모서리 9개'로 실패해 빌드를 만들지 않음.
+  까닭: 무늬 가장자리만 잘게 나눌 때(`refine` only) 이웃 삼각형과 같은 변을 나누도록 맞추는 번짐을 네 번만 돌려, 번짐이 덜 끝난 곳에 한쪽만 나뉜 변(틈)이 남았음.
+  바뀜이 없을 때까지 돌게 고치고, 여섯 종 그물 모두 틈 0 · 뼈 번호 범위 안 · 무게 합 1 을 확인.
+- **점 수:** 몸 그물 점 11,397 → 16,806 (무늬 테를 또렷하게 하려고). 다른 종(4,400~5,900)보다 많음 — 여섯 팸이 같이 있을 때 비전에서 끊김이 느껴지면 알려 주시면 줄이겠음.
 
 ### 4. 함께 바뀐 것
 - **새 몸 파일 값 (앱이 있으면 씀, 없으면 전과 같음):** `extra`(덧뼈) · `furRough`(털 겉 거칠기, 뿌리 0.92 → 끝 그 값) · `tipTint`(털 끝 빛). `DogPaint`·`DogSkin.shellMat`.
@@ -1789,7 +1792,7 @@
 - 보금자리 카드 그림 셋(`portrait_dachshund/siamese/bengal.png`)과 세 종 동작 파일(`*_anim.bin`)을 새 뼈대로 다시 만듦.
 
 ### 바뀐 파일
-`tools/dogrig.py`(세 종 뼈 자리·발 디딤·눈·코, 덧뼈 EXTRA·extras) · `tools/dachshund_build.py`·`siamese_build.py`·`bengal_build.py` · `tools/preview.py`(덧뼈) ·
+`tools/dogrig.py`(세 종 뼈 자리·발 디딤·눈·코, 덧뼈 EXTRA·extras) · `tools/dachshund_build.py`·`siamese_build.py`·`bengal_build.py`(+ refine 이웃 맞추기) · `tools/preview.py`(덧뼈) ·
 `Model/dachshund*.bin`·`siamese*.bin`·`bengal*.bin`·`portrait_*.png` · `DogRig.swift`(Growth 닥스훈트 1.3배, ExtraJoint, fkAll, DogPaint 값 둘) · `DogSkin.swift`(fkAll, 털 윤기·끝 빛) ·
 `DogAnim.swift`(땅 맞춤에 fkAll) · `Dog.swift`(고양이 화장실 못 간 까닭 기록) · `Spec/Tests/MeshTests.swift` · `SimTests/FamSimTests.swift` · version 0.14.28.
 

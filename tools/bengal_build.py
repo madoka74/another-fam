@@ -208,8 +208,9 @@ def refine(f, v, t, lmax_fn, rounds=8, only=None, lmax=None):
             return key[k]
         split = np.zeros((nt, 3), bool)
         split[np.arange(nt)[want], longest[want]] = True
-        # 이웃과 맞추기: 나눈 변은 그 변을 쓰는 모든 삼각형에서 나눔 (두 번 돌려 가장 긴 변 규칙을 지킴)
-        for _r in range(4):
+        # 이웃과 맞추기: 나눈 변은 그 변을 쓰는 모든 삼각형에서 나눔 (가장 긴 변 규칙을 지킴).
+        # 0.14.28: 바뀜이 없을 때까지 (전엔 네 번만 돌아, 무늬 가장자리만 나눌 때 번짐이 덜 끝나 이웃과 어긋난 변 — 그물 틈 — 이 남았음. MeshTests 가 잡음)
+        for _r in range(200):
             es = set()
             for fi, k in zip(*np.nonzero(split)):
                 a, b = t[fi, k], t[fi, (k + 1) % 3]
