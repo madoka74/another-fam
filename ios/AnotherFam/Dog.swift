@@ -46,6 +46,8 @@ final class Dog {
     private var phase = 0
     private var until: Double = 0
     private var target: Prop?
+    /// 0.14.27 이 캣휠을 지금 타고 있는지 (캣휠 일 중이고 그 바퀴가 목표) — 형선님 7번 '빈 캣휠이 혼자 계속 돎'
+    func ridesWheel(_ w: Prop) -> Bool { act == .scratch && target === w && entity.isEnabled }
     private var spot = SIMD2<Float>(0, 0)
     private var carry: Prop?
     private var trickName = ""
@@ -1325,6 +1327,10 @@ final class Dog {
                                                     "pick_up", "drop_toy", "tug", "chew", "lick_paw", "wake", "eat", "eat_lift", "drink",
                                                     "jump_up", "jump_down", "step_up", "step_down", "hop"]
     func roomForClip(_ n: String) -> Bool {
+        // 0.14.27 (형선님 3번 '젖병을 빨 때 소리도 움직임도 없을 때가 훨씬 많음'): 갓난 팸 동작(nb_ — 젖병 빨기·꼬물거림·젖 찾기)은 늘 제자리에서
+        // 앞발만 조금 꼼지락거림. 갓난 팸은 거의 늘 제 잠자리(침대·담요) 위에 있어, 발이 뻗는 만큼 늘린 자리가 잠자리 테두리·곁 물건에 닿아
+        // '물건·벽에 닿아 하지 않음'으로 빨기 동작(nb_nurse)이 막혔음 — 동작이 안 나오니 동작에 붙은 빠는 소리도 안 났음 (바닥 가운데선 됐음)
+        if n.hasPrefix("nb_") { return true }
         guard !Dog.contactClips.contains(n), act != .held, act != .fall, onPerch == nil, hopMove == nil, s.walkWorld?.hidesReal != true,
               let r = (cat ? ClipReach.cat : ClipReach.dog)[n] else { return true }
         let e = r * g
@@ -1742,6 +1748,7 @@ final class Dog {
         if act == .perch, a != .perch, a != .held, a != .fall, onPerch != nil, s.simLog != nil {
             s.simLog?.append("\(pet.name) 자리 위 perch \(phase) → \(String(describing: a))")
         }
+        if act == .nurse, a != .nurse { nurseEnd("끊김 → \(String(describing: a))") }
         apSpot = nil; bowlPush = nil; escapeGoal = nil
         comeStop = nil; perchCalled = false          // 0.14.7: 부르기로 정한 값은 그 일을 시작한 뒤에 다시 넣음
         hopPlan = nil; hopRetried = false; perchTapY = nil
@@ -2430,6 +2437,10 @@ final class Dog {
         senseHands(dt)
         chaseGoCheck()
         // 0.14.23 알아듣고 시작한 재주가 9초 안에 되지 않았으면 이상 동작 기록에 까닭과 함께 한 줄 (도카 '낮은포복')
+        if let c = cmdCheck, (trickDone[c.k] ?? -99) >= c.at {
+            cmdCheck = nil
+            s.noteVoice(String(format: "%@ · 재주 '%@' 함 (%.1f초)", pet.name, Dog.trickTitle(c.k, cat: cat), (trickDone[c.k] ?? now) - c.at))
+        }
         if let c = cmdCheck, now > c.at + 9 {
             cmdCheck = nil
             if (trickDone[c.k] ?? -99) < c.at {
@@ -2795,6 +2806,7 @@ final class Dog {
         body.orientation = simd_length(ax) > 1e-4 ? simd_quatf(from: SIMD3<Float>(0, 0, 1), to: simd_normalize(ax)) : Q.ry(0)
         // 동작 속 사건 → 소리
         for e in anim.events {
+            tallyUp("ev_" + e)
             // 동작에 붙은 소리 (0.10.9): 실제로 귀에 들리는 것만 — 발소리(걸음마다 '틱' 소리)·눕는 '쿵'·귀 펄럭·앞발 톡은
             // 무슨 소리인지 알 수 없는 잡음으로 가장 자주 났음 → 없앰. 핥기·씹기·킁킁은 간격을 둬 덜 잦게
             switch e {
@@ -2803,7 +2815,9 @@ final class Dog {
             case "whimper": if !cat { say("whimper", gain: -16) }
             case "yawn": say("yawn", gain: -18)
             case "sneeze": say("sneeze", gain: -14)
-            case "lap", "suck": if s.now > fxGap[e, default: 0] { fxGap[e] = s.now + 0.3; fx(e, gain: -20) }      // 빠는·핥아 먹는 소리가 겹쳐 쌓이지 않게
+            case "lap", "suck":
+                if e == "suck" { suckHeardAt = s.now; if act == .nurse { nurseSucks += 1 } }
+                if s.now > fxGap[e, default: 0] { fxGap[e] = s.now + 0.3; fx(e, gain: -20) }      // 빠는·핥아 먹는 소리가 겹쳐 쌓이지 않게
             case "shake", "scratch": fx(e, gain: -24)
             case "lick": if s.now > fxGap["lick", default: 0] { fxGap["lick"] = s.now + 0.5; fx("lick", gain: -22) }
             case "chew", "chomp": if s.now > fxGap["chew", default: 0] { fxGap["chew"] = s.now + 0.35; fx(e, gain: -22) }
@@ -4216,6 +4230,8 @@ final class Dog {
             nextChewAt = s.now + Double.random(in: 2.5...5)
             phase = 2
         case 2, 3:
+            tallyUp(eat ? "eat_frames" : "drink_frames")
+            if anim.current == (eat ? "eat" : "drink") || anim.current == (eat ? "eat_lift" : "drink_lift") { tallyUp(eat ? "eat_moving" : "drink_moving") }
             // 입을 그릇 가운데(조금 앞쪽) 위로: 몸을 살짝씩 당기거나 물림
             // 입은 그릇 안 가까운 쪽(가운데에서 2.5cm 앞쪽)으로, 몸은 가슴이 테두리 밖인 거리 안쪽으로는 들어가지 않음
             let m = mouthWorld
@@ -4283,6 +4299,7 @@ final class Dog {
     /// 실수로 볼일 볼 바닥 (0.13.91): 위가 트인 빈 바닥 중 쉬는 곳·먹는 곳(잠자리·쿠션·담요·하우스·캣타워·해먹·그릇·노즈워크) 둘레 밖.
     /// 가까운 데에 없으면 더 멀리
     private var pottyRetry = 0
+    private var pottyPlan = ""
     private func accidentSpot() -> SIMD2<Float> {
         let m = 0.10 * g + 0.12
         let ok = { (q: SIMD2<Float>) -> Bool in self.s.pottyOK(q, margin: m) }
@@ -4332,8 +4349,13 @@ final class Dog {
             // 갈아 끼운 지 얼마 안 된 패드가 쓴 적도 없이 '3번 다 썼어요'가 됐음
             // 0.13.91: 물어뜯긴 패드는 쓰지 않음 (흡수가 안 됨 — 갈아 줄 때까지)
             let pad = s.prop("pad").flatMap { $0.entity.isEnabled && !s.hiddenForWalk && s.home.padTears == 0 ? $0 : nil }
+            // 0.14.27 돌봄 기록: 패드로 갈지 정한 까닭 (형선님 6번 '강아지가 패드를 한 번도 안 쓰고 바닥 세 군데')
+            let padP = age > 400 ? 1 : 0.25 + 0.75 * pet.train
+            if pad == nil {
+                pottyPlan = s.prop("pad") == nil ? "패드 없음" : (s.home.padTears > 0 ? "패드 뜯김" : "패드 숨김")
+            } else { pottyPlan = String(format: "패드 갈 확률 %ld%% (훈련 %ld%%%@)", Int(padP * 100), Int(pet.train * 100), age > 400 ? ", 400일 넘음" : "") }
             // 배변 훈련(pet.train)만큼 패드로: 처음엔 25%, 패드에서 쌀 때마다 훈련 +0.06, 400일 넘으면 늘 패드 (사용자 확인: 원래대로)
-            if let pad, Float.random(in: 0...1) < 0.25 + 0.75 * pet.train || age > 400 {
+            if let pad, Float.random(in: 0...1) < padP {
                 // 0.13.9: 패드 가운데에 엉덩이가 오게 — 들어온 쪽으로 몸 반 길이만큼 앞에 서서 바깥을 보고 앉음
                 // (전엔 가장자리에서 안쪽을 보고 앉아, 흔적이 앞쪽 가운데에 남아 어색했음)
                 let c = SIMD2<Float>(pad.pos.x, pad.pos.z)
@@ -4351,6 +4373,7 @@ final class Dog {
         case 1:
             let r = travel(dt, to: spot, reach: target != nil ? 0.05 : 0.09, fast: 1)
             if r == 0 { return }
+            if target != nil && r != 1 { pottyPlan += " · 패드까지 못 감(\(travWhy))" }
             // 다다른 곳이 쉬는 곳·먹는 곳 위·곁이면(길이 막혀 못 미침 등) 다른 빈 바닥으로 다시 (세 번까지)
             if !(target != nil && r == 1), !s.pottyOK(pottyRear, margin: 0.04) { _ = pottyRepick(); return }
             anim.play("sniff_ground", then: "stand")
@@ -4368,6 +4391,9 @@ final class Dog {
             let poop = needPoop
             let clip = poop ? "poop" : ((pet.male && age > 240) ? "pee_leg" : "pee_squat")
             anim.hold(clip)
+            let shown = anim.current == clip || anim.current.hasSuffix(">" + clip)
+            tallyUp(shown ? "potty_clip" : "potty_noclip")
+            if !shown { dbg("볼일 동작 \(clip): 물건·벽에 닿아 못 함") }
             if !poop { fx("pee", gain: -20) }
             phase = 3; until = now + (poop ? 5 : 3.2)
         case 3:
@@ -4390,6 +4416,8 @@ final class Dog {
                 s.addMess(poop ? "poop" : "pee", at: pottyMessAt(back), by: pid)
                 p.clean = max(0, p.clean - 0.03)
             }
+            let onPad = target != nil && simd_distance(SIMD2<Float>(target!.pos.x, target!.pos.z), xz) < 0.24
+            s.noteCare("\(pet.name) · \(poop ? "똥" : "쉬") · \(onPad ? "패드" : "바닥") · \(pottyPlan)")
             if poop { needPoop = false; p.potty = max(p.potty, 0.6) } else { p.potty = 1 }
             pet = p
             phase = 4
@@ -5277,6 +5305,19 @@ final class Dog {
     private var commandTrick = ""
 
     /// 들은 말에 팸이 어떻게 했는지 (PlaySession 이 짧은 알림으로 보여 줌 — 0.12.1)
+    /// 0.14.27 들은 말 기록용 글
+    static func heardText(_ h: Heard) -> String {
+        switch h {
+        case .stirred: return "자다가 귀만 쫑긋"
+        case .woke: return "깸"
+        case .named: return "돌아봄"
+        case .busy(let w): return "못 함(\(w))"
+        case .young: return "아직 어려 못 알아들음"
+        case .doing(let t): return "'\(t)' 시작"
+        case .unsure: return "배우는 중이라 갸웃(이번엔 안 함)"
+        case .unknown: return "모르는 말"
+        }
+    }
     enum Heard: Equatable {
         case stirred                 // 자다가 이름을 들음 — 귀만 쫑긋 (한 번 더 부르면 깸)
         case woke                    // 이름을 듣고 깸
@@ -5364,6 +5405,9 @@ final class Dog {
         return .doing(Dog.trickTitle(best.key, cat: cat))
     }
 
+    /// 부르기 결과를 까닭 글과 들은 말 기록에 함께 (0.14.27)
+    private func recallNote(_ t: String) { dbg(t); s.noteVoice("\(pet.name) · " + t) }
+
     // MARK: 부르기·툭툭 (0.14.7)
     /// 0.14.7 '이리와' 부르기 (이름을 붙였든 아니든 — 이름 없이 부르면 화면 가운데에 가까운 팸이 들음, PlaySession.callWord).
     /// 기운·애정·기분·나와 친한 정도·종(말티즈·코카·고양이)·나이·하던 일·거리로 확률(Recall.chance)을 내고, 그 안에서도 무작위로
@@ -5374,19 +5418,19 @@ final class Dog {
         let now = s.now
         let again = now - recallAt < 12
         recallAt = now
-        if baby || stage.rawValue < Stage.social.rawValue { anim.overlay("ear_perk"); dbg("이리와: 아직 어려 귀만 쫑긋"); return .ignore }
+        if baby || stage.rawValue < Stage.social.rawValue { anim.overlay("ear_perk"); recallNote("이리와: 아직 어려 귀만 쫑긋"); return .ignore }
         if act == .sleep {
             // 자는 팸은 이름을 붙여 불러야 깸 (이름만 부를 때와 같음: 처음엔 고개만 들고, 또 부르면 그때 올지 정함)
             let nm = pet.name.lowercased().replacingOccurrences(of: " ", with: "")
             if named && nm.count >= 2 { _ = hear(nm) } else { anim.overlay("ear_perk") }
-            dbg("이리와: 자는 중")
+            recallNote("이리와: 자는 중")
             return .ignore
         }
         let st = recallState(named: named, patted: false, again: again, to: s.userPos)
         let res = Recall.decide(st, roll: Float.random(in: 0..<1), roll2: Float.random(in: 0..<1))
         recallRes = res; recallResAt = now
-        if st.busy == .hard { dbg("이리와: \(busyWhy) → 모른 척") }
-        else { dbg("이리와: \(Int((Recall.chance(st) * 100).rounded()))% → \(Dog.recallWord(res))") }
+        if st.busy == .hard { recallNote("이리와: \(busyWhy) → 모른 척") }
+        else { recallNote("이리와: \(Int((Recall.chance(st) * 100).rounded()))% → \(Dog.recallWord(res))") }
         // 부르며 내민 손을 '냄새 맡을 손'으로 보고 그리 가지 않게
         patHold = now + 8
         applyRecall(res, dist: st.dist)
@@ -5824,6 +5868,7 @@ final class Dog {
     /// (0.4.0: 젖병이 입에서 조금만 떨어졌다 닿아도 새 분유를 써서 8회분이 금방 없어졌고, 다 먹은 뒤에도 게이지가 다 차지 않았음)
     private func nurseStep(_ dt: Float) {
         guard let b = s.props.first(where: { $0.base == "bottle" && $0.heldBy != nil }), simd_distance(b.pos, mouthWorld) < 0.16 else {
+            nurseEnd("젖병이 입에서 멀어짐")
             anim.stop()
             begin(.idle, for: 2)
             return
@@ -5831,9 +5876,23 @@ final class Dog {
         var p = pet
         if phase == 0 {
             phase = 1
+            nurseFood0 = p.food; nurseSucks = 0; nurseFrames = 0; nurseMoveFrames = 0; nurseFallbacks = 0
+            suckHeardAt = s.now
             if baby { anim.setPosture("newborn"); anim.hold("nb_nurse") } else { anim.overlay("suckle", hold: true) }
             // 아기 고양이는 젖병을 빨며 앞발로 꾹꾹 누름 (0.12.8: 분유 먹는 모습이 소리 말고는 거의 안 보였음)
             if cat && !baby && anim.posture == standName && !anim.busy { anim.hold("knead") }
+        }
+        // 0.14.27: 빠는 동작이 무슨 까닭으로든(다른 동작에 끊김 등) 멎어 있으면 다시 틂 — 전엔 처음 한 번만 틀어, 막히거나 끊기면 먹는 내내 가만있었음
+        let moving = baby ? (anim.current == "nb_nurse") : (anim.overlayName == "suckle")
+        nurseFrames += 1
+        tallyUp("nurse_frames")
+        if moving { nurseMoveFrames += 1; tallyUp("nurse_moving") }
+        else if baby { anim.hold("nb_nurse") } else { anim.overlay("suckle", hold: true) }
+        // 빠는 소리는 동작에 붙은 사건으로 남 — 동작이 0.8초 넘게 소리를 내지 않으면(동작이 막힘·소리 한도 등) 여기서 직접 냄
+        if s.now - suckHeardAt > 0.8 {
+            suckHeardAt = s.now; nurseFallbacks += 1
+            tallyUp("suck_fallback")
+            fx("suck", gain: -20)
         }
         if cat { purrUntil = s.now + 0.5 }
         if p.bottle <= 0.001 {
@@ -5853,11 +5912,28 @@ final class Dog {
         if done { p.bottle = 0; p.meals += 1; p.potty = max(0, p.potty - 0.3) }
         pet = p
         if done || p.food >= 0.99 {
+            nurseEnd(done ? "한 번 다 먹음" : "배부름")
             anim.stop()
             begin(.idle, for: 2)
             fx("sigh", gain: -22)
             if !done { tell("배불러해요") }
         }
+    }
+    /// 0.14.27 젖병 한 번 먹은 것을 돌봄 기록에 한 줄 (동작이 나온 비율 · 빠는 소리 수) — 형선님 '젖병 소리·움직임'이 다시 생기면 기록으로 봄
+    private var nurseFood0: Float = 0
+    private var nurseFrames = 0, nurseMoveFrames = 0, nurseFallbacks = 0
+    var nurseSucks = 0
+    /// 0.14.27 시뮬레이션 돌봄 시험(FamSimTests.testCareAllBreeds)이 보는 수: 동작이 실제로 나온 화면 수·소리 사건 수 (앱에선 세지 않음)
+    private(set) var tally: [String: Int] = [:]
+    func tallyUp(_ k: String) { if s.simLog != nil { tally[k, default: 0] += 1 } }
+    private var suckHeardAt: Double = 0
+    private func nurseEnd(_ why: String) {
+        guard act == .nurse, nurseFrames > 0 else { return }
+        let share = Int((Float(nurseMoveFrames) / Float(max(1, nurseFrames)) * 100).rounded())
+        let line = String(format: "%@ · 젖병 %@ · 빠는 동작 %ld%% · 빠는 소리 %ld번 (동작 없이 낸 것 %ld번) · 배 %ld→%ld%%", pet.name, why, share, nurseSucks + nurseFallbacks, nurseFallbacks,
+                          Int(nurseFood0 * 100), Int(pet.food * 100))
+        s.noteCare(line)
+        nurseFrames = 0
     }
 
     // MARK: 소파
@@ -8977,9 +9053,11 @@ extension Dog {
             let poop = needPoop
             if let b = target, simd_distance(SIMD2<Float>(b.pos.x, b.pos.z), xz) < 0.25, s.home.litterUses > 0 {
                 s.useLitter(b)                      // 모래 속이라 치울 것이 바닥에 생기지 않음
+                s.noteCare("\(pet.name) · \(poop ? "똥" : "쉬") · 모래 화장실 (남은 \(s.home.litterUses)번)")
             } else {
                 s.addMess(poop ? "poop" : "pee", at: pottyMessAt(pos - fwd * (0.10 * g)), by: pid)
                 p.clean = max(0, p.clean - 0.03)
+                s.noteCare("\(pet.name) · \(poop ? "똥" : "쉬") · 바닥 · " + (s.propBase("litterbox") == nil ? "화장실 없음" : (s.home.litterUses <= 0 ? "모래 더러움" : "화장실까지 못 감")))
             }
             if poop { needPoop = false; p.potty = max(p.potty, 0.6) } else { p.potty = 1 }
             pet = p

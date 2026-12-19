@@ -158,7 +158,7 @@ final class PlaySession {
         let model = AppModel.shared
         var f = model.family
         guard !f.pets.isEmpty else { return }
-        f.catchUp()
+        AnomalyLog.shared.pending(f.catchUp(), section: AnomalyLog.care)
         let t = Date().timeIntervalSince1970
         for i in f.pets.indices { f.pets[i].together = true; f.pets[i].lastSim = t }
         fam = f
@@ -278,7 +278,10 @@ final class PlaySession {
         // 앱 소리(짖음 등)와 섞여 들린 말은, 이름·재주 말·팸이 이미 아는 말이 아니면 버림 (0.12.7 — 짖는 소리 때문에 엉뚱한 말을 배웠음)
         if mixed {
             let named = fam.pets.contains { p in let n = p.name.lowercased().replacingOccurrences(of: " ", with: ""); return n.count >= 2 && (w.contains(n) || VoiceEar.callsName(w, n)) }
-            if !named && !Dog.cueWords.contains(w) && !Recall.isCall(w) && !dogs.contains(where: { $0.knows(w) }) { return }
+            if !named && !Dog.cueWords.contains(w) && !Recall.isCall(w) && !dogs.contains(where: { $0.knows(w) }) {
+                noteVoice("'\(w)' · 앱 소리와 섞여 들려 버림 (이름·재주 말·아는 말이 아님)")
+                return
+            }
         }
         // 0.14.7: '이리와'(이름을 붙였든 아니든)는 재주 말이 아니라 부르기 — 한 팸이 듣고 확률로 옴 (callWord)
         if Recall.isCall(w) && callWord(w) { return }
@@ -288,16 +291,23 @@ final class PlaySession {
             guard n.count >= 2 && (exact || VoiceEar.callsName(w, n)), let d = dog(p.id) else { continue }
             lastHeard = (p.id, now)
             logHeard(w, to: p.id)
-            d.hear(exact ? w : n)
+            let h = d.hear(exact ? w : n)
+            noteVoice("'\(w)'\(mixed ? "(소리 섞임)" : "") · 이름 → \(p.name): \(Dog.heardText(h))")
             return
         }
         var to: [Dog] = []
-        if let l = lastHeard, now - l.at < 5, let d = dog(l.pid) { to = [d]; lastHeard = (l.pid, now) }
-        else if let d = gazedDog(), d.knows(w) { to = [d] }
+        var how = "모두"
+        if let l = lastHeard, now - l.at < 5, let d = dog(l.pid) { to = [d]; lastHeard = (l.pid, now); how = "방금 부른 팸" }
+        else if let d = gazedDog(), d.knows(w) { to = [d]; how = "바라본 팸" }
         else { to = dogs.filter { $0.entity.isEnabled } }
         // 0.12.3: 들은 말·한 재주 알림은 띄우지 않음 (마이크가 잘 듣는지는 설정 › 목소리의 '마이크'·'최근 들은 말'에서 봄)
         logHeard(w, to: to.count == 1 && lastHeard?.pid == to[0].pid ? to[0].pid : nil)
-        for d in to { d.hear(w) }
+        var res: [String] = []
+        for d in to {
+            let h = d.hear(w)
+            res.append("\(fam.pet(d.pid)?.name ?? "?") \(Dog.heardText(h))")
+        }
+        noteVoice("'\(w)'\(mixed ? "(소리 섞임)" : "") · \(how) → " + res.joined(separator: ", "))
     }
     /// 0.14.7 '이리와' 부르기: 이름을 부른 팸 → 방금(5초) 이름을 부른 팸 → 화면 가운데에 가장 가까운 팸, 하나만 들음.
     /// 방금(3.5초) 곁을 한 번 두드렸으면 툭툭 부르기로 (그 자리로). 손에 간식을 들고 재주를 가르치는 중인 팸엔 재주 말로 넘김 (false).
@@ -316,6 +326,7 @@ final class PlaySession {
         if d.holdingTreatNear { return false }
         lastHeard = (d.pid, now)
         logHeard(w, to: d.pid)
+        noteVoice("'\(w)' · 부르기 → \(fam.pet(d.pid)?.name ?? "?")\(named ? " (이름)" : "") — 결과는 아래 '이리와' 줄")
         callAt = (d.pid, now, named)
         if let last = pats.last, now - last.t < 3.5, now > patNext {
             pats.removeAll()
@@ -922,8 +933,13 @@ final class PlaySession {
             anchorApplied[id] = m
             guard f else { return }
         }
+        let first = anchorApplied[id] == nil
         anchorApplied[id] = m
         let fy = room.floorY ?? m.columns.3.y
+        if first, spawned {
+            let d = simd_distance(SIMD2<Float>(p.pos.x, p.pos.z), SIMD2<Float>(m.columns.3.x, m.columns.3.z))
+            if d > 0.05 { AnomalyLog.shared.note(AnomalyLog.place, String(format: "%@ 고정점을 늦게(켠 지 %.0f초) 찾음 → 집 기준 자리에서 %.0fcm 옮김", placeName(p), now - startAt, d * 100)) }
+        }
         let before = PlaySession.pose(p.pos, yaw: PlaySession.yawOf(p.entity.transformMatrix(relativeTo: nil)))
         let on = dogs.filter { $0.entity.isEnabled && $0.isOn(p) }
         let at = SIMD3<Float>(m.columns.3.x, fy, m.columns.3.z)
@@ -943,6 +959,16 @@ final class PlaySession {
         }
     }
 
+    /// 0.14.27 물건 자리 기록용 이름 (그 팸 것이면 팸 이름도)
+    func placeName(_ p: Prop) -> String { (Catalog.item(p.item)?.name ?? p.base) + (ownerPet(p).map { "(\($0.name))" } ?? "") }
+    @ObservationIgnored private var placeNotes: [String] = []
+    /// 가운데가 낮은 가구(바닥 위 4~25cm 면) 속이 아닌지 — 탁자 밑처럼 위가 높게 빈 곳은 괜찮음
+    private func clearCenter(_ q: SIMD2<Float>) -> Bool {
+        guard let fy = room.floorY else { return true }
+        if let top = surfaceBelow(SIMD3<Float>(q.x, fy, q.y), from: fy + 0.25, roomOnly: true), top > fy + 0.04 { return false }
+        return true
+    }
+
     /// 바닥 물건을 지금 자리에 고정 (꺼내거나 옮겨 놓았을 때). 예전 고정점은 지움
     private func pinProp(_ p: Prop) {
         guard p.kind == .fixed, spawned else { return }
@@ -957,17 +983,42 @@ final class PlaySession {
         pinGen[key, default: 0] += 1
         let gen = pinGen[key]!
         adding += 1
+        let name = (Catalog.item(p.item)?.name ?? p.base) + (ownerPet(p).map { "(\($0.name))" } ?? "")
         Task {
-            let id = await room.addAnchor(m)
+            // 0.14.27: 예전 고정점을 먼저 지우고 새로 만듦 — 전엔 새 고정점이 만들어진 뒤에만 예전 것을 지워, 새로 만들기를 실패하면 예전 것이 기기에
+            // 남은 채(쓰지도 않음) 물건은 고정점 없이 남았음
+            if let o = old { await room.removeAnchor(o) }
+            var got: UUID?
+            var why: String?
+            for k in 0..<3 {
+                let r = await room.addAnchorWhy(m)
+                got = r.id; why = r.why
+                if got != nil || pinGen[key] != gen { break }
+                if k < 2 { try? await Task.sleep(nanoseconds: 2_000_000_000) }      // 공간 추적이 잠깐 멈춘 때 등 — 2초 뒤 다시
+            }
             adding -= 1
-            guard let id else { return }
+            guard let id = got else {
+                if pinGen[key] == gen {
+                    AnomalyLog.shared.note(AnomalyLog.place, "\(name) 고정점 못 만듦 (세 번) · \(why ?? "?") — 다음에 켤 때 집 기준 저장 자리에 놓임")
+                    unanchored.insert(key)
+                }
+                return
+            }
             guard prop(key) != nil, pinGen[key] == gen else { await room.removeAnchor(id); return }
             propAnchor[key] = id
             anchorM[id] = m
             anchorApplied[id] = m
+            unanchored.remove(key)
             savePins()
-            if let o = old, o != id { anchorM[o] = nil; anchorApplied[o] = nil; await room.removeAnchor(o) }
         }
+    }
+    /// 0.14.27 고정점을 못 만든 바닥 물건 (함께하는 동안 30초마다 다시 해 봄)
+    @ObservationIgnored private var unanchored: Set<String> = []
+    @ObservationIgnored private var repinAt: Double = 0
+    private func retryPins() {
+        guard spawned, now > repinAt, !unanchored.isEmpty, adding == 0 else { return }
+        repinAt = now + 30
+        for k in unanchored { if let p = prop(k), p.heldBy == nil { pinProp(p) } else { unanchored.remove(k) } }
     }
 
     @ObservationIgnored private var pinGen: [String: Int] = [:]
@@ -998,6 +1049,8 @@ final class PlaySession {
         if let t = temp, t != old { Task { await room.removeAnchor(t) } }
         guard spawned, let fy = room.floorY else { return }
         for p in props where p.kind == .fixed || p.kind == .toy {
+            // 0.14.27: 제 고정점을 찾은 바닥 물건은 그 자리 그대로 (전엔 이것도 집 기준 저장 자리로 옮겨, 늦게 찾은 지난 집이 조금 틀어져 있으면 함께 어긋났음)
+            if p.kind == .fixed, let aid = propAnchor[p.id], anchorM[aid] != nil { continue }
             guard p.heldBy == nil, !p.inMouth, let l = home.layout[p.id], let w = toWorld(l) else { continue }
             var at = w.0
             at.y = p.kind == .fixed ? fy : max(at.y, fy) + 0.03
@@ -1246,9 +1299,17 @@ final class PlaySession {
                 at = w.0; yaw = w.1
                 if p.kind == .fixed {
                     at.y = fy
-                    // 자기 고정점이 없는 예전 자료: 집 기준 자리가 가구와 겹치면 가까운 빈 바닥으로 옮기고 새로 고정
+                    // 자기 고정점이 없는 물건: 집 기준 저장 자리 그대로 (가운데가 실제 가구·벽 속일 때만 가까운 빈 바닥으로) 놓고 새로 고정.
+                    // 0.14.27 (형선님 5번 '새로 놓거나 옮긴 물건이 들어갈 때마다 크게 움직임'): 전엔 가운데·네 모서리(±18cm)가 모두 빈 바닥이어야
+                    // 그 자리에 두고 아니면 80cm 안의 다른 빈 바닥으로 옮겼음 — 벽·가구·다른 물건 곁에 바짝 붙여 둔 물건은 고정점이 없으면
+                    // 켤 때마다 옮겨졌고, 옮긴 자리가 다시 저장돼 켤 때마다 더 멀어졌음 (켠 직후엔 방을 덜 알아봐 빈 바닥 판정도 흔들림).
+                    // 제 고정점을 이미 가진 물건은 이 길을 타지 않아 그대로였음
                     if propAnchor[id] == nil {
-                        if let q = clearSpot(near: SIMD2<Float>(at.x, at.z), half: 0.18, within: 0.8) { at.x = q.x; at.z = q.y }
+                        var moved: Float = 0
+                        if !clearCenter(SIMD2<Float>(at.x, at.z)), let q = clearSpot(near: SIMD2<Float>(at.x, at.z), half: 0.05, within: 0.5) {
+                            moved = simd_distance(q, SIMD2<Float>(at.x, at.z)); at.x = q.x; at.z = q.y
+                        }
+                        placeNotes.append("\(placeName(p)) 제 고정점 없음 → 저장 자리" + (moved > 0.01 ? String(format: " (가구 속이라 %.0fcm 옮김)", moved * 100) : " 그대로"))
                         repin.append(p)
                     }
                 } else {
@@ -1303,6 +1364,16 @@ final class PlaySession {
         loading = false
         spawned = true
         AnomalyLog.shared.begin(watch, pets: fam.pets.map { "\($0.name)(\($0.breed.name))" }, now: CACurrentMediaTime())
+        // 0.14.27 물건 자리: 켤 때 바닥 물건마다 제 고정점을 찾았는지 (형선님 5번)
+        let fixedNow = props.filter { $0.kind == .fixed }
+        let found = fixedNow.filter { q in propAnchor[q.id].flatMap { anchorM[$0] } != nil }.count
+        let waiting = fixedNow.filter { q in propAnchor[q.id] != nil && propAnchor[q.id].flatMap { anchorM[$0] } == nil }.map { placeName($0) }
+        AnomalyLog.shared.note(AnomalyLog.place, "켤 때 바닥 물건 \(fixedNow.count)개 · 제 고정점 찾음 \(found) · 아직 못 찾음 \(waiting.count)" + (waiting.isEmpty ? "" : " (" + waiting.joined(separator: ", ") + ")") + " · 고정점 없음 \(placeNotes.count)")
+        for l in placeNotes { AnomalyLog.shared.note(AnomalyLog.place, l) }
+        placeNotes = []
+        Task {
+            if let ids = await room.savedAnchorIds() { AnomalyLog.shared.note(AnomalyLog.place, "기기에 저장된 이 앱 고정점 \(ids.count)개 (집·물건·산책 공간 모두)") }
+        }
         for p in repin { pinProp(p) }
         if homeNew { toast("새 자리에 놓았어요") }
         saveLayout()
@@ -2199,6 +2270,7 @@ final class PlaySession {
         }
         if now > publishAt { publish() }
         if now > saveAt { saveAt = now + 15; saveLayout(); Store.save(family: fam) }
+        retryPins()
     }
 
     /// 강아지 메뉴 카드: 강아지 위에서 나를 봄. 강아지가 아직 없으면(준비 중) 내 앞에
@@ -2325,7 +2397,7 @@ final class PlaySession {
         guard liveWall > 0, spawned, wall - liveWall > 30 else { return }
         for i in fam.pets.indices { fam.pets[i].lastSim = liveWall }
         let poopsBefore = home.poops
-        fam.catchUp(wall)
+        for l in fam.catchUp(wall) { AnomalyLog.shared.note(AnomalyLog.care, l) }
         for i in fam.pets.indices { fam.pets[i].together = true }
         for p in props where ["bowl_food", "bowl_water", "pad", "litterbox", "fountain"].contains(p.base) { fillFromState(p) }
         if home.poops > poopsBefore, let fy = room.floorY {
@@ -2366,6 +2438,7 @@ final class PlaySession {
             pet.food = c(pet.food - d.food * h * k * fx.hunger)
             pet.water = c(pet.water - d.water * h * k * (active > 1 ? 2 : 1))
             pet.potty = c(pet.potty - d.potty * h * k)
+            if st.rawValue < Stage.social.rawValue { pet.potty = 1 }      // 0.14.27: 생후 3주 전 아기는 혼자 볼일을 보지 않음 (Sim catchUp 과 같게)
             pet.energy = min(fx.energyCap, c(pet.energy + (sleeping ? 0.22 : -st.awakeDrain(kd) * active * fx.drain) * h))
             if !sleeping { pet.fun = c(pet.fun - d.fun * h); pet.love = c(pet.love - d.love * h * 0.5) }
             pet.clean = c(pet.clean - (PetState.cleanDecay(kd) + fx.messy) * h)          // 0.13.85: 안 켠 동안과 같은 빠르기
@@ -2527,6 +2600,7 @@ final class PlaySession {
                 settleFixed()
                 SoundBank.shared.play("thump", on: p.entity, gain: -22)
                 commitHome()
+                AnomalyLog.shared.note(AnomalyLog.place, String(format: "%@ 옮겨 놓음 (%.0fcm) → 새 고정점", placeName(p), moved * 100))
                 pinProp(p)                   // 옮겨 놓은 자리에 새로 고정 (다음에도 그 자리 그대로)
                 saveLayout()
                 Store.save(family: fam)
@@ -2658,7 +2732,19 @@ final class PlaySession {
         }
         // 창가 해먹 (0.13.86): 누가 누워 있으면 천이 깊게 처지고, 올라타는 순간 출렁임
         for p in props where p.base == "cattower" && p.entity.isEnabled { p.animatePom(dt: dt) }
-        for p in props where p.base == "catwheel" && p.entity.isEnabled { p.animateWheel(dt: dt) }
+        for p in props where p.base == "catwheel" && p.entity.isEnabled {
+            // 0.14.27 (형선님 7번 '캣휠에 아무것도 없는데 혼자 계속 돎'): 바퀴를 '굴리는 중'(wheelDriven) 표시는 타던 고양이가 캣휠 일을 끝낼 때만 껐음.
+            // 그런데 탄 채 손에 든 간식·장난감·부르기 등으로 다른 일로 넘어가는 몇 곳은 목표를 먼저 바꾼 뒤 일을 바꿔(begin), 끄는 곳을 지나쳐 —
+            // 표시가 켜진 채 남은 바퀴는 줄지 않는 마지막 빠르기로 끝없이 돌았음. 이제 화면마다 실제로 타는 팸이 없으면 끔 (그 뒤 천천히 멈춤)
+            if p.wheelDriven && !dogs.contains(where: { $0.ridesWheel(p) }) {
+                p.wheelDriven = false
+                simLog?.append("캣휠: 타는 팸 없이 굴리는 중 표시가 남아 있어 끔")
+            }
+            if abs(p.wheelW) > 0.05 && !dogs.contains(where: { $0.ridesWheel(p) }) {
+                simWheelFree += Double(dt); simWheelRun += Double(dt); simWheelFreeMax = max(simWheelFreeMax, simWheelRun)
+            } else { simWheelRun = 0 }
+            p.animateWheel(dt: dt)
+        }
         for p in props where p.base == "hammock" {
             let c = p.entity.convert(position: SIMD3<Float>(0, Prop.hammockBed, 0), to: nil)
             // 해먹 위에 올라 있는 팸 (올라 있는 면 가운데가 이 해먹 둘레, 또는 몸이 천 위에 있음)
@@ -3379,10 +3465,25 @@ final class PlaySession {
     /// 0.14.23 알아듣고도 하지 않은 재주 (Dog.cmdCheck) — 이상 동작 기록에 한 줄
     func noteTrickMiss(_ line: String) {
         AnomalyLog.shared.add(line)
+        AnomalyLog.shared.note(AnomalyLog.voice, line)
         simLog?.append(line)
+    }
+    /// 0.14.27 돌봄·배변 기록 (젖병 한 번·볼일 한 번마다 한 줄) — 이상 동작 기록 파일의 '돌봄·배변' 칸
+    func noteCare(_ line: String) {
+        AnomalyLog.shared.note(AnomalyLog.care, line)
+        simLog?.append("돌봄 " + line)
+    }
+    /// 0.14.27 들은 말·재주 기록 (형선님 2번 — 0.14.26 기록엔 말·재주 줄이 없어 무엇을 못 알아들었는지 볼 수 없었음)
+    func noteVoice(_ line: String) {
+        AnomalyLog.shared.note(AnomalyLog.voice, line)
+        simLog?.append("말 " + line)
     }
     /// 화면 없는 시뮬레이션: 팸이 장난감을 물어 내 앞에 내려놓은 수 (앱에서도 세기만 하고 쓰지 않음)
     @ObservationIgnored var simFetched = 0
+    /// 0.14.27 시뮬레이션: 아무도 타지 않은 캣휠이 도는 시간 (초) — 천천히 멈추는 몇 초만 있어야 함
+    @ObservationIgnored var simWheelFree: Double = 0
+    @ObservationIgnored var simWheelFreeMax: Double = 0
+    @ObservationIgnored private var simWheelRun: Double = 0
     @ObservationIgnored private var watchMeasureAt: Double = 0
     private func anomalyTick() {
         let measure = now > watchMeasureAt

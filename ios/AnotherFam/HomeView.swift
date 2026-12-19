@@ -320,11 +320,13 @@ struct HomeTab: View {
                 }
                 Spacer(minLength: 0)
                 // 산책 (0.13.8): 고양이는 산책 대신 탐험(위, 0.13.40). '팸들과 함께하기'로 팸들이 나와 있을 때만 누를 수 있고, 다른 팸이 산책 중이면 끝난 뒤에
-                if p.breed.kind == .dog && p.has("leash") && age < 70 {
-                    // 0.13.21: 하네스는 있는데 아직 어림 — 버튼을 아예 숨기면 왜 없는지 알 수 없어서, 흐린 버튼과 남은 날을 보여 줌
+                // 0.14.27 (형선님 4번 '고양이는 탐험이 흐리게라도 보이는데 강아지 산책은 아예 안 나옴'): 하네스가 없으면 산책 칸을 통째로 숨겼음
+                // (어린 닥스훈트는 하네스를 아직 살 수 없어 늘 없음). 이제 고양이 탐험처럼 늘 보이고, 못 하는 동안은 흐린 버튼과 까닭을 보여 줌
+                if p.breed.kind == .dog && (age < 70 || !p.has("leash")) {
                     VStack(spacing: 4) {
                         Label("산책", systemImage: "figure.walk").frame(width: PetCardBtn.w, height: PetCardBtn.h).opacity(0.4)
-                        Text("생후 70일부터 · \(max(1, Int((70 - age).rounded(.up))))일 남음").font(.caption).foregroundStyle(.secondary)
+                        Text(age < 70 ? "생후 70일부터 · \(max(1, Int((70 - age).rounded(.up))))일 남음" : "하네스와 줄이 있어야 해요 · 상점")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 // 탐험 (0.13.40): 고양이는 산책 대신 온실 정원 — 오르기·사냥. 생후 8주(사냥 놀이를 하는 때)부터

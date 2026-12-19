@@ -523,6 +523,10 @@ struct PetState: Codable, Equatable {
                     water = PetState.clamp(water + 0.6 * take / 0.34); waterBowl = max(0, waterBowl - take)
                 }
             }
+            // 0.14.27 (형선님 6번 '새벽에 모래를 갈았는데 오후에 8번 다 참 — 고양이는 한 마리'): 갓난·눈 뜨는 시기(생후 3주 전) 팸도
+            // 안 켠 동안 혼자 모래 화장실·패드를 써서, 아기 고양이 둘(스타·은비)이 어른 고양이보다 두 배 넘게 자주 모래를 썼음.
+            // 실제로 이 시기 새끼는 혼자 볼일을 못 봄(어미가 핥아 도와줌) — 함께하는 동안에도 아기는 볼일 보러 가지 않으므로 같게: 아기는 배변 게이지가 줄지 않음
+            if st.rawValue < Stage.social.rawValue { potty = 1 }
             if potty < 0.12 {
                 potty = 1
                 if kd == .cat {
@@ -611,11 +615,24 @@ struct Family: Codable, Equatable {
 
     /// 공간에 나와 있지 않은 동안 흐른 시간: 팸마다 셈하되 패드·똥·패드 재고는 함께 씀
     /// risk: 병이 생길 수 있음(확률) — 아이폰은 끔 (0.13.65: 폰마다 따로 주사위를 굴려 한 폰만 '아픈 것 같아요'를 울렸음)
-    mutating func catchUp(_ now: Double = Date().timeIntervalSince1970, except: Set<String> = [], risk: Bool = true) {
+    @discardableResult
+    mutating func catchUp(_ now: Double = Date().timeIntervalSince1970, except: Set<String> = [], risk: Bool = true) -> [String] {
+        var notes: [String] = []
         for i in pets.indices where !except.contains(pets[i].id) {
             var v = pets[i].with(home)
             let before = home.poops
+            let hours = (now - pets[i].lastSim) / 3600
+            let lit0 = home.litterUses, pad0 = home.padUses, pads0 = home.count("pad")
             v.catchUp(now, risk: risk)
+            // 0.14.27 안 켠 동안 누가 어디에 볼일을 봤는지 (이상 동작 기록 '돌봄·배변'에 한 줄 — 형선님 6번)
+            if hours >= 0.25 {
+                var w: [String] = []
+                if lit0 != v.litterUses { w.append("모래 \(lit0 - v.litterUses)번") }
+                let padUsed = (pad0 - v.padUses) + 3 * (pads0 - (v.inv["pad"] ?? 0))
+                if padUsed > 0 { w.append("패드 \(padUsed)번") }
+                if v.poops > before { w.append("바닥 \(v.poops - before)번") }
+                if !w.isEmpty { notes.append(String(format: "%@ · 안 켠 동안(%.1f시간) %@", v.name, hours, w.joined(separator: ", "))) }
+            }
             home.padUses = v.padUses
             home.litterUses = v.litterUses
             home.fountain = v.fountain
@@ -626,6 +643,7 @@ struct Family: Codable, Equatable {
             home.inv["pad"] = v.inv["pad"]
             pets[i] = v
         }
+        return notes
     }
 
     /// 입양 때 함께 오는 물건 (팸 이름이 붙음) — 헤어지면 이것과 입양 포인트는 사라짐 (0.12.6)

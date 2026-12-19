@@ -37,6 +37,9 @@ final class AnomalyLog {
         watch = w
         lines = []
         scenes = []
+        notes = [:]
+        for (sec, l) in early { note(sec, l) }
+        early = []
         let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
         let day = DateFormatter()
@@ -45,6 +48,23 @@ final class AnomalyLog {
         dirty = true
         writeAt = 0
         tick(now: now)
+    }
+
+    // 0.14.27 칸별 기록 (이상 동작과 따로): 돌봄·배변 / 들은 말·재주 / 물건 자리. 칸마다 200줄까지
+    static let care = "돌봄·배변 (젖병·볼일 한 번마다, 안 켠 동안 포함)"
+    static let voice = "들은 말·재주 (말 한 번마다 누가 어떻게 했는지)"
+    static let place = "물건 자리 (켤 때 고정점 · 옮긴 물건)"
+    private static let order = [care, voice, place]
+    private var notes: [String: [String]] = [:]
+    private var early: [(String, String)] = []
+    /// 기록을 시작하기 전(함께하기 준비 중)에 생긴 줄 — begin 에서 넣음
+    func pending(_ ls: [String], section: String) { for l in ls { early.append((section, l)) } }
+    func note(_ section: String, _ line: String) {
+        var a = notes[section] ?? []
+        a.append(clock.string(from: Date()) + " " + line)
+        if a.count > 200 { a.removeFirst(a.count - 200) }
+        notes[section] = a
+        dirty = true
     }
 
     func add(_ line: String) {
@@ -89,6 +109,7 @@ final class AnomalyLog {
         var t = header + "\n"
         if let w = watch { t += w.summary().joined(separator: "\n") + "\n" }
         t += lines.isEmpty ? "(일어난 일 없음)\n" : lines.joined(separator: "\n") + "\n"
+        for sec in AnomalyLog.order { if let a = notes[sec], !a.isEmpty { t += "-- " + sec + " --\n" + a.joined(separator: "\n") + "\n" } }
         if !scenes.isEmpty {
             t += "-- 이상 장면 (앞 4초 · 뒤 3초, 자리 cm · 몸 기준 높이 cm) --\n"
             for sc in scenes { t += sc.joined(separator: "\n") + "\n" }

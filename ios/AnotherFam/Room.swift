@@ -503,11 +503,14 @@ final class Room {
     }
 
     // MARK: 집 자리 (방에 고정)
-    func addAnchor(_ t: simd_float4x4) async -> UUID? {
-        guard let w = world, w.state == .running else { return nil }
+    func addAnchor(_ t: simd_float4x4) async -> UUID? { await addAnchorWhy(t).id }
+    /// 0.14.27: 고정점을 못 만들었을 때 그 까닭 글도 (이상 동작 기록 '물건 자리' — 형선님 5번 '새로 놓거나 옮긴 물건이 켤 때마다 움직임')
+    func addAnchorWhy(_ t: simd_float4x4) async -> (id: UUID?, why: String?) {
+        guard let w = world else { return (nil, "공간 추적이 없음") }
+        guard w.state == .running else { return (nil, "공간 추적이 아직 안 돎(\(String(describing: w.state)))") }
         let a = WorldAnchor(originFromAnchorTransform: t)
-        do { try await w.addAnchor(a) } catch { return nil }
-        return a.id
+        do { try await w.addAnchor(a) } catch { return (nil, String(describing: error)) }
+        return (a.id, nil)
     }
 
     /// 기기에 저장돼 있는 이 앱의 공간 고정점 id 들 (앱을 다시 켜도 남음). 못 읽으면 nil

@@ -196,6 +196,11 @@ final class FamSimTests: XCTestCase {
                 c[kd.key + "_s"] = Int(s.watch.duration(kd).rounded())      // 이어진 시간 합 (한 번이라도 끝없이 이어지면 커짐)
             }
             c["treats_left"] = s.props.reduce(0) { $0 + $1.hiddenTreats }     // 매트·공에 남은 간식 (못 찾고 맴돌면 큼)
+            if sc.name == "catwheel" {
+                // 0.14.27 (형선님 7번): 아무도 안 탄 바퀴가 이어서 도는 가장 긴 시간 — 내린 뒤 천천히 멈추는 몇 초만 있어야 함 (끝없이 돌면 장면 길이만큼)
+                c["wheel_free_max_s"] = Int(s.simWheelFreeMax.rounded())
+                XCTAssertLessThan(s.simWheelFreeMax, 20, "아무도 타지 않은 캣휠이 \(Int(s.simWheelFreeMax))초 이어서 돎")
+            }
             if sc.name == "fetch" {
                 c["fetched"] = s.simFetched                                   // 물어 와 내 앞에 내려놓은 수 (많을수록 좋음)
                 c["fetch_missed"] = max(0, FamSimTests.simThrows - s.simFetched)  // 던졌는데 물어 오지 못한 수 (늘면 안 좋음)
@@ -314,6 +319,132 @@ final class FamSimTests: XCTestCase {
         }
         XCTAssertEqual(lines.count, Breeds.all.count, "모든 종을 시험하지 못함")
         s.simEnd()
+    }
+
+    /// 0.14.27 돌봄 시험 (형선님 3번 '젖병 빠는 소리·움직임이 있다가 언젠가부터 없어짐 — 매번 전체 점검을 되풀이해야 해?'):
+    /// 먹었는지(배가 찼는지)만 보던 시험을 넘어, 돌봄 중에 그 동작이 실제로 화면에 나왔는지(동작이 나온 화면 비율)와 동작에 붙은 소리 사건이
+    /// 났는지를 셈. 모든 종으로 ① 갓난 아기(생후 10일)를 제 담요 위에서 젖병 ② 젖떼기 전 새끼(25일)를 바닥에서 젖병
+    /// ③ 어른이 제 밥그릇·물그릇에서 먹고 마시기·패드/모래에 볼일 ④ 캣휠을 타던 고양이가 손에 든 간식을 보고 내려온 뒤 바퀴가 멈추는지(형선님 7번).
+    /// 되던 것이 깨지면 이 시험이 실패해 알려 줌 — 새 종도 Breeds.all 로 저절로 들어감
+    func testCareAllBreeds() async throws {
+        let now = Date().timeIntervalSince1970
+        var fails: [String] = []
+        // ①② 젖병 — 아기는 제 담요 위(기기에서 늘 있는 자리), 새끼는 바닥
+        for (ageD, onBed) in [(10.0, true), (25.0, false)] {
+            var f = Self.family(now: now)
+            for i in f.pets.indices {
+                f.pets[i].born = now - ageD / max(0.01, f.pets[i].breed.rate) * 86400
+                f.pets[i].food = 0.2; f.pets[i].bottle = 0; f.pets[i].energy = 0.9
+            }
+            f.home.inv["formula"] = 20; f.home.inv["formula_cat"] = 20
+            if onBed {
+                for p in f.pets { let k = Own.key("blanket", p.key); f.home.inv[k] = 1; f.home.placed.append(k) }
+            }
+            let s = PlaySession()
+            guard s.simBegin(f, t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+            try await host(s.root)
+            let dt: Float = 1.0 / 60
+            for _ in 0..<60 { s.simStep(dt) }
+            for d in s.dogs {
+                guard let p0 = s.fam.pet(d.pid) else { continue }
+                let t0 = d.tally
+                let b = s.simAdd(Own.key("bottle", p0.key), at: d.mouthWorld + SIMD3<Float>(0, 0, 0.02), yaw: 0)
+                try await Task.sleep(nanoseconds: 50_000_000)
+                for n in 0..<480 {
+                    s.simLift(b, at: d.mouthWorld + SIMD3<Float>(0, 0.005, 0))
+                    s.simStep(dt)
+                    if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                }
+                s.removeProp(b)
+                for _ in 0..<60 { s.simStep(dt) }
+                func dv(_ k: String) -> Int { (d.tally[k] ?? 0) - (t0[k] ?? 0) }
+                let fr = dv("nurse_frames"), mv = dv("nurse_moving"), ev = dv("ev_suck"), fb = dv("suck_fallback")
+                let p1 = s.fam.pet(d.pid) ?? p0
+                let where_ = onBed ? "담요 위 아기" : "바닥 새끼"
+                print("SIMCARE 젖병 \(where_) \(p0.name)(\(p0.species)) 먹은 화면 \(fr) · 빠는 동작 \(fr > 0 ? mv * 100 / fr : 0)% · 동작 소리 \(ev) · 대신 낸 소리 \(fb) · 배 \(Int(p0.food * 100))→\(Int(p1.food * 100))")
+                if p1.food < p0.food + 0.03 { fails.append("\(where_) \(p0.name)(\(p0.species)): 젖병을 대도 안 먹음") }
+                else if fr == 0 || mv * 10 < fr * 6 { fails.append("\(where_) \(p0.name)(\(p0.species)): 빠는 동작이 \(fr > 0 ? mv * 100 / fr : 0)%만 나옴") }
+                else if ev < 3 { fails.append("\(where_) \(p0.name)(\(p0.species)): 빠는 동작의 소리 \(ev)번") }
+            }
+            for l in (s.simLog ?? []) where l.hasPrefix("돌봄 ") { print("SIMCARE 기록 " + l) }
+            s.simEnd()
+        }
+        // ③ 어른: 밥·물·볼일 (제 그릇 · 패드 · 모래 화장실을 꺼내 둔 집)
+        do {
+            var f = Self.family(now: now)
+            for i in f.pets.indices { f.pets[i].food = 0.45; f.pets[i].water = 0.45; f.pets[i].potty = 0.15; f.pets[i].foodBowl = 1; f.pets[i].waterBowl = 1; f.pets[i].energy = 0.9 }
+            for p in f.pets {
+                for it in ["bowl_food", "bowl_water"] { let k = Own.key(it, p.key); f.home.inv[k] = 1; f.home.placed.append(k) }
+            }
+            f.home.inv["pad"] = 3; f.home.inv["litterbox"] = 1
+            f.home.placed += ["pad", "litterbox"]
+            f.home.padUses = 3; f.home.litterUses = 8
+            let s = PlaySession()
+            guard s.simBegin(f, t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+            try await host(s.root)
+            let dt: Float = 1.0 / 60
+            for n in 0..<(100 * 60) {
+                s.simStep(dt)
+                if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+            }
+            var ate = [Kind: Int](), drank = [Kind: Int](), went = 0
+            for d in s.dogs {
+                guard let p = s.fam.pet(d.pid) else { continue }
+                let t = d.tally
+                func v(_ k: String) -> Int { t[k] ?? 0 }
+                print("SIMCARE 어른 \(p.name)(\(p.species)) 먹기 화면 \(v("eat_frames")) 동작 \(v("eat_moving")) 소리 \(v("ev_chomp") + v("ev_chew")) · 마시기 화면 \(v("drink_frames")) 동작 \(v("drink_moving")) 소리 \(v("ev_lap")) · 볼일 동작 \(v("potty_clip")) 못 함 \(v("potty_noclip"))")
+                if v("eat_frames") > 60 {
+                    ate[p.breed.kind, default: 0] += 1
+                    if v("eat_moving") * 2 < v("eat_frames") { fails.append("어른 \(p.name): 먹는 동작이 반도 안 나옴") }
+                    if v("ev_chomp") + v("ev_chew") == 0 { fails.append("어른 \(p.name): 먹는 소리 사건 없음") }
+                }
+                if v("drink_frames") > 60 {
+                    drank[p.breed.kind, default: 0] += 1
+                    if v("drink_moving") * 2 < v("drink_frames") { fails.append("어른 \(p.name): 마시는 동작이 반도 안 나옴") }
+                    if v("ev_lap") == 0 { fails.append("어른 \(p.name): 마시는 소리 사건 없음") }
+                }
+                went += v("potty_clip") + v("potty_noclip")
+                if v("potty_noclip") > 0 { print("SIMCARE 어른 \(p.name): 볼일 동작을 못 한 번 \(v("potty_noclip")) (물건·벽 곁)") }
+            }
+            for l in (s.simLog ?? []) where l.hasPrefix("돌봄 ") { print("SIMCARE 기록 " + l) }
+            for k in [Kind.dog, Kind.cat] {
+                if (ate[k] ?? 0) == 0 { fails.append("\(k == .dog ? "강아지" : "고양이") 어른이 100초 동안 아무도 밥그릇에서 먹지 않음") }
+                if (drank[k] ?? 0) == 0 { fails.append("\(k == .dog ? "강아지" : "고양이") 어른이 100초 동안 아무도 물그릇에서 마시지 않음") }
+            }
+            if went == 0 { fails.append("어른이 100초 동안 아무도 볼일을 보지 않음 (배변 게이지 15%)") }
+            s.simEnd()
+        }
+        // ④ 캣휠을 타다 손에 든 간식을 보고 내려온 고양이 — 바퀴가 멈춰야 함 (형선님 7번)
+        do {
+            let f = Self.family(now: now)
+            let s = PlaySession()
+            guard s.simBegin(f, t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+            try await host(s.root)
+            let w = s.simAdd("catwheel", at: SIMD3<Float>(0, 0, -2.0), yaw: 0)
+            try await Task.sleep(nanoseconds: 300_000_000)
+            let dt: Float = 1.0 / 60
+            func run(_ sec: Float) async throws { for n in 0..<Int(sec * 60) { s.simStep(dt); if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) } } }
+            if let cat = s.dogs.first(where: { $0.kind == .cat }) {
+                cat.simDrop(at: w.pos + SIMD3<Float>(0, Specs.wheelTrackY + 0.15, 0))
+                try await run(10)
+                let rode = abs(w.wheelW) > 0.05 || cat.ridesWheel(w)
+                let t = s.simAdd("cat_treat", at: cat.headWorld + SIMD3<Float>(0, 0.25, 0.3), yaw: 0)
+                for n in 0..<(12 * 60) {
+                    s.simLift(t, at: cat.headWorld + SIMD3<Float>(0, 0.25, 0.3))
+                    s.simStep(dt)
+                    if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                }
+                s.removeProp(t)
+                try await run(8)
+                print("SIMCARE 캣휠 \(s.fam.pet(cat.pid)?.name ?? "?") 탔음 \(rode) · 지금 타는 중 \(cat.ridesWheel(w)) · 바퀴 빠르기 \(w.wheelW) · 아무도 안 탄 채 가장 오래 돈 시간 \(String(format: "%.1f", s.simWheelFreeMax))초")
+                if !cat.ridesWheel(w) && abs(w.wheelW) > 0.05 { fails.append("캣휠: 고양이가 내려온 뒤에도 바퀴가 계속 돎 (\(w.wheelW) rad/s)") }
+                if s.simWheelFreeMax > 12 { fails.append("캣휠: 아무도 안 탄 바퀴가 \(Int(s.simWheelFreeMax))초 이어서 돎") }
+            }
+            for l in (s.simLog ?? []) where l.contains("캣휠") { print("SIMCARE 기록 " + l) }
+            s.simEnd()
+        }
+        for l in fails { print("SIMCARE 실패 " + l) }
+        XCTAssertTrue(fails.isEmpty, "돌봄 시험: " + fails.joined(separator: " / "))
     }
 
     /// 0.14.23 재주 시험 (도카 '낮은포복' — 말은 알아들었는데 여러 번에 한 번도 기지 않음): 여섯 종 모두, 그 종이 배우는 재주마다
