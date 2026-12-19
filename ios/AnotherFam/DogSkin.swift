@@ -200,6 +200,8 @@ final class DogSkin {
             let z = max(0, min(paint.zoneRGB.count - 1, zone))
             painted = paint.zoneRGB[z] + (paint.zoneRGBYoung[z] - paint.zoneRGB[z]) * dark
             base = painted! * (paint.rootK + (1 - paint.rootK) * t)
+            // 0.14.28 털 끝 빛 (닥스훈트 푸르스름한 광택 · 벵갈 금빛 글리터): 끝으로 갈수록 (t²) 곱함
+            if let tt = paint.tipTint { base = base * (SIMD3<Float>(1, 1, 1) + (tt - SIMD3<Float>(1, 1, 1)) * (t * t)) }
         }
         // 흙먼지 빛: 흰·밝은 털은 누런 잿빛 흙색으로 어두워지고, 짙은 털(코카)은 윤기가 빠져 잿빛으로 칙칙해짐 — 털 끝일수록 조금 더
         func grimed(_ b: SIMD3<Float>, _ tt: Float) -> SIMD3<Float> {
@@ -209,7 +211,9 @@ final class DogSkin {
         }
         let c: SIMD3<Float> = grimed(base, t)
         var m = PhysicallyBasedMaterial()
-        m.roughness = .init(floatLiteral: 0.92)
+        // 0.14.28: 품종 털 거칠기 (짧고 매끈한 털은 윤기) — 뿌리 쪽은 그대로 거칠고 끝으로 갈수록 그 값
+        let fr: Float = paint.furRough.map { 0.92 + ($0 - 0.92) * t } ?? 0.92
+        m.roughness = .init(floatLiteral: fr)
         m.metallic = .init(floatLiteral: 0)
         if k == 0 {
             var skin0: SIMD3<Float> = look == "cocker" ? cockerZone[max(0, min(2, zone))] * 0.82 : (kind == .cat ? SIMD3<Float>(0.80, 0.76, 0.71) : SIMD3<Float>(0.90, 0.86, 0.82))
@@ -541,13 +545,14 @@ final class DogSkin {
     }
 
     private nonisolated static func compute(_ D: DogData, _ job: SkinJob) -> SkinResult {
-        let (R, T, S) = D.fk(job.pose, job.growth, lift: job.lift)
-        var A = [simd_float3x3](repeating: matrix_identity_float3x3, count: J.count)
-        var B = [SIMD3<Float>](repeating: .zero, count: J.count)
-        for i in 0..<J.count {
+        let (R, T, S) = D.fkAll(job.pose, job.growth, lift: job.lift)      // 0.14.28: 덧뼈(닥스훈트 등뼈 7마디·귀 3마디)까지
+        let nj = R.count
+        var A = [simd_float3x3](repeating: matrix_identity_float3x3, count: nj)
+        var B = [SIMD3<Float>](repeating: .zero, count: nj)
+        for i in 0..<nj {
             let sc = simd_float3x3(diagonal: S[i])
             A[i] = R[i] * sc
-            B[i] = T[i] - A[i] * D.rest[i]
+            B[i] = T[i] - A[i] * D.restAll[i]
         }
         let n = D.nv
         let M = max(4, min(SkinK.N, job.shells))

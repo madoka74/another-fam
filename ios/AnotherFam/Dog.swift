@@ -88,6 +88,8 @@ final class Dog {
     private var packWaitUntil: Double = 0
     /// 시뮬레이션 기록용 (0.14.11): 마지막 걷기 결과와 '가는 중(0)'으로 선 까닭
     private var lastTravR = 0, travWhy = ""
+    /// 고양이가 화장실까지 못 간 까닭 (0.14.28, 돌봄 기록용 — 길 결과·막힌 까닭)
+    var litterMiss = ""
     private let tag: ModelEntity                // 목 이름표
     /// 산책 목걸이 (0.12.10): 산책하는 동안만 목에 — 이름표 바로 위(머리 쪽)를 목둘레를 따라 지나는 납작한 띠.
     /// 띠 자리(목걸이 자리 기준): y 축 = 목 방향, θ=90°(+z) = 목 앞 아래(이름표 쪽), x = 왼쪽. 줄 고리는 PlaySession 이 이 둘레 위에서 끌리는 쪽으로 옮김
@@ -9018,6 +9020,7 @@ extension Dog {
             let r = travel(dt, to: spot, reach: target != nil ? 0.04 : 0.09, fast: pet.potty < 0.1 ? 1 : 0)
             if r == 0 { return }
             if !(target != nil && r == 1), !s.pottyOK(pottyRear, margin: 0.04) { _ = pottyRepick(); return }
+            if target != nil, r != 1 { litterMiss = "길 \(r) · \(travWhy)" }      // 0.14.28: 화장실까지 못 간 까닭 (기록용)
             if let b = target, r == 1 {
                 // 화장실을 보고 섬 → 앞 낮은 벽을 깡충 넘어 모래 위로
                 // 0.13.75: 4초 안에 다 못 돌면 그대로 넘어감 (화장실 앞에서 몇 분씩 제자리 돌기 걸음만 하다 그 자리에 볼일을 봤음 — 원인은 face 의 빠르기 0, 위에서 고침)
@@ -9057,7 +9060,8 @@ extension Dog {
             } else {
                 s.addMess(poop ? "poop" : "pee", at: pottyMessAt(pos - fwd * (0.10 * g)), by: pid)
                 p.clean = max(0, p.clean - 0.03)
-                s.noteCare("\(pet.name) · \(poop ? "똥" : "쉬") · 바닥 · " + (s.propBase("litterbox") == nil ? "화장실 없음" : (s.home.litterUses <= 0 ? "모래 더러움" : "화장실까지 못 감")))
+                s.noteCare("\(pet.name) · \(poop ? "똥" : "쉬") · 바닥 · " + (s.propBase("litterbox") == nil ? "화장실 없음" : (s.home.litterUses <= 0 ? "모래 더러움" : "화장실까지 못 감" + (litterMiss.isEmpty ? "" : " (\(litterMiss))"))))
+                litterMiss = ""
             }
             if poop { needPoop = false; p.potty = max(p.potty, 0.6) } else { p.potty = 1 }
             pet = p

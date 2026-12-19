@@ -372,7 +372,12 @@ final class FamSimTests: XCTestCase {
         // ③ 어른: 밥·물·볼일 (제 그릇 · 패드 · 모래 화장실을 꺼내 둔 집)
         do {
             var f = Self.family(now: now)
-            for i in f.pets.indices { f.pets[i].food = 0.45; f.pets[i].water = 0.45; f.pets[i].potty = 0.15; f.pets[i].foodBowl = 1; f.pets[i].waterBowl = 1; f.pets[i].energy = 0.9 }
+            // 0.14.28: 밥이 고픈 팸과 목마른 팸을 번갈아 — 0.14.27 첫 시험에서 밥·물 둘 다 45%로 두니 먹는 데 100초 대부분을 써서
+            // 고양이 셋이 물까지 가지 못했음 (먹고 나서 마실 차례가 시험 시간 밖). 종류마다 먹는 팸과 마시는 팸이 둘 다 있게
+            for i in f.pets.indices {
+                f.pets[i].food = i % 2 == 0 ? 0.40 : 0.80; f.pets[i].water = i % 2 == 0 ? 0.80 : 0.40
+                f.pets[i].potty = 0.15; f.pets[i].foodBowl = 1; f.pets[i].waterBowl = 1; f.pets[i].energy = 0.9
+            }
             for p in f.pets {
                 for it in ["bowl_food", "bowl_water"] { let k = Own.key(it, p.key); f.home.inv[k] = 1; f.home.placed.append(k) }
             }

@@ -61,6 +61,7 @@ struct Growth: Sendable {
     static func at(_ age: Float, _ k: Kind = .dog, look: String = "") -> Growth {
         if k == .cat { return cat(age) }
         if look == "cocker" { return cocker(age) }
+        if look == "dachshund" { var d = at(age, .dog); d.g *= dachshundSize; return d }
         let a = max(0, age)
         let g = Q.interp(a, [0, 14, 28, 56, 90, 180, 300, 365], [0.30, 0.36, 0.42, 0.52, 0.64, 0.86, 0.97, 1.0])
         let head = Q.interp(a, [0, 28, 56, 120, 240, 365], [1.42, 1.36, 1.28, 1.17, 1.06, 1.0])
@@ -80,6 +81,8 @@ struct Growth: Sendable {
     /// 코카스패니얼 (0.12.6, tools/preview.py coat 와 같음): 태어날 때 약 250g → 6달 9kg → 1살 12kg·어깨 37cm (중형견이라 말티즈보다 늦게,
     /// 15달쯤 다 자람). 비율(머리·주둥이·귀·다리)은 말티즈 강아지와 같은 곡선. 긴 장식털(귀·가슴·다리)은 2살이 되어야 다 자람
     static let cockerSize: Float = 1.55
+    /// 닥스훈트 (0.14.28): 형선님 기준 실제 크기 몸길이 약 38cm · 어깨 높이 약 18cm — 뼈대는 1/1.3 로 빚어(몸 치수가 PetBody 개 값 안) 1.3배로 키움
+    static let dachshundSize: Float = 1.3
     private static func cocker(_ age: Float) -> Growth {
         var d = at(age, .dog)
         let a = max(0, age)
@@ -163,6 +166,21 @@ struct DogPaint: Sendable {
     /// 눈 꼴 (가로·세로·깊이 비 — 고양이 기본 눈 크기에 곱함) · 눈꼬리 올림 (라디안, 바깥이 위로)
     var eyeShape: SIMD3<Float>?
     var eyeTilt: Float = 0
+    /// 털 겉 거칠기 (0.14.28 — 없으면 0.92): 짧고 매끈한 털의 윤기 (닥스훈트·벵갈)
+    var furRough: Float?
+    /// 털 끝 빛 (0.14.28): 털 끝으로 갈수록 이 빛을 곱함 — 닥스훈트 푸르스름한 광택, 벵갈 금빛 글리터
+    var tipTint: SIMD3<Float>?
+}
+
+/// 덧뼈 (0.14.28, tools/dogrig.py EXTRA 와 같은 셈): 동작 파일이 돌리는 24 뼈는 그대로 두고 몸 그물만 더 잘게 따라 굽게 하는 뼈.
+/// mid: 두 뼈(a·b) 사이 t 자리 — 돌림·자리를 섞음 (닥스훈트 등뼈 7마디)
+/// ear: 부모 마디(p)에 귀 뼈(src)의 돌림을 amp 만큼 더 얹고, grav 만큼 쉬는 자세의 늘어진 쪽(d)으로 되돌림 (귀 3마디)
+struct ExtraJoint: Sendable {
+    var mid: Bool
+    var a = 0, b = 0, t: Float = 0
+    var p = 0, src = 0, amp: Float = 0, grav: Float = 0
+    var r = SIMD3<Float>(0, 0, 0), d = SIMD3<Float>(0, -1, 0)
+    var group = 0
 }
 
 /// 읽기 전용 자료 (다른 스레드에서도 씀)
@@ -185,6 +203,9 @@ final class DogData: @unchecked Sendable {
     let bw: [Float]                    // 점마다 무게 4
     let idx: [UInt32]
     let parent: [Int], rest: [SIMD3<Float>], group: [Int]
+    /// 덧뼈 (없으면 빈 목록) · 24 뼈 + 덧뼈 쉬는 자리 (점 무게의 뼈 번호가 덧뼈를 가리킬 수 있음 — 몸을 옮길 땐 fkAll 을 씀)
+    private(set) var extras: [ExtraJoint] = []
+    private(set) var restAll: [SIMD3<Float>] = []
     let eye: SIMD3<Float>, eyeR: Float, nose: SIMD3<Float>, noseS: SIMD3<Float>
     let pawFront: SIMD3<Float>, pawHind: SIMD3<Float>, hipY: Float
     let stride: Int
@@ -202,7 +223,10 @@ final class DogData: @unchecked Sendable {
 
     private init(kind: Kind, look: String, zones: [Int], mouthP: SIMD3<Float>, mouthS: SIMD3<Float>, tongueP: SIMD3<Float>, tongueS: SIMD3<Float>, furTex: String, nv: Int, nt: Int, pos: [SIMD3<Float>], nrm: [SIMD3<Float>], comb: [SIMD3<Float>], uv: [SIMD2<Float>], fur: [Float], lng: [Float],
                  bi: [Int32], bw: [Float], idx: [UInt32], parent: [Int], rest: [SIMD3<Float>], group: [Int], eye: SIMD3<Float>, eyeR: Float,
-                 nose: SIMD3<Float>, noseS: SIMD3<Float>, pawFront: SIMD3<Float>, pawHind: SIMD3<Float>, hipY: Float, stride: Int, frames: [Int16], clips: [String: Clip]) {
+                 nose: SIMD3<Float>, noseS: SIMD3<Float>, pawFront: SIMD3<Float>, pawHind: SIMD3<Float>, hipY: Float, stride: Int, frames: [Int16], clips: [String: Clip],
+                 extras: [ExtraJoint] = []) {
+        self.extras = extras
+        self.restAll = rest + extras.map(\.r)
         self.nv = nv; self.nt = nt; self.pos = pos; self.nrm = nrm; self.comb = comb; self.uv = uv; self.fur = fur; self.lng = lng
         self.bi = bi; self.bw = bw; self.idx = idx; self.parent = parent; self.rest = rest; self.group = group
         self.eye = eye; self.eyeR = eyeR; self.nose = nose; self.noseS = noseS; self.pawFront = pawFront; self.pawHind = pawHind; self.hipY = hipY
@@ -217,7 +241,8 @@ final class DogData: @unchecked Sendable {
         while v < nv {
             var best = 0, bw0: Float = -1
             for k in 0..<4 where bw[v * 4 + k] > bw0 { bw0 = bw[v * 4 + k]; best = Int(bi[v * 4 + k]) }
-            if !(best >= J.FL0 && best <= J.HR2) && best != J.earL && best != J.earR { g.append(v) }
+            let earX = best >= J.count && best - J.count < extras.count && !extras[best - J.count].mid
+            if !(best >= J.FL0 && best <= J.HR2) && best != J.earL && best != J.earR && !earX { g.append(v) }
             v += step
         }
         self.ground = g
@@ -307,6 +332,23 @@ final class DogData: @unchecked Sendable {
         paint.eyeRGB = v3o("eyeRGB"); paint.eyeRGBYoung = v3o("eyeRGBYoung"); paint.noseRGB = v3o("noseRGB")
         paint.eyeShape = v3o("eyeShape")
         if let r = m["eyeTilt"] as? NSNumber { paint.eyeTilt = r.floatValue }
+        if let r = m["furRough"] as? NSNumber { paint.furRough = r.floatValue }
+        paint.tipTint = v3o("tipTint")
+        var ex: [ExtraJoint] = []
+        for e in (m["extra"] as? [[String: Any]]) ?? [] {
+            func fl(_ k: String) -> Float { Float((e[k] as? NSNumber)?.doubleValue ?? 0) }
+            func il(_ k: String) -> Int { (e[k] as? NSNumber)?.intValue ?? 0 }
+            var x = ExtraJoint(mid: (e["k"] as? String) == "mid")
+            x.a = il("a"); x.b = il("b"); x.t = fl("t"); x.p = il("p"); x.src = il("src"); x.amp = fl("amp"); x.grav = fl("grav")
+            x.r = v3(e["r"]); x.d = v3(e["d"]); x.group = il("g")
+            // 앞의 뼈만 가리켜야 (24 뼈, 또는 앞에 나온 덧뼈) — 아니면 파일이 틀린 것: 덧뼈를 다 버림 (몸은 24 뼈로만)
+            let n = J.count + ex.count
+            let ok = x.mid ? (x.a >= 0 && x.a < J.count && x.b >= 0 && x.b < J.count) : (x.p >= 0 && x.p < n && x.src >= 0 && x.src < J.count)
+            if !ok || x.group < 0 || x.group > 5 { ex = []; break }
+            ex.append(x)
+        }
+        // 점 무게가 가리키는 뼈 번호가 24 뼈 + 덧뼈 안에 있어야 (아니면 이 파일은 못 씀)
+        if bi.contains(where: { $0 < 0 || Int($0) >= J.count + ex.count }) { return nil }
         let data = DogData(kind: k, look: (m["look"] as? String) ?? model, zones: zones,
                        mouthP: v3d("mouth", SIMD3<Float>(0, 0.2165, 0.176)), mouthS: v3d("mouthS", SIMD3<Float>(0.0135, 0.0055, 0.017)),
                        tongueP: v3d("tongue", SIMD3<Float>(0, 0.2215, 0.176)), tongueS: v3d("tongueS", SIMD3<Float>(0.0078, 0.0028, 0.014)),
@@ -314,7 +356,7 @@ final class DogData: @unchecked Sendable {
                        nv: nv, nt: nt, pos: pos, nrm: nrm, comb: comb, uv: uv, fur: fur, lng: lng, bi: bi, bw: bw, idx: idx,
                        parent: parent, rest: rest, group: group, eye: v3(m["eye"]), eyeR: Float((m["eyeR"] as? NSNumber)?.doubleValue ?? 0.01),
                        nose: v3(m["nose"]), noseS: v3(m["noseS"]), pawFront: v3(m["pawFront"]), pawHind: v3(m["pawHind"]),
-                       hipY: Float((m["hipY"] as? NSNumber)?.doubleValue ?? 0.137), stride: stride, frames: frames, clips: clips)
+                       hipY: Float((m["hipY"] as? NSNumber)?.doubleValue ?? 0.137), stride: stride, frames: frames, clips: clips, extras: ex)
         data.paint = paint
         return data
     }
@@ -368,7 +410,32 @@ final class DogData: @unchecked Sendable {
         return (R, T, S)
     }
 
-    /// 가장 낮은 곳 (발바닥 넷 + 몸통 아랫면 셋) — 땅에 맞출 때
+    /// 24 뼈 + 덧뼈 세계 행렬 (몸 그물을 옮길 때 — 점 무게가 덧뼈를 가리킬 수 있음). 덧뼈가 없으면 fk 와 같음
+    func fkAll(_ p: Pose, _ gr: Growth, lift: Float = 0) -> (R: [simd_float3x3], T: [SIMD3<Float>], S: [SIMD3<Float>]) {
+        var (R, T, S) = fk(p, gr, lift: lift)
+        if extras.isEmpty { return (R, T, S) }
+        R.reserveCapacity(J.count + extras.count); T.reserveCapacity(J.count + extras.count); S.reserveCapacity(J.count + extras.count)
+        for e in extras {
+            if e.mid {
+                let r = simd_matrix3x3(simd_slerp(simd_quatf(R[e.a]), simd_quatf(R[e.b]), e.t))
+                let pa: SIMD3<Float> = T[e.a] + R[e.a] * ((e.r - restAll[e.a]) * S[e.a])
+                let pb: SIMD3<Float> = T[e.b] + R[e.b] * ((e.r - restAll[e.b]) * S[e.b])
+                R.append(r); T.append(pa + (pb - pa) * e.t); S.append(S[e.a] + (S[e.b] - S[e.a]) * e.t)
+            } else {
+                let r0: simd_float3x3 = R[e.p] * simd_matrix3x3(simd_slerp(Q.id, p.q[e.src], e.amp))
+                let cur = r0 * e.d
+                var r = r0
+                if simd_length(cur) > 1e-6, simd_length(e.d) > 1e-6, e.grav > 0 {
+                    let qg = simd_slerp(Q.id, simd_quatf(from: simd_normalize(cur), to: simd_normalize(e.d)), e.grav)
+                    r = simd_matrix3x3(qg) * r0
+                }
+                R.append(r); T.append(T[e.p] + R[e.p] * ((e.r - restAll[e.p]) * S[e.p])); S.append(S[e.p])
+            }
+        }
+        return (R, T, S)
+    }
+
+    /// 가장 낮은 곳 (발바닥 넷 + 몸통 아랫면 셋) — 땅에 맞출 때. R·T·S 는 fkAll 로 (덧뼈 포함)
     func lowest(_ R: [simd_float3x3], _ T: [SIMD3<Float>], _ S: [SIMD3<Float>]) -> Float {
         var lo: Float = 9
         for (k, i) in J.paws.enumerated() {
@@ -386,7 +453,8 @@ final class DogData: @unchecked Sendable {
                 let w = bw[v * 4 + k]
                 if w <= 0 { continue }
                 let b = Int(bi[v * 4 + k])
-                y += w * (T[b] + R[b] * ((pos[v] - rest[b]) * S[b])).y
+                if b >= T.count { continue }
+                y += w * (T[b] + R[b] * ((pos[v] - restAll[b]) * S[b])).y
             }
             lo = min(lo, y + squash)
         }

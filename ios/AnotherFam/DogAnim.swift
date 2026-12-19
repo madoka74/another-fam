@@ -361,7 +361,7 @@ final class DogAnimator {
         }
         pose = p
         // 땅에 맞춤 (뛰는 동작은 그대로)
-        let (R, T, S) = D.fk(p, growth)
+        let (R, T, S) = D.fkAll(p, growth)
         if !airborne {
             let want = -D.lowest(R, T, S)
             lift += (want - lift) * min(1, dt * 14)

@@ -21,7 +21,7 @@ def coat(age):
     return b, l
 
 def shells(rot, root_pos=(0, 0, 0), age=None, grav=(0, -1, 0), floor=None, nsh=NSH):
-    R, T, S = fk(rot, root_pos, age)
+    R, T, S = extras(rot, *fk(rot, root_pos, age))      # 0.14.28 덧뼈 (닥스훈트 등뼈 7마디·귀 3마디) — 앱 DogRig.fkAll 과 같음
     A, b = skin_mats(R, T, S)
     V, N, CB, BI, BW = C['V'], C['N'], C['CB'], C['BI'], C['BW']
     p = np.zeros_like(V); n = np.zeros_like(V); cb = np.zeros_like(V)

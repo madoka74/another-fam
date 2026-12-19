@@ -6,7 +6,7 @@ import Foundation
 /// (형선님 '머리 안이 비어 보임'). 몸·턱·귀 그물이 모두 닫혀 있는지(가장자리 모서리 0), 뼈 무게가 모든 점에 있는지 봄.
 /// 새 종을 넣으면 .bin 만 있으면 저절로 검사됨.
 final class MeshTests: XCTestCase {
-    struct Mesh { var name: String; var nv: Int; var nt: Int; var pos: [SIMD3<Float>]; var rec: [Float]; var stride: Int; var tri: [UInt32] }
+    struct Mesh { var name: String; var nv: Int; var nt: Int; var pos: [SIMD3<Float>]; var rec: [Float]; var stride: Int; var tri: [UInt32]; var joints = 24 }
 
     static var modelDir: URL {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -26,7 +26,8 @@ final class MeshTests: XCTestCase {
         _ = rec.withUnsafeMutableBytes { d.copyBytes(to: $0, from: body..<(body + nv * stride * 4)) }
         _ = tri.withUnsafeMutableBytes { d.copyBytes(to: $0, from: (body + nv * stride * 4)..<(body + nv * stride * 4 + nt * 12)) }
         let pos = (0..<nv).map { SIMD3(rec[$0 * stride], rec[$0 * stride + 1], rec[$0 * stride + 2]) }
-        return Mesh(name: url.lastPathComponent, nv: nv, nt: nt, pos: pos, rec: rec, stride: stride, tri: tri)
+        let nj = ((js["joints"] as? [Any])?.count ?? 24) + ((js["extra"] as? [Any])?.count ?? 0)
+        return Mesh(name: url.lastPathComponent, nv: nv, nt: nt, pos: pos, rec: rec, stride: stride, tri: tri, joints: nj)
     }
 
     func meshes() throws -> [Mesh] {
@@ -70,6 +71,20 @@ final class MeshTests: XCTestCase {
                 if abs(s - 1) > 0.01 { bad += 1 }
             }
             XCTAssertEqual(bad, 0, "\(m.name): 뼈 무게 합이 1이 아닌 점 \(bad)개")
+        }
+    }
+
+    /// 점 무게의 뼈 번호가 뼈(24) + 덧뼈(0.14.28 닥스훈트 등뼈 7마디·귀 3마디) 안에 있어야 — 벗어나면 앱이 그 몸 파일을 못 읽음
+    func testBoneIndicesInRange() throws {
+        for m in try meshes() where m.stride >= 21 {
+            var bad = 0
+            for i in 0..<m.nv {
+                for k in 0..<4 {
+                    let b = Int(m.rec[i * m.stride + 13 + k].rounded()), w = m.rec[i * m.stride + 17 + k]
+                    if w > 0 && (b < 0 || b >= m.joints) { bad += 1 }
+                }
+            }
+            XCTAssertEqual(bad, 0, "\(m.name): 뼈 번호가 뼈 수(\(m.joints)) 밖인 무게 \(bad)개")
         }
     }
 }
