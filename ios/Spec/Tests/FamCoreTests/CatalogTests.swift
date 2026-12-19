@@ -196,7 +196,7 @@ final class CatalogTests: XCTestCase {
             for k in 0..<200 {
                 var f = Family()
                 var p = PetState()
-                p.born = 1_000_000 - ageDays * 86400; p.lastSim = 1_000_000 + Double(k); p.potty = 0.13; p.asleep = false; p.train = train
+                p.born = 1_000_000 - ageDays / p.breed.rate * 86400; p.lastSim     // 나이(일)는 현실 하루에 breed.rate 일씩 먹음 = 1_000_000 + Double(k); p.potty = 0.13; p.asleep = false; p.train = train
                 f.pets = [p]
                 f.home.padUses = 3; f.home.placed = ["pad"]
                 f.catchUp(1_000_000 + Double(k) + 1800, risk: false)
