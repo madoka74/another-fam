@@ -473,11 +473,20 @@ struct PetState: Codable, Equatable {
         return energy < 0.22
     }
 
+    /// 0.14.29: 안 켠 동안 바닥에 본 볼일 (소변·대변 따로)과 바닥에 본 까닭 — 기록용
+    struct AwayPotty: Sendable { var floorPee = 0, floorPoop = 0, why: [String] = [] }
+
     /// 앱을 안 켠 동안 흐른 시간을 따라잡음 (밥그릇·물그릇·패드가 있으면 알아서 먹고 싸고, 없으면 배고프고 실수함)
-    mutating func catchUp(_ now: Double = Date().timeIntervalSince1970, risk: Bool = true) {
+    @discardableResult
+    mutating func catchUp(_ now: Double = Date().timeIntervalSince1970, risk: Bool = true) -> AwayPotty {
+        var out = AwayPotty()
         var left = min(now - lastSim, 14 * 86400)
         lastSim = now
-        guard left > 1 else { return }
+        guard left > 1 else { return out }
+        // 0.14.29 (형선님: '모래는 일찍 찼는데 패드는 안 찼고, 강아지는 소변 없이 대변만 세 군데'): 안 켠 동안 바닥에 본 볼일은 소변이든 대변이든
+        // 모두 똥(대변) 하나로 세어 그렸음 — 공간에서처럼 밥을 먹은 뒤 첫 볼일만 대변, 나머지는 소변(바닥 자국은 남기지 않음 — 공간의 소변 자국도
+        // 저장되지 않아 다시 켜면 없음 · 청결만 줄어듦)
+        var poopDue = false
         var t = now - left
         while left > 0 {
             let dt = min(left, 900)
@@ -511,6 +520,7 @@ struct PetState: Codable, Equatable {
                 if food < (sleeping ? 0.3 : 0.45) * fx.appetite, placed.contains("bowl_food"), foodBowl > 0.05 {
                     let take = min(foodBowl, (1 - food) / st.meal)
                     food = PetState.clamp(food + st.meal * take); foodBowl = max(0, foodBowl - take); meals += 1; potty = PetState.clamp(potty - 0.2)
+                    poopDue = true
                 }
                 // 0.14.11: 물은 공간에서와 같은 차례 — 꺼내 둔 흐르는 물그릇(가족 것)을 먼저(고양이 62%·강아지 55% 아래면), 그다음 꺼내 둔 제 물그릇.
                 // 전엔 안 켠 동안 흐르는 물그릇은 전혀 줄지 않았고, 보관함에 넣어 둔 물그릇에서도 마셨음
@@ -529,12 +539,31 @@ struct PetState: Codable, Equatable {
             if st.rawValue < Stage.social.rawValue { potty = 1 }
             if potty < 0.12 {
                 potty = 1
+                let poopNow = poopDue
+                poopDue = false
+                // 0.14.29: 다 쓴 패드(남은 0번)가 깔린 채면 새 패드가 있을 때 먼저 갈아 끼움 — 전엔 남은 번 수가 0이면 갈아 끼우는 곳(쓴 뒤)에 닿지 못해
+                // 새 패드가 있어도 계속 바닥에 봤음
+                if kd != .cat, placed.contains("pad"), padUses == 0, padTears == 0, use("pad") { padUses = 3 }
+                var why = ""
                 if kd == .cat {
                     // 고양이: 깨끗한 모래 화장실이 있으면 거기, 없거나 더러우면 바닥에 실수 (패드는 쓰지 않음)
                     if placed.contains("litterbox") && litterUses > 0 { litterUses -= 1 }
-                    else { poops = min(3, poops + 1); clean = PetState.clamp(clean - 0.05) }
-                } else if placed.contains("pad") && padUses > 0 && padTears == 0 { padUses -= 1; if padUses == 0, use("pad") { padUses = 3 } }
-                else { poops = min(3, poops + 1); clean = PetState.clamp(clean - 0.05) }
+                    else { why = !placed.contains("litterbox") ? "화장실 안 꺼내 둠" : "모래 다 씀" }
+                } else if placed.contains("pad") && padUses > 0 && padTears == 0 {
+                    // 0.14.29 (형선님: '훈련만큼'): 안 켠 동안도 공간에서와 같은 규칙 — 400일 전 강아지는 배변 훈련만큼(훈련 0 이면 4번에 1번) 패드로,
+                    // 패드에 볼 때마다 훈련 +0.06 (Dog.pottyStep 과 같음). 전엔 안 켠 동안만 늘 패드를 써서 두 때가 앞뒤가 안 맞았음
+                    let padP: Float = ag > 400 ? 1 : 0.25 + 0.75 * train
+                    if Float.random(in: 0...1) < padP {
+                        padUses -= 1; if padUses == 0, use("pad") { padUses = 3 }
+                        train = min(1, train + 0.06)
+                    } else { why = String(format: "배변 훈련 %ld%%라 패드에 안 감", Int(train * 100)) }
+                }
+                else { why = !placed.contains("pad") ? "패드 안 깔아 둠" : (padTears > 0 ? "패드 뜯김" : "패드 다 씀 · 새 패드 없음") }
+                if !why.isEmpty {
+                    if poopNow { poops = min(3, poops + 1); out.floorPoop += 1 } else { out.floorPee += 1 }
+                    clean = PetState.clamp(clean - 0.05)
+                    if !out.why.contains(why) { out.why.append(why) }
+                }
             }
             if food < 0.08 || (water < 0.08 && d.water > 0) { health = max(0.25, health - 0.02 * h) }
             else if fx.healthLoss > 0 { health = max(fx.floor, health - fx.healthLoss * h) }
@@ -546,6 +575,7 @@ struct PetState: Codable, Equatable {
         }
         let day = PetState.dayKey(now)
         if walkDay != day { walkDay = day; walkM = 0 }
+        return out
     }
 
     static func dayKey(_ t: Double) -> String {
@@ -623,14 +653,14 @@ struct Family: Codable, Equatable {
             let before = home.poops
             let hours = (now - pets[i].lastSim) / 3600
             let lit0 = home.litterUses, pad0 = home.padUses, pads0 = home.count("pad")
-            v.catchUp(now, risk: risk)
+            let aw = v.catchUp(now, risk: risk)
             // 0.14.27 안 켠 동안 누가 어디에 볼일을 봤는지 (이상 동작 기록 '돌봄·배변'에 한 줄 — 형선님 6번)
             if hours >= 0.25 {
                 var w: [String] = []
                 if lit0 != v.litterUses { w.append("모래 \(lit0 - v.litterUses)번") }
                 let padUsed = (pad0 - v.padUses) + 3 * (pads0 - (v.inv["pad"] ?? 0))
                 if padUsed > 0 { w.append("패드 \(padUsed)번") }
-                if v.poops > before { w.append("바닥 \(v.poops - before)번") }
+                if aw.floorPee + aw.floorPoop > 0 { w.append("바닥 소변 \(aw.floorPee)번·대변 \(aw.floorPoop)번 (\(aw.why.joined(separator: ", ")))") }
                 if !w.isEmpty { notes.append(String(format: "%@ · 안 켠 동안(%.1f시간) %@", v.name, hours, w.joined(separator: ", "))) }
             }
             home.padUses = v.padUses

@@ -494,13 +494,15 @@ final class FamSimTests: XCTestCase {
                 if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
             }
             let p = s.fam.pet(d.pid)
-            let notes = (s.simLog ?? []).filter { $0.hasPrefix("돌봄 ") && ($0.contains(" 쉬 ") || $0.contains(" 똥 ")) }
+            let notes = (s.simLog ?? []).filter { $0.hasPrefix("돌봄 ") && ($0.contains(" 쉬 ") || $0.contains(" 똥 ") || $0.contains("화장실 앞으로 못 감")) }
             let gg = d.anim.growth.g
             let e = box.entity.convert(position: SIMD3<Float>(0, 0, 0.174 + 0.10 * gg + 0.06), to: nil)
             print("SIMPOTTY \(p?.name ?? bid)(\(bid)) 혼자\(blockName) · 볼일 \(notes.count)번 · 모래 \(uses0)→\(s.home.litterUses) · 패드 \(pad0)→\(s.home.padUses) · 배변 게이지 \(Int((p?.potty ?? 0) * 100))%"
                   + (cat ? String(format: " · 들어갈 자리 (%.2f, %.2f) 화장실에서 %.2fm", e.x, e.z, simd_distance(SIMD2<Float>(e.x, e.z), SIMD2<Float>(box.pos.x, box.pos.z))) : ""))
             for l in notes { print("SIMPOTTY   " + l) }
             for l in (s.simLog ?? []) where l.contains("길") && (l.contains("못") || l.contains("없")) { print("SIMPOTTY   길 " + l) }
+            // 0.14.29: 앞을 막아도 옆·뒤로 들어가야 (시험 #55 에선 앞이 막히면 셋 다 바닥에 봤음)
+            if blockFront && cat && !notes.isEmpty && s.home.litterUses >= uses0 { fails.append("\(bid): 화장실 앞이 막히자 옆·뒤로 들어가지 못하고 바닥에 봄") }
             if !blockFront {
                 if notes.isEmpty { fails.append("\(bid): 50초 동안 볼일을 안 봄 (게이지 12%에서 시작)") }
                 else if cat && s.home.litterUses >= uses0 { fails.append("\(bid): 혼자 사는 고양이가 앞이 트인 화장실을 두고 바닥에 봄") }
@@ -581,7 +583,8 @@ final class FamSimTests: XCTestCase {
         f.home.placed = ["bowl_food", "bowl_water", "fountain", "pad", "litterbox"]
         f.home.fountain = 1; f.home.padUses = 3; f.home.litterUses = 20
         f.home.inv["pad"] = 10
-        for i in f.pets.indices { f.pets[i].foodBowl = 1; f.pets[i].waterBowl = 1; f.pets[i].lastSim = start; f.pets[i].together = false }
+        // 0.14.29: 안 켠 동안도 배변 훈련만큼 패드로 가므로(형선님 '훈련만큼') 이 시험의 강아지는 훈련을 다 마친 것으로 — 그래야 '바닥에 안 쌈'을 봄
+        for i in f.pets.indices { f.pets[i].foodBowl = 1; f.pets[i].waterBowl = 1; f.pets[i].lastSim = start; f.pets[i].together = false; f.pets[i].train = 1 }
         let padsBefore = f.home.count("pad") * 3 + f.home.padUses, litterBefore = f.home.litterUses
         f.catchUp(start + 12 * 3600, risk: false)
         var line: [String] = []

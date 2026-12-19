@@ -90,6 +90,8 @@ final class Dog {
     private var lastTravR = 0, travWhy = ""
     /// 고양이가 화장실까지 못 간 까닭 (0.14.28, 돌봄 기록용 — 길 결과·막힌 까닭)
     var litterMiss = ""
+    /// 고양이가 화장실에 들어가는 쪽 (0.14.29): 0 앞(낮은 벽) · 1 왼쪽 · 2 오른쪽 · 3 뒤 — 앞이 막혀 갈 수 없으면 차례로 다른 쪽으로
+    var litterSide = 0
     private let tag: ModelEntity                // 목 이름표
     /// 산책 목걸이 (0.12.10): 산책하는 동안만 목에 — 이름표 바로 위(머리 쪽)를 목둘레를 따라 지나는 납작한 띠.
     /// 띠 자리(목걸이 자리 기준): y 축 = 목 방향, θ=90°(+z) = 목 앞 아래(이름표 쪽), x = 왼쪽. 줄 고리는 PlaySession 이 이 둘레 위에서 끌리는 쪽으로 옮김
@@ -9002,12 +9004,27 @@ extension Dog {
         let box = s.propBase("litterbox")
         let clean = box != nil && s.home.litterUses > 0
         // 화장실 앞 낮은 벽(앞쪽 +z, 7.5cm) 바깥 = 들어가고 나오는 자리, 모래 가운데 = 볼일 자리 (0.12.8)
-        func entry(_ b: Prop) -> SIMD3<Float> { let w = b.entity.convert(position: SIMD3<Float>(0, 0, 0.174 + 0.10 * g + 0.06), to: nil); return SIMD3<Float>(w.x, s.room.floorY ?? pos.y, w.z) }
+        // 0.14.29 (형선님 6번 · 시뮬레이션 #55): 들어가는 자리가 앞 낮은 벽 바깥 한 곳뿐이라, 화장실 앞을 벽·가구·다른 물건 쪽으로 놓으면
+        // 길을 못 찾고(길 −1) 그 자리 바닥에 봤음 — 혼자 사는 고양이도 앞이 트이면 늘 모래에, 앞을 막으면 셋 다 바닥에. 이제 앞이 막히면
+        // 왼쪽·오른쪽·뒤 벽(11cm) 바깥에서 조금 더 높이 뛰어 들어감. 나올 때도 들어온 쪽으로
+        func entry(_ b: Prop) -> SIMD3<Float> {
+            let off: Float = 0.10 * g + 0.06
+            let l: SIMD3<Float>
+            switch litterSide {
+            case 1: l = SIMD3<Float>(0.23 + off, 0, 0)
+            case 2: l = SIMD3<Float>(-(0.23 + off), 0, 0)
+            case 3: l = SIMD3<Float>(0, 0, -(0.174 + off))
+            default: l = SIMD3<Float>(0, 0, 0.174 + off)
+            }
+            let w = b.entity.convert(position: l, to: nil); return SIMD3<Float>(w.x, s.room.floorY ?? pos.y, w.z)
+        }
+        func arc() -> Float { (litterSide == 0 ? 0.10 : 0.15) - 0.03 * g }
         func inside(_ b: Prop) -> SIMD3<Float> { let w = b.entity.convert(position: SIMD3<Float>(0, 0.04, 0), to: nil); return w }
         if hopMove != nil { return }
         switch phase {
         case 0:
             litterFaceAtV = 0
+            litterSide = 0
             if let b = box, clean, age >= 21 { target = b; let e = entry(b); spot = SIMD2<Float>(e.x, e.z) }
             else {
                 target = nil
@@ -9020,7 +9037,17 @@ extension Dog {
             let r = travel(dt, to: spot, reach: target != nil ? 0.04 : 0.09, fast: pet.potty < 0.1 ? 1 : 0)
             if r == 0 { return }
             if !(target != nil && r == 1), !s.pottyOK(pottyRear, margin: 0.04) { _ = pottyRepick(); return }
-            if target != nil, r != 1 { litterMiss = "길 \(r) · \(travWhy)" }      // 0.14.28: 화장실까지 못 간 까닭 (기록용)
+            if let b = target, r != 1 {
+                litterMiss = "길 \(r) · \(travWhy)"      // 0.14.28: 화장실까지 못 간 까닭 (기록용)
+                // 0.14.29: 이 쪽으로 못 가면 다음 쪽으로 (앞 → 왼쪽 → 오른쪽 → 뒤). 네 쪽 다 못 가면 그때 바닥에
+                if litterSide < 3 {
+                    litterSide += 1
+                    let e = entry(b); spot = SIMD2<Float>(e.x, e.z)
+                    s.noteCare("\(pet.name) · 화장실 앞으로 못 감(\(travWhy)) → \(["앞", "왼쪽", "오른쪽", "뒤"][litterSide])으로")
+                    return
+                }
+                litterMiss += " · 네 쪽 다"
+            }
             if let b = target, r == 1 {
                 // 화장실을 보고 섬 → 앞 낮은 벽을 깡충 넘어 모래 위로
                 // 0.13.75: 4초 안에 다 못 돌면 그대로 넘어감 (화장실 앞에서 몇 분씩 제자리 돌기 걸음만 하다 그 자리에 볼일을 봤음 — 원인은 face 의 빠르기 0, 위에서 고침)
@@ -9029,7 +9056,7 @@ extension Dog {
                 if turnGait { turnGait = false; turning = false; anim.setGait(nil) }
                 if anim.busy { return }
                 litterFaceAtV = 0
-                hopTo(inside(b), arc: 0.10 - 0.03 * g)
+                hopTo(inside(b), arc: arc())
                 phase = 10; until = now + 0.7
                 return
             }
@@ -9075,7 +9102,7 @@ extension Dog {
                 let e = entry(b)
                 if !face(e, dt, rate: 3.5) { return }
                 if anim.busy { return }
-                hopTo(e, arc: 0.10 - 0.03 * g)
+                hopTo(e, arc: arc())
                 phase = 5; until = now + 0.7
                 return
             }

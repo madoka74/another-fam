@@ -55,7 +55,7 @@ final class CatalogTests: XCTestCase {
         func fam(tears: Int) -> Family {
             var f = Family()
             var p = PetState()
-            p.born = 1_000_000 - 200 * 86400; p.lastSim = 1_000_000; p.potty = 0.13; p.asleep = false
+            p.born = 1_000_000 - 200 * 86400; p.lastSim = 1_000_000; p.potty = 0.13; p.asleep = false; p.train = 1   // 0.14.29: 훈련만큼 패드로 — 다 마친 강아지
             f.pets = [p]
             f.home.padUses = 3; f.home.padTears = tears; f.home.placed = ["pad"]
             return f
@@ -66,8 +66,27 @@ final class CatalogTests: XCTestCase {
         var b = fam(tears: 1)
         b.catchUp(1_000_000 + 1800, risk: false)
         XCTAssertEqual(b.home.padUses, 3, "뜯긴 패드엔 싸지 않음 (번 수 그대로)")
-        XCTAssertGreaterThan(b.home.poops, 0, "뜯긴 패드 대신 바닥에 실수")
+        // 0.14.29: 밥을 먹은 뒤가 아닌 볼일은 소변 — 바닥 똥(poops)은 늘지 않고 청결만 줄어듦 (전엔 안 켠 동안 바닥 볼일을 다 똥으로 셌음)
+        XCTAssertLessThan(b.pets[0].clean, a.pets[0].clean - 0.04, "뜯긴 패드 대신 바닥에 실수 (청결이 줄어듦)")
+        XCTAssertEqual(b.home.poops, 0, "밥 먹은 뒤가 아닌 볼일은 소변 — 바닥 똥으로 세지 않음")
+        // 밥을 먹고 난 뒤의 볼일은 대변 — 바닥 똥
+        var c = fam(tears: 1)
+        c.pets[0].food = 0.2; c.home.placed.append("bowl_food"); c.pets[0].foodBowl = 1
+        c.catchUp(1_000_000 + 1800, risk: false)
+        XCTAssertEqual(c.home.poops, 1, "밥 먹은 뒤 볼일은 대변 하나")
         XCTAssertEqual(PetState().with(b.home).padTears, 1, "팸 상태 문구도 뜯긴 패드를 앎")
+    }
+
+    /// [0.14.29] 다 쓴 패드(남은 0번)에 새 패드가 보관함에 있으면 안 켠 동안 갈아 끼우고 씀 — 전엔 바닥에 봤음
+    func testAwayReplacesUsedUpPad() {
+        var f = Family()
+        var p = PetState()
+        p.born = 1_000_000 - 200 * 86400; p.lastSim = 1_000_000; p.potty = 0.13; p.asleep = false; p.train = 1
+        f.pets = [p]
+        f.home.padUses = 0; f.home.placed = ["pad"]; f.home.inv["pad"] = 2
+        f.catchUp(1_000_000 + 1800, risk: false)
+        XCTAssertEqual(f.home.padUses, 2, "새 패드로 갈고 한 번 씀")
+        XCTAssertEqual(f.home.inv["pad"], 1, "보관함 패드 하나 씀")
     }
 
     /// [0.13.91] 쉬는 곳·먹는 곳에는 볼일을 보지 않음 — 쿠션 위에 쌌음. 잠자리로 쓰는 살림은 모두 이 목록에 있어야, 볼일 보는 곳(패드·화장실)은 없어야
@@ -168,5 +187,26 @@ final class CatalogTests: XCTestCase {
             let left = income - food - potty - care
             XCTAssertGreaterThan(left, 50, "\(kind)\(cocker ? " 코카" : "") 하루 남는 포인트 \(Int(left)) (밥 \(Int(food)) · 배변 \(Int(potty)) · 건강 \(Int(care)))")
         }
+    }
+
+    /// [0.14.29] 안 켠 동안도 배변 훈련만큼 패드로 (형선님 '훈련만큼') — 훈련 0 인 어린 강아지는 여러 번 중 일부만 패드, 400일 넘으면 늘 패드
+    func testAwayPadFollowsTraining() {
+        func run(ageDays: Double, train: Float) -> (pad: Int, floor: Int) {
+            var pad = 0, floor = 0
+            for k in 0..<200 {
+                var f = Family()
+                var p = PetState()
+                p.born = 1_000_000 - ageDays * 86400; p.lastSim = 1_000_000 + Double(k); p.potty = 0.13; p.asleep = false; p.train = train
+                f.pets = [p]
+                f.home.padUses = 3; f.home.placed = ["pad"]
+                f.catchUp(1_000_000 + Double(k) + 1800, risk: false)
+                if f.home.padUses == 2 { pad += 1 } else { floor += 1 }
+            }
+            return (pad, floor)
+        }
+        let young = run(ageDays: 200, train: 0)
+        XCTAssertGreaterThan(young.pad, 20, "훈련 0 이어도 4번에 1번꼴은 패드")
+        XCTAssertGreaterThan(young.floor, 100, "훈련 0 이면 대부분 바닥 (켜 둔 동안과 같은 규칙)")
+        XCTAssertEqual(run(ageDays: 500, train: 0).floor, 0, "400일 넘으면 늘 패드")
     }
 }
