@@ -2029,12 +2029,24 @@ final class PlaySession {
         // 판정 거리도 함께 줄었으며, 탭 자리는 엄지·검지 사이(집은 자리)만 비교해 가운뎃손가락·손바닥으로 쓰다듬으면 통과했음.
         // → ① 손(손바닥·손가락)이 강아지 몸 상자(관절 전체 + 털 + 3cm) 안에 들어왔던 뒤 0.8초는 탭을 받지 않음
         //   ② 탭 자리에 어느 손가락·손바닥이든 닿아 있으면 직접 만진 것. 바라보고 집는 손은 보통 몸 곁(무릎·허리)에 있어 그대로 뜸
-        if d.touching || now - d.lastTouchAt < 1.2 || now - handNearDogAt < 0.8 { return }
-        if let w, touchedDirectly(w) { return }
-        if now - handSeenAt < 1.0 {
-            guard now - pinchAt < 0.5 else { return }
-            if let w, simd_distance(pinchGrip, w) < 0.05 { return }
+        // 0.14.27 (형선님 '곁에 다른 팸이 있으면 보고 있는 팸을 탭해도 메뉴가 안 뜸'): 규칙은 FamCore TapGate 하나로 (자동 검사 TapGateTests).
+        // '손이 팸 몸 상자 안에 들어왔던 뒤 0.8초'를 어느 팸이든 셌던 것을 탭한 그 팸만으로 — 내 곁 팸 몸 상자에 손이 있어도 다른 팸의 탭은 받음
+        var gi = TapGate.Input()
+        gi.touchingTapped = d.touching
+        gi.sinceTouchTapped = now - d.lastTouchAt
+        gi.sinceHandNearTapped = now - (handNearAt[d.pid] ?? -99)
+        gi.sinceHandNearOther = now - (handNearAt.filter { $0.key != d.pid }.values.max() ?? -99)
+        gi.fingerOnTapPoint = w.map { touchedDirectly($0) } ?? false
+        gi.sinceHandSeen = now - handSeenAt
+        gi.sincePinch = now - pinchAt
+        gi.pinchToTap = w.map { simd_distance(pinchGrip, $0) } ?? 1
+        let verdict = TapGate.decide(gi)
+        let tn = fam.pet(d.pid)?.name ?? "?"
+        if verdict != .open {
+            noteTap("\(tn) 탭 안 받음 · \(TapGate.why(verdict))" + (gi.sinceHandNearOther < 0.8 ? " (곁 다른 팸에 손 닿음)" : ""))
+            return
         }
+        noteTap("\(tn) 탭 → 메뉴" + (gi.sinceHandNearOther < 0.8 ? " (곁 다른 팸에 손 닿아 있었음 — 전엔 여기서 안 떴음)" : ""))
         if !cardOn && AppModel.shared.mainOpen { AppModel.shared.closeMain?() }     // 메뉴는 늘 하나만
         // 다른 팸을 탭하면 카드를 그 팸 것으로 바꿈 (같은 팸이면 닫기)
         if cardOn && cardPid != d.pid { cardGoal = nil; cardPid = d.pid } else { cardPid = d.pid; cardOn.toggle() }
@@ -2043,7 +2055,15 @@ final class PlaySession {
     }
 
     @ObservationIgnored private var handSeenAt: Double = -9
-    @ObservationIgnored private var handNearDogAt: Double = -9
+    /// 손(손바닥·손가락)이 팸 몸 상자 안에 있었던 마지막 때 — 팸마다 (0.14.27, 전엔 모든 팸 하나로 셌음)
+    @ObservationIgnored private var handNearAt: [String: Double] = [:]
+    /// 탭 기록 (탭을 받았는지·왜 안 받았는지) — 이상 동작 기록 '들은 말·재주' 칸에 (손짓도 시킴이라 함께). 같은 글은 2초에 한 번
+    @ObservationIgnored private var tapNoteAt: [String: Double] = [:]
+    private func noteTap(_ t: String) {
+        guard now - (tapNoteAt[t] ?? -9) > 2 else { return }
+        tapNoteAt[t] = now
+        noteVoice("탭: " + t)
+    }
     @ObservationIgnored private var pinchAt: Double = -9
     @ObservationIgnored private var pinchGrip = SIMD3<Float>(0, -9, 0)
 
@@ -2472,7 +2492,7 @@ final class PlaySession {
         for h in hs where h.seen {
             handSeenAt = now
             if h.pinch { pinchAt = now; pinchGrip = h.grip }
-            if dogs.contains(where: { d in [h.palm, h.index, h.middle, h.thumb].contains(where: { d.nearBody($0, pad: 0.03) }) }) { handNearDogAt = now }
+            for d in dogs where [h.palm, h.index, h.middle, h.thumb].contains(where: { d.nearBody($0, pad: 0.03) }) { handNearAt[d.pid] = now }
         }
         for i in 0..<2 {
             let h = hs[i]
