@@ -5462,6 +5462,12 @@ final class Dog {
             anim.overlay(Bool.random() ? "tilt_l" : "tilt_r")          // 알아들을 듯 말 듯
             return .unsure
         }
+        // 0.14.32: 몸 꼴로 하지 않는 재주(닥스훈트의 애교·일어서)는 알아들어도 하지 않고 고개만 갸웃 — 까닭을 알림에 (전엔 하려다 못 하고 딴 일로 감)
+        if !Behave.trickOK(best.key, breed: pet.species) {
+            anim.overlay(Bool.random() ? "tilt_l" : "tilt_r")
+            s.noteVoice("\(pet.name) · 재주 '\(Dog.trickTitle(best.key, cat: cat))' 몸 꼴로 하지 않음")
+            return .busy("몸 꼴로 하지 않는 재주")
+        }
         if act == .trick || act == .tug { return obeyHolding(best.key) }
         obey(best.key)
         return .doing(Dog.trickTitle(best.key, cat: cat))

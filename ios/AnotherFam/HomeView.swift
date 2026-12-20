@@ -668,7 +668,7 @@ struct TrickChips: View {
             // (0.12.1 까지: % 가 붙은 것만 길어지거나 두 줄로 넘어가 줄이 들쭉날쭉했음)
             // 0.14.31: 몸 꼴상 뒷발로 서지 않는 종(닥스훈트)은 '일어서' 재주가 없음 (FamCore Proportion)
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 92, maximum: 120), spacing: 10)], alignment: .center, spacing: 10) {
-                ForEach(TrickChips.list(pet.breed.kind).filter { $0.key != "hind" || Proportion.hindOK(pet.breed.id) }, id: \.key) { t in
+                ForEach(TrickChips.list(pet.breed.kind).filter { Behave.trickOK($0.key, breed: pet.breed.id) }, id: \.key) { t in
                     let open = age >= t.from && !(t.key == "hind" && Stage.of(age, pet.breed.kind) == .senior)
                     let skill = pet.tricks[t.key] ?? 0
                     let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -691,7 +691,7 @@ struct TrickChips: View {
                     .buttonStyle(RingPress())                      // 시스템 단추 모양 없이 (한 줄 안 단추마다 따로 눌림)
                 }
             }
-            if let k = sel, let t = TrickChips.list(pet.breed.kind).filter { $0.key != "hind" || Proportion.hindOK(pet.breed.id) }.first(where: { $0.key == k }) {
+            if let k = sel, let t = TrickChips.list(pet.breed.kind).filter { Behave.trickOK($0.key, breed: pet.breed.id) }.first(where: { $0.key == k }) {
                 let open = age >= t.from && !(t.key == "hind" && Stage.of(age, pet.breed.kind) == .senior)
                 VStack(alignment: .leading, spacing: 4) {
                     if !open { Text("\(TrickChips.ageText(t.from))부터 배워요").font(.footnote.weight(.semibold)) }

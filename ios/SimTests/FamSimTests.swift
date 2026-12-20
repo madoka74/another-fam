@@ -640,7 +640,9 @@ final class FamSimTests: XCTestCase {
             tested += 1
             let home = spots[di % spots.count]
             var ok: [String] = [], miss: [String] = []
-            for t in TrickChips.list(d.kind) {
+            // 0.14.32: 몸 꼴로 하지 않는 재주(Behave.trickNeeds — 닥스훈트의 애교·일어서)는 시키지 않음 (화면 칩에도 없음)
+            for t in TrickChips.list(d.kind) where !Behave.trickOK(t.key, breed: p.species) { ok.append(t.title + "(몸 꼴로 안 함)") }
+            for t in TrickChips.list(d.kind) where Behave.trickOK(t.key, breed: p.species) {
                 d.simDrop(at: home)
                 try await run(1.5)
                 let at = s.now

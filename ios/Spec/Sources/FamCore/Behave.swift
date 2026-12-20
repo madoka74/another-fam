@@ -78,6 +78,14 @@ enum Behave: String, CaseIterable, Sendable {
         return false
     }
 
+    /// 0.14.32 사람이 시키는 재주 가운데 몸 꼴을 보는 것 — 애교(앞발 들고 앉아 조르기)·일어서는 뒷다리로 몸을 세우므로 뒷발 서기와 같은 몸 꼴 (닥스훈트는 안 함).
+    /// 나이는 재주마다 배우는 나이(Info.from)를 따로 봄. 화면 재주 칩·팸이 말을 듣는 곳·자동 검사가 모두 이것을 봄
+    static let trickNeeds: [String: Behave] = ["beg": .hindStand, "hind": .hindStand]
+    static func trickOK(_ key: String, breed: String) -> Bool {
+        guard let b = trickNeeds[key] else { return true }
+        return b != .hindStand || Proportion.hindOK(breed)
+    }
+
     /// 일과(Dog.pickRoutine 의 이름) → 필요한 행동 (nil = 나이와 상관없이 늘 해도 됨: 냄새 맡기·털 고르기·기지개·바라보기·낮잠 등).
     /// 새 일과를 넣으면 여기에 적어야 자동 검사가 통과함 (BehaveTests 가 Dog.swift 의 일과 이름을 모두 읽어 견줌)
     static let routines: [String: Behave?] = [

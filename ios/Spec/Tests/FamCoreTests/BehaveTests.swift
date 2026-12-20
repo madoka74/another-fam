@@ -12,6 +12,9 @@ final class BehaveTests: XCTestCase {
         XCTAssertFalse(Proportion.hindOK("dachshund"), "닥스훈트(다리가 짧고 허리가 긺)가 뒷발로 섬")
         for id in ["maltese", "cocker", "persian_chinchilla", "siamese", "bengal"] { XCTAssertTrue(Proportion.hindOK(id), "\(id): 뒷발로 서지 못함") }
         XCTAssertFalse(Proportion.hindOK("unknown_breed"), "모르는 종은 서지 않아야 함")
+        // 0.14.32 재주도 같은 몸 꼴 (닥스훈트는 애교·일어서를 하지 않음, 다른 재주는 그대로)
+        XCTAssertFalse(Behave.trickOK("hind", breed: "dachshund")); XCTAssertFalse(Behave.trickOK("beg", breed: "dachshund"))
+        XCTAssertTrue(Behave.trickOK("sit", breed: "dachshund")); XCTAssertTrue(Behave.trickOK("beg", breed: "maltese"))
     }
 
     /// 3주차(생후 21~27일 — 눈을 뜬 지 1주) 아기는 어느 종이든 놀이·긁기·맞서기·뒷발 서기·오르기를 하지 않음
