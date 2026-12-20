@@ -158,7 +158,7 @@ final class PlaySession {
         let model = AppModel.shared
         var f = model.family
         guard !f.pets.isEmpty else { return }
-        AnomalyLog.shared.pending(f.catchUp(), section: AnomalyLog.care)
+        AnomalyLog.shared.pending(f.catchUp(sitter: SitterBox.pending(f)), section: AnomalyLog.care)      // 0.14.32 펫시터 부탁도 그 때에 맞춰
         let t = Date().timeIntervalSince1970
         for i in f.pets.indices { f.pets[i].together = true; f.pets[i].lastSim = t }
         fam = f
@@ -2256,7 +2256,7 @@ final class PlaySession {
     func tick(_ dt0: Float) {
         guard !ended, begun else { return }
         let dt = min(0.1, dt0)
-        if simClock == nil { awayCatchUp() }
+        if simClock == nil { awayCatchUp(); sitterPoll() }
         now = simClock ?? CACurrentMediaTime()
         if simClock != nil { hour = 14 }
         else if now - hourAt > 20 {
@@ -2507,7 +2507,7 @@ final class PlaySession {
         guard liveWall > 0, spawned, wall - liveWall > 30 else { return }
         for i in fam.pets.indices { fam.pets[i].lastSim = liveWall }
         let poopsBefore = home.poops
-        for l in fam.catchUp(wall) { AnomalyLog.shared.note(AnomalyLog.care, l) }
+        for l in fam.catchUp(wall, sitter: SitterBox.pending(fam)) { AnomalyLog.shared.note(AnomalyLog.care, l) }
         for i in fam.pets.indices { fam.pets[i].together = true }
         for p in props where ["bowl_food", "bowl_water", "pad", "litterbox", "fountain"].contains(p.base) { fillFromState(p) }
         if home.poops > poopsBefore, let fy = room.floorY {
@@ -2522,8 +2522,33 @@ final class PlaySession {
             saveLayout()
         }
         Store.save(family: fam)
+        SitterBox.clear(fam)
         publish()
         AnomalyLog.shared.add("멈췄던 \(Int((wall - liveWall) / 60))분을 따라잡음")
+    }
+
+    /// 0.14.32 펫시터: 공간을 연 동안 아이폰에서 온 부탁 (함께하는 중엔 폰 단추가 막히지만, 폰이 '함께 있음' 소식을 받기 전 짧은 틈에 올 수 있음).
+    /// 10초마다 키-값 저장소를 보고, 반영하지 않은 부탁이 있으면 바로 반영 — 패드·화장실 모습을 새것으로, 알림과 소리
+    @ObservationIgnored private var sitterAt: Double = 0
+    private func sitterPoll() {
+        let w = Date().timeIntervalSince1970
+        guard w - sitterAt > 10 else { return }
+        sitterAt = w
+        let new = SitterBox.pending(fam)
+        guard !new.isEmpty else { SitterBox.clear(Store.family); return }      // 저장된 것 기준으로만 지움
+        for r in new {
+            let line = Sitter.apply(r, to: &fam)
+            AnomalyLog.shared.note(AnomalyLog.care, line)
+            let s = Sitter.service(r.service)
+            toast(line.contains("못 함") ? line.replacingOccurrences(of: "펫시터 · ", with: "펫시터가 ") : (s?.done ?? line))
+            for p in props where p.base == "pad" || p.base == "litterbox" {
+                fillFromState(p)
+                if s?.needs == p.base { SoundBank.shared.play(p.base == "pad" ? "rustle" : "kibble", on: p.entity, gain: -12) }
+            }
+        }
+        Store.save(family: fam, force: true)
+        SitterBox.clear(fam)
+        publish()
     }
 
     private func live(_ dt: Float) {

@@ -39,6 +39,9 @@ struct PhoneView: View {
         }
         .preferredColorScheme(.dark)
         .sheet(isPresented: $settings) { settingsSheet }
+        .sheet(isPresented: Binding(get: { m.showSitter }, set: { m.showSitter = $0 })) {
+            SitterView().presentationDetents([.medium, .large])
+        }
         .task {
             // 열어 둔 동안 1분마다 새로 (시간이 흐르면 상태도 바뀜)
             while !Task.isCancelled {
@@ -63,6 +66,18 @@ struct PhoneView: View {
         // ('우측으로 안 보여도 이어져 있어야지', 아이폰 앱 관례). 설정은 오른쪽 그대로
         HStack(spacing: 8) {
             if let p = m.pet, m.pets.count > 1 { petRow(p.id) } else { Spacer(minLength: 0) }
+            // 0.14.32 펫시터 (설정 옆, 같은 크기). 패드·모래가 다 찼으면 작은 점. 이름표 줄은 남는 폭에서 좌우로 밀어 봄(0.14.19 그대로)
+            if m.pet != nil {
+                Button { m.showSitter = true } label: {
+                    Image(systemName: "figure.wave").font(.title3).foregroundStyle(.secondary)
+                        .frame(width: 40, height: 40).background(.white.opacity(0.07), in: Circle())
+                        .overlay(alignment: .topTrailing) {
+                            if sitterDue { Circle().fill(.orange).frame(width: 10, height: 10).offset(x: -3, y: 3) }
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("펫시터")
+            }
             Button { settings = true } label: {
                 Image(systemName: "gearshape.fill").font(.title3).foregroundStyle(.secondary)
                     .frame(width: 40, height: 40).background(.white.opacity(0.07), in: Circle())
@@ -70,6 +85,11 @@ struct PhoneView: View {
             .buttonStyle(.plain)
         }
         .frame(height: 44)
+    }
+
+    /// 펫시터에게 부탁할 일이 있는지 (보이는 서비스 중 다 찬 것)
+    private var sitterDue: Bool {
+        Sitter.services.contains { s in (s.kind.map { m.kinds.contains($0) } ?? true) && Sitter.due(s, m.home) }
     }
 
     // MARK: 넘겨 보기 (0.13.44)

@@ -365,13 +365,14 @@ final class DogAnimator {
             p.q[J.neck] = p.q[J.neck] * Q.rx(dip * 0.55)
             p.q[J.head] = p.q[J.head] * Q.rx(dip * 0.45)
         }
-        pose = p
-        // 땅에 맞춤 (뛰는 동작은 그대로)
+        // 땅에 맞춤 (뛰는 동작은 그대로) — 0.14.32: 꼬리는 맞춤에서 빠지고, 바닥 밑으로 가면 바닥을 따라 눕힘 (DogData.tailRest)
         let (R, T, S) = D.fkAll(p, growth)
         if !airborne {
             let want = -D.lowest(R, T, S)
             lift += (want - lift) * min(1, dt * 14)
         }
+        D.tailRest(&p, growth, lift: lift)
+        pose = p
         var job = SkinJob()
         job.pose = p
         job.growth = growth

@@ -271,6 +271,7 @@ struct Household: Codable, Equatable {
     var snuffleOf: [String] = []                                     // 0.13.86: 숨긴 간식 종류 (강아지·고양이 간식 — 제 것만 찾아 먹음)
     var treatballOf: [String] = []                                   // 0.13.86: 공에 든 간식 종류
     var cans: [String: Int] = [:]                                    // 0.14.12: 뜯어 쓰는 한 통에 남은 번 (보관함 열쇠 → 번, inv 안에 듦)
+    var sitterDone: [String] = []                                    // 0.14.32: 이미 해 준 펫시터 부탁 (부탁 id, 최근 60개 — 두 번 하지 않게)
 
     init() {}
     init(from d: Decoder) throws {
@@ -285,6 +286,7 @@ struct Household: Codable, Equatable {
         fountain = g(.fountain, 0); snuffle = g(.snuffle, 0); treatball = g(.treatball, 0)
         snuffleAt = g(.snuffleAt, []); snuffleOf = g(.snuffleOf, []); treatballOf = g(.treatballOf, [])
         cans = g(.cans, [:])
+        sitterDone = g(.sitterDone, [])
     }
 
     func has(_ k: String) -> Bool { (inv[k] ?? 0) > 0 }
@@ -322,6 +324,8 @@ enum Josa {
     static func ga(_ name: String) -> String { batchim(name) ? "이가" : "가" }
     /// 을/를 (종 이름 등 부르는 말이 아닌 것)
     static func eul(_ w: String) -> String { batchim(w) ? "을" : "를" }
+    /// 이/가 (부르는 말이 아닌 것 — '패드가', '모래 화장실이')
+    static func iga(_ w: String) -> String { batchim(w) ? "이" : "가" }
 }
 
 struct PetState: Codable, Equatable {
@@ -476,6 +480,14 @@ struct PetState: Codable, Equatable {
     /// 0.14.29: 안 켠 동안 바닥에 본 볼일 (소변·대변 따로)과 바닥에 본 까닭 — 기록용
     struct AwayPotty: Sendable { var floorPee = 0, floorPoop = 0, why: [String] = [] }
 
+    /// 0.14.32 같은 팸·같은 15분이면 어느 기기에서 셈해도 같은 0~1 값 (안 켠 동안의 주사위 — 아이폰 알림 계획과 비전 따라잡기가 갈리지 않게)
+    static func det(_ id: String, _ t: Double) -> Float {
+        var h: UInt64 = 1469598103934665603
+        for b in (id + "|" + String(Int(t / 900))).utf8 { h = (h ^ UInt64(b)) &* 1099511628211 }
+        h ^= h >> 29; h = h &* 0xBF58476D1CE4E5B9; h ^= h >> 32
+        return Float(h % 1_000_000) / 1_000_000
+    }
+
     /// 앱을 안 켠 동안 흐른 시간을 따라잡음 (밥그릇·물그릇·패드가 있으면 알아서 먹고 싸고, 없으면 배고프고 실수함)
     @discardableResult
     mutating func catchUp(_ now: Double = Date().timeIntervalSince1970, risk: Bool = true) -> AwayPotty {
@@ -543,7 +555,8 @@ struct PetState: Codable, Equatable {
                 poopDue = false
                 // 0.14.29: 다 쓴 패드(남은 0번)가 깔린 채면 새 패드가 있을 때 먼저 갈아 끼움 — 전엔 남은 번 수가 0이면 갈아 끼우는 곳(쓴 뒤)에 닿지 못해
                 // 새 패드가 있어도 계속 바닥에 봤음
-                if kd != .cat, placed.contains("pad"), padUses == 0, padTears == 0, use("pad") { padUses = 3 }
+                // 0.14.32 (형선님 12/20 결정): 안 켠 동안 다 찬 패드를 저절로 갈지 않음 — 갈기는 아이폰 펫시터에게 부탁 (Sitter).
+                // 0.14.29 의 '다 쓴 패드면 새 패드로 먼저 갊'은 뺌
                 var why = ""
                 if kd == .cat {
                     // 고양이: 깨끗한 모래 화장실이 있으면 거기, 없거나 더러우면 바닥에 실수 (패드는 쓰지 않음)
@@ -553,12 +566,13 @@ struct PetState: Codable, Equatable {
                     // 0.14.29 (형선님: '훈련만큼'): 안 켠 동안도 공간에서와 같은 규칙 — 400일 전 강아지는 배변 훈련만큼(훈련 0 이면 4번에 1번) 패드로,
                     // 패드에 볼 때마다 훈련 +0.06 (Dog.pottyStep 과 같음). 전엔 안 켠 동안만 늘 패드를 써서 두 때가 앞뒤가 안 맞았음
                     let padP: Float = ag > 400 ? 1 : 0.25 + 0.75 * train
-                    if Float.random(in: 0...1) < padP {
-                        padUses -= 1; if padUses == 0, use("pad") { padUses = 3 }
+                    // 0.14.32: 주사위 대신 팸·시각으로 정해지는 값 — 아이폰(알림 계획)과 비전(따라잡기)이 같은 답을 냄 (PetState.det)
+                    if PetState.det(id, t) < padP {
+                        padUses -= 1
                         train = min(1, train + 0.06)
                     } else { why = String(format: "배변 훈련 %ld%%라 패드에 안 감", Int(train * 100)) }
                 }
-                else { why = !placed.contains("pad") ? "패드 안 깔아 둠" : (padTears > 0 ? "패드 뜯김" : "패드 다 씀 · 새 패드 없음") }
+                else { why = !placed.contains("pad") ? "패드 안 깔아 둠" : (padTears > 0 ? "패드 뜯김" : "패드 다 씀") }
                 if !why.isEmpty {
                     if poopNow { poops = min(3, poops + 1); out.floorPoop += 1 } else { out.floorPee += 1 }
                     clean = PetState.clamp(clean - 0.05)
@@ -645,10 +659,23 @@ struct Family: Codable, Equatable {
 
     /// 공간에 나와 있지 않은 동안 흐른 시간: 팸마다 셈하되 패드·똥·패드 재고는 함께 씀
     /// risk: 병이 생길 수 있음(확률) — 아이폰은 끔 (0.13.65: 폰마다 따로 주사위를 굴려 한 폰만 '아픈 것 같아요'를 울렸음)
+    /// 0.14.32 sitter: 아이폰에서 펫시터에게 부탁한 일 — 부탁한 때에 맞춰 그때까지 따라잡은 뒤 함(패드를 갈았으면 그 뒤로는 새 패드).
+    /// 이미 한 부탁(home.sitterDone)은 건너뜀. 지금보다 뒤의 때가 적힌 부탁은 지금 함
     @discardableResult
-    mutating func catchUp(_ now: Double = Date().timeIntervalSince1970, except: Set<String> = [], risk: Bool = true) -> [String] {
+    mutating func catchUp(_ now: Double = Date().timeIntervalSince1970, except: Set<String> = [], risk: Bool = true, sitter: [Sitter.Request] = []) -> [String] {
         var notes: [String] = []
-        for i in pets.indices where !except.contains(pets[i].id) {
+        for r in sitter.filter({ !home.sitterDone.contains($0.id) }).sorted(by: { $0.at < $1.at }) {
+            notes += catchUpPets(min(r.at, now), except: except, risk: risk)
+            notes.append(Sitter.apply(r, to: &self))
+        }
+        notes += catchUpPets(now, except: except, risk: risk)
+        return notes
+    }
+
+    private mutating func catchUpPets(_ now: Double, except: Set<String>, risk: Bool) -> [String] {
+        var notes: [String] = []
+        // 0.14.32: 이미 그 뒤까지 셈한 팸은 건너뜀 (전엔 앞선 때를 주면 lastSim 이 뒤로 돌아가 같은 시간을 두 번 셈할 수 있었음)
+        for i in pets.indices where !except.contains(pets[i].id) && pets[i].lastSim < now {
             var v = pets[i].with(home)
             let before = home.poops
             let hours = (now - pets[i].lastSim) / 3600
@@ -809,6 +836,57 @@ enum CloudPet {
     }
 }
 
+/// 0.14.32 펫시터 부탁 전달: 아이폰이 부탁 한 건을 키-값 저장소에 따로(af.sitter.<id>) 올림 — 가족 상태 전체를 덮어쓰지 않으므로
+/// 비전이 그 사이 저장해도 부탁이 사라지지 않음. 비전은 따라잡을 때 부탁한 때에 맞춰 반영(Family.catchUp sitter:)하고, 저장한 뒤 그 키를 지움.
+/// 이 폰이 보낸 것은 폰에도 따로 둠(mine) — 키-값이 늦게 돌아와도 화면·알림이 바로 맞게, 비전이 반영한 것(sitterDone)을 보면 지움
+enum SitterBox {
+    static let prefix = "af.sitter."
+    private static var kv: NSUbiquitousKeyValueStore { .default }
+    private static let mineKey = "af.sitter.mine"
+
+    /// 아이폰: 부탁 보내기
+    static func send(_ r: Sitter.Request) {
+        guard let d = try? JSONEncoder().encode(r) else { return }
+        kv.set(d, forKey: prefix + r.id)
+        kv.synchronize()
+        mine = mine + [r]
+    }
+
+    /// 키-값 저장소에 와 있는 부탁 (때 순서)
+    static func inbox() -> [Sitter.Request] {
+        kv.dictionaryRepresentation.compactMap { k, v -> Sitter.Request? in
+            guard k.hasPrefix(prefix), let d = v as? Foundation.Data else { return nil }
+            return try? JSONDecoder().decode(Sitter.Request.self, from: d)
+        }.sorted { $0.at < $1.at }
+    }
+
+    /// 이 폰이 보낸 부탁 (아직 비전이 반영했다는 소식이 안 온 것)
+    static var mine: [Sitter.Request] {
+        get { UserDefaults.standard.data(forKey: mineKey).flatMap { try? JSONDecoder().decode([Sitter.Request].self, from: $0) } ?? [] }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: mineKey) }
+    }
+
+    /// 아직 반영 안 된 부탁 모두 (키-값 + 이 폰 것, 겹치면 하나)
+    static func pending(_ f: Family) -> [Sitter.Request] {
+        var seen = Set<String>()
+        return (inbox() + mine).filter { !f.home.sitterDone.contains($0.id) && seen.insert($0.id).inserted }.sorted { $0.at < $1.at }
+    }
+
+    /// 비전: 저장한 뒤 반영한 부탁의 키를 지움
+    static func clear(_ f: Family) {
+        var any = false
+        for r in inbox() where f.home.sitterDone.contains(r.id) { kv.removeObject(forKey: prefix + r.id); any = true }
+        if any { kv.synchronize() }
+    }
+
+    /// 아이폰: 비전이 반영했다는 소식(sitterDone)이 온 것·사흘 지난 것은 이 폰 목록에서 뺌
+    static func prune(_ f: Family) {
+        let now = Date().timeIntervalSince1970
+        let keep = mine.filter { !f.home.sitterDone.contains($0.id) && now - $0.at < 3 * 86400 }
+        if keep.count != mine.count { mine = keep }
+    }
+}
+
 /// 저장: 앱 지원 폴더의 family.json (업데이트해도 그대로 — 항목이 늘어도 예전 파일을 읽음) + 아이클라우드.
 /// 0.10.14 까지의 pet.json(한 마리)은 처음 읽을 때 가족으로 옮김
 enum Store {
@@ -883,6 +961,93 @@ enum Store {
     static func saveFinal(family f: Family) {
         save(family: f, force: true)
         NSUbiquitousKeyValueStore.default.synchronize()
+    }
+}
+
+// MARK: - 펫시터 (0.14.32)
+/// 형선님 12/20: 패드·모래가 다 차면 아이폰에 알림 → 아이폰 펫시터 화면에서 갈아 달라고 부탁(포인트가 듦) → 비전이 그 때에 맞춰 반영.
+/// 안 켠 동안 저절로 갈지 않음. 보관함에 여분이 없거나 포인트가 모자라면 부탁할 수 없음(그대로 두면 바닥에 볼일).
+///
+/// 서비스 표 하나: 새 서비스는 services 에 한 줄 + apply 의 한 갈래만 더하면 아이폰 화면(목록·단추·막힌 까닭)·전달·비전 반영·자동 검사(SitterTests)가 따라옴.
+/// 값 (0.14.32, 1분 = 5P 기준): 패드 갈기 30P (6분 놀이 값, 패드 한 장 값 10P 의 세 배) · 모래 갈기 40P (모래 한 포 40P 와 같음) — 부탁 값은 물건 값과 따로,
+/// 물건(패드 한 장·모래 한 포)은 보관함에서 씀
+enum Sitter {
+    struct Service: Identifiable, Sendable {
+        let id: String
+        let title: String
+        let icon: String              // SF Symbol
+        let cost: Int                 // 포인트
+        let note: String              // 무엇을 해 주는지
+        let done: String              // 해 준 뒤 알림
+        let supply: String?           // 보관함에서 쓰는 물건 (없으면 nil)
+        let unit: String              // 그 물건 셈 단위
+        let needs: String?            // 꺼내 두어야 하는 물건 (패드·모래 화장실)
+        let kind: Kind?               // 이 종류 팸이 있어야 보임 (nil = 늘)
+    }
+    static let services: [Service] = [
+        Service(id: "pad", title: "패드 갈기", icon: "square.stack.fill", cost: 30, note: "다 쓴 패드를 걷고 보관함의 새 패드를 깔아요",
+                done: "펫시터가 패드를 새로 깔았어요", supply: "pad", unit: "장", needs: "pad", kind: .dog),
+        Service(id: "litter", title: "모래 갈기", icon: "aqi.medium", cost: 40, note: "더러운 모래를 버리고 보관함의 새 모래를 부어요",
+                done: "펫시터가 모래를 새로 부었어요", supply: "litter", unit: "포", needs: "litterbox", kind: .cat),
+    ]
+    static func service(_ id: String) -> Service? { services.first { $0.id == id } }
+
+    /// 부탁 한 건 (아이폰 → 아이클라우드 키-값 → 비전). id 로 한 번만 함
+    struct Request: Codable, Equatable, Sendable {
+        let id: String
+        let service: String
+        let at: Double
+    }
+
+    /// 지금 부탁할 수 없는 까닭 (nil = 부탁할 수 있음)
+    static func blocked(_ s: Service, _ f: Family, together: Bool, owner: Bool) -> String? {
+        if !owner { return "가족이 나눠 준 소식에서는 부탁할 수 없어요" }
+        if together { return "비전에서 함께하는 중이에요 · 직접 갈아 주세요" }
+        if let n = s.needs, !f.home.placed.contains(n) { return "\(Catalog.item(n)?.name ?? n)\(Josa.eul(Catalog.item(n)?.name ?? n)) 꺼내 둔 곳이 없어요" }
+        if let sp = s.supply, f.home.count(sp) == 0 { return "보관함에 \(Catalog.item(sp)?.name ?? sp)\(Josa.iga(Catalog.item(sp)?.name ?? sp)) 없어요 · 상점에서 미리 사 두세요" }
+        if f.home.points < s.cost { return "포인트가 모자라요 (\(s.cost)P 필요)" }
+        return nil
+    }
+
+    /// 화면에 보일 지금 상태 한 줄 (남은 번·보관함 여분) — 새 서비스는 여기 한 갈래
+    static func status(_ s: Service, _ h: Household) -> String {
+        var a: String
+        switch s.id {
+        case "pad": a = !h.placed.contains("pad") ? "패드를 깔아 두지 않았어요" : (h.padTears > 0 ? "깔린 패드가 뜯겼어요" : "남은 \(h.padUses)번 / 3번")
+        case "litter": a = !h.placed.contains("litterbox") ? "화장실을 꺼내 두지 않았어요" : "남은 \(h.litterUses)번 / \(Catalog.litterPer)번"
+        default: a = ""
+        }
+        if let sp = s.supply { a += (a.isEmpty ? "" : " · ") + "보관함 \(h.count(sp))\(s.unit)" }
+        return a
+    }
+
+    /// 지금 갈아야 하는지 (다 찼거나 못 쓰게 됨) — 화면에서 눈에 띄게
+    static func due(_ s: Service, _ h: Household) -> Bool {
+        switch s.id {
+        case "pad": return h.placed.contains("pad") && (h.padUses == 0 || h.padTears > 0)
+        case "litter": return h.placed.contains("litterbox") && h.litterUses == 0
+        default: return false
+        }
+    }
+
+    /// 부탁을 함: 보관함 물건 하나·포인트를 쓰고 그 물건을 새것으로. 할 수 없으면(그 사이 여분·포인트가 없어짐) 하지 않음. 반환: 기록 한 줄
+    static func apply(_ r: Request, to f: inout Family) -> String {
+        f.home.sitterDone.append(r.id)
+        if f.home.sitterDone.count > 60 { f.home.sitterDone.removeFirst(f.home.sitterDone.count - 60) }
+        guard let s = service(r.service) else { return "펫시터 · 모르는 부탁 '\(r.service)'" }
+        if let n = s.needs, !f.home.placed.contains(n) { return "펫시터 · \(s.title) 못 함 (꺼내 둔 곳 없음)" }
+        guard f.home.points >= s.cost else { return "펫시터 · \(s.title) 못 함 (포인트 모자람)" }
+        if let sp = s.supply { guard f.home.use(sp) else { return "펫시터 · \(s.title) 못 함 (보관함에 없음)" } }
+        f.home.points -= s.cost
+        switch s.id {
+        case "pad":
+            f.home.padUses = 3; f.home.padTears = 0; f.home.padLaidAt = r.at
+        case "litter":
+            f.home.litterUses = Catalog.litterPer
+        default: break
+        }
+        for i in f.pets.indices { f.pets[i].padUses = f.home.padUses; f.pets[i].litterUses = f.home.litterUses; f.pets[i].points = f.home.points }
+        return "펫시터 · \(s.title) (−\(s.cost)P)"
     }
 }
 

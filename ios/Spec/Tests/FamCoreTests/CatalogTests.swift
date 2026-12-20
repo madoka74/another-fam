@@ -77,16 +77,18 @@ final class CatalogTests: XCTestCase {
         XCTAssertEqual(PetState().with(b.home).padTears, 1, "팸 상태 문구도 뜯긴 패드를 앎")
     }
 
-    /// [0.14.29] 다 쓴 패드(남은 0번)에 새 패드가 보관함에 있으면 안 켠 동안 갈아 끼우고 씀 — 전엔 바닥에 봤음
-    func testAwayReplacesUsedUpPad() {
+    /// [0.14.32] 형선님 12/20 결정: 안 켠 동안 다 쓴 패드를 저절로 갈지 않음 (0.14.29 의 자동 갈기 뺌) — 보관함에 새 패드가 있어도 바닥에 봄.
+    /// 갈기는 아이폰 펫시터에게 부탁 (SitterTests)
+    func testAwayDoesNotReplaceUsedUpPad() {
         var f = Family()
         var p = PetState()
         p.born = 1_000_000 - 200 * 86400; p.lastSim = 1_000_000; p.potty = 0.13; p.asleep = false; p.train = 1
         f.pets = [p]
         f.home.padUses = 0; f.home.placed = ["pad"]; f.home.inv["pad"] = 2
-        f.catchUp(1_000_000 + 1800, risk: false)
-        XCTAssertEqual(f.home.padUses, 2, "새 패드로 갈고 한 번 씀")
-        XCTAssertEqual(f.home.inv["pad"], 1, "보관함 패드 하나 씀")
+        let notes = f.catchUp(1_000_000 + 1800, risk: false)
+        XCTAssertEqual(f.home.padUses, 0, "저절로 갈지 않음")
+        XCTAssertEqual(f.home.inv["pad"], 2, "보관함 패드 그대로")
+        XCTAssertTrue(notes.joined().contains("패드 다 씀"), "\(notes)")
     }
 
     /// [0.13.91] 쉬는 곳·먹는 곳에는 볼일을 보지 않음 — 쿠션 위에 쌌음. 잠자리로 쓰는 살림은 모두 이 목록에 있어야, 볼일 보는 곳(패드·화장실)은 없어야

@@ -242,14 +242,87 @@ final class DogData: @unchecked Sendable {
             var best = 0, bw0: Float = -1
             for k in 0..<4 where bw[v * 4 + k] > bw0 { bw0 = bw[v * 4 + k]; best = Int(bi[v * 4 + k]) }
             let earX = best >= J.count && best - J.count < extras.count && !extras[best - J.count].mid
-            if !(best >= J.FL0 && best <= J.HR2) && best != J.earL && best != J.earR && !earX { g.append(v) }
+            // 0.14.32: 꼬리 점도 뺌 — 꼬리는 바닥에 닿으면 바닥을 따라 눕고(tailRest) 몸을 들어 올리지 않음. 전엔 닥스훈트처럼 꼬리가 길고
+            // 뒤로 곧게 뻗은 종이 앉으면(말티즈 동작: 몸을 35° 세움) 꼬리 끝이 바닥 밑 9cm 로 가서, 그만큼 몸 전체를 들어 올려 네 발이 7cm 떴음(공중부양).
+            // 말티즈는 꼬리가 등 위로 말려 있어 드러나지 않았음
+            let tailX = best < J.count ? group[best] == 4 : (best - J.count < extras.count && extras[best - J.count].group == 4)
+            if !(best >= J.FL0 && best <= J.HR2) && best != J.earL && best != J.earR && !earX && !tailX { g.append(v) }
             v += step
         }
         self.ground = g
+        // 꼬리 끝(쉬는 자세)과 꼬리 굵기 반지름: 꼬리 마디 뼈에 붙은 점들로 잼 — 종마다 따로 적은 값 없음
+        let tails = [J.tail1, J.tail2, J.tail3, J.tail4]
+        var tip = rest[J.tail4], far: Float = 0
+        var radii: [Float] = []
+        for v in 0..<nv {
+            var best = 0, bw0: Float = -1
+            for k in 0..<4 where bw[v * 4 + k] > bw0 { bw0 = bw[v * 4 + k]; best = Int(bi[v * 4 + k]) }
+            guard let ti = tails.firstIndex(of: best) else { continue }
+            if best == J.tail4 {
+                let d = simd_distance(pos[v], rest[J.tail3])
+                if d > far { far = d; tip = pos[v] }
+            }
+            if ti + 1 < tails.count {
+                let a = rest[best], b = rest[tails[ti + 1]], ab = b - a
+                let t = max(0, min(1, simd_dot(pos[v] - a, ab) / max(1e-8, simd_dot(ab, ab))))
+                radii.append(simd_distance(pos[v], a + ab * t))
+            }
+        }
+        radii.sort()
+        self.tailTip = tip
+        self.tailR = radii.isEmpty ? 0.008 : max(0.003, min(0.03, radii[radii.count * 3 / 4]))
     }
 
-    /// 땅에 닿는지 볼 겉면 점들
+    /// 0.14.32 앱 땅 맞춤(DogAnimator)과 같은 셈을 한 장에: 몸 맞춤(lowest) → 꼬리 눕히기(tailRest) → 발바닥 넷 높이·꼬리(둘째 마디~끝) 가장 낮은 곳.
+    /// 자동 검사가 모든 종·모든 동작에서 '몸이 떠 있음'·'꼬리가 바닥 속'을 봄 (FamSimTests.testBodyOnGroundAllBreeds). 성견 단위
+    func groundFit(_ p0: Pose, _ gr: Growth) -> (paws: [Float], tail: Float) {
+        var p = p0
+        let (R, T, S) = fkAll(p, gr)
+        let lift = -lowest(R, T, S)
+        tailRest(&p, gr, lift: lift)
+        let (R2, T2, S2) = fk(p, gr, lift: lift)
+        var paws: [Float] = []
+        for (k, j) in J.paws.enumerated() { paws.append((T2[j] + R2[j] * ((k < 2 ? pawFront : pawHind) * S2[j])).y) }
+        var tail = min(T2[J.tail2].y, T2[J.tail3].y, T2[J.tail4].y)
+        tail = min(tail, (T2[J.tail4] + R2[J.tail4] * ((tailTip - rest[J.tail4]) * S2[J.tail4])).y)
+        return (paws, tail)
+    }
+
+    /// 땅에 닿는지 볼 겉면 점들 (다리·귀·꼬리 점은 뺌)
     let ground: [Int]
+    /// 0.14.32 꼬리 끝 (쉬는 자세, 꼬리 마지막 마디 뼈 점 가운데 가장 먼 점) · 꼬리 굵기 반지름 (성견 단위)
+    let tailTip: SIMD3<Float>
+    let tailR: Float
+
+    /// 0.14.32 꼬리가 바닥(이 팸 자리의 땅 높이 0) 밑으로 들어가면, 꼬리 마디를 뿌리부터 차례로 위로 접어 바닥 위에 눕힘.
+    /// 몸 맞춤(lowest)에서 꼬리를 빼므로 꼬리는 몸을 들어 올리지 않고 바닥을 따라 늘어짐 — 실제 개·고양이가 앉거나 엎드릴 때처럼.
+    /// 마디마다 그 마디 끝(다음 마디 또는 꼬리 끝)이 바닥 위 반지름 높이에 오도록, 지금 뻗은 옆 방향은 그대로 두고 위아래로만 돌림. 바꿨으면 true
+    @discardableResult
+    func tailRest(_ p: inout Pose, _ gr: Growth, lift: Float) -> Bool {
+        let chain = [J.tail1, J.tail2, J.tail3, J.tail4]
+        var changed = false
+        var (R, T, S) = fk(p, gr, lift: lift)               // 바꾼 뒤에만 다시 셈 (대부분의 장면은 꼬리가 바닥 위라 한 번)
+        for (i, j) in chain.enumerated() {
+            if changed { (R, T, S) = fk(p, gr, lift: lift) }
+            let end: SIMD3<Float> = i + 1 < chain.count ? T[chain[i + 1]] : T[j] + R[j] * ((tailTip - rest[j]) * S[j])
+            let floorY = tailR * S[j].y
+            guard end.y < floorY - 0.002 else { continue }
+            let v = end - T[j]
+            let len = simd_length(v)
+            guard len > 1e-5 else { continue }
+            let ty = min(len, max(-len, floorY - T[j].y))
+            var h = SIMD2<Float>(v.x, v.z)
+            let hl = simd_length(h)
+            h = hl > 1e-6 ? h / hl : SIMD2<Float>(0, -1)
+            let nh = (max(0, len * len - ty * ty)).squareRoot()
+            let nv = SIMD3<Float>(h.x * nh, ty, h.y * nh)
+            let w = simd_quatf(from: v / len, to: nv / len)
+            let qp = parent[j] >= 0 ? simd_quatf(R[parent[j]]) : Q.id
+            p.q[j] = simd_normalize((qp.inverse * w * qp) * p.q[j])
+            changed = true
+        }
+        return changed
+    }
     /// 품종 빛깔·얼굴 값 (0.14.16, 파일에 없으면 빈 값 = 종류 기본)
     private(set) var paint = DogPaint()
 

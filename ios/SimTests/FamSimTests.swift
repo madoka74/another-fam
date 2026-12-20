@@ -671,6 +671,40 @@ final class FamSimTests: XCTestCase {
         s.simEnd()
     }
 
+    /// 0.14.32 몸 꼴 검사 (형선님 12/20 '닥스훈트만 유독 공중부양'): 모든 종·모든 몸 동작을 앱과 같은 땅 맞춤(DogData.groundFit)으로 셈해,
+    /// 같은 종류의 기본 모델(말티즈·페르시안 — 동작을 만든 몸)이 두 발 넘게 디딘 장면에서 이 종의 발이 모두 4cm 넘게 떠 있으면(몸 전체가 뜸) 실패,
+    /// 꼬리(둘째 마디~끝)가 바닥 속 1cm 넘게 들어가도 실패. 원인이었던 것: 길게 뒤로 뻗은 꼬리가 앉을 때 바닥 밑으로 가 몸 전체를 들어 올림.
+    /// 새 종은 Breeds.all 에 넣기만 하면 이 검사에 들어감 (종마다 따로 둔 값 없음)
+    func testBodyOnGroundAllBreeds() throws {
+        var fails: [String] = []
+        var lines: [String] = []
+        for b in Breeds.all {
+            guard let D = DogData.of(b) else { fails.append("\(b.id): 모델을 못 읽음"); continue }
+            guard let bb = Breeds.all.first(where: { $0.kind == b.kind && $0.modelFile == nil }), let B = DogData.of(bb) else { continue }
+            let gr = Growth.at(800, D.kind, look: D.look), gb = Growth.at(800, B.kind, look: B.look)
+            var hover: Float = 0, hoverAt = "-", tailLow: Float = 0, tailAt = "-", frames = 0
+            for (name, c) in D.clips.sorted(by: { $0.key < $1.key }) where !c.mask && c.tag != "jump" {
+                guard let cb = B.clips[name], !cb.mask else { continue }
+                for f in Swift.stride(from: 0, to: min(c.n, cb.n), by: 2) {
+                    let t = Float(f) / c.fps
+                    let rb = B.groundFit(B.sample(cb, t), gb)
+                    let r = D.groundFit(D.sample(c, t), gr)
+                    frames += 1
+                    if r.tail < tailLow { tailLow = r.tail; tailAt = "\(name)@\(f)" }
+                    guard rb.paws.filter({ $0 < 0.01 }).count >= 2 else { continue }
+                    let h = r.paws.min() ?? 0
+                    if h > hover { hover = h; hoverAt = "\(name)@\(f)" }
+                }
+            }
+            lines.append(String(format: "%@ 뜸 %.1fcm(%@) 꼬리 %.1fcm(%@) %ld장", b.id, hover * 100, hoverAt, tailLow * 100, tailAt, frames))
+            if hover > 0.04 { fails.append(String(format: "%@: %@ 에서 네 발이 모두 %.1fcm 떠 있음 (기본 모델은 디딤)", b.id, hoverAt, hover * 100)) }
+            if tailLow < -0.01 { fails.append(String(format: "%@: %@ 에서 꼬리가 바닥 속 %.1fcm", b.id, tailAt, -tailLow * 100)) }
+            if frames == 0 { fails.append("\(b.id): 견줄 동작이 없음") }
+        }
+        print("SIMGROUND " + lines.joined(separator: " · "))
+        XCTAssertTrue(fails.isEmpty, fails.joined(separator: "\n"))
+    }
+
     /// 0.14.11 시간 흐름 시험: 꺼내 둔 밥그릇·물그릇·흐르는 물그릇·패드·모래 화장실이 있는 집에서 12시간을 앞당겨 셈(안 켠 동안·공간이 멈춘 동안과
     /// 같은 Family.catchUp). 그릇이 시간만큼 줄고, 흐르는 물그릇도 쓰고, 화장실도 쓰는지 — '반나절 뒤에 봐도 물이 그대로' 같은 것을 막음
     func testTimeLapse12h() {
@@ -678,7 +712,8 @@ final class FamSimTests: XCTestCase {
         let start = cal.date(bySettingHour: 9, minute: 0, second: 0, of: Date())!.timeIntervalSince1970
         var f = FamSimTests.family(now: start)
         f.home.placed = ["bowl_food", "bowl_water", "fountain", "pad", "litterbox"]
-        f.home.fountain = 1; f.home.padUses = 3; f.home.litterUses = 20
+        // 0.14.32: 안 켠 동안 다 쓴 패드를 저절로 갈지 않음(갈기는 아이폰 펫시터 — SitterTests) — 이 시험은 '바닥에 안 쌈'을 보려고 패드가 모자라지 않게 둠
+        f.home.fountain = 1; f.home.padUses = 40; f.home.litterUses = 20
         f.home.inv["pad"] = 10
         // 0.14.29: 안 켠 동안도 배변 훈련만큼 패드로 가므로(형선님 '훈련만큼') 이 시험의 강아지는 훈련을 다 마친 것으로 — 그래야 '바닥에 안 쌈'을 봄
         for i in f.pets.indices { f.pets[i].foodBowl = 1; f.pets[i].waterBowl = 1; f.pets[i].lastSim = start; f.pets[i].together = false; f.pets[i].train = 1 }

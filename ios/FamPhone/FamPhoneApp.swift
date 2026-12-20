@@ -27,9 +27,10 @@ struct FamPhoneApp: App {
 }
 
 /// 클라우드킷 조용한 푸시: 비전 앱이 상태를 올리면 iOS 가 이 앱을 백그라운드에서 깨움 → 새 상태로 알림을 다시 맞춤 (0.8.0)
-final class PhoneDelegate: NSObject, UIApplicationDelegate {
+final class PhoneDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         application.registerForRemoteNotifications()
+        UNUserNotificationCenter.current().delegate = self
         Task { await CloudSync.subscribe(); await CloudSync.subscribeShared() }
         return true
     }
@@ -38,6 +39,13 @@ final class PhoneDelegate: NSObject, UIApplicationDelegate {
         // 주인 폰은 내 구역, 가족 폰은 공유 받은 구역이 바뀌어 깨어남 (update 가 둘 다 읽음)
         await PhoneModel.shared.update()
         return await MainActor.run { PhoneModel.shared.pets.isEmpty } ? .noData : .newData
+    }
+
+    /// 0.14.32: 패드·모래 다 참 알림을 누르면 펫시터 화면을 엶
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let open = response.notification.request.content.userInfo["open"] as? String
+        guard open == "sitter" else { return }
+        await MainActor.run { PhoneModel.shared.showSitter = true }
     }
 
     /// 가족 초대 링크를 열면 이 장면 대리자가 받음 (0.13.37)
@@ -100,6 +108,15 @@ final class PhoneModel {
     private var seen: [String: Double] = [:]          // 팸마다 비전 앱이 마지막으로 셈한 때
     var seenAt: Double { pet.map { seen[$0.id] ?? 0 } ?? 0 }
     var upcoming: [PlannedAlert] = []
+    /// 0.14.32 펫시터: 지금 시각까지 따라잡은 가족 살림 (아직 비전이 반영하지 않은 부탁도 넣어 셈 — 누르자마자 포인트·패드가 바뀌어 보이게)
+    var home = Household()
+    /// 우리 집에 강아지·고양이가 있는지 (펫시터 서비스 보이기)
+    var kinds: Set<Kind> = []
+    /// 방금 펫시터에게 부탁한 것 (화면 효과용 — 서비스 id 와 누른 때)
+    var sitterJust: (id: String, at: Double)?
+    /// 펫시터 화면 열기 (위 단추·알림 누르기)
+    var showSitter = false
+    @ObservationIgnored private var lastFam: Family?
     var allowed: Bool?
     var night: Bool = UserDefaults.standard.bool(forKey: "af.night") {
         didSet { UserDefaults.standard.set(night, forKey: "af.night"); refresh() }
@@ -204,14 +221,21 @@ final class PhoneModel {
         guard let fam = fresh, !fam.pets.isEmpty else {
             pets = []
             upcoming = []
+            lastFam = nil
             return
         }
         var list: [PetState] = []
         var plan: [PlannedAlert] = []
         let t0 = Date().timeIntervalSince1970
-        // 지금까지 따라잡기 (팸마다, 패드·똥은 가족이 함께 씀 — 0.11.0)
+        // 0.14.32 펫시터: 비전이 아직 반영하지 않은 부탁 (내 소식일 때만 — 가족이 나눠 준 소식엔 부탁할 수 없음)
+        if source == .own { SitterBox.prune(fam) }
+        let asks = source == .own ? SitterBox.pending(fam) : []
+        // 지금까지 따라잡기 (팸마다, 패드·똥은 가족이 함께 씀 — 0.11.0). 부탁은 부탁한 때에 맞춰 (비전과 같은 계산)
         var caught = fam
-        caught.catchUp(t0, risk: false)
+        caught.catchUp(t0, risk: false, sitter: asks.filter { $0.at <= t0 })
+        lastFam = fam
+        home = caught.home
+        kinds = Set(fam.pets.map { $0.breed.kind })
         for saved in fam.pets {
             seen[saved.id] = saved.lastSim
             guard let c = caught.pet(saved.id) else { continue }
@@ -224,6 +248,10 @@ final class PhoneModel {
             // 0.13.65: 소식 그대로(그 소식이 셈한 때부터) 앞으로를 셈 — 같은 소식을 받은 폰은 언제 다시 셈해도 같은 알림 (지난 것은 뺌)
             plan += Forecast.plan(from: fam.view(saved), now: t0, night: night, quietUntil: quiet).map { var a = $0; a.pet = saved.id; a.name = saved.name; return a }
         }
+        // 0.14.32: 패드·모래가 다 찼을 때 알림은 가족 살림 하나로 (팸마다 따로 셈하면 함께 쓰는 패드를 저마다 따로 써서 때가 어긋났음).
+        // 함께하는 중이거나 막 나왔으면 쉬었다가 (팸 알림과 같은 규칙)
+        let quietHome = fam.pets.map { $0.together ? $0.lastSim + 2 * 3600 : (t0 - $0.lastSim < 1800 ? $0.lastSim + 1800 : 0) }.max() ?? 0
+        plan += Forecast.household(from: fam, sitter: asks, now: t0, night: night, quietUntil: quietHome)
         pets = list
         if !list.contains(where: { $0.id == sel }) { sel = fam.active.isEmpty ? list[0].id : fam.active }
         clock = t0
@@ -245,9 +273,33 @@ final class PhoneModel {
             c.body = a.text
             c.sound = .default
             c.threadIdentifier = "pet." + a.pet
+            if a.pet == Forecast.homeKey { c.userInfo = ["open": "sitter"] }          // 0.14.32: 누르면 펫시터 화면
             let trig = UNTimeIntervalNotificationTrigger(timeInterval: max(5, a.at - t0), repeats: false)
             try? await center.add(UNNotificationRequest(identifier: "af.\(a.pet).\(a.kind).\(i)", content: c, trigger: trig))
         }
+    }
+}
+
+extension PhoneModel {
+    /// 0.14.32 펫시터에게 부탁할 수 없는 까닭 (nil = 부탁할 수 있음) — 화면 단추와 같은 셈
+    func sitterBlocked(_ s: Sitter.Service) -> String? {
+        guard var f = lastFam else { return "아직 비전 프로 소식이 없어요" }
+        f.home = home
+        let together = pets.contains { togetherNow($0) }
+        return Sitter.blocked(s, f, together: together, owner: source == .own)
+    }
+
+    /// 펫시터에게 부탁: 키-값 저장소로 비전에 보내고(비전이 부탁한 때에 맞춰 반영), 이 폰 화면·알림은 바로 새것으로
+    @discardableResult
+    func askSitter(_ s: Sitter.Service) -> Bool {
+        guard sitterBlocked(s) == nil else { return false }
+        let r = Sitter.Request(id: UUID().uuidString, service: s.id, at: Date().timeIntervalSince1970)
+        SitterBox.send(r)
+        sitterJust = (s.id, r.at)
+        // 화면은 바로 새것으로 (새로 셈하기 전에 또 눌려 두 번 부탁되지 않게)
+        if var f = lastFam { f.home = home; _ = Sitter.apply(r, to: &f); home = f.home }
+        Task { await update() }
+        return true
     }
 }
 
@@ -255,7 +307,8 @@ final class PhoneModel {
 /// 처음 그렇게 될 때 알리고, 그대로 두면 몇 시간마다 다시(점점 간절하게) 알림 — 0.9 까지는 종류마다 처음 한 번만 울려,
 /// 새벽에 밥을 준 뒤 오후까지 알림이 하나뿐이었음. 비전 앱이 새 상태를 올릴 때마다 처음부터 다시 셈
 enum Forecast {
-    static let kinds = ["food", "water", "fun", "love", "mess", "potty", "health", "care"]
+    // 0.14.32: 패드·모래 다 참('potty')은 팸마다가 아니라 가족 살림으로 (household)
+    static let kinds = ["food", "water", "fun", "love", "mess", "health", "care"]
     /// 다시 알리는 간격 (시간)
     private static let again: [String: Double] = ["food": 3, "water": 3, "fun": 4, "love": 4, "mess": 3, "potty": 5, "health": 6, "care": 12]
     private static let maxAgain = 3
@@ -389,6 +442,49 @@ enum Forecast {
             if res.count >= 48 { break }
         }
         return res
+    }
+
+    /// 가족 살림 알림의 이름표 (PlannedAlert.pet)
+    static let homeKey = "home"
+
+    /// 0.14.32 (형선님 12/20 '때맞춰 알림이 와야'): 패드·모래가 다 차는 때를 가족 살림 하나로 셈 — 함께 쓰는 패드를 모든 팸이 같이 쓰는 대로
+    /// (Family.catchUp, 비전과 같은 계산 · 안 켠 동안의 주사위도 같은 값 PetState.det). 아직 반영 안 된 펫시터 부탁은 그 때에 넣어 셈.
+    /// 다 차면 알리고, 그대로면 5시간마다 두 번 더. 보관함에 여분이 없으면 '미리 사 두세요'
+    static func household(from fam: Family, sitter: [Sitter.Request], now: Double, night: Bool, quietUntil: Double) -> [PlannedAlert] {
+        let dogs = fam.pets.contains { $0.breed.kind != .cat }, cats = fam.pets.contains { $0.breed.kind == .cat }
+        guard dogs || cats else { return [] }
+        var f = fam
+        var t = fam.pets.map(\.lastSim).min() ?? now
+        if now - t > 48 * 3600 { t += floor((now - 36 * 3600 - t) / 86400) * 86400; f.catchUp(t, risk: false, sitter: sitter.filter { $0.at <= t }) }
+        let start = t, end = now + 30 * 3600
+        let base = homeKey + "|" + String(Int(fam.pets.map(\.lastSim).max() ?? 0))
+        var st: [String: (on: Bool, last: Double, n: Int)] = ["pad": (false, 0, 0), "litter": (false, 0, 0)]
+        var out: [PlannedAlert] = []
+        while t < end {
+            for k in ["pad", "litter"] {
+                let h = f.home
+                let full = k == "pad" ? dogs && h.placed.contains("pad") && (h.padUses == 0 || h.padTears > 0)
+                                      : cats && h.placed.contains("litterbox") && h.litterUses == 0
+                guard var s = st[k] else { continue }
+                if !full { st[k] = (false, 0, 0); continue }
+                if s.on && (s.n > 2 || t - s.last < 5 * 3600) { continue }
+                let key = base + "|" + k + "|" + String(Int(t))
+                var at = t == start ? start + 5 : t + (roll(key) - 0.5) * 1200
+                at = max(at, start + 5, quietUntil)
+                if !night { at = daytime(at, roll(key + "m")) }
+                let spare = h.count(k == "pad" ? "pad" : "litter") > 0
+                let what = k == "pad" ? (h.padTears > 0 && h.padUses > 0 ? "배변 패드가 뜯겨서 못 써요" : "배변 패드가 다 찼어요")
+                                      : "모래 화장실이 다 더러워졌어요"
+                let tail = spare ? "펫시터에게 갈아 달라고 할 수 있어요"
+                                 : "보관함에 새 \(k == "pad" ? "패드" : "모래")가 없어요 · 비전에서 미리 사 두세요"
+                out.append(PlannedAlert(kind: k, at: at, text: what + " · " + tail, n: s.n, pet: homeKey, name: "어나더 팸"))
+                s = (true, t, s.on ? s.n + 1 : 1)
+                st[k] = s
+            }
+            t += 600
+            f.catchUp(t, risk: false, sitter: sitter.filter { $0.at <= t })
+        }
+        return out.filter { $0.at > now }.sorted { $0.at < $1.at }
     }
 
     /// 밤 23시~7시면 아침 7시로 미룸

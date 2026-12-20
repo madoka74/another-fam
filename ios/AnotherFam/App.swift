@@ -89,10 +89,12 @@ final class AppModel {
         }
         guard !family.pets.isEmpty else { return }
         var f = family
-        f.catchUp()
+        // 0.14.32: 아이폰 펫시터 부탁을 부탁한 때에 맞춰 반영한 뒤 저장, 저장하면 부탁 키를 지움
+        f.catchUp(sitter: SitterBox.pending(f))
         for i in f.pets.indices { f.pets[i].together = false }
         family = f
         Store.save(family: f)
+        SitterBox.clear(f)
     }
 
     /// 앱이 뒤로 감(기기를 벗거나 다른 앱으로): 함께 있다는 표시를 내리고 바로 올림 → 아이폰이 그때부터 다시 알림을 맡음
