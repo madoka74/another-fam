@@ -352,8 +352,9 @@ final class FamSimTests: XCTestCase {
             func dv(_ k: String) -> Int { (d.tally[k] ?? 0) - (t0[k] ?? 0) }
             let p1 = s.fam.pet(d.pid) ?? p0
             print("SIMCUE \(p0.name)(\(p0.species)) 배 \(Int(p0.food * 100))→\(Int(p1.food * 100)) · 배부름 사건 \(dv("cue_full")) · 다시 댐 \(dv("cue_fullAgain")) · 소리 낸 사건 \(dv("cue_sound"))")
-            if p1.food >= 0.99 && dv("cue_full") + dv("cue_fullAgain") == 0 { fails.append("\(p0.name)(\(p0.species)): 배가 다 찼는데 배부름 알림 소리 사건이 없음") }
-            if p1.food < 0.99 { fails.append("\(p0.name)(\(p0.species)): 12초 동안 배가 다 차지 않음 (\(Int(p1.food * 100))%) — 시험 조건 확인") }
+            // 배부름 사건이 났는지만 봄 (젖병을 뗀 뒤 0.5초 사이에 배가 98% 로 조금 줄어, #61 에선 '다 차지 않음' 조건이 잘못 실패했음).
+            // 소리 낸 사건(cue_sound)은 기록만 — 시뮬레이터에선 소리 묶음을 읽지 않아 늘 0
+            if dv("cue_full") + dv("cue_fullAgain") == 0 { fails.append("\(p0.name)(\(p0.species)): 배가 다 찼는데 배부름 알림 소리 사건이 없음 (배 \(Int(p1.food * 100))%)") }
         }
         s.simEnd()
         XCTAssertTrue(fails.isEmpty, fails.joined(separator: "\n"))
