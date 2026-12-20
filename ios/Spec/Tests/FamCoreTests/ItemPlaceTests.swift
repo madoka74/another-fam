@@ -82,9 +82,12 @@ final class ItemPlaceTests: XCTestCase {
             }
             let homeNow = P(rng.f(-0.1, 0.1), rng.f(-0.1, 0.1), rng.f(-12, 12) * .pi / 180)
             var found: [String: P] = [:]
-            for (k, t) in truth where homeLay[k] != nil && rng.f(0, 1) < 0.75 { found[k] = t }
+            // 차례를 늘 같게 (사전은 실행마다 도는 차례가 달라 난수를 쓰는 차례가 바뀜 — 0.14.30 첫 실행 #247 이 그래서 갈렸음)
+            let keys = truth.keys.sorted()
+            for k in keys where homeLay[k] != nil && rng.f(0, 1) < 0.75 { found[k] = truth[k]! }
             var placed: [String: (P, ItemPlace.Source)] = [:]
-            for (k, t) in truth {
+            for k in keys {
+                let t = truth[k]!
                 let home = homeLay[k].map { ItemPlace.world($0, from: homeNow) }
                 if let got = ItemPlace.resolve(anchor: found[k], rel: relLay[k], found: found, home: home) {
                     placed[k] = got
@@ -118,7 +121,8 @@ final class ItemPlaceTests: XCTestCase {
         XCTAssertLessThan(worstNeighbor, 0.03, "곁 물건 기준 예비 자리가 3cm 넘게 어긋남")
         // 집 기준 예비 자리는 그날의 집 고정점 오차만큼만 (쌓이지 않음): 집에서 5m 안 물건 × 12°·10cm 의 두 배 안
         XCTAssertLessThan(worstNew, 2 * (5 * sin(12 * Float.pi / 180) + 0.15), "예비 자리 어긋남이 쌓임")
-        XCTAssertGreaterThan(worstOld, worstNew, "시험 조건: 옛 규칙이 더 어긋나야 함")
+        // 옛 규칙과 견주기는 기록만 (가장 나쁜 한 번은 두 규칙이 같을 수 있음 — 곁 물건도 못 찾고 집 기준만 남은 때)
+        XCTAssertLessThanOrEqual(worstNew, worstOld + 1e-4, "새 규칙이 옛 규칙보다 더 어긋남")
     }
 }
 
