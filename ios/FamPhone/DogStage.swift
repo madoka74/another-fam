@@ -34,16 +34,27 @@ final class DogStage {
     private var model = ""
     private var cat: Bool { kind == .cat }
 
+    /// 이 무대에서 한 번 만든 몸 (0.14.30): 이름표를 누르거나 넘길 때마다 털 몸(껍데기 18겹 그물·재질)을 새로 만들어
+    /// 팸이 여섯(여섯 종)이면 누를 때마다 무대 셋이 저마다 몸을 다시 만들며 화면이 멈칫했음 → 한 번 만든 몸은 종마다 두고 다시 씀
+    private var built: [String: (anim: DogAnimator, skin: DogSkin)] = [:]
+
     /// 종류에 맞는 몸을 놓음 (이미 그 종류면 그대로)
     private func body(_ b: Breed) {
-        let k = b.kind
-        guard ready, b.model != model, let d = DogData.of(b), let sk = DogSkin(d) else { return }
+        guard ready, b.model != model else { return }
+        let pair: (anim: DogAnimator, skin: DogSkin)
+        if let c = built[b.model] { pair = c }
+        else {
+            guard let d = DogData.of(b), let sk = DogSkin(d) else { return }
+            pair = (DogAnimator(d), sk)
+            built[b.model] = pair
+        }
         model = b.model
         skin?.entity.removeFromParent()
-        kind = k
-        anim = DogAnimator(d)
-        skin = sk
-        dog.addChild(sk.entity)
+        kind = b.kind
+        anim = pair.anim
+        skin = pair.skin
+        dog.addChild(pair.skin.entity)
+        skinAcc = 1
         started = false
     }
 
@@ -234,18 +245,17 @@ final class DogStage {
         }
     }
 
-    /// 화면 가운데 페이지인지 (0.13.44 넘겨 보기): 옆 페이지는 넘기는 동안만 보이므로 평소엔 10번에 한 번 꼴로만 움직임 (전화기 힘 아낌)
-    var focused = true
-    private var idleAcc: Float = 0
+    /// 화면 가운데 페이지인지 (0.13.44 넘겨 보기): 옆 페이지는 넘기는 동안만 보임.
+    /// 0.14.30 (형선님 1번 '켜자마자 폰이 뜨거움'): 옆 페이지는 넘기지 않는 동안 아예 그리지도 셈하지도 않음 — 전엔 화면 밖에서도
+    /// 무대 셋이 다 그려지고 옆 둘도 0.15초마다 털 18겹을 다시 셈했음. 넘기기 시작하면(focused) 바로 다시 그림
+    var focused = true { didSet { root.isEnabled = focused } }
+    /// 털 다시 셈하기 간격 (0.14.30): 몸 움직임은 화면마다 셈하되 털(점 수 × 18겹)은 1/30초마다 — 화면마다(60번) 셈해 한 코어가 쉬지 못했음.
+    /// 카메라(손가락으로 돌려 보기)는 화면마다 그대로라 돌려 볼 때 부드러움
+    private var skinAcc: Float = 1
+    private static let skinEvery: Float = 1.0 / 30
 
     func tick(_ dt0: Float) {
-        guard let a = anim, let sk = skin else { return }
-        var dt0 = dt0
-        if !focused {
-            idleAcc += dt0
-            if idleAcc < 0.15 { return }
-            dt0 = idleAcc; idleAcc = 0
-        }
+        guard focused, let a = anim, let sk = skin else { return }
         let dt = min(0.1, dt0)
         t += dt
         a.sizeMul = pet.breed.sizeMul(male: pet.male)        // 0.14.13 암컷은 조금 작게 (같은 몸을 팸마다 돌려 씀)
@@ -265,7 +275,11 @@ final class DogStage {
         a.look = (sleeping || baby) ? nil : camPos / max(0.2, g)
         a.lookOn = sleeping ? 0 : 1
         let job = a.tick(dt)
-        sk.update(job)
+        skinAcc += dt
+        if skinAcc >= DogStage.skinEvery {
+            skinAcc = 0
+            sk.update(job)
+        }
         let old = Growth.old(Float(pet.age()), pet.breed.kind)
         sk.setTone(clean: pet.clean, thin: old, age: pet.age())
         sk.setEyeAge(old, age: pet.age())

@@ -324,7 +324,7 @@ struct HomeTab: View {
                 // (어린 닥스훈트는 하네스를 아직 살 수 없어 늘 없음). 이제 고양이 탐험처럼 늘 보이고, 못 하는 동안은 흐린 버튼과 까닭을 보여 줌
                 if p.breed.kind == .dog && (age < 70 || !p.has("leash")) {
                     VStack(spacing: 4) {
-                        Label("산책", systemImage: "figure.walk").frame(width: PetCardBtn.w, height: PetCardBtn.h).opacity(0.4)
+                        OffCardBtn(title: "산책", icon: "figure.walk")
                         Text(age < 70 ? "생후 70일부터 · \(max(1, Int((70 - age).rounded(.up))))일 남음" : "하네스와 줄이 있어야 해요 · 상점")
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -333,7 +333,7 @@ struct HomeTab: View {
                 if p.breed.kind == .cat {
                     VStack(spacing: 4) {
                         if age < 56 {
-                            Label("탐험", systemImage: "leaf").frame(width: PetCardBtn.w, height: PetCardBtn.h).opacity(0.4)
+                            OffCardBtn(title: "탐험", icon: "leaf")
                             Text("생후 8주부터 · \(max(1, Int((56 - age).rounded(.up))))일 남음").font(.caption).foregroundStyle(.secondary)
                         } else if model.session?.explorePid == p.id {
                             Button {
@@ -493,14 +493,15 @@ struct StorageTab: View {
             .pickerStyle(.segmented)
             ScrollView {
                 VStack(spacing: 10) {
-                    ForEach(own) { it in
-                        let (a, b) = buttons(it.id, it)
-                        row(it.icon, it.name, it.permanent ? "" : "\(h.count(it.id))\(it.unit)", it, a, b)
-                    }
-                    // 물병: 물은 공짜라 보관함 물건이 아니지만 꺼내고 넣을 수 있어야 함 — 사료 바로 아래
+                    // 물병: 물은 공짜라 보관함 물건이 아니지만 꺼내고 넣을 수 있어야 함.
+                    // 0.14.30 (형선님 2번): 먹을 것 갈래의 맨 위 — 전엔 사료·분유·간식 목록 아래라 가장 자주 쓰는데도 내려 찾아야 했음
                     if jug {
                         let out = model.session?.isOut("jug") == true
                         row("waterbottle.fill", "물병", "", nil, out ? nil : take("jug", true), out ? put("jug") : nil)
+                    }
+                    ForEach(own) { it in
+                        let (a, b) = buttons(it.id, it)
+                        row(it.icon, it.name, it.permanent ? "" : "\(h.count(it.id))\(it.unit)", it, a, b)
                     }
                     if own.isEmpty && !jug && personalItems(cat).isEmpty { Text("이 갈래엔 아직 물건이 없어요").foregroundStyle(.secondary).padding(24) }
                     // 팸마다 따로 쓰는 물건 — 고른 갈래의 것만 (0.12.0 까지 모든 갈래에 똑같이 나왔음)
@@ -888,6 +889,19 @@ struct WalkSpaceSection: View {
 
 /// 팸 카드의 산책·탐험·장소 바꾸기 버튼 크기 (0.13.72): 글(산책/산책 끝/장소 바꾸기)에 따라 버튼 크기가 달라져 줄이 흔들렸음 → 모두 같은 크기
 enum PetCardBtn { static let w: CGFloat = 150, h: CGFloat = 40 }
+
+/// 아직 못 하는 산책·탐험 버튼 (0.14.30, 형선님 3번): '팸들과 함께하기' 전의 꺼진 버튼과 똑같은 모양(꺼진 시스템 버튼).
+/// 전엔 너무 어리거나 하네스가 없을 때 버튼 틀 없이 흐린 글자만 있어, 함께하기 전 꺼진 버튼과 모양이 달랐음. 까닭은 버튼 아래 글로만
+struct OffCardBtn: View {
+    let title: String
+    let icon: String
+    var body: some View {
+        Button {} label: {
+            Label(title, systemImage: icon).frame(width: PetCardBtn.w, height: PetCardBtn.h)
+        }
+        .disabled(true)
+    }
+}
 
 /// 산책·탐험 중 알림 점 (0.13.72): 버튼 아래에 글('위치를 가져오는 중…' 등)이 나타났다 사라지며 카드 줄이 흔들렸음 →
 /// 버튼 앞 고정 자리의 작은 위치 아이콘으로 (알릴 게 없으면 투명 — 자리는 그대로). 아이콘을 바라보면 내용이 뜸

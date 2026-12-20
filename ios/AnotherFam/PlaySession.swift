@@ -872,7 +872,14 @@ final class PlaySession {
             canRehome = false
             if spawned { followHome() }
         } else if pinned {
-            guard a.isTracked else { return }
+            guard a.isTracked else {
+                // 0.14.30: 물건 고정점 소식은 왔지만 '추적 안 됨' — 이 때문에 못 찾은 것인지 가리려고 한 번 기록
+                if !untrackedNoted.contains(a.id), let k = propAnchor.first(where: { $0.value == a.id })?.key {
+                    untrackedNoted.insert(a.id)
+                    AnomalyLog.shared.note(AnomalyLog.place, "\(prop(k).map(placeName) ?? k) 고정점 소식 옴 · 추적 안 됨 (켠 지 \(Int(now - startAt))초)")
+                }
+                return
+            }
             anchorM[a.id] = a.originFromAnchorTransform
             if spawned, let k = propAnchor.first(where: { $0.value == a.id })?.key, let p = prop(k) { followAnchor(p, a.id) }
         } else if a.id == oldHomeId {
@@ -914,6 +921,7 @@ final class PlaySession {
         let fy = room.floorY
         for p in props where p.heldBy == nil && !p.inMouth {
             if p.kind == .fixed, let id = propAnchor[p.id], anchorM[id] != nil { continue }
+            if p.kind == .fixed, case .neighbor(_)? = placeSrc[p.id] { continue }      // 0.14.30: 곁 물건 기준으로 놓인 것은 그 물건을 따라감
             let w = d * SIMD4<Float>(p.pos.x, p.pos.y, p.pos.z, 1)
             var q = SIMD3<Float>(w.x, w.y, w.z)
             if let fy, p.kind != .toy && p.kind != .tool { q.y = fy }
@@ -940,6 +948,7 @@ final class PlaySession {
             let d = simd_distance(SIMD2<Float>(p.pos.x, p.pos.z), SIMD2<Float>(m.columns.3.x, m.columns.3.z))
             if d > 0.05 { AnomalyLog.shared.note(AnomalyLog.place, String(format: "%@ 고정점을 늦게(켠 지 %.0f초) 찾음 → 집 기준 자리에서 %.0fcm 옮김", placeName(p), now - startAt, d * 100)) }
         }
+        placeSrc[p.id] = .anchor
         let before = PlaySession.pose(p.pos, yaw: PlaySession.yawOf(p.entity.transformMatrix(relativeTo: nil)))
         let on = dogs.filter { $0.entity.isEnabled && $0.isOn(p) }
         let at = SIMD3<Float>(m.columns.3.x, fy, m.columns.3.z)
@@ -947,6 +956,14 @@ final class PlaySession {
         p.entity.setOrientation(Q.ry(PlaySession.yawOf(m)), relativeTo: nil)
         settleFixed()
         for d in on { d.shift(PlaySession.pose(p.pos, yaw: PlaySession.yawOf(m)) * before.inverse) }
+        // 0.14.30: 이 물건을 기준으로 예비 자리에 놓인 (제 고정점을 아직 못 찾은) 바닥 물건도 이 물건의 고친 자리를 따라감
+        let refPose = PlaySession.placePose(m)
+        for q in props where q.kind == .fixed && q.heldBy == nil && placeSrc[q.id] == .neighbor(p.id) {
+            guard let rel = savedRel(q.id), rel.ref == p.id else { continue }
+            let w = ItemPlace.world(rel.r, from: refPose)
+            q.entity.setPosition(SIMD3<Float>(w.x, fy, w.z), relativeTo: nil)
+            q.entity.setOrientation(Q.ry(w.yaw), relativeTo: nil)
+        }
         // 이 바닥 물건을 기준으로 저장된 장난감: 켠 직후 아직 집 기준(틀릴 수 있음)으로 놓여 있으면 바닥 물건 기준 자리로
         if now < relPendingUntil {
             for (tid, ref) in relPending where ref == p.id {
@@ -972,6 +989,7 @@ final class PlaySession {
     /// 바닥 물건을 지금 자리에 고정 (꺼내거나 옮겨 놓았을 때). 예전 고정점은 지움
     private func pinProp(_ p: Prop) {
         guard p.kind == .fixed, spawned else { return }
+        placeSrc[p.id] = .fresh                // 0.14.30: 사람이 놓은(옮긴) 자리 · 고정점 없던 물건을 고정한 자리 — 저장해도 되는 자리
         let m = PlaySession.pose(SIMD3<Float>(p.pos.x, room.floorY ?? p.pos.y, p.pos.z), yaw: PlaySession.yawOf(p.entity.transformMatrix(relativeTo: nil)))
         let key = p.id
         let old = propAnchor[key]
@@ -1023,6 +1041,29 @@ final class PlaySession {
 
     @ObservationIgnored private var pinGen: [String: Int] = [:]
 
+    // MARK: 0.14.30 바닥 물건 자리의 출처 (FamCore ItemPlace — 형선님 12/20 4번 '나갔다 들어오면 일부 물건 자리가 바뀜')
+    /// 바닥 물건마다 이번에 놓인 자리가 어디서 왔는지. 예비 자리(곁 물건 기준·집 기준)에 놓인 채 아무도 안 옮긴 물건은 저장 값을 그대로 둠
+    @ObservationIgnored private var placeSrc: [String: ItemPlace.Source] = [:]
+    @ObservationIgnored private var untrackedNoted: Set<UUID> = []
+    /// 바닥 물건 자리 (세계 x·z·방향)
+    private func placePose(_ p: Prop) -> ItemPlace.Pose {
+        ItemPlace.Pose(p.pos.x, p.pos.z, PlaySession.yawOf(p.entity.transformMatrix(relativeTo: nil)))
+    }
+    private static func placePose(_ m: simd_float4x4) -> ItemPlace.Pose { ItemPlace.Pose(m.columns.3.x, m.columns.3.z, yawOf(m)) }
+    /// 제 고정점을 찾은 바닥 물건들의 지금 자리 (곁 물건 기준 자리의 기준이 됨)
+    private func foundFixed() -> [String: ItemPlace.Pose] {
+        var out: [String: ItemPlace.Pose] = [:]
+        for q in props where q.kind == .fixed && q.heldBy == nil {
+            if let aid = propAnchor[q.id], let m = anchorM[aid] { out[q.id] = PlaySession.placePose(m) }
+        }
+        return out
+    }
+    /// 저장된 '곁 바닥 물건 기준' 자리 (기준 물건 열쇠, 그 기준 자리)
+    private func savedRel(_ id: String) -> (ref: String, r: ItemPlace.Pose)? {
+        guard let k = home.layout.keys.first(where: { $0.hasPrefix("_rel:" + id + "|") }), let l = home.layout[k], l.count >= 4 else { return nil }
+        return (String(k.dropFirst(("_rel:" + id + "|").count)), ItemPlace.Pose(l[0], l[2], l[3]))
+    }
+
     private func unpinProp(_ key: String) {
         guard let id = propAnchor[key] else { return }
         propAnchor[key] = nil
@@ -1051,6 +1092,7 @@ final class PlaySession {
         for p in props where p.kind == .fixed || p.kind == .toy {
             // 0.14.27: 제 고정점을 찾은 바닥 물건은 그 자리 그대로 (전엔 이것도 집 기준 저장 자리로 옮겨, 늦게 찾은 지난 집이 조금 틀어져 있으면 함께 어긋났음)
             if p.kind == .fixed, let aid = propAnchor[p.id], anchorM[aid] != nil { continue }
+            if p.kind == .fixed, case .neighbor(_)? = placeSrc[p.id] { continue }      // 0.14.30: 곁 물건 기준 자리 그대로
             guard p.heldBy == nil, !p.inMouth, let l = home.layout[p.id], let w = toWorld(l) else { continue }
             var at = w.0
             at.y = p.kind == .fixed ? fy : max(at.y, fy) + 0.03
@@ -1219,6 +1261,24 @@ final class PlaySession {
             let f = p.entity.orientation(relativeTo: nil).act(SIMD3<Float>(0, 0, 1))
             out["_rel:" + p.id + "|" + r.id] = [l.x, l.y, l.z, atan2(f.x, f.z) - PlaySession.yawOf(rm)]
         }
+        // 0.14.30: 바닥 물건도 가장 가까운 (제 고정점을 찾은) 다른 바닥 물건 기준 자리를 저장 — 다음에 제 고정점을 못 찾으면 이 자리로 (ItemPlace).
+        // 예비 자리에 놓인 채 아무도 안 옮긴 물건은 새로 쓰지 않고 예전 값을 그대로 (saveLayout 이 옮겨 담음)
+        let found = foundFixed()
+        for p in props where p.kind == .fixed && p.heldBy == nil {
+            if ItemPlace.keepsSaved(placeSrc[p.id] ?? .anchor, touched: false) { continue }
+            let me = placePose(p)
+            guard let r = ItemPlace.nearestRef(p.id, at: me, refs: found), let rp = found[r] else { continue }
+            let l = ItemPlace.relative(me, to: rp)
+            out["_rel:" + p.id + "|" + r] = [l.x, 0, l.z, l.yaw]
+        }
+        return out
+    }
+    /// 0.14.30: 예비 자리에 놓인 채 아무도 안 옮긴 바닥 물건의 예전 저장 값들 (집 기준 자리와 곁 물건 기준 자리) — 저장할 때 그대로 옮겨 담음
+    private func keptLayout() -> [String: [Float]] {
+        var out: [String: [Float]] = [:]
+        for p in props where p.kind == .fixed && ItemPlace.keepsSaved(placeSrc[p.id] ?? .anchor, touched: false) {
+            for (k, v) in home.layout where k == p.id || k.hasPrefix("_rel:" + p.id + "|") { out[k] = v }
+        }
         return out
     }
     /// 저장된 '바닥 물건 기준' 장난감 자리 → 지금 세계 자리 (그 바닥 물건이 제 고정점을 찾았을 때만)
@@ -1239,10 +1299,12 @@ final class PlaySession {
         guard spawned else { return }
         let rel = relLayout()
         // 임시 집인 동안은 집 기준 자리는 저장하지 않음 (지난 집 기준 자리를 덮어쓰지 않게) — 바닥 물건 기준 장난감 자리만 갱신
+        let kept = keptLayout()
         guard let m = homeApplied ?? homeM, oldHomeId == nil else {
             if !rel.isEmpty {
                 var lay = home.layout.filter { !$0.key.hasPrefix("_rel:") }
                 for (k, v) in rel { lay[k] = v }
+                for (k, v) in kept { lay[k] = v }
                 home.layout = lay
             }
             return
@@ -1266,6 +1328,9 @@ final class PlaySession {
             lay["_poop\(i)"] = [l.x, l.y, l.z, 0]
         }
         for (k, v) in rel { lay[k] = v }
+        // 0.14.30: 예비 자리에 놓인 채 아무도 안 옮긴 바닥 물건은 예전 저장 값 그대로 — 틀린 예비 자리가 저장으로 굳어 '나갔다 들어오면
+        // 바뀐 그 자리'에 놓이던 것 (12/19 캣타워·계단)
+        for (k, v) in kept { lay[k] = v }
         home.layout = lay
     }
 
@@ -1289,6 +1354,20 @@ final class PlaySession {
                 // 자기 고정점을 이미 찾음: 그 자리 그대로
                 at = SIMD3<Float>(m.columns.3.x, fy, m.columns.3.z); yaw = PlaySession.yawOf(m)
                 anchorApplied[aid] = m
+                placeSrc[id] = .anchor
+            } else if p.kind == .fixed, let rel = savedRel(id),
+                      let got = ItemPlace.resolve(anchor: nil, rel: rel, found: foundFixed(), home: nil) {
+                // 0.14.30: 제 고정점을 아직 못 찾은 바닥 물건 → 곁의 (제 고정점을 찾은) 바닥 물건 기준 저장 자리. 집 고정점 하나로 잰 자리는
+                // 다시 켤 때 집 고정점이 조금만 돌아가도 멀리 있는 물건이 1m 넘게 어긋났음 (12/19 캣타워 103cm·계단 148cm)
+                at = SIMD3<Float>(got.0.x, fy, got.0.z); yaw = got.0.yaw
+                if propAnchor[id] == nil {
+                    placeSrc[id] = .fresh                       // 고정점이 아예 없는 물건: 이 자리에 새로 고정 (아래 repin)
+                    placeNotes.append("\(placeName(p)) 제 고정점 없음 → \(prop(rel.ref).map(placeName) ?? rel.ref) 기준 저장 자리")
+                    repin.append(p)
+                } else {
+                    placeSrc[id] = got.1
+                    placeNotes.append("\(placeName(p)) 제 고정점 기다림 → \(prop(rel.ref).map(placeName) ?? rel.ref) 기준 저장 자리 (저장 값은 그대로 둠)")
+                }
             } else if p.kind == .toy || PlaySession.keepOut.contains(p.item), let w = relWorld(id) {
                 at = w.0; yaw = w.1
                 at.y = max(at.y, fy) + 0.03
@@ -1299,6 +1378,8 @@ final class PlaySession {
                 at = w.0; yaw = w.1
                 if p.kind == .fixed {
                     at.y = fy
+                    placeSrc[id] = propAnchor[id] == nil ? .fresh : .home
+                    if propAnchor[id] != nil { placeNotes.append("\(placeName(p)) 제 고정점 기다림 → 집 기준 저장 자리 (곁 물건 기준 자리 없음 · 저장 값은 그대로 둠)") }
                     // 자기 고정점이 없는 물건: 집 기준 저장 자리 그대로 (가운데가 실제 가구·벽 속일 때만 가까운 빈 바닥으로) 놓고 새로 고정.
                     // 0.14.27 (형선님 5번 '새로 놓거나 옮긴 물건이 들어갈 때마다 크게 움직임'): 전엔 가운데·네 모서리(±18cm)가 모두 빈 바닥이어야
                     // 그 자리에 두고 아니면 80cm 안의 다른 빈 바닥으로 옮겼음 — 벽·가구·다른 물건 곁에 바짝 붙여 둔 물건은 고정점이 없으면
@@ -1331,6 +1412,7 @@ final class PlaySession {
                 }
                 at.y = fy + (p.kind == .fixed ? 0 : 0.05)
             }
+            if p.kind == .fixed && placeSrc[id] == nil { placeSrc[id] = .fresh }
             add(p, at: at, yaw: yaw)
             fillFromState(p)
             if p.kind == .fixed && propAnchor[id] == nil && !repin.contains(where: { $0 === p }) { repin.append(p) }
@@ -1371,8 +1453,16 @@ final class PlaySession {
         AnomalyLog.shared.note(AnomalyLog.place, "켤 때 바닥 물건 \(fixedNow.count)개 · 제 고정점 찾음 \(found) · 아직 못 찾음 \(waiting.count)" + (waiting.isEmpty ? "" : " (" + waiting.joined(separator: ", ") + ")") + " · 고정점 없음 \(placeNotes.count)")
         for l in placeNotes { AnomalyLog.shared.note(AnomalyLog.place, l) }
         placeNotes = []
+        let waitIds = fixedNow.compactMap { q -> (String, UUID)? in
+            guard let aid = propAnchor[q.id], anchorM[aid] == nil else { return nil }
+            return (placeName(q), aid)
+        }
         Task {
-            if let ids = await room.savedAnchorIds() { AnomalyLog.shared.note(AnomalyLog.place, "기기에 저장된 이 앱 고정점 \(ids.count)개 (집·물건·산책 공간 모두)") }
+            if let ids = await room.savedAnchorIds() {
+                AnomalyLog.shared.note(AnomalyLog.place, "기기에 저장된 이 앱 고정점 \(ids.count)개 (집·물건·산책 공간 모두)")
+                // 0.14.30: 못 찾은 물건의 고정점이 기기에 남아 있는지 (남아 있는데 소식이 안 오는지 · 기기에서 사라졌는지)
+                for (n, aid) in waitIds { AnomalyLog.shared.note(AnomalyLog.place, "\(n) 고정점 " + (ids.contains(aid) ? "기기에 있음 (아직 찾았다는 소식 없음)" : "기기에 없음 (지워짐)")) }
+            }
         }
         for p in repin { pinProp(p) }
         if homeNew { toast("새 자리에 놓았어요") }

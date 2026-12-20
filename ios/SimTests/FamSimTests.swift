@@ -321,6 +321,44 @@ final class FamSimTests: XCTestCase {
         s.simEnd()
     }
 
+    /// 0.14.30 알림 소리 시험 (형선님 12/20 6번 '아기가 분유를 다 먹어 배부르다는 팝업이 뜰 땐 아무 소리도 안 남'):
+    /// 모든 종 아기(생후 20일, 배 90%)에게 제 젖병을 대 배가 다 차는 순간 '배부름' 사건(Cue.full)이 나는지 — 사건이 나면 Dog.cue 가 그 종·나이 소리를 냄
+    /// (소리 이름·파일은 FamCore CueTests 가 봄). 새 종도 Breeds.all 로 저절로 들어감
+    func testCuesAllBreeds() async throws {
+        let now = Date().timeIntervalSince1970
+        var f = Self.family(now: now)
+        for i in f.pets.indices {
+            f.pets[i].born = now - 20 / max(0.01, f.pets[i].breed.rate) * 86400
+            f.pets[i].food = 0.9; f.pets[i].bottle = 0; f.pets[i].energy = 0.9
+        }
+        f.home.inv["formula"] = 8; f.home.inv["formula_cat"] = 8
+        let s = PlaySession()
+        guard s.simBegin(f, t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+        try await host(s.root)
+        let dt: Float = 1.0 / 60
+        var fails: [String] = []
+        for d in s.dogs {
+            guard let p0 = s.fam.pet(d.pid) else { continue }
+            let t0 = d.tally
+            let b = s.simAdd(Own.key("bottle", p0.key), at: d.mouthWorld + SIMD3<Float>(0, 0, 0.02), yaw: 0)
+            try await Task.sleep(nanoseconds: 50_000_000)
+            for n in 0..<720 {
+                s.simLift(b, at: d.mouthWorld + SIMD3<Float>(0, 0.005, 0))
+                s.simStep(dt)
+                if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+            }
+            s.removeProp(b)
+            for _ in 0..<30 { s.simStep(dt) }
+            func dv(_ k: String) -> Int { (d.tally[k] ?? 0) - (t0[k] ?? 0) }
+            let p1 = s.fam.pet(d.pid) ?? p0
+            print("SIMCUE \(p0.name)(\(p0.species)) 배 \(Int(p0.food * 100))→\(Int(p1.food * 100)) · 배부름 사건 \(dv("cue_full")) · 다시 댐 \(dv("cue_fullAgain")) · 소리 낸 사건 \(dv("cue_sound"))")
+            if p1.food >= 0.99 && dv("cue_full") + dv("cue_fullAgain") == 0 { fails.append("\(p0.name)(\(p0.species)): 배가 다 찼는데 배부름 알림 소리 사건이 없음") }
+            if p1.food < 0.99 { fails.append("\(p0.name)(\(p0.species)): 12초 동안 배가 다 차지 않음 (\(Int(p1.food * 100))%) — 시험 조건 확인") }
+        }
+        s.simEnd()
+        XCTAssertTrue(fails.isEmpty, fails.joined(separator: "\n"))
+    }
+
     /// 0.14.27 돌봄 시험 (형선님 3번 '젖병 빠는 소리·움직임이 있다가 언젠가부터 없어짐 — 매번 전체 점검을 되풀이해야 해?'):
     /// 먹었는지(배가 찼는지)만 보던 시험을 넘어, 돌봄 중에 그 동작이 실제로 화면에 나왔는지(동작이 나온 화면 비율)와 동작에 붙은 소리 사건이
     /// 났는지를 셈. 모든 종으로 ① 갓난 아기(생후 10일)를 제 담요 위에서 젖병 ② 젖떼기 전 새끼(25일)를 바닥에서 젖병

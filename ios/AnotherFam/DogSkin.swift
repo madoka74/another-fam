@@ -43,14 +43,20 @@ struct SkinJob: Sendable {
     var eyeOpen: Float = 1                         // 나이 (갓난 강아지는 감김)
 }
 
+/// 0.14.30: 껍데기 점을 담는 그릇을 팸마다 하나 두고 되씀 (전엔 화면마다 점 수 × 겹(벵갈 약 30만 개, 10MB)을 새로 만들고 버려
+/// 아이폰이 금방 뜨거워졌음). 한 팸의 계산은 늘 하나씩만 돌아(busy) 그릇 하나로 충분함
+final class SkinBuf: @unchecked Sendable {
+    var v: [DogVert] = []
+}
+
 private final class SkinResult: @unchecked Sendable {
-    let verts: [DogVert]
+    let buf: SkinBuf
     let ks: [Int]
     let R: [simd_float3x3], T: [SIMD3<Float>], S: [SIMD3<Float>]
     let job: SkinJob
     let lo: SIMD3<Float>, hi: SIMD3<Float>
-    init(_ v: [DogVert], _ ks: [Int], _ R: [simd_float3x3], _ T: [SIMD3<Float>], _ S: [SIMD3<Float>], _ j: SkinJob, _ lo: SIMD3<Float>, _ hi: SIMD3<Float>) {
-        verts = v; self.ks = ks; self.R = R; self.T = T; self.S = S; job = j; self.lo = lo; self.hi = hi
+    init(_ v: SkinBuf, _ ks: [Int], _ R: [simd_float3x3], _ T: [SIMD3<Float>], _ S: [SIMD3<Float>], _ j: SkinJob, _ lo: SIMD3<Float>, _ hi: SIMD3<Float>) {
+        buf = v; self.ks = ks; self.R = R; self.T = T; self.S = S; job = j; self.lo = lo; self.hi = hi
     }
 }
 
@@ -59,7 +65,9 @@ enum SkinK {
     static let N = 18
 }
 
-private let skinQueue = DispatchQueue(label: "dog.skin", qos: .userInitiated)
+/// 0.14.30: 여러 팸의 털 계산이 한 줄로 서서 기다리지 않고 나란히 돎 (팸 여섯이면 전엔 한 팸이 다섯 팸의 계산이 끝나길 기다려
+/// 털이 몸보다 늦게 따라왔음). 한 팸 안의 계산은 busy 로 늘 하나씩
+private let skinQueue = DispatchQueue(label: "dog.skin", qos: .userInitiated, attributes: .concurrent)
 
 @MainActor
 final class DogSkin {
@@ -76,6 +84,7 @@ final class DogSkin {
     private var tongue: ModelEntity?
     private var busy = false
     private var pending: SkinJob?
+    private let buf = SkinBuf()
     private var first = true
     private var tone: Float = -1
     /// 마지막으로 놓은 뼈 자리 (개 기준, 성견 단위) — 머리·입 자리를 물을 때
@@ -467,14 +476,14 @@ final class DogSkin {
     func update(_ job: SkinJob) {
         if first {
             first = false
-            apply(Self.compute(D, job))
+            apply(Self.compute(D, job, buf))
             return
         }
         if busy { pending = job; return }
         busy = true
-        let d = D
+        let d = D, b = buf
         skinQueue.async { [weak self] in
-            let r = Self.compute(d, job)
+            let r = Self.compute(d, job, b)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
@@ -500,14 +509,13 @@ final class DogSkin {
     private func apply(_ r: SkinResult) {
         T = r.T; R = r.R; S = r.S
         let nv = D.nv, stride = MemoryLayout<DogVert>.stride
-        let a = r.verts
         var on = [Bool](repeating: false, count: DogSkin.N)
         for (i, k) in r.ks.enumerated() {
             on[k] = true
             let lo = i * nv * stride, hi = (i + 1) * nv * stride
             let m = meshes[k]
             m.withUnsafeMutableBytes(bufferIndex: 0) { raw in
-                a.withUnsafeBytes { src in
+                r.buf.v.withUnsafeBytes { src in
                     guard hi <= src.count else { return }
                     raw.copyMemory(from: UnsafeRawBufferPointer(rebasing: src[lo..<min(hi, lo + raw.count)]))
                 }
@@ -544,7 +552,7 @@ final class DogSkin {
         }
     }
 
-    private nonisolated static func compute(_ D: DogData, _ job: SkinJob) -> SkinResult {
+    private nonisolated static func compute(_ D: DogData, _ job: SkinJob, _ buf: SkinBuf) -> SkinResult {
         let (R, T, S) = D.fkAll(job.pose, job.growth, lift: job.lift)      // 0.14.28: 덧뼈(닥스훈트 등뼈 7마디·귀 3마디)까지
         let nj = R.count
         var A = [simd_float3x3](repeating: matrix_identity_float3x3, count: nj)
@@ -561,12 +569,14 @@ final class DogSkin {
             let k = Int((Float(i) * Float(SkinK.N - 1) / Float(M - 1)).rounded())
             if ks.last != k { ks.append(k) }
         }
-        var out = [DogVert](repeating: DogVert(p: .zero, n: .zero, uv: .zero), count: n * ks.count)
+        // 그릇 되쓰기 (겹 수가 바뀔 때만 새로) — 아래에서 모든 칸을 다시 씀
+        if buf.v.count != n * ks.count { buf.v = [DogVert](repeating: DogVert(p: .zero, n: .zero, uv: .zero), count: n * ks.count) }
         let cb = job.growth.coatBody, cl = job.growth.coatLong, g = max(0.2, job.growth.g)
         let fn = job.floorN, fd = job.floorD
         let fc = job.floorC, fax = job.floorAx, faz = SIMD2<Float>(-job.floorAx.y, job.floorAx.x), fh = job.floorHalf, fo = job.floorOut
         let tunOn = job.tunOn, tunM = job.tunM, tunO = job.tunO, tunMinv = job.tunMinv, tcy = job.tunCY, tr = job.tunR, thl = job.tunHalfLen
         var lo = SIMD3<Float>(repeating: 9), hi = SIMD3<Float>(repeating: -9)
+        buf.v.withUnsafeMutableBufferPointer { out in
         for v in 0..<n {
             var p = SIMD3<Float>(0, 0, 0), nn = SIMD3<Float>(0, 0, 0), cc = SIMD3<Float>(0, 0, 0)
             let rp = D.pos[v], rn = D.nrm[v], rc = D.comb[v]
@@ -613,6 +623,7 @@ final class DogSkin {
                 lo = simd_min(lo, q); hi = simd_max(hi, q)
             }
         }
-        return SkinResult(out, ks, R, T, S, job, lo, hi)
+        }
+        return SkinResult(buf, ks, R, T, S, job, lo, hi)
     }
 }

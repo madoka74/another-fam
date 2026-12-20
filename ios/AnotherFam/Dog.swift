@@ -2898,21 +2898,21 @@ final class Dog {
            !s.props.contains(where: { $0.base == "bottle" && $0.heldBy != nil && $0.owner == s.petKey(pid) }),
            simd_distance(o.pos, mouthWorld) < 0.10 {
             let who = s.fam.pets.first { $0.key == o.owner }?.name ?? "다른 팸"
-            tell("\(who) 젖병이에요 · \(pet.name) 젖병으로 주세요")
+            tell("\(who) 젖병이에요 · \(pet.name) 젖병으로 주세요", cue: .wrongBottle)
         }
         if act != .nurse, let b = s.props.first(where: { $0.base == "bottle" && $0.heldBy != nil && ($0.owner == nil || $0.owner == s.petKey(pid)) }),
            simd_distance(b.pos, mouthWorld) < 0.10 {
             // 젖떼기: 5주가 지나면 젖병을 거절 (0.9: 7주차에도 젖병을 먹어 게이지가 찼음 — 젖병은 4주까지)
             if age >= Double(Catalog.weanAge) {
-                if s.now > tellAt { anim.overlay(Bool.random() ? "look_l" : "look_r"); fx("sniff", gain: -22) }
-                tell("이제 젖병은 안 먹어요 · 밥그릇에 사료를 주세요")
+                if s.now > tellAt { anim.overlay(Bool.random() ? "look_l" : "look_r") }
+                tell("이제 젖병은 안 먹어요 · 밥그릇에 사료를 주세요", cue: .weaned)
             }
-            else if pet.food >= 0.95 { tell("배불러해요") }
+            else if pet.food >= 0.95 { tell("배불러해요", cue: .fullAgain) }
             else if pet.bottle > 0.01 || mine.count(Catalog.formula(kind)) > 0 {
                 if act == .sleep { pet.asleep = false }
                 begin(.nurse)
                 return
-            } else { tell("분유가 없어요") }
+            } else { tell("분유가 없어요", cue: .noFormula) }
         }
         // 쓰다듬기
         if touching && touchT > 0.25 {
@@ -2994,10 +2994,19 @@ final class Dog {
 
     private var tellAt: Double = 0
     /// 짧은 알림 (같은 말이 계속 뜨지 않게 6초에 한 번)
-    private func tell(_ t: String) {
+    /// 팸이 띄우는 알림 — 0.14.30: 알림마다 그에 맞는 소리를 꼭 함께 냄 (FamCore Cue 표, 자동 검사 CueTests)
+    private func tell(_ t: String, cue c: Cue) {
         guard s.now > tellAt else { return }
         tellAt = s.now + 6
         s.toast(t)
+        cue(c)
+    }
+
+    /// 사건 소리 (FamCore CueSound — 종류·젖먹이에 맞춤). 시뮬레이션은 사건 수와 소리가 실제로 났는지를 셈 (testCuesAllBreeds)
+    func cue(_ c: Cue) {
+        let k = CueSound.of(c, cat: cat, baby: age < Catalog.weanAge)
+        tallyUp("cue_" + c.rawValue)
+        if SoundBank.shared.play(k.name, on: mouth, gain: k.gain, speed: Double.random(in: 0.97...1.03) * breed.voice) != nil { tallyUp("cue_sound") }
     }
 
     // MARK: 문 건넘·갇힘 (0.13.88)
@@ -5903,7 +5912,7 @@ final class Dog {
             // 0.14.22: 분유는 집 보관함(공용 살림 home)에서 꺼냄 — 전엔 팸 몫(pet.inv, 그릇·잠자리 같은 그 팸 물건만 있음)에서 꺼내려 해,
             // 분유를 사 두어도 젖병을 대자마자 '분유가 없어요'로 멈췄음 (먹기 시작은 공용 살림까지 보는 mine 으로 봐서 시작은 했음).
             // 형선님 '샴 아기에게 젖병을 대도 안 먹음' — 모든 종 아기가 같았음 (시뮬레이션 testNurseAllBreeds)
-            guard s.home.use(Catalog.formula(kind)) else { anim.stop(); begin(.idle, for: 2); tell("분유가 없어요"); return }
+            guard s.home.use(Catalog.formula(kind)) else { anim.stop(); begin(.idle, for: 2); tell("분유가 없어요", cue: .noFormula); return }
             p.bottle = 1
         }
         // 1회분을 40초쯤에 먹음. 1회분 = 한 끼(갓난 0.7) — 바닥에서 먹이면 게이지가 70% 참
@@ -5919,8 +5928,8 @@ final class Dog {
             nurseEnd(done ? "한 번 다 먹음" : "배부름")
             anim.stop()
             begin(.idle, for: 2)
-            fx("sigh", gain: -22)
-            if !done { tell("배불러해요") }
+            // 0.14.30 (형선님 6번): 배부름 알림과 함께 들리는 소리 — 전엔 −22dB 한숨이라 거의 안 들렸고, 고양이는 한숨이 막혀 있어(fx) 아무 소리가 없었음
+            if p.food >= 0.99 { tellAt = 0; tell("배불러해요", cue: .full) } else { cue(.bottleDone) }
         }
     }
     /// 0.14.27 젖병 한 번 먹은 것을 돌봄 기록에 한 줄 (동작이 나온 비율 · 빠는 소리 수) — 형선님 '젖병 소리·움직임'이 다시 생기면 기록으로 봄
