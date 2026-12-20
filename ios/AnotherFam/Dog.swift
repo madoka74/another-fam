@@ -1776,6 +1776,14 @@ final class Dog {
             fidget()
             return
         }
+        // 0.14.31 (형선님 5번): 나이·몸 꼴에 안 맞는 일은 어느 길로 와도 시작하지 않음 (FamCore Behave — 사람이 시킨 일·안김·떨어짐은 그대로)
+        if let b = behaveOf(a), !may(b) {
+            tallyUp("bh_block_" + b.rawValue)
+            if s.simLog != nil, s.now > bhNoteAt { bhNoteAt = s.now + 5; s.simLog?.append("\(pet.name) 나이·몸 꼴로 안 함: \(b.rawValue) (\(Int(age))일)") }
+            target = nil
+            begin(.idle, for: Double.random(in: 2...4))
+            return
+        }
         if act == .tug || act == .toy || act == .fetch { if a != .toy && a != .fetch && a != .tug { dropCarry() } }
         if act == .eat || act == .drink || act == .nurse { anim.stop() }
         // 0.13.66: 붙든 되풀이 동작(조르기 엉덩이 들기·꾹꾹이·배 비비기 등)은 그 일이 끝나면 함께 끝냄 — 전엔 다음 일로 넘어가도 계속 붙들고 있어
@@ -2438,6 +2446,13 @@ final class Dog {
         actT += dt
         if let c = onPerch?.center { if perchSinceAt.map({ simd_distance($0, c) > 0.1 }) ?? true { perchSinceAt = c; perchSince = now } } else { perchSinceAt = nil }
         if anim.canPlay == nil { anim.canPlay = { [weak self] n in self?.roomForClip(n) ?? true } }
+        if anim.allowClip == nil {
+            anim.allowClip = { [weak self] n in
+                guard let self, Behave.isHindClip(n, cat: self.cat), !self.may(.hindStand) else { return true }
+                self.tallyUp("bh_block_hindclip")
+                return false
+            }
+        }
         senseHands(dt)
         chaseGoCheck()
         // 0.14.23 알아듣고 시작한 재주가 9초 안에 되지 않았으면 이상 동작 기록에 까닭과 함께 한 줄 (도카 '낮은포복')
@@ -3507,7 +3522,9 @@ final class Dog {
         let lively: Float = (livelyMap[stage] ?? 0.8) * (pet.ill.isEmpty ? 1 : (pet.ill == "teeth" ? 0.8 : 0.35)) * (restless ? 1.35 : (walkedWell ? 0.8 : 1))
         let playful: Float = min(1, 0.3 + 0.7 * (1 - p.fun)) * lively * (p.energy > 0.25 ? 1 : 0.25)
         if Float.random(in: 0...1) < playful * 0.6 {
-            let toys = s.props.filter { $0.kind == .toy && $0.heldBy == nil && simd_distance($0.pos, pos) < 5 && $0.pos.y - (s.room.floorY ?? 0) < 0.25 && canReach($0) }
+            // 0.14.31: 이 종류가 쓰는 장난감만 (강아지가 고양이 전용 캣닢 쿠션을 골라 다가가다 그만두곤 했음 — 기록 장면 8·9)
+            let toys = s.props.filter { $0.kind == .toy && $0.heldBy == nil && simd_distance($0.pos, pos) < 5 && $0.pos.y - (s.room.floorY ?? 0) < 0.25 && canReach($0)
+                && (Catalog.item($0.item)?.kinds?.contains(kind) ?? true) }
             if let t = toys.randomElement(), s.claim(t, pid) {
                 target = t
                 bringToUser = p.bond > 0.2 && dUser < 5 && Float.random(in: 0...1) < by(breed.retrieve, 0.45 + 0.4 * p.bond, (0.15 + 0.4 * p.bond) * (0.4 + want))     // 물어 와서 놀자고 내려놓음 (코카는 물어 오기 본능)
@@ -3736,7 +3753,12 @@ final class Dog {
         let doors = Array(s.room.doors.values).filter { simd_distance($0, pos) < 6 }
         let wins = Array(s.room.windows.values).filter { simd_distance($0, pos) < 6 }
         var c: [(String, Float)] = []
-        func add(_ k: String, _ w: Float, _ cool: Double) { if w > 0 { c.append((k, w * fresh(k, cool))) } }
+        // 0.14.31: 일과마다 나이·몸 꼴 표(FamCore Behave.routines)를 봄 — 표에 없는 일과는 하지 않음(자동 검사가 표에 다 있는지 봄)
+        func add(_ k: String, _ w: Float, _ cool: Double) {
+            guard w > 0, let need = Behave.routines[k] else { return }
+            if let b = need, !may(b) { return }
+            c.append((k, w * fresh(k, cool)))
+        }
         // 0.13.85: 더러울수록(청결 15/20 단계 아래) 몸을 긁고 터는 일과·그루밍이 잦아짐, 외로우면 사람을 바라보는 일과가 잦아짐
         let dirty = max(0, 0.75 - p.clean) / 0.75
         let lonely: Float = 1 + 2 * max(0, 0.5 - p.love) / 0.5
@@ -3824,7 +3846,7 @@ final class Dog {
             else { runScript(["pose:belly", "hold:belly_wriggle:3", "pose:stand", "play:shake:stand"]) }
         case "stretch":
             var cm = ["pose:stand", "play:stretch_front:stand", "play:stretch_back:stand", "ov:yawn"]
-            if cat { if Bool.random() { cm.append("scratch") } } else { cm.append(senior ? "fx:sigh" : "play:shake:stand") }
+            if cat { if Bool.random() && may(.scratchPost) { cm.append("scratch") } } else { cm.append(senior ? "fx:sigh" : "play:shake:stand") }
             runScript(cm)
         case "stare":
             var cm = ["pose:sit", "ov:tilt_l", "wait:1.5", "ov:tilt_r", "wait:1.2", "ov:lick_lips"]
@@ -4522,7 +4544,8 @@ final class Dog {
                 pet.fun = min(1, pet.fun + 0.12)
                 pet.energy = max(0, pet.energy - 0.02)
                 // 유대가 깊을수록 물어 옴, 아니면 물고 달아나 흔듦
-                phase = Float.random(in: 0...1) < (cat ? 0.12 + 0.3 * pet.bond : by(breed.retrieve, 0.6 + 0.4 * pet.bond, 0.3 + 0.55 * pet.bond)) ? 1 : 3      // 0.13.67: 코카는 물어 옴이 본능
+                // 0.14.31 (형선님 8번 '가져오는 경우가 거의 없어'): 강아지가 물어 오는 확률을 올림 — 친함 0.6 에서 코카 84%→90%, 말티즈 63%→72%
+                phase = Float.random(in: 0...1) < (cat ? 0.12 + 0.3 * pet.bond : by(breed.retrieve, 0.7 + 0.3 * pet.bond, 0.45 + 0.45 * pet.bond)) ? 1 : 3      // 0.13.67: 코카는 물어 옴이 본능
                 s.simLog?.append("\(pet.name) 물었음 → \(phase == 1 ? "가져옴" : "물고 놂")")      // 0.14.11 (28) 시뮬레이션 기록만
                 until = s.now + 4
                 // 고양이: 물어 오지 않으면 잡은 것을 물고 조금 떨어진 곳으로 가져가 내려놓음 (사냥감을 옮기듯)
@@ -4538,12 +4561,25 @@ final class Dog {
         case 1:
             let u = SIMD2<Float>(s.userPos.x, s.userPos.z)
             let r = travel(dt, to: u, reach: 0.55 + 0.2 * g, fast: 1)
-            if r != 0 {
-                if r == 1 && !face(s.userPos, dt, rate: 4) { return }
-                putDown()
-                s.simFetched += 1
-                pet.bond = min(1, pet.bond + 0.004)
-                phase = 2; until = s.now + 4.5; begBarked = false
+            if r == 1 {
+                if !face(s.userPos, dt, rate: 4) { return }
+                fetchDelivered()
+            } else if r == -1 {
+                // 0.14.31 (형선님 8번 '물다가 다시 놓음'): 오는 길이 막히면(-1) 그 자리에 내려놓고 '가져옴'으로 셌음 — 기록 12/19 22:38 도카가
+                // 내게서 137cm 앞에서 내려놓음. 이제 가까우면(1.3m) 거기서 내려놓고 조르고, 멀면 내 곁 빈 바닥으로 한 번 더 가 봄
+                let du = simd_distance(xz, u)
+                s.simLog?.append(String(format: "%@ 가져오다 길 막힘: %@ · 내게서 %.2fm", pet.name, travWhy, du))
+                if du < 1.3 { fetchDelivered() }
+                else if let q = s.room.nav.randomSpot(near: u, rMin: 0.5, rMax: 1.0) { spot = q; phase = 6; actT = 0 }
+                else { putDown(); begin(.idle, for: 2) }
+            }
+        case 6:
+            // 내 곁 빈 바닥으로 다시 (0.14.31)
+            let u = SIMD2<Float>(s.userPos.x, s.userPos.z)
+            let r = travel(dt, to: spot, reach: 0.15, fast: 1)
+            if r != 0 || actT > 8 {
+                if simd_distance(xz, u) < 1.5 { _ = face(s.userPos, dt, rate: 4); fetchDelivered() }
+                else { s.simLog?.append("\(pet.name) 가져오기 못 함 (길 막힘 두 번)"); putDown(); begin(.idle, for: 2) }
             }
         case 2:
             _ = face(s.userPos, dt)
@@ -4565,6 +4601,14 @@ final class Dog {
         }
     }
 
+    /// 물어 온 장난감을 내 곁에 내려놓고 놀자고 조름 (0.14.31 — 걷기가 막혀 멀리서 내려놓은 것은 세지 않음)
+    private func fetchDelivered() {
+        putDown()
+        s.simFetched += 1
+        pet.bond = min(1, pet.bond + 0.004)
+        phase = 2; until = s.now + 4.5; begBarked = false
+    }
+
     /// 장난감 덮치기가 나갈 거리·쪽 (0.14.9): 입(몸 가운데에서 0.185 × 크기 앞)이 장난감 가장자리에 닿는 데까지만.
     /// 전엔 강아지 장난감 놀이의 덮치기가 정하지 않아 늘 몸 길이 반(12cm × 크기)을 나가, 이미 곁(16cm + 10cm × 크기)에 선 몸이
     /// 공을 넘어가 공이 앞다리 사이·가슴 밑에 들어갔고, 그 뒤 물려고 자리를 맞추다 멈춰 공이 없는 것처럼 보였음 (영상: 도카 toy 1 pounce → fetch 5)
@@ -4582,7 +4626,10 @@ final class Dog {
             let r = travel(dt, to: SIMD2<Float>(t.pos.x, t.pos.z), reach: 0.16 + 0.1 * g, fast: 1)
             if r == -1 || !canReach(t) || (r == 1 && simd_distance(SIMD2<Float>(t.pos.x, t.pos.z), xz) > 0.3 + 0.1 * g) {
                 // 못 닿음(내 몸에 막혀 '도착'으로 끝남 등) → 그만둠. 0.12.8: 여기서 다가가기 → 멀다 → 다시 다가가기를 끝없이 되풀이했음(영상 1)
-                if r != -1 { markUnreachable(t, until: s.now + 20) }
+                // 0.14.31 (형선님 12/20 8번, 기록 'idle 0→toy 0 8번/60초'): 길을 못 찾아(-1) 그만둔 장난감도 20초 동안 다시 고르지 않음 —
+                // 전엔 길 실패만 표시하지 않아 같은 장난감을 곧장 다시 골라 다가가다 그만두기를 되풀이했음('가서 쳐다보다 딴 데로')
+                markUnreachable(t, until: s.now + 20)
+                s.simLog?.append(String(format: "%@ 장난감 그만둠: 걷기 %ld %@ · 닿음 %@", pet.name, r, travWhy, canReach(t) ? "예" : "아니오"))
                 begin(.idle, for: 2); return
             }
             if r == 1 {
@@ -4597,7 +4644,9 @@ final class Dog {
             // 장난감마다 그 물건다운 놀이 (0.10.3):
             // 공 = 코·앞발로 툭 쳐서 굴리고 쫓아감, 로프 = 물고 머리를 세게 흔들며 으르렁,
             // 삑삑이 = 엎드려 씹으며 계속 삑삑 / 물고 흔들며 삑삑, 씹는 뼈 = 앞발로 붙잡고 오래 씹음, 블랭키씨 = 잠자리로 물고 가 껴안음
-            if t.base == "ball" && ballNudges < 3 && Float.random(in: 0...1) < 0.65 {
+            // 0.14.31: 공을 코·앞발로 치는 것은 두 번까지, 물어 오기를 좋아할수록 덜 침 (코카 35% · 말티즈 55%) — 전엔 세 번까지 65% 라
+            // 공은 거의 늘 굴리기만 하고 물거나 가져오는 데까지 가지 못했음 (형선님 8번 '물다가 다시 놓고 가져오는 경우가 거의 없음')
+            if t.base == "ball" && ballNudges < 2 && Float.random(in: 0...1) < by(breed.retrieve, 0.35, 0.55) {
                 ballNudges += 1
                 let clip = Bool.random() ? "paw_at" : "pounce"
                 if clip == "pounce" { aimPounce(at: t) }
@@ -5170,7 +5219,7 @@ final class Dog {
     /// 간식 자리 → 이끌 자세. m: 경계를 넓히는 양(지금 자세를 지킬 때), keep: 지키려는 자세(애교는 앉음·애교에서만 시작)
     private func lureWant(h: Float, l: Float, headH: Float, m: Float, keep: String = "") -> String {
         if !cat && h < 0.09 + m && l < 0.4 * g + 0.1 + m { return "down" }              // 고양이는 엎드려·굴러·애교·기어를 배우지 않음
-        if h > headH + 0.26 * g - m && l < 0.22 + m { return age > 150 && stage != .senior ? "hind" : "sit" }
+        if h > headH + 0.26 * g - m && l < 0.22 + m { return age > 150 && stage != .senior && may(.hindStand) ? "hind" : "sit" }
         if h > headH + 0.04 - m && l < 0.3 * g + 0.08 + m {
             let sitting = anim.posture == "sit" || anim.posture == "beg" || keep == "beg"
             return !cat && sitting && h > headH + 0.16 * g - m && age > 120 ? "beg" : "sit"
@@ -5939,6 +5988,34 @@ final class Dog {
     /// 0.14.27 시뮬레이션 돌봄 시험(FamSimTests.testCareAllBreeds)이 보는 수: 동작이 실제로 나온 화면 수·소리 사건 수 (앱에선 세지 않음)
     private(set) var tally: [String: Int] = [:]
     func tallyUp(_ k: String) { if s.simLog != nil { tally[k, default: 0] += 1 } }
+
+    // MARK: 0.14.31 나이·종·몸 꼴 (FamCore Behave · Proportion)
+    /// 이 팸이 지금 이 행동을 해도 되는지
+    func may(_ b: Behave) -> Bool { Behave.allowed(b, cat: cat, age: age, breed: breed.id) }
+    /// 시뮬레이션 시험용: 지금 하는 일의 대상 물건 바탕 이름
+    var targetBase: String? { target?.base }
+    private var bhNoteAt: Double = 0
+    /// 일(Act)을 시작할 때 필요한 행동. 놀이·탐색 일만 — 먹기·자기·볼일·안김·재주(사람이 시킴)는 늘 됨
+    private func behaveOf(_ a: Act) -> Behave? {
+        switch a {
+        case .toy: return .toyPlay
+        case .fetch, .tug: return .toyCarry
+        case .zoom: return .zoom
+        case .hunt: return .hunt                         // 낚싯대 깃털 사냥
+        case .scratch:
+            switch target?.base {
+            case "scratcher": return .scratchPost
+            case "catwheel": return .wheel
+            case "tunnel": return .tunnel
+            case "toybox": return .toybox
+            case "house": return .house
+            case "catnip": return .catnip
+            case "cattower": return .toyPlay              // 캣타워 방울 치기 (일어서 치기는 동작에서 따로 막음)
+            default: return nil
+            }
+        default: return nil
+        }
+    }
     private var suckHeardAt: Double = 0
     private func nurseEnd(_ why: String) {
         guard act == .nurse, nurseFrames > 0 else { return }
@@ -7108,7 +7185,16 @@ extension Dog {
     var energy: Float { pet.energy }
 
     /// 무엇을 할지: 아직 서먹하면 냄새부터, 사이가 나쁘거나 상대가 언짢으면 다툼, 지치면 모른 척, 크기가 비슷하면 맞붙기
+    /// 0.14.31: 둘 다 그 나이·몸 꼴에 맞아야 맞서기(대치·으르렁·하악)·쫓기·맞붙기 — 아니면 코 인사 (FamCore Behave).
+    /// 형선님 12/20 '3주차 아기가 어른 팸과 대치해 으르렁' — 전엔 어른이 아기를, 아기가 어른을 상대로도 다툼을 골랐음
     static func chooseSocial(_ a: Dog, _ b: Dog, rel: Float) -> Social {
+        let k = chooseSocialRaw(a, b, rel: rel)
+        let need: Behave? = k == .quarrel ? .quarrel : (k == .chase || k == .wrestle ? .chasePlay : nil)
+        if let n = need, !(a.may(n) && b.may(n)) { return .sniff }
+        return k
+    }
+
+    private static func chooseSocialRaw(_ a: Dog, _ b: Dog, rel: Float) -> Social {
         let r = Float.random(in: 0...1)
         // 고양이와 강아지 (0.12.0): 서먹하면 고양이가 하악질하거나 자리를 피하고, 친해지면 코 인사·가끔 쫓기 놀이
         if a.cat != b.cat {
@@ -8041,6 +8127,8 @@ extension Dog {
             if pomNext < s.now - 30 || actT < Float(dt) * 1.5 { pomNext = s.now + Double.random(in: 0.5...1.4); anim.setPosture(standName); anim.overlay("ear_perk") }
             if pomN == 0 { pomN = Int.random(in: 2...4) }
             if (s.now < pomNext || t.pomSwinging) && actT < 6 { return }
+            // 0.14.31: 방울이 높아 일어서야 닿는데 아직 일어서지 못하는 나이·몸 꼴이면 올려다보기만 하고 그만둠 (FamCore Behave)
+            if up && !may(.hindStand) { anim.overlay("look_up"); begin(.idle, for: Double.random(in: 2...4)); return }
             pomSwingHit = false; pomNear = 9; pomNearV = .zero
             anim.play(up ? "swat_up" : "bat", then: standName)
             phase = 2; actT = 0
@@ -8705,7 +8793,9 @@ extension Dog {
             // 걸어 들어감 (길찾기 없이 — 하우스는 길찾기에서 비켜 가는 곳)
             houseExit = door
             let d = simd_distance(xz, inside)
-            if d > 0.03 && actT < 4 {
+            // 0.14.31 (형선님 12/20 첨부: 하우스 입구 앞에서 잠): 4초 안에 안까지 못 들어가면 그 자리(입구)에 누웠음 — 걸음이 느린 아기·작은 팸은
+            // 4초에 안까지 닿지 못했음. 이제 10초까지 걸어 들어가고, 그래도 안(8cm 안)에 못 닿으면 입구에 눕지 않고 도로 나옴
+            if d > 0.03 && actT < 10 {
                 if !anim.moving { anim.setGait(gaitName(0)) }
                 let st = min(d, abs(anim.speed) * dt)
                 let u = (inside - xz) / max(1e-4, d)
@@ -8714,6 +8804,14 @@ extension Dog {
                 return
             }
             if anim.moving { anim.setGait(nil) }
+            if d > 0.08 {
+                dbg("하우스: 안까지 못 들어감 (\(Int(d * 100))cm 남음) → 입구에 눕지 않고 나옴")
+                s.simLog?.append("\(pet.name) 하우스: 안까지 못 들어감 (\(Int(d * 100))cm 남음)")
+                markUnreachable(h, until: s.now + 120)
+                anim.setPosture(standName)
+                phase = 5; actT = 0
+                return
+            }
             phase = 3; actT = 0
         case 3:
             // 안에서 돌아 입구 쪽을 봄

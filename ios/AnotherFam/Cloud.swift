@@ -33,6 +33,9 @@ enum CloudSync {
         let sig = f.pets.map { p in
             "\(p.id.prefix(4))\(r(p.food))\(r(p.water))\(r(p.fun))\(r(p.love))\(r(p.potty))\(p.poops)\(p.asleep)\(r(p.bottle))\(p.together)\(r(p.foodBowl))\(r(p.waterBowl))"
         }.joined(separator: "|")
+            // 0.14.31 (형선님 12/20 '알림 동기화가 잘 안 됨'): 가족 살림(패드·모래·바닥 똥·뜯긴 패드·흐르는 물)도 — 전엔 팸 값만 봐서, 비전에서
+            // 패드를 갈거나 모래를 붓거나 똥을 치워도 5분(또는 공간을 닫을 때)까지 아이폰에 올라가지 않아, 폰이 이미 치운 것을 알렸음
+            + "#\(f.home.padUses)\(f.home.padTears)\(f.home.litterUses)\(f.home.poops)\(r(f.home.fountain))"
         let now = Date().timeIntervalSince1970
         let changed = sig != lastSig
         guard force || (changed && now - lastPush > 10) || now - lastPush > 300 else { return }

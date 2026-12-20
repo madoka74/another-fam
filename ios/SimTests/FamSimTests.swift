@@ -359,6 +359,64 @@ final class FamSimTests: XCTestCase {
         XCTAssertTrue(fails.isEmpty, fails.joined(separator: "\n"))
     }
 
+    /// 0.14.31 나이·종·몸 꼴 시험 (형선님 12/20 5번 '3주차 아기가 스크래처를 긁고 장난감을 치고 어른과 대치해 으르렁, 뒷발로 섬 · 닥스훈트가 뒷발로 섬'):
+    /// ① 모든 종 아기(생후 24일)를 스크래처·공·삑삑이·하우스·장난감 바구니·캣타워가 있는 방에 어른 없이 150초 — 아기가 할 수 없는 일
+    ///    (장난감 놀이·물어 오기·우다다·스크래처·맞서기·뒷발 서기 동작)을 한 화면이라도 하면 실패. 하우스에 들어가면 입구가 아닌 안에서 쉼
+    /// ② 다 자란 팸들(생후 280일, 친함 0.9) 180초 — 닥스훈트가 뒷발로 서는 동작을 한 화면이라도 하면 실패.
+    /// 무엇이 안 되는지는 FamCore Behave 표 하나 — 새 종도 Breeds.all 로 저절로 들어감
+    func testAgeAndBodyBehaviour() async throws {
+        let now = Date().timeIntervalSince1970
+        var fails: [String] = []
+        for (label, ageD, secs) in [("아기 24일", 24.0, 150), ("어른 280일", 280.0, 180)] {
+            var f = Self.family(now: now)
+            for i in f.pets.indices {
+                f.pets[i].born = now - ageD / max(0.01, f.pets[i].breed.rate) * 86400
+                f.pets[i].energy = 0.95; f.pets[i].fun = 0.15; f.pets[i].food = 0.9; f.pets[i].water = 0.9; f.pets[i].potty = 0.95
+                f.pets[i].bond = 0.9; f.pets[i].love = 0.5
+            }
+            let s = PlaySession()
+            guard s.simBegin(f, t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+            try await host(s.root)
+            for (id, at, yaw) in [("scratcher", SIMD3<Float>(-0.9, 0, -1.7), Float(0.3)), ("ball", SIMD3<Float>(0.3, 0.05, -1.0), 0), ("squeak", SIMD3<Float>(-0.3, 0.05, -1.1), 0),
+                                  ("house", SIMD3<Float>(1.0, 0, -1.9), Float(-0.4)), ("toybox", SIMD3<Float>(-1.3, 0, -0.9), 0.6), ("cattower", SIMD3<Float>(1.5, 0, -1.1), 0)] {
+                _ = s.simAdd(id, at: at, yaw: yaw)
+            }
+            let dt: Float = 1.0 / 60
+            var seen: [String: Set<String>] = [:]
+            var houseRest: [String: Int] = [:]
+            for n in 0..<(secs * 60) {
+                s.simStep(dt)
+                if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                for d in s.dogs {
+                    guard let p = s.fam.pet(d.pid) else { continue }
+                    let who = "\(p.name)(\(p.species))"
+                    func bad(_ b: Behave, _ what: String) { if !d.may(b) { seen[who, default: []].insert(what) } }
+                    if Behave.isHindClip(d.anim.current, cat: d.cat) { bad(.hindStand, "뒷발 서기 동작 \(d.anim.current)") }
+                    switch d.act {
+                    case .toy: bad(.toyPlay, "장난감 놀이")
+                    case .fetch, .tug: bad(.toyCarry, "물어 오기·당기기")
+                    case .zoom: bad(.zoom, "우다다")
+                    case .social: if d.social == .quarrel { bad(.quarrel, "맞서기") } else if d.social == .chase || d.social == .wrestle { bad(.chasePlay, "쫓기·맞붙기") }
+                    case .scratch:
+                        if d.targetBase == "scratcher" { bad(.scratchPost, "스크래처") }
+                        if d.targetBase == "house" && ["curl", "loaf", "down", "rest"].contains(d.anim.posture) { houseRest[who, default: 0] += 1 }
+                    default: break
+                    }
+                }
+            }
+            for (who, w) in seen.sorted(by: { $0.key < $1.key }) { fails.append("\(label) \(who): " + w.sorted().joined(separator: ", ")) }
+            for d in s.dogs {
+                guard let p = s.fam.pet(d.pid) else { continue }
+                let t = d.tally
+                let blocked = t.filter { $0.key.hasPrefix("bh_block_") }.map { "\($0.key.dropFirst(9)) \($0.value)" }.sorted().joined(separator: " · ")
+                print("SIMAGE \(label) \(p.name)(\(p.species)) 막은 일: \(blocked.isEmpty ? "없음" : blocked) · 하우스에서 쉰 화면 \(houseRest["\(p.name)(\(p.species))"] ?? 0)")
+            }
+            for l in (s.simLog ?? []) where l.contains("하우스: 안까지 못 들어감") || l.contains("나이·몸 꼴로 안 함") { print("SIMAGE 기록 " + l) }
+            s.simEnd()
+        }
+        XCTAssertTrue(fails.isEmpty, fails.joined(separator: "\n"))
+    }
+
     /// 0.14.27 돌봄 시험 (형선님 3번 '젖병 빠는 소리·움직임이 있다가 언젠가부터 없어짐 — 매번 전체 점검을 되풀이해야 해?'):
     /// 먹었는지(배가 찼는지)만 보던 시험을 넘어, 돌봄 중에 그 동작이 실제로 화면에 나왔는지(동작이 나온 화면 비율)와 동작에 붙은 소리 사건이
     /// 났는지를 셈. 모든 종으로 ① 갓난 아기(생후 10일)를 제 담요 위에서 젖병 ② 젖떼기 전 새끼(25일)를 바닥에서 젖병
