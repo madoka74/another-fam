@@ -1554,6 +1554,7 @@ final class Dog {
         // 0.14.1: 누운·앉은 팸은 선 팸에게 밀리지 않음 — 선(걷는) 쪽이 다 비킴. 전엔 둘이 반씩 밀려, 가운데서 자던 타샤가 곁을 지나가는
         // 도카에게 걸음 없이 미끄러져 스캔한 가구 속까지 들어갔음
         let lowPoses: Set<String> = ["side", "belly", "curl", "down", "rest", "sleep", "sit", "loaf"]
+        var petPush = SIMD2<Float>(0, 0)
         for o in others where (o.act != .held || heldInMyWay(o)) && o.act != .fall {
             let gp = gap(to: o)
             let allow: Float = (act == .social && mate === o && social == .wrestle) ? -0.025 * g : 0
@@ -1564,12 +1565,19 @@ final class Dog {
             let meLow = lowPose, oLow = lowPoses.contains(o.anim.posture)
             let share: Float = o.act == .held ? 1 : (meLow == oLow ? 0.5 : (meLow ? 0 : 1))     // 안긴 팸은 안 밀림 — 내가 다 비킴 (0.14.11)
             push += n * (allow - gp) * share            // 둘이 반씩 (누운 쪽은 그대로, 선 쪽이 다)
+            petPush += n * (allow - gp) * share
         }
         let pl = simd_length(push)
         // 0.13.97: 선 채 한가할 때(서기·둘러보기·돌아다니다 멈춤)는 걸어서 비킴 — 밀 쪽이 앞이면 걸어 나가고, 뒤면 뒷걸음, 옆이면 먼저 그쪽으로
         // 몸을 틂. 전엔 걸음 없이 옆으로 미끄러져 게걸음처럼 보였음. 다른 일 중엔 느리게(초당 15cm) 밀어냄
         let calm: Set<Act> = [.idle, .watch]
-        if pl > 0.004, calm.contains(act), anim.posture == standName, !anim.busy, !anim.moving || clearWalking {
+        // 0.14.35 (어울리기 중 '발 없이 미끄러짐' — 씨앗 고정 시뮬레이션 #74 에서 '옮김 clearBody' 로 확인): 어울리기(냄새·다툼·맞붙기)처럼
+        // 한가하지 않은 일 중에도 선 채 다른 팸 몸과 겹치면, 서로 마주 보거나 등진 겹침(미는 쪽이 앞·뒤)은 걸어서(뒷걸음) 떨어짐.
+        // 전엔 한가할 때만 걸어 비키고 다른 일 중엔 초당 15cm 로 발 없이 밀려, 다가가 마주 서거나 돌아선 두 팸이 1초 넘게 미끄러져 벌어졌음.
+        // 옆으로 미는 겹침은 몸을 틀어야 해서(어울리는 상대를 보던 고개가 돌아감) 예전처럼 천천히 밂
+        let pp = simd_length(petPush)
+        let byPets = !calm.contains(act) && pp > 0.004 && pp > 0.5 * pl && (clearWalking || abs(simd_dot(push / max(pl, 1e-6), f2)) >= 0.5)
+        if pl > 0.004, calm.contains(act) || byPets, anim.posture == standName, !anim.busy, !anim.moving || clearWalking {
             let u = push / pl, f = SIMD2<Float>(fwd.x, fwd.z)
             let c = simd_dot(u, f)
             if abs(c) < 0.5 && !clearWalking {
