@@ -117,12 +117,13 @@ enum Stage: Int, CaseIterable {
     }
 
     /// 한 끼에 차는 양
+    /// 0.14.33 (형선님 12/21 8번): 젖을 뗀 뒤로는 모든 종·나이가 '빈 그릇 가득 = 한 끼 = 배고플 때(밥 45%) 한 번에 다 먹는 양'.
+    /// 하루에 몇 끼인지는 나이마다 배고파지는 빠르기(decay)가 정함 — 어른 2끼·어린 시기 3끼·아기 4끼라 봉지 '이틀치'가 실제로 이틀.
+    /// 전엔 어른이 그릇 3/4 만 먹고 남겨(0.75) 4끼 봉지가 2.7일 갔고, 어린 시기(0.5)는 한 그릇으로 모자랐음. 젖병(갓난·눈 뜨는 시기)은 그대로
     var meal: Float {
         switch self {
         case .neonatal, .transitional: return 0.7
-        case .social: return 0.6
-        case .juvenile: return 0.5
-        default: return 0.75
+        default: return 0.55
         }
     }
 }
@@ -272,6 +273,9 @@ struct Household: Codable, Equatable {
     var treatballOf: [String] = []                                   // 0.13.86: 공에 든 간식 종류
     var cans: [String: Int] = [:]                                    // 0.14.12: 뜯어 쓰는 한 통에 남은 번 (보관함 열쇠 → 번, inv 안에 듦)
     var sitterDone: [String] = []                                    // 0.14.32: 이미 해 준 펫시터 부탁 (부탁 id, 최근 60개 — 두 번 하지 않게)
+    /// 0.14.33 (형선님 12/21 8번): 사료 봉지마다 지금 붓고 있는 한 끼 중 이미 부은 양 (빈 그릇 가득 = 1). 1 이 되면 그 한 끼를 다 쓴 것(보관함 −1).
+    /// 전엔 기울이기 시작할 때 한 끼를 통째로 빼고 남은 양을 손에 들고 있어, 반만 부은 나머지가 종이 다른 팸 그릇에도 부어졌음
+    var pourUsed: [String: Float] = [:]
 
     init() {}
     init(from d: Decoder) throws {
@@ -287,6 +291,7 @@ struct Household: Codable, Equatable {
         snuffleAt = g(.snuffleAt, []); snuffleOf = g(.snuffleOf, []); treatballOf = g(.treatballOf, [])
         cans = g(.cans, [:])
         sitterDone = g(.sitterDone, [])
+        pourUsed = g(.pourUsed, [:])
     }
 
     func has(_ k: String) -> Bool { (inv[k] ?? 0) > 0 }
@@ -298,6 +303,12 @@ struct Household: Codable, Equatable {
     }
     /// 0.14.12 한 통: 뜯은 통에 남은 번 (보관함 수보다 많을 수 없음)
     func left(_ k: String) -> Int { min(cans[k] ?? 0, count(k)) }
+    /// 0.14.33 사료 붓기: 부은 양(빈 그릇 가득 = 1)을 그 봉지의 지금 한 끼에 더하고, 한 끼를 다 부으면 그 한 끼를 씀. 붓기 전에 left > 0 을 볼 것
+    mutating func pour(_ k: String, _ add: Float) {
+        var u = (pourUsed[k] ?? 0) + add
+        if u >= 0.999 { _ = useOpen(k); u = 0 }
+        pourUsed[k] = u
+    }
     /// 꺼낼 때: 뜯은 통이 비었으면 새 통을 뜯음 (한 통 = per 번, 보관함에 그보다 적으면 남은 만큼). 없으면 false
     mutating func openCan(_ k: String, per: Int) -> Bool {
         if left(k) > 0 { return true }
@@ -1010,11 +1021,14 @@ enum Sitter {
     }
 
     /// 화면에 보일 지금 상태 한 줄 (남은 번·보관함 여분) — 새 서비스는 여기 한 갈래
+    /// 쓴 번 = 한 번에 쓸 수 있는 번 − 남은 번 (0 ~ per)
+    static func used(_ left: Int, of per: Int) -> Int { max(0, min(per, per - left)) }
     static func status(_ s: Service, _ h: Household) -> String {
         var a: String
         switch s.id {
-        case "pad": a = !h.placed.contains("pad") ? "패드를 깔아 두지 않았어요" : (h.padTears > 0 ? "깔린 패드가 뜯겼어요" : "남은 \(h.padUses)번 / 3번")
-        case "litter": a = !h.placed.contains("litterbox") ? "화장실을 꺼내 두지 않았어요" : "남은 \(h.litterUses)번 / \(Catalog.litterPer)번"
+        // 0.14.33 (형선님 12/21 1번): 비전(패드 얼룩·모래 스티커 점이 쓴 만큼 짙어짐)과 같게 '쓴 번 / 한 번에 쓸 수 있는 번' — 전엔 남은 번이라 헷갈렸음
+        case "pad": a = !h.placed.contains("pad") ? "패드를 깔아 두지 않았어요" : (h.padTears > 0 ? "깔린 패드가 뜯겼어요" : "사용 \(Sitter.used(h.padUses, of: 3))번 / 3번")
+        case "litter": a = !h.placed.contains("litterbox") ? "화장실을 꺼내 두지 않았어요" : "사용 \(Sitter.used(h.litterUses, of: Catalog.litterPer))번 / \(Catalog.litterPer)번"
         default: a = ""
         }
         if let sp = s.supply { a += (a.isEmpty ? "" : " · ") + "보관함 \(h.count(sp))\(s.unit)" }
@@ -1118,8 +1132,8 @@ enum Catalog {
         Item(id: "brush", name: "빗", cat: .care, price: 150, qty: 0, unit: "", icon: "comb.fill", note: "손에 쥐고 빗겨 주기"),
         Item(id: "wipes", name: "반려동물 물티슈", cat: .care, price: 80, qty: 20, unit: "장", icon: "hand.raised.fill", note: "발·얼굴 닦기 · 청결 조금", ageMin: 21),
         Item(id: "nailclip", name: "발톱깎이", cat: .care, price: 200, qty: 0, unit: "", icon: "scissors", note: "3주쯤마다 · 길면 걸을 때 딸깍딸깍 · 손에 들고 몸(발 쪽)에 대고 잠깐", ageMin: 56),
-        Item(id: "earclean", name: "귀 세정제", cat: .care, price: 60, qty: 10, unit: "회", icon: "ear", note: "손에 들고 머리(귀)에 대고 문지르기 · 코카는 한 주, 다른 팸은 한 달마다 · 안 하면 귀가 탐", ageMin: 56),
-        Item(id: "toothpaste", name: "반려동물 치약", cat: .care, price: 60, qty: 10, unit: "회", icon: "mouth", note: "두 주에 한 번은 양치 · 안 하면 치주염", ageMin: 90),
+        Item(id: "earclean", name: "귀 세정제", cat: .care, price: 60, qty: 10, unit: "회", icon: "ear", note: "손에 들고 머리(귀)에 대고 문지르기 · 늘어진 귀(코카·닥스훈트)는 한 주, 다른 팸은 4주마다 · 안 하면 귀가 탐", ageMin: 56),
+        Item(id: "toothpaste", name: "반려동물 치약", cat: .care, price: 60, qty: 10, unit: "회", icon: "mouth", note: "이틀에 한 번 양치 · 안 하면 치주염", ageMin: 90),
         Item(id: "bottle", name: "젖병", cat: .living, price: 100, qty: 0, unit: "", icon: "waterbottle.fill", note: "분유 먹일 때", ageMax: 60),
         Item(id: "bowl_food", name: "밥그릇", cat: .living, price: 80, qty: 0, unit: "", icon: "circle.circle.fill", note: "사료를 담는 그릇"),
         Item(id: "bowl_water", name: "물그릇", cat: .living, price: 0, qty: 0, unit: "", icon: "drop.circle.fill", note: "입양 키트 · 물은 무료"),
@@ -1428,9 +1442,19 @@ enum Care {
         "teeth": ("치주염", "입 냄새가 나고 딱딱한 걸 씹기 싫어해 밥을 덜 먹어요", "건강 검진(스케일링)"),
         "ear": ("외이염", "머리를 자주 털고 뒷발로 귀를 긁어요", "귀 세정제나 건강 검진"),
     ]
-    /// 발톱 (0.13.84): 생후 60일부터 3주마다 · 귀: 코카(덮인 귀)는 한 주, 다른 팸은 한 달마다
-    static func nailAt(_ last: Double) -> Double { last < 0 ? 60 : max(60, last + 21) }
-    static func earAt(_ last: Double, cocker: Bool) -> Double { last < 0 ? 60 : max(60, last + (cocker ? 7 : 30)) }
+    // 0.14.33 (형선님 12/21 7번 — 1안 '손질은 현실, 의료는 나이'): 나이는 현실 하루에 수명(년)만큼(13~15일) 흐르는데, 귀·양치·발톱·심장사상충까지
+    // 팸 나이로 세어 늘어진 귀는 현실 하루에 두 번, 양치는 날마다, 심장사상충 약은 2.3일마다 챙길 때가 왔음.
+    // 규칙 하나: 며칠·몇 주마다 하는 손질과 매달 먹는 약은 **현실 날짜**로 되풀이 (처음 시작하는 때만 팸 나이 — 발톱 생후 60일 등).
+    // 자람에 묶인 의료(기초 접종 6·9·12주, 구충 4·8·12주와 그 뒤 석 달, 해마다 추가 접종·검진, 노견 관절)는 그대로 팸 나이.
+    // 나이로 바꿔 셈: 현실 n일 = 팸 나이 n × 그 종 나이 빠르기 (Breed.rate) — 그래서 저장 값(마지막으로 챙긴 나이)은 그대로 씀
+    /// 현실 날짜 되풀이 (일): 발톱 3주 · 늘어진 귀 1주 · 다른 귀 4주 · 양치 이틀 · 심장사상충 한 달
+    static let nailDays = 21.0, earDropDays = 7.0, earDays = 28.0, teethDays = 2.0, heartwormDays = 30.0
+    /// 현실 n일이 팸 나이로 몇 날인지
+    static func realDays(_ n: Double, rate: Double) -> Double { n * max(1, rate) }
+    /// 발톱 (0.13.84): 생후 60일부터, 그 뒤 현실 3주마다 (0.14.33)
+    static func nailAt(_ last: Double, rate: Double) -> Double { last < 0 ? 60 : max(60, last + realDays(nailDays, rate: rate)) }
+    /// 귀: 늘어진 귀(코카·닥스훈트)는 현실 한 주, 다른 팸은 현실 4주마다 (0.14.33)
+    static func earAt(_ last: Double, drop: Bool, rate: Double) -> Double { last < 0 ? 60 : max(60, last + realDays(drop ? earDropDays : earDays, rate: rate)) }
 
     /// 다음 예방 접종 나이: 생후 6·9·12주(기초 접종 세 번), 그 뒤 해마다 추가 접종
     static func vaccineAt(_ n: Int) -> Double { n < 3 ? [42, 63, 84][n] : 84 + 365 * Double(n - 2) }
@@ -1440,15 +1464,18 @@ enum Care {
         if last < 84 { return [56.0, 84.0].first { $0 > last + 14 } ?? last + 90 }
         return last + 90
     }
-    static func heartwormAt(_ last: Double) -> Double { last < 0 ? 56 : last + 30 }
+    /// 심장사상충 예방약: 생후 56일부터, 그 뒤 현실 한 달마다 (0.14.33 — 모기 철도 현실 달력이라 같이 맞음)
+    static func heartwormAt(_ last: Double, rate: Double) -> Double { last < 0 ? 56 : last + realDays(heartwormDays, rate: rate) }
     static func checkupAt(_ last: Double) -> Double { last < 0 ? 180 : last + 365 }
     /// 첫 양치 알림은 생후 180일 (0.13.22: 0.13.8 전부터 키우던 팸은 그때 나이를 '양치한 때'로 두어, 아기 고양이도 2주 뒤에 알림이 떴음 → 언제든 180일 전엔 안 알림)
-    static func teethAt(_ last: Double) -> Double { last < 0 ? 180 : max(180, last + 14) }
+    /// 0.14.33: 그 뒤 현실 이틀마다
+    static func teethAt(_ last: Double, rate: Double) -> Double { last < 0 ? 180 : max(180, last + realDays(teethDays, rate: rate)) }
 
     /// 지금 챙겨야 할 것 (늦은 것 먼저)
     static func dues(_ p: PetState, ag: Double? = nil) -> [Due] {
         let a = ag ?? p.age()
         let dog = p.breed.kind == .dog
+        let rt = p.breed.rate
         var r: [Due] = []
         func add(_ id: String, _ item: String, _ at: Double, _ grace: Double, _ txt: String) {
             // 0.13.22: 그 물건을 쓸 수 있는 나이 전엔 알리지 않음 — 알림은 떴는데 물건은 어려서 못 쓰는 일이 없게
@@ -1458,12 +1485,13 @@ enum Care {
         }
         add("vaccine", "vaccine", vaccineAt(p.vaccines), 7, p.vaccines < 3 ? "예방 접종 \(p.vaccines + 1)차를 맞힐 때예요" : "추가 접종 때예요")
         add("deworm", "deworm", dewormAt(p.dewormAge), 14, "구충제를 먹일 때예요")
-        if dog { add("heartworm", "heartworm", heartwormAt(p.heartwormAge), 15, "심장사상충 예방약을 먹일 때예요") }
-        add("teeth", "toothpaste", teethAt(p.teethAge), 14, "양치해 줄 때예요")
+        // 현실 날짜로 되풀이하는 것은 늦음도 현실 날짜로 (심장사상충 일주일 · 양치 이틀 · 발톱 일주일 · 귀 사흘·두 주)
+        if dog { add("heartworm", "heartworm", heartwormAt(p.heartwormAge, rate: rt), realDays(7, rate: rt), "심장사상충 예방약을 먹일 때예요") }
+        add("teeth", "toothpaste", teethAt(p.teethAge, rate: rt), realDays(2, rate: rt), "양치해 줄 때예요")
         add("checkup", "checkup", checkupAt(p.checkupAge), 30, "건강 검진 때예요")
-        add("nails", "nailclip", nailAt(p.nailAge), 14, "발톱을 깎아 줄 때예요")
+        add("nails", "nailclip", nailAt(p.nailAge, rate: rt), realDays(7, rate: rt), "발톱을 깎아 줄 때예요")
         let ck = p.breed.dropEars           // 0.14.22: 늘어진 귀(코카·닥스훈트) — 전엔 코카만 봐 닥스훈트 귀 닦기가 30일마다였음
-        add("ears", "earclean", earAt(p.earAge, cocker: ck), ck ? 7 : 30, "귀를 닦아 줄 때예요")
+        add("ears", "earclean", earAt(p.earAge, drop: ck, rate: rt), realDays(ck ? 3 : 14, rate: rt), "귀를 닦아 줄 때예요")
         if Stage.of(a, p.breed.kind) == .senior && p.jointUntil < Date().timeIntervalSince1970 {
             r.append(Due(id: "joint", item: "joint", text: "관절 영양제가 필요해요", late: true))
         }
@@ -1474,6 +1502,7 @@ enum Care {
     static func risk(_ p: inout PetState, ag: Double, h: Float, month: Int) {
         guard p.ill.isEmpty, ag >= 21 else { return }
         let dog = p.breed.kind == .dog
+        let rt = p.breed.rate
         let baby = ag < 120
         var c: [(String, Float)] = []
         // 접종을 놓치면: 전염병 (어릴수록 위험 — 어린 강아지 파보·홍역, 아기 고양이 범백)
@@ -1481,12 +1510,13 @@ enum Care {
         // 심장사상충: 모기 철(4~11월)에 예방약을 놓치면 (고양이는 드묾)
         let mosquito: Float = (4...11).contains(month) ? 1 : 0.15
         // 약을 쓸 수 있는 나이 전엔 놓친 게 아님 (0.13.23)
-        if dog && ag >= max(heartwormAt(p.heartwormAge), p.careFrom, Catalog.item("heartworm")?.ageMin ?? 0) + 15 { c.append(("heartworm", 0.0005 * mosquito)) }
+        // 0.14.33: 현실 날짜로 되풀이하는 것은 병이 생기기 시작하는 늦음도 현실 날짜 (심장사상충 두 주 · 양치 일주일 · 귀 일주일)
+        if dog && ag >= max(heartwormAt(p.heartwormAge, rate: rt), p.careFrom, Catalog.item("heartworm")?.ageMin ?? 0) + realDays(14, rate: rt) { c.append(("heartworm", 0.0005 * mosquito)) }
         if ag >= max(dewormAt(p.dewormAge), p.careFrom) + 14 { c.append(("worms", baby ? 0.0015 : 0.0007)) }
-        if ag >= max(teethAt(p.teethAge), p.careFrom) + 30 && ag >= 365 { c.append(("teeth", 0.0004 * (ag > 2400 ? 2 : 1))) }
+        if ag >= max(teethAt(p.teethAge, rate: rt), p.careFrom) + realDays(7, rate: rt) && ag >= 365 { c.append(("teeth", 0.0004 * (ag > 2400 ? 2 : 1))) }
         // 귀: 덮인 귀(코카)는 닦지 않으면 외이염이 잘 생김, 다른 팸은 드묾 (0.13.84)
         let ck = p.breed.dropEars
-        if ag >= max(earAt(p.earAge, cocker: ck), p.careFrom) + 14 { c.append(("ear", ck ? 0.0008 : 0.0001)) }
+        if ag >= max(earAt(p.earAge, drop: ck, rate: rt), p.careFrom) + realDays(7, rate: rt) { c.append(("ear", ck ? 0.0008 : 0.0001)) }
         for (id, perH) in c where Float.random(in: 0...1) < perH * h {
             p.ill = id
             p.illSince = ag

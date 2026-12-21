@@ -109,4 +109,16 @@ final class SitterTests: XCTestCase {
         let old = try JSONDecoder().decode(Household.self, from: Data("{}".utf8))
         XCTAssertEqual(old.sitterDone, [], "예전 저장 파일도 읽힘")
     }
+
+    /// [0.14.33] 형선님 12/21 1번: 펫시터 줄은 비전처럼 '쓴 번 / 전체' — 새 패드는 사용 0번, 다 쓴 패드는 사용 3번
+    func testStatusShowsUsedCount() {
+        var f = dogFamily(padUses: 3)
+        let pad = Sitter.service("pad")!
+        XCTAssertTrue(Sitter.status(pad, f.home).hasPrefix("사용 0번 / 3번"), Sitter.status(pad, f.home))
+        f.home.padUses = 1
+        XCTAssertTrue(Sitter.status(pad, f.home).hasPrefix("사용 2번 / 3번"), Sitter.status(pad, f.home))
+        f.home.placed = ["litterbox"]; f.home.litterUses = Catalog.litterPer - 2
+        XCTAssertTrue(Sitter.status(Sitter.service("litter")!, f.home).hasPrefix("사용 2번 / \(Catalog.litterPer)번"))
+        XCTAssertFalse(Sitter.status(pad, f.home).contains("남은"))
+    }
 }

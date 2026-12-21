@@ -23,7 +23,6 @@ enum PropKind {
 
 /// 손에 든 도구로 하는 일의 이어지는 값 (붓기·닦기)
 struct ToolWork {
-    var credit: Float = 0          // 이미 뜯은 사료 한 끼 중 아직 안 부은 양
     var soundAt: Double = 0
     var fullTold = false
     var wipeT: Float = 0
@@ -981,15 +980,16 @@ final class Prop {
             for sx: Float in [-1, 1] {
                 add(.generateBox(width: 0.13, height: 0.42, depth: 0.03, cornerRadius: 0.01), wall, at: SIMD3<Float>(sx * 0.245, 0.21, 0.265))
             }
-            add(.generateBox(width: 0.36, height: 0.03, depth: 0.03, cornerRadius: 0.01), wall, at: SIMD3<Float>(0, 0.405, 0.265))
-            // 박공: 양쪽으로 기운 두 판 + 앞뒤 세모 벽 (상자 둘을 돌려 겹침)
+            // 0.14.33 (형선님 12/21 6번): 입구 위 상인방과 앞 세모 벽을 뺌 — 드나들 때 머리 위를 가려 걸리적거려 보였음. 앞은 지붕 밑까지 트인 입구,
+            // 뒤 세모 벽·지붕은 그대로라 조립식 장난감 집 모양은 남음
+            // 박공: 양쪽으로 기운 두 판 + 뒤 세모 벽 (상자를 돌려 세모로)
             for sx: Float in [-1, 1] {
                 let pl = ModelEntity(mesh: .generateBox(width: 0.38, height: 0.03, depth: 0.62, cornerRadius: 0.012), materials: [roof])
                 pl.position = SIMD3<Float>(sx * 0.15, 0.49, 0)
                 pl.orientation = simd_quatf(angle: -sx * 0.55, axis: SIMD3<Float>(0, 0, 1))
                 entity.addChild(pl)
             }
-            for sz: Float in [-1, 1] {
+            for sz: Float in [-1] {
                 let tri = ModelEntity(mesh: .generateBox(width: 0.30, height: 0.30, depth: 0.028), materials: [wall])
                 tri.position = SIMD3<Float>(0, 0.42, sz * 0.265)
                 tri.orientation = simd_quatf(angle: .pi / 4, axis: SIMD3<Float>(0, 0, 1))
@@ -1678,6 +1678,17 @@ final class Prop {
             if sc > bs { bs = sc; best = w }
         }
         return best
+    }
+
+    /// 0.14.33 물건 실제 모양(상자) 겉까지 거리 — 점은 frame 좌표(팸 자리·장난감 자리와 같은 좌표, 보통 방 뿌리). grabDist 와 같은 상자를
+    /// 쓰되 세계 원점이 아니라 frame 에서 바꿈 (시뮬레이션 창처럼 뿌리가 원점에 있지 않아도 맞음). 장난감 밀기(Dog.kickToys)가 씀
+    func shapeDist(_ p: SIMD3<Float>, frame: Entity?) -> Float {
+        var l = entity.convert(position: p, from: frame)
+        let h = half
+        if kind == .fixed || kind == .mess { l.y -= h.y }
+        else if halfV != nil { l -= centerV }
+        let d: SIMD3<Float> = simd_max(simd_abs(l) - h, SIMD3<Float>(repeating: 0))
+        return simd_length(d)
     }
 
     func grabDist(_ w: SIMD3<Float>) -> Float {

@@ -3210,9 +3210,12 @@ final class PlaySession {
                 if dxz < (b.base == "fountain" ? 0.095 : 0.065) && h > 0.03 && h < 0.7 { bowl = b; land = lp; break }
             }
         }
-        guard let b = bowl, b.fill < 0.999 else {
+        // 0.14.33 (형선님 12/21 8번): 가득 찼다는 소리가 난 뒤엔 봉지·물병을 다시 들어 기울일 때까지 붓지 않음 — 전엔 기울인 채면 팸이 먹는 만큼
+        // 계속 다시 채워져 한 끼가 더 나갔음
+        guard let b = bowl, b.fill < 0.999, !tools.fullTold else {
             p.showStream(nil, nil, water: water)
             if bowl == nil { tools.fullTold = false; tools.pourDenied = false }
+            else if let b = bowl, b.fill >= 0.999 { tools.fullTold = true }      // 이미 가득한 그릇에 기울여도 같게 (먹는 동안 다시 붓지 않음)
             return
         }
         let oi = ownerPet(b).flatMap { idx($0.id) }
@@ -3221,30 +3224,26 @@ final class PlaySession {
             if b.base == "fountain" { home.fountain = b.fill }
             else if let i = oi { fam.pets[i].waterBowl = b.fill }
         } else {
-            if tools.credit <= 0.0001 {
-                let kd = oi.map { fam.pets[$0].breed.kind } ?? .dog
-                // 0.13.55: 봉지 사료가 그 그릇 주인 종류에 맞지 않으면(강아지 사료를 고양이 그릇에) 붓지 않음 — 그 팸 사료 봉지를 따로 꺼내야 함.
-                // (전엔 맞는 사료로 몰래 바꿔 부어, 한 봉지로 강아지·고양이 그릇을 다 채울 수 있었음. 같은 종끼리는 같은 사료라 그대로)
-                // 0.14.12: 글 대신 '안 됨' 소리 (기울이기를 멈췄다 다시 기울이면 또)
-                if !p.foodId.isEmpty, let kinds = Catalog.item(p.foodId)?.kinds, !kinds.contains(kd) {
-                    p.showStream(nil, nil, water: false)
-                    if !tools.pourDenied { tools.pourDenied = true; sfx("foodbag", .deny, on: p.entity) }
-                    return
-                }
-                // 0.14.12 한 봉지: 이 봉지에 든 사료만, 봉지에 남은 끼만큼 — 다 비면 '안 됨' 소리, 놓으면 휴지통 (새 봉지는 다시 꺼냄).
-                // 전엔 봉지 사료가 떨어지면 보관함의 다른 사료로 몰래 바꿔 부었고, 봉지 크기와 상관없이 보관함이 빌 때까지 나왔음
-                let fid = p.foodId
-                guard !fid.isEmpty, home.useOpen(fid) else {
-                    p.showStream(nil, nil, water: false)
-                    if !tools.pourDenied { tools.pourDenied = true; sfx("foodbag", .deny, on: p.entity) }
-                    return
-                }
-                if let i = oi { fam.pets[i].foodKind = fid }
-                tools.credit = 1                       // 한 끼 = 빈 그릇 하나 가득
+            let kd = oi.map { fam.pets[$0].breed.kind } ?? .dog
+            // 0.13.55: 봉지 사료가 그 그릇 주인 종류에 맞지 않으면(강아지 사료를 고양이 그릇에) 붓지 않음 — 그 팸 사료 봉지를 따로 꺼내야 함.
+            // 0.14.12: 글 대신 '안 됨' 소리 (기울이기를 멈췄다 다시 기울이면 또). 0.14.33: 붓는 동안 늘 봄 (전엔 손에 남은 한 끼가 있으면 건너뜀)
+            let fid = p.foodId
+            if !fid.isEmpty, let kinds = Catalog.item(fid)?.kinds, !kinds.contains(kd) {
+                p.showStream(nil, nil, water: false)
+                if !tools.pourDenied { tools.pourDenied = true; sfx("foodbag", .deny, on: p.entity) }
+                return
             }
-            let add = min(1 - b.fill, dt * 0.5, tools.credit)
+            // 0.14.12 한 봉지: 이 봉지에 든 사료만, 봉지에 남은 끼만큼 — 다 비면 '안 됨' 소리, 놓으면 휴지통 (새 봉지는 다시 꺼냄)
+            guard !fid.isEmpty, home.left(fid) > 0 else {
+                p.showStream(nil, nil, water: false)
+                if !tools.pourDenied { tools.pourDenied = true; sfx("foodbag", .deny, on: p.entity) }
+                return
+            }
+            if let i = oi { fam.pets[i].foodKind = fid }
+            // 0.14.33 한 끼 = 빈 그릇 하나 가득: 부은 만큼 그 봉지의 지금 한 끼에 쌓고, 다 차면 한 끼를 씀 (반만 부은 나머지는 봉지에 남음)
+            let add = min(1 - b.fill, dt * 0.5)
             b.fill += add
-            tools.credit -= add
+            home.pour(fid, add)
             if let i = oi { fam.pets[i].foodBowl = b.fill }
         }
         p.showStream(mouth, land, water: water, v0: v0, dt: dt)
