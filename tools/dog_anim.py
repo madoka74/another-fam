@@ -92,9 +92,17 @@ def solve(s, pre=0., skip={}):
             else:
                 paw = PAW_FRONT if leg[0] == "F" else PAW_HIND
                 c = STANCE[leg] + np.array([side * v[0], v[1] * LK, v[2] * LK])
-                tgt = c - qmat(rx(v[3])) @ paw
+                # 0.14.33: 발이 바라보는 쪽 — 몸이 보는 쪽 (전엔 늘 0° 라 돌아서는 동작에서 발목이 비틀렸음).
+                # 디딘 채 몸이 도는 동작(plant_turn)은 디딜 때 쪽과 그 다리가 붙은 어깨·골반이 보는 쪽의 가운데 — 어긋남의 반은 다리 위쪽이 돌고
+                # 반은 발바닥이 바닥에서 비틀어 돎(실제 개·고양이처럼). 한 관절(발목)에 몰리지 않게
+                fyaw = s["yaw"]
+                if leg + "_fy" in s:
+                    pyaw = np.arctan2(R[par][0, 2], R[par][2, 2])
+                    dd = (s[leg + "_fy"] - pyaw + np.pi) % (2 * np.pi) - np.pi
+                    fyaw = pyaw + .5 * dd
+                tgt = c - qmat(ry(fyaw)) @ qmat(rx(v[3])) @ paw
                 pj = T[par] + R[par] @ (REST[i0] - REST[par])
-                q[i0], q[i0 + 1], q[i0 + 2] = leg_ik(leg, R[par], pj, tgt, v[3])
+                q[i0], q[i0 + 1], q[i0 + 2] = leg_ik(leg, R[par], pj, tgt, v[3], fyaw)
                 far[leg] = np.linalg.norm(tgt - pj) > LEGLEN[leg] - .001
         R, T, _ = fk(q, pos)
         err = 0.
@@ -636,6 +644,8 @@ def plant_turn(yaw_fn, T, P, lift=.022):
             w = c + qmat(qeuler(0, fy, 0)) @ (st - c)
             v = s[leg]
             s[leg] = ((w[0] - STANCE[leg][0]) * side, v[1] + h, w[2] - STANCE[leg][2], v[3] - .25 * np.sin(np.pi * min(1, h / max(1e-6, lift))))
+            # 0.14.33: 디딘 발이 보는 쪽 (solve 가 어깨·골반이 보는 쪽과 섞음). 전엔 발이 늘 동작 처음 쪽(0°)을 봐 돌아서기·빙글 돌기에서 발목이 180° 비틀렸음
+            s[leg + "_fy"] = fy
         return s
     return m
 

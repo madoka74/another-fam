@@ -360,9 +360,9 @@ def ry(a): return qaxis((0, 1, 0), a)
 def rz(a): return qaxis((0, 0, 1), a)
 
 
-def leg_ik(leg, Rp, Pp_joint, target, foot_pitch):
+def leg_ik(leg, Rp, Pp_joint, target, foot_pitch, foot_yaw=0.):
     """leg: 'FL' 등. Rp: 부모(가슴·골반) 세계 돌림, Pp_joint: 어깨·엉덩 관절 세계 자리, target: 손목·비절 세계 자리,
-    foot_pitch: 발(손목 아래·비절 아래)의 세계 기울기. 반환: 관절 셋의 사원수"""
+    foot_pitch: 발(손목 아래·비절 아래)의 세계 기울기, foot_yaw: 발이 바라보는 쪽(세계, 0.14.33). 반환: 관절 셋의 사원수"""
     i0 = IDX[leg + "0"]
     u = REST[i0 + 1] - REST[i0]; l = REST[i0 + 2] - REST[i0 + 1]
     a = np.linalg.norm(u); b = np.linalg.norm(l)
@@ -386,8 +386,11 @@ def leg_ik(leg, Rp, Pp_joint, target, foot_pitch):
     A_ = np.stack([X, a1, a3], 1); B_ = np.stack([h, tn, b3], 1)
     q0 = mat_q(B_ @ A_.T)
     Rl = Rp @ qmat(q0) @ qmat(q1)
-    # 발: 세계 기울기 foot_pitch (개가 보는 쪽 기준) → 아랫다리 기준으로
-    want = qmat(rx(foot_pitch))
+    # 발: 세계 기울기 foot_pitch (개가 보는 쪽 기준) → 아랫다리 기준으로.
+    # 0.14.33 (형선님 12/21 2번 '크게 돌 때 뒷발목이 갑자기 엄청 가늘어짐'): 발이 바라보는 쪽(foot_yaw)도 넣음. 전엔 발을 늘 동작 처음 방향(세계 0°)으로
+    # 두어, 몸이 돌아서는 동작(turn_l 90° · turn_back 180°)에서 몸·정강이는 돌고 발만 처음 쪽을 봐 발목이 90~180° 비틀렸고, 그 자리 살이 한 점으로
+    # 꼬여(점 무게 섞기의 비틀림) 발목 둘레가 4~5% 까지 줄었음 (앱과 같은 셈으로 잰 값 — tools 측정, 코카 turn_back 50장)
+    want = qmat(ry(foot_yaw)) @ qmat(rx(foot_pitch))
     m = Rl.T @ want
     q2 = mat_q(m)
     return q0, q1, q2
