@@ -588,7 +588,16 @@ final class Dog {
     }
 
     /// 이 팸의 몸 치수 (정의서 PetBody — 물건 검사와 같은 값)
-    var petBody: PetBody { PetBody(cat: cat, cocker: cocker, g: g) }
+    var petBody: PetBody {
+        // 0.14.33 아기 몸 비율 (PetBody.Shape) — 나이(날)가 바뀔 때만 다시 잼
+        let day = Int(age)
+        if shapeDay != day { shapeDay = day; bodyShape = anim.D.babyShape(age: Float(age)) }
+        var b = PetBody(cat: cat, cocker: cocker, g: g)
+        b.k = bodyShape
+        return b
+    }
+    private var shapeDay = -1
+    private var bodyShape = PetBody.Shape()
     /// 바닥 물건 중 지금 몸이 닿으면 안 되는 것들의 정의서 (q 둘레)
     private func solidItems(near q: SIMD2<Float>, goal: SIMD2<Float>? = nil) -> [Placed] {
         var out: [Placed] = []
@@ -618,6 +627,48 @@ final class Dog {
     }
     /// 이 자리·방향으로 누워도 물건과 겹치지 않는지 (0.13.86)
     private func roomToLie() -> Bool { solidScan(at: xz, yaw: yaw, wide: true).pen < 0.01 }
+
+    // MARK: 0.14.33 누울 자리 (형선님 12/21 3번)
+    private var lyingClipMemo: [String: Bool] = [:]
+    private var lieEscape: SIMD2<Float>?
+    private var lieBlockAt: Double = -99
+    /// 이 동작(자세)이 누운 몸인지 — 동작 한가운데 엉덩이(몸 뿌리)와 가슴이 모두 선 자세보다 5cm 넘게(다 큰 몸 단위) 낮으면 (엎드림·옆으로 누움·식빵·
+    /// 웅크림·누워 발 핥기·털 고르기…). 앉기·조르기는 가슴이 높아 아님, 걷는 동작(낮은 포복)은 뺌. 여섯 종 모두 같은 값으로 가름 (tools 로 잰 값:
+    /// 누운 자세 엉덩이 −7~−13cm·가슴 −6.7~−13cm, 앉기 가슴 −0.4~−3cm)
+    private func lyingClip(_ n: String) -> Bool {
+        if let v = lyingClipMemo[n] { return v }
+        var v = false
+        let D = anim.D
+        if let c = D.clips[n], let st = D.clips["stand"], !["jump", "held", "nb", "loco", "turn"].contains(c.tag) {
+            let gr = Growth.at(800, D.kind, look: D.look)
+            let p = D.sample(c, c.dur * 0.5)
+            let chest = D.fk(p, gr).T[J.chest].y - D.fk(D.sample(st, 0), gr).T[J.chest].y
+            v = p.root.y < -0.05 && chest < -0.055
+        }
+        lyingClipMemo[n] = v
+        return v
+    }
+    /// 누울 자리를 볼 때 — 들림·떨어짐·젖 먹기·산책 줄·문 앞, 높은 자리 위(해먹·캣타워), 물건 안에서 쉬는 일(하우스·터널·캣휠 등)은 그 일이 자리를 맞춤
+    private var mayCheckLie: Bool {
+        onPerch == nil && !baby && ![Act.held, .fall, .nurse, .heel, .gate, .perch, .scratch].contains(act) && s.walkWorld?.hidesReal != true
+    }
+    /// 누우려는데 자리가 없음: 가까운(몸 크기 비례 40cm 안) 누워도 닿지 않는 자리를 찾아 다음 화면에 그리로 옮겨 감. 15초 안에 또 막히면 선 채로 둠
+    private func lieBlocked(_ n: String) {
+        dbg("누울 자리 없음 — \(n) 안 함")
+        s.simLog?.append("\(pet.name) 누울 자리 없음 \(n) · \(String(describing: act))")
+        guard s.now - lieBlockAt > 15 else { return }
+        lieBlockAt = s.now
+        let nav = s.room.nav
+        for d in Swift.stride(from: Float(0.06), through: 0.42, by: 0.06) {
+            for k in 0..<12 {
+                let a = yaw + Float(k) * .pi / 6
+                let q = xz + SIMD2<Float>(sin(a), cos(a)) * d * max(0.6, g)
+                if nav.ready && !nav.open && !nav.walkable(q.x, q.y) { continue }
+                if intoUser(q) || intoPack(q) { continue }
+                if solidScan(at: q, yaw: yaw, wide: true).pen < 0.004 { lieEscape = q; return }
+            }
+        }
+    }
 
     private func travel(_ dt: Float, to t0: SIMD2<Float>, reach: Float, fast: Int) -> Int {
         travWhy = "걷는중"
@@ -2472,10 +2523,26 @@ final class Dog {
         if anim.canPlay == nil { anim.canPlay = { [weak self] n in self?.roomForClip(n) ?? true } }
         if anim.allowClip == nil {
             anim.allowClip = { [weak self] n in
-                guard let self, Behave.isHindClip(n, cat: self.cat), !self.may(.hindStand) else { return true }
-                self.tallyUp("bh_block_hindclip")
-                return false
+                guard let self else { return true }
+                if Behave.isHindClip(n, cat: self.cat), !self.may(.hindStand) {
+                    self.tallyUp("bh_block_hindclip")
+                    return false
+                }
+                // 0.14.33 (형선님 12/21 3번 · 기기 기록 묻힘 10번 중 8번이 '서 있다 엎드리기·앉았다 눕기·누워 발 핥기·털 고르기'): 선 자리에서 그대로
+                // 엎드리거나 누우면 몸이 앞뒤·옆으로 늘어나는데(누운 몸 폭·길이), 그 자세의 몸 자리를 보지 않아 곁의 그릇·바구니·분수·스크래처 속으로
+                // 몸이나 발이 들어갔음 (보던 곳은 대본 두 군데뿐). 이제 누운 자세로 바뀌는 모든 길(자세·동작)에서 같은 검사 — 자리가 없으면 눕지 않고
+                // 가까운 트인 자리로 옮겨 감 (다음 화면). 누운 자세인지는 그 동작의 몸 높이로 정함 — 종·동작마다 따로 적은 이름 없음
+                if self.lyingClip(n), !self.lyingClip(self.anim.posture), self.mayCheckLie, !self.roomToLie() {
+                    self.tallyUp("lie_block")
+                    self.lieBlocked(n)
+                    return false
+                }
+                return true
             }
+        }
+        if let q = lieEscape {
+            lieEscape = nil
+            if mayCheckLie, act != .sleep || anim.posture == standName { begin(.wander); escapeGoal = q }
         }
         senseHands(dt)
         chaseGoCheck()
@@ -10246,6 +10313,11 @@ extension Dog {
         }
         if measure && !w.held && !w.airborne && onPerch == nil && !virtual {
             w.objPen = solidScan(at: xz, yaw: yaw, wide: lying).pen
+            // 0.14.33: 네 발도 잼 — 몸 상자 밖으로 뻗은 앞발·뒷발이 바구니·분수·스크래처 속으로 들어간 것 (형선님 12/21 3번)
+            if !w.carried {
+                let items = solidItems(near: xz)
+                for q in toyParts() where q.kind == .paw { w.objPen = max(w.objPen, Fit.pointPen(q.p, r: q.r, items)) }
+            }
         }
         let restActs: [Act] = [.idle, .sleep, .eat, .drink, .petted, .held, .hand, .nurse, .perch, .watch, .ask, .gate, .potty, .trick, .heel, .greet, .come]
         w.restful = restActs.contains(act) || anim.posture != standName
@@ -10343,5 +10415,40 @@ extension Dog {
             spot = q
             begin(.wander)
         }
+    }
+}
+
+// MARK: - 0.14.33 아기 몸 비율 (형선님 12/21 3번)
+extension DogData {
+    /// 선 자세를 지금 나이 비율(Growth)로 앱과 같은 셈(fkAll + 점 무게)으로 옮겨, 다 큰 몸(800일)과 견준 배수 — 코끝(머리·주둥이 점 가장 앞),
+    /// 몸통 폭(몸통 점), 키(꼬리 빼고 가장 높은 곳 − 가장 낮은 곳). 크기(g)는 fk 밖에서 곱하므로 여기 값은 비율만. 종·모델마다 따로 적은 값 없음
+    func babyShape(age: Float) -> PetBody.Shape {
+        guard age < 700, let c = clips["stand"] else { return PetBody.Shape() }
+        let p = sample(c, 0)
+        func m(_ gr: Growth) -> SIMD3<Float> {
+            let (R, T, S) = fkAll(p, gr)
+            var nose: Float = -9, w: Float = 0, top: Float = -9, lo: Float = 9
+            for v in 0..<nv {
+                var q = SIMD3<Float>(0, 0, 0), bestW: Float = -1, best = 0
+                for k in 0..<4 {
+                    let wt = bw[v * 4 + k]
+                    if wt <= 0 { continue }
+                    let b = Int(bi[v * 4 + k])
+                    if b >= T.count { continue }
+                    q += wt * (T[b] + R[b] * ((pos[v] - restAll[b]) * S[b]))
+                    if wt > bestW { bestW = wt; best = b }
+                }
+                let gp = best < group.count ? group[best] : (best - J.count < extras.count ? extras[best - J.count].group : 0)
+                lo = min(lo, q.y)
+                if gp == 1 || gp == 2 { nose = max(nose, q.z) }
+                if gp == 0 { w = max(w, abs(q.x)) }
+                if gp != 4 { top = max(top, q.y) }
+            }
+            return SIMD3<Float>(nose, w, top - lo)
+        }
+        let a = m(Growth.at(age, kind, look: look)), b = m(Growth.at(800, kind, look: look))
+        guard b.x > 0.01, b.y > 0.005, b.z > 0.01 else { return PetBody.Shape() }
+        func cl(_ v: Float) -> Float { max(0.7, min(1.4, v)) }
+        return PetBody.Shape(nose: cl(a.x / b.x), halfW: cl(a.y / b.y), height: cl(a.z / b.z))
     }
 }

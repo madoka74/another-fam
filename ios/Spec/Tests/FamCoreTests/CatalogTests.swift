@@ -183,9 +183,10 @@ final class CatalogTests: XCTestCase {
             let elim = (Double(d.potty) * span + 0.2 * meals) / 0.88
             let food = meals * min(price("food_adult"), price("food_adult_l"))
             let potty = kind == .cat ? elim / Double(Catalog.litterPer) * Double(Catalog.item("litter")!.price) / Double(Catalog.item("litter")!.qty) : elim / 3 * price("pad")
-            var care = price("deworm") * R / 90 + price("vaccine") * R / 365 + price("checkup") * R / 365 + price("toothpaste") * R / 14
-            care += price("earclean") * R / (cocker ? 7 : 30)
-            if kind == .dog { care += price("heartworm") * R / 30 }
+            // 0.14.33 (형선님 12/21 1안): 양치·귀·심장사상충은 현실 날짜로 되풀이, 구충·접종·검진은 팸 나이
+            var care = price("deworm") * R / 90 + price("vaccine") * R / 365 + price("checkup") * R / 365 + price("toothpaste") / Care.teethDays
+            care += price("earclean") / (cocker ? Care.earDropDays : Care.earDays)
+            if kind == .dog { care += price("heartworm") / Care.heartwormDays }
             let left = income - food - potty - care
             XCTAssertGreaterThan(left, 50, "\(kind)\(cocker ? " 코카" : "") 하루 남는 포인트 \(Int(left)) (밥 \(Int(food)) · 배변 \(Int(potty)) · 건강 \(Int(care)))")
         }

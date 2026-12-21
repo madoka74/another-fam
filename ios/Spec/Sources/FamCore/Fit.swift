@@ -88,6 +88,27 @@ enum Fit {
         return (pen, push)
     }
 
+    /// 0.14.33 (형선님 12/21 3번 '발이나 몸의 일부가 안으로 파묻혀'): 한 점(발바닥·발목 둘레 반지름 r)이 물건 조각 속으로 들어간 깊이 (가장 깊은 것).
+    /// 조각 꼭대기 위에 선 발(올라선 면)은 0 — 몸 상자(overlap)는 다리를 몸 아래 가슴~엉덩이 사이로만 봐, 앞으로 뻗은 앞발·뒤로 뺀 뒷발은 재지 않았음
+    static func pointPen(_ p: SIMD3<Float>, r: Float, _ items: [Placed]) -> Float {
+        var best: Float = 0
+        for it in items {
+            let l2 = it.local(SIMD2<Float>(p.x, p.z))
+            for k in it.spec.blocks {
+                let y0 = it.y + k.y0, y1 = it.y + k.y1
+                guard p.y - r * 0.5 < y1 - 0.004, p.y + r > y0 else { continue }
+                let l = l2 - k.c
+                var d: Float
+                if k.round { d = k.h.x + r - simd_length(l) }
+                else { d = min(k.h.x + r - abs(l.x), k.h.y + r - abs(l.y)) }
+                // 위에서 눌린 깊이(조각 꼭대기 − 발 밑)와 옆으로 들어간 깊이 중 작은 쪽 — 그만큼 옮기면 빠져나옴
+                d = min(d, y1 - (p.y - r * 0.5))
+                best = max(best, d)
+            }
+        }
+        return best
+    }
+
     /// 물건 가운데에서 d(세계 방향) 쪽 바깥 가장자리까지 거리 (모든 조각 중 가장 먼 곳)
     static func edge(_ it: Placed, _ d: SIMD2<Float>) -> Float {
         let dl = simd_normalize(SIMD2<Float>(simd_dot(d, it.ax), simd_dot(d, it.az)))

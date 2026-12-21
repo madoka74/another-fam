@@ -10,25 +10,32 @@ struct PetBody: Sendable, Equatable, CustomStringConvertible {
     var cat: Bool
     var cocker: Bool = false
     var g: Float
+    /// 0.14.33 (형선님 12/21 3번 '대부분 신생아들에서'): 아기 몸 비율. 위 값은 다 큰 몸 비율 × 크기라, 머리가 크고(1.3~1.4배) 다리가 짧고(0.5배)
+    /// 몸통이 통통한(1.12배) 아기는 실제 코끝이 11~17%, 몸 폭이 12~15% 더 나와 있고 키는 6~20% 낮았음 (모델 6종을 앱과 같은 셈으로 잰 값).
+    /// 앱은 그 팸의 모델을 지금 나이 비율로 재서 다 큰 몸 대비 배수를 넣음 (DogData.babyShape) — 다 크면 모두 1 이라 전과 같음
+    struct Shape: Sendable, Equatable {
+        var nose: Float = 1, halfW: Float = 1, height: Float = 1
+    }
+    var k = Shape()
 
     /// 몸 가운데 → 엉덩이 끝
     var rear: Float { (cat ? 0.146 : 0.157) * g }
     /// 몸 가운데 → 코끝 (서서 앞을 볼 때)
-    var nose: Float { (cat ? 0.178 : 0.222) * g }
+    var nose: Float { (cat ? 0.178 : 0.222) * g * k.nose }
     /// 몸 가운데 → 가슴·앞발 앞 (머리가 위로 넘어가는 낮은 물건에 닿는 앞 끝)
     var chest: Float { 0.12 * g }
     /// 몸 가운데 → 뒷발 뒤끝 (낮은 물건에 닿는 뒤 끝 — 엉덩이는 넘어가도 뒷발은 바닥에 있음). 뼈로 잰 선 자세 뒷발끝 0.124 + 발·털 (0.14.0)
     var hindPaw: Float { 0.14 * g }
     /// 몸 가운데 → 고개 숙인 입
-    var mouth: Float { 0.185 * g }
+    var mouth: Float { 0.185 * g * k.nose }
     /// 선 몸 반폭 (털 포함)
-    var halfW: Float { (cat ? 0.083 : 0.075) * g }
+    var halfW: Float { (cat ? 0.083 : 0.075) * g * k.halfW }
     /// 누운 몸 반폭 (다리·배가 퍼짐)
-    var lyingHalfW: Float { (cat ? 0.105 : 0.10) * g }
+    var lyingHalfW: Float { (cat ? 0.105 : 0.10) * g * k.halfW }
     /// 선 키 (귀·털 끝까지)
-    var height: Float { 0.28 * g }
+    var height: Float { 0.28 * g * k.height }
     /// 누운 키
-    var lyingHeight: Float { 0.17 * g }
+    var lyingHeight: Float { 0.17 * g * k.height }
     /// 앞발 ~ 뒷발 (네 발이 한 면에 서려면 그 면이 이만큼 깊어야)
     var pawSpan: Float { 0.20 * g }
     var length: Float { rear + nose }
