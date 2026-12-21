@@ -631,6 +631,7 @@ final class Dog {
     // MARK: 0.14.33 누울 자리 (형선님 12/21 3번)
     private var lyingClipMemo: [String: Bool] = [:]
     private var lieEscape: SIMD2<Float>?
+    private var lieGoal: SIMD2<Float>?
     private var lieBlockAt: Double = -99
     /// 이 동작(자세)이 누운 몸인지 — 동작 한가운데 엉덩이(몸 뿌리)와 가슴이 모두 선 자세보다 5cm 넘게(다 큰 몸 단위) 낮으면 (엎드림·옆으로 누움·식빵·
     /// 웅크림·누워 발 핥기·털 고르기…). 앉기·조르기는 가슴이 높아 아님, 걷는 동작(낮은 포복)은 뺌. 여섯 종 모두 같은 값으로 가름 (tools 로 잰 값:
@@ -660,6 +661,10 @@ final class Dog {
         s.simLog?.append("\(pet.name) 누울 자리 없음 \(n) · \(String(describing: act))")
         guard s.now - lieBlockAt > 15 else { return }
         lieBlockAt = s.now
+        lieEscape = freeSpot(wide: true)
+    }
+    /// 가까운(몸 크기 비례 42cm 안) 걸을 수 있고 몸(wide: 누운 몸)이 물건에 닿지 않는 자리
+    private func freeSpot(wide: Bool) -> SIMD2<Float>? {
         let nav = s.room.nav
         for d in Swift.stride(from: Float(0.06), through: 0.42, by: 0.06) {
             for k in 0..<12 {
@@ -667,9 +672,22 @@ final class Dog {
                 let q = xz + SIMD2<Float>(sin(a), cos(a)) * d * max(0.6, g)
                 if nav.ready && !nav.open && !nav.walkable(q.x, q.y) { continue }
                 if intoUser(q) || intoPack(q) { continue }
-                if solidScan(at: q, yaw: yaw, wide: true).pen < 0.004 { lieEscape = q; return }
+                if solidScan(at: q, yaw: yaw, wide: wide).pen < 0.004 { return q }
             }
         }
+        return nil
+    }
+    /// 0.14.34 서 있거나 앉은 채 물건 속에 몸이 든 때 (형선님 12/21 기록 4번: 앉기·선 채 묻힘 — 시뮬레이션 다시 돌리기 07 에서 깨몽이 분수 속 14cm 에
+    /// 선 채로 몇 초씩 그대로 있었음, #63 부터 판마다): 할 일 없이 서 있을 때(멍때림·지켜봄) 1초마다 몸을 보고, 3cm 넘게 들어 있으면 가까운 빈자리로 걸어 나감.
+    /// 먹기·마시기·물건 안에서 하는 일·높은 자리 위는 그 일이 자리를 맞추므로 보지 않음
+    private var outCheckAt: Double = 0
+    private func standOutOfItems() {
+        guard s.now > outCheckAt, mayCheckLie, act == .idle || act == .watch, lieGoal == nil, !anim.busy else { return }
+        outCheckAt = s.now + 1
+        guard solidScan(at: xz, yaw: yaw).pen > 0.03, let q = freeSpot(wide: false) else { return }
+        s.simLog?.append("\(pet.name) 물건 속에 서 있어 비켜 섬 · \(anim.posture)")
+        dbg("물건 속에 서 있음 — 비켜 섬")
+        begin(.wander); lieGoal = q
     }
 
     private func travel(_ dt: Float, to t0: SIMD2<Float>, reach: Float, fast: Int) -> Int {
@@ -1830,7 +1848,7 @@ final class Dog {
             s.simLog?.append("\(pet.name) 자리 위 perch \(phase) → \(String(describing: a))")
         }
         if act == .nurse, a != .nurse { nurseEnd("끊김 → \(String(describing: a))") }
-        apSpot = nil; bowlPush = nil; escapeGoal = nil
+        apSpot = nil; bowlPush = nil; escapeGoal = nil; lieGoal = nil
         comeStop = nil; perchCalled = false          // 0.14.7: 부르기로 정한 값은 그 일을 시작한 뒤에 다시 넣음
         hopPlan = nil; hopRetried = false; perchTapY = nil
         // 0.14.8: 노리며 살금살금(stalk, 0.07m/s) 걷던 표시는 새 일마다 끔 — 노리던 일(장난감·벌레·깃털)이 그 일 안의 길로 끝나지 않고
@@ -2542,9 +2560,13 @@ final class Dog {
                 return true
             }
         }
+        standOutOfItems()
         if let q = lieEscape {
             lieEscape = nil
-            if mayCheckLie, act != .sleep || anim.posture == standName { begin(.wander); escapeGoal = q }
+            // 0.14.34: 할 일 없이 쉬려던 때만 옮겨 감 (멍때림·어슬렁·지켜봄, 서 있다 잠들려던 때). 어울리기·인사 등 다른 일 중엔 눕지만 않음 —
+            // 0.14.33 은 어떤 일 중이든 옮겨 가 어울리던 상대를 두고 떠났음. 옮겨 가는 걸음도 갇힘 빠져나오기(shuffle)가 아닌 보통 걸음(travel):
+            // shuffle 은 자세가 바뀌는 중(앉았다 일어남 등)에도 몸을 옮겨 시뮬레이션 #65·#66 에서 '발 없이 미끄러짐'이 판마다 6~7번으로 늘었음 (#63 은 1번)
+            if mayCheckLie, [Act.idle, .wander, .watch].contains(act) || (act == .sleep && anim.posture == standName) { begin(.wander); lieGoal = q }
         }
         senseHands(dt)
         chaseGoCheck()
@@ -3207,6 +3229,12 @@ final class Dog {
             thinking = false
         case .wander:
             if sniffy && routine == nil && s.now > sniffEnd { sniffy = false }      // 냄새 걸음은 잠깐 (0.13.98)
+            if let lg = lieGoal {
+                // 0.14.34 누울 자리로 걸어감 — 보통 걸음(동작이 끝난 뒤에야 몸이 움직임). 닿거나 8초가 지나면 그 자리에서 쉼
+                let r = travel(dt, to: lg, reach: 0.04, fast: 0)
+                if r != 0 || actT > 8 { lieGoal = nil; stopMoving(); begin(.idle, for: Double.random(in: 2...4)) }
+                return
+            }
             if let eg = escapeGoal {
                 // 갇힘에서 빠져나옴 (0.13.93): 트인 쪽으로 곧게 걸어 나옴
                 let r = shuffle(dt, to: eg)
@@ -10318,7 +10346,11 @@ extension Dog {
             // 0.14.33: 네 발도 잼 — 몸 상자 밖으로 뻗은 앞발·뒷발이 바구니·분수·스크래처 속으로 들어간 것 (형선님 12/21 3번)
             if !w.carried {
                 let items = solidItems(near: xz)
-                for q in toyParts() where q.kind == .paw { w.objPen = max(w.objPen ?? 0, Fit.pointPen(q.p, r: q.r, items)) }
+                // 0.14.34: 어느 발인지도 적음 (앞 둘 · 뒤 둘 차례) — 기록·시뮬레이션에서 '앞발'·'뒷발' 묻힘을 몸 묻힘과 가름
+                for (i, q) in toyParts().filter({ $0.kind == .paw }).enumerated() {
+                    let pp = Fit.pointPen(q.p, r: q.r, items)
+                    if pp > (w.objPen ?? 0) { w.objPen = pp; w.objPart = i < 2 ? "앞발" : "뒷발" }
+                }
             }
         }
         let restActs: [Act] = [.idle, .sleep, .eat, .drink, .petted, .held, .hand, .nurse, .perch, .watch, .ask, .gate, .potty, .trick, .heel, .greet, .come]

@@ -42,6 +42,7 @@ final class AnomalyWatch {
         var carried = false             // 다른 것이 옮김 (캣휠 바닥·해먹·사람 손)
         var support: Float? = nil       // 디딘 면 높이 (모르면 nil — 뜸은 안 봄)
         var objPen: Float? = nil        // 이번에 잰 물건 묻힘 깊이 (안 쟀으면 nil)
+        var objPart = ""                // 0.14.34 가장 깊이 든 곳: "" 몸 · "앞발" · "뒷발" (형선님 12/21 3번: 장난감 상자에 앞발)
         var restful = false             // 쉬거나 기다리는 일 (오래 그대로여도 멈춤이 아님)
         var treadmill = false           // 발은 걷는데 몸은 제자리인 게 맞음 (캣휠 달리기)
         /// 사람이 이끄는 일 (쓰다듬기·당기기·내민 손·간식 재주·안기·깃털 사냥) — 사람 손짓마다 동작이 바뀌는 게 맞아 '되풀이'로 세지 않음 (0.14.12)
@@ -95,7 +96,7 @@ final class AnomalyWatch {
         var trans: [(t: Double, k: String)] = []
         var clipStarts: [(t: Double, c: String)] = []
         var slideDist: Float = 0, slideAt: Double = 0, slideOffAt: Double = 0, slideCtx = ""
-        var floatSince: Double?, objSince: Double?, objOn = false, objV: Float = 0
+        var floatSince: Double?, objSince: Double?, objOn = false, objV: Float = 0, objPart = ""
         var walkSince: Double?, walkFrom = SIMD3<Float>(0, 0, 0)
         var pivotSince: Double?, pivotTurn: Float = 0
         var ledUntil: Double = -1       // 사람이 이끄는 일이 끝나고 3초까지는 되풀이를 세지 않음
@@ -205,10 +206,10 @@ final class AnomalyWatch {
         } else { tr.floatSince = nil }
 
         // 물건에 묻힘 (앱이 띄엄띄엄 잼 — 안 잰 화면은 지난 값 그대로)
-        if let p = s.objPen { tr.objOn = free && p > AnomalyWatch.objDepth; tr.objV = p }
+        if let p = s.objPen { tr.objOn = free && p > AnomalyWatch.objDepth; tr.objV = p; if tr.objOn { tr.objPart = s.objPart } }
         if tr.objOn && free {
             if tr.objSince == nil { tr.objSince = t }
-            if t - tr.objSince! >= AnomalyWatch.objHold { mark(.object, s.name, t: t, v: tr.objV, ctx: s.ctx, note: "", &out) }
+            if t - tr.objSince! >= AnomalyWatch.objHold { mark(.object, s.name, t: t, v: tr.objV, ctx: s.ctx, note: tr.objPart, &out) }
         } else { tr.objSince = nil }
 
         // 되풀이: 사람이 이끄는 동안(과 끝나고 3초)은 세지 않음 — 0.14.11 로그의 pet_head·pet_chin·pet_sit_lean·tug·hunt 되풀이는 모두 사람이 쓰다듬거나 흔든 것

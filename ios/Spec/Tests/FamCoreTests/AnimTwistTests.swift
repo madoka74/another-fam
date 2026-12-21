@@ -71,4 +71,44 @@ final class AnimTwistTests: XCTestCase {
         }
         print("ANIMTWIST " + lines.joined(separator: " · "))
     }
+
+    /// [0.14.34] 형선님 12/21 2번 — 닥스훈트만 빙글 돌기·뒤돌기에서 발목이 여전히 가늘어짐 (0.14.33 뒤 남은 것).
+    /// 원인: 동작 만들기가 몸을 돌린 발 자리에 다리 길이 비율(닥스훈트 0.71)을 한 번 더 곱해 발이 몸 밑에 못 닿음 → 몸이 4~5cm 주저앉고
+    /// 손목·발목이 88~107° 꺾여(다른 종 33~59°) 그 둘레가 0.36~0.48 로 줄었음 (비틀림은 2~11° 뿐).
+    /// 이 검사: 모든 종의 제자리 돌기·뒤돌기·빙글 돌기에서 손목·발목 꺾임이 70° 를 넘거나 몸이 3cm 넘게 주저앉으면 실패 (결과 ANIMTURN 줄)
+    func testTurnsKeepLegsUnder() throws {
+        let dir = MeshTests.modelDir
+        let files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil).filter { $0.lastPathComponent.hasSuffix("_anim.bin") }
+        XCTAssertGreaterThanOrEqual(files.count, 6)
+        var lines: [String] = []
+        for f in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            let model = String(f.lastPathComponent.dropLast("_anim.bin".count))
+            guard let (am, ab) = try Self.chunk(f, "AFA1") else { XCTFail("\(model): 파일을 못 읽음"); continue }
+            let stride = (am["stride"] as? NSNumber)?.intValue ?? 103
+            var fr = [Int16](repeating: 0, count: ab.count / 2)
+            _ = fr.withUnsafeMutableBytes { ab.copyBytes(to: $0) }
+            var bend: (Float, String) = (0, "-"), drop: (Float, String) = (0, "-")
+            for c in (am["clips"] as? [[String: Any]]) ?? [] {
+                guard let name = c["name"] as? String, ["turn_l", "turn_r", "turn_back", "spin_l", "spin_r"].contains(name) else { continue }
+                let n = (c["n"] as? NSNumber)?.intValue ?? 0, off = ((c["off"] as? NSNumber)?.intValue ?? 0) / 2
+                for k in 0..<n {
+                    let o = off + k * stride
+                    guard o + 3 + 24 * 4 <= fr.count else { break }
+                    let y = -Float(fr[o + 1]) / 20000
+                    if y > drop.0 { drop = (y, "\(name)@\(k)") }
+                    for j in [14, 17, 20, 23] {
+                        let b = o + 3 + j * 4
+                        let q = simd_quatf(ix: Float(fr[b + 1]) / 32767, iy: Float(fr[b + 2]) / 32767, iz: Float(fr[b + 3]) / 32767, r: Float(fr[b]) / 32767)
+                        var a = simd_normalize(q).angle * 180 / .pi
+                        if a > 180 { a = 360 - a }
+                        if a > bend.0 { bend = (a, "\(name)@\(k) 뼈\(j)") }
+                    }
+                }
+            }
+            lines.append(String(format: "%@ 꺾임 %.0f° (%@) 주저앉음 %.1fcm (%@)", model, bend.0, bend.1, drop.0 * 100, drop.1))
+            XCTAssertLessThanOrEqual(bend.0, 70, "\(model): \(bend.1) 손목·발목이 \(Int(bend.0))° 꺾임 — 발이 몸 밑에 못 닿는 것")
+            XCTAssertLessThanOrEqual(drop.0, 0.03, "\(model): \(drop.1) 몸이 \(drop.0 * 100)cm 주저앉음 — 발이 몸 밑에 못 닿는 것")
+        }
+        print("ANIMTURN " + lines.joined(separator: " · "))
+    }
 }

@@ -613,9 +613,16 @@ BODY_C = np.array([0., 0., (STANCE["FL"][2] + STANCE["HL"][2]) / 2])
 STEP_ORDER = dict(FL=0., HR=.25, FR=.5, HL=.75)
 
 
+# 0.14.34: 몸이 돌면 디딘 발은 다음 걸음까지 (발과 몸 가운데 사이 거리 × 돈 각)만큼 몸에서 어긋남. 다리가 짧고 몸이 긴 닥스훈트(엉덩이 높이 / 몸 반 길이
+# 0.93, 말티즈 1.46 · 페르시안 1.43)는 같은 걸음 주기면 어긋남이 다리 길이에 견줘 커서 다리가 닿지 않아 몸이 주저앉고 발목이 꺾임 →
+# 걸음 주기를 이 비율만큼 줄임(잦은 잔걸음, 실제 다리 짧은 개처럼). 비율이 1.43 이상인 종(말티즈·코카·고양이 셋)은 그대로
+STEP_K = min(1., (REST[IDX["HL0"]][1] / ((STANCE["FL"][2] - STANCE["HL"][2]) / 2)) / 1.43)
+
+
 def plant_turn(yaw_fn, T, P, lift=.022):
     """yaw_fn(t): 몸이 바라보는 쪽 (0 → 끝). P: 한 발이 한 번 옮겨 디디는 주기. 발은 디딘 자리에 머물다가 차례가 되면 들어서
     몸이 조금 뒤 바라볼 쪽으로 미리 옮겨 디딤 (몸이 따라옴)"""
+    P = P * STEP_K
     r0 = REST[IDX["root"]]
     def foot_yaw(t, leg):
         off = STEP_ORDER[leg]
@@ -640,10 +647,13 @@ def plant_turn(yaw_fn, T, P, lift=.022):
         for leg in LEGS:
             side = 1 if leg[1] == "L" else -1
             fy, h = foot_yaw(t, leg)
-            st = STANCE[leg] + np.array([side * s[leg][0], 0, s[leg][2]])
+            # 0.14.34 (형선님 12/21 2번 — 닥스훈트만 빙글 돌 때 발목이 여전히 가늘어짐): solve 는 발 앞뒤 값(v[2])에 다리 길이 비율 LK 를 곱함
+            # (걸음 보폭을 다리 길이에 맞추려고 — 닥스훈트만 0.71, 다른 종 1). 여기서 몸을 돌린 발 자리는 실제 자리라 LK 를 빼고 적어야 하는데 그대로 적어,
+            # 닥스훈트는 돌아간 발이 앞뒤로만 71% 로 줄어 다리가 닿지 않고 몸이 4~5cm 주저앉으며 발목·손목이 90~105° 꺾였음 (말티즈 32~40°)
+            st = STANCE[leg] + np.array([side * s[leg][0], 0, s[leg][2] * LK])
             w = c + qmat(qeuler(0, fy, 0)) @ (st - c)
             v = s[leg]
-            s[leg] = ((w[0] - STANCE[leg][0]) * side, v[1] + h, w[2] - STANCE[leg][2], v[3] - .25 * np.sin(np.pi * min(1, h / max(1e-6, lift))))
+            s[leg] = ((w[0] - STANCE[leg][0]) * side, v[1] + h, (w[2] - STANCE[leg][2]) / LK, v[3] - .25 * np.sin(np.pi * min(1, h / max(1e-6, lift))))
             # 0.14.33: 디딘 발이 보는 쪽 (solve 가 어깨·골반이 보는 쪽과 섞음). 전엔 발이 늘 동작 처음 쪽(0°)을 봐 돌아서기·빙글 돌기에서 발목이 180° 비틀렸음
             s[leg + "_fy"] = fy
         return s
@@ -659,7 +669,7 @@ def turn(name, ang):
     def m(s, t):
         s = m0(s, t)
         k = np.sin(np.pi * min(1, t / T))
-        s["nk"] = (0, ang * .25 * (1 - ease(min(1, t / T))), 0); s["sp"] = (0, -ang * .1 * k, 0)
+        s["nk"] = (0, ang * .25 * (1 - ease(min(1, t / T))), 0); s["sp"] = (0, -ang * .1 * k * STEP_K, 0)
         return s
     D_ = T + P * 1.6                                              # 몸이 다 돈 뒤 남은 발을 마저 디딤
     clip(name, [(0, STAND), (D_, STAND)], mod=m, events=[(P * (i + .45), "step") for i in range(int(D_ / P * 2))], tag="turn", lin=True)
