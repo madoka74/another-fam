@@ -2253,11 +2253,20 @@ final class PlaySession {
     }
 
     // MARK: 매 화면
+    private var laters: [(at: Double, run: () -> Void)] = []
+    /// dt 초 뒤(이 장면의 시계)에 한 번 — 장면이 끝나면 함께 사라짐
+    func later(_ dt: Double, _ f: @escaping () -> Void) { laters.append((now + dt, f)) }
     func tick(_ dt0: Float) {
         guard !ended, begun else { return }
         let dt = min(0.1, dt0)
         if simClock == nil { awayCatchUp(); sitterPoll() }
         now = simClock ?? CACurrentMediaTime()
+        // 0.14.35: 팸이 '조금 뒤에' 할 일은 이 시계로 — 벽시계(asyncAfter)로 미루면 장면이 끝난 뒤에도 불려 앱이 멈출 수 있고(unowned s), 시뮬레이션 결과도 매번 달라짐
+        if !laters.isEmpty {
+            let due = laters.filter { $0.at <= now }
+            laters.removeAll { $0.at <= now }
+            for l in due { l.run() }
+        }
         if simClock != nil { hour = 14 }
         else if now - hourAt > 20 {
             hourAt = now
@@ -4098,6 +4107,7 @@ extension PlaySession {
         var ids: [String] = []
         for rp in rc.pets {
             var p = PetState()
+            p.id = Rng.uid()
             p.species = rp.species
             p.name = rp.name
             p.male = rp.male

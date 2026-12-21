@@ -253,6 +253,7 @@ final class FamSimTests: XCTestCase {
                 guard let kind = AnomalyWatch.Kind.allCases.first(where: { $0.key == rc.kind }) else { continue }
                 let focus = rc.pets.filter { $0.focus }.map { $0.name }
                 var hits = 0, counts: [String] = []
+                var trace1: [String] = []
                 for k in 0..<(runs + (seeds > 0 ? 1 : 0)) {
                     // 씨앗 판: 마지막 한 판은 씨앗 1 을 다시 — 같은 결과가 나오는지(결정성) 봄
                     let seed = seeds > 0 ? UInt64(k < runs ? k + 1 : 1) : 0
@@ -263,10 +264,28 @@ final class FamSimTests: XCTestCase {
                     try await Task.sleep(nanoseconds: 300_000_000)
                     let dt: Float = 1.0 / 60
                     var t = 0.0, n = 0
+                    // 0.14.35 결정성 추적: 씨앗 1 첫 판과 다시 판을 30 걸음마다 (무작위 상태 · 팸 행동 · 자리 · 물건 자리) 적어 처음 갈리는 곳을 찾음
+                    let tracing = seeds > 0 && (k == 0 || k == runs)
+                    var trace: [String] = []
+                    func snap(_ n: Int) -> String {
+                        "\(n) rng=\(Rng.g.state) | " + s.dogs.map { String(format: "%@ %@ %.4f,%.4f", s.fam.pet($0.pid)?.name ?? "?", "\($0.act)", $0.pos.x, $0.pos.z) }.joined(separator: "; ")
+                            + " | 물건 " + s.props.map { String(format: "%@ %.4f,%.4f,%.4f", $0.id, $0.pos.x, $0.pos.y, $0.pos.z) }.joined(separator: "; ")
+                    }
+                    if tracing { trace.append(snap(n)) }
                     while t < 25 {
                         s.simStep(dt)
                         t += Double(dt); n += 1
+                        if tracing && n % 30 == 0 { trace.append(snap(n)) }
                         if n % 20 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                    }
+                    if tracing && k == 0 { trace1 = trace }
+                    if tracing && k == runs {
+                        if let i = trace.indices.first(where: { $0 >= trace1.count || trace[$0] != trace1[$0] }) {
+                            print("SIMDET \(name)#\(ci) 씨앗 1 두 판이 갈림 — \(i * 30)걸음째")
+                            if i > 0 { print("SIMDET \(name)#\(ci) 그 앞(같음) | " + trace1[i - 1]) }
+                            if i < trace1.count { print("SIMDET \(name)#\(ci) 첫 판 | " + trace1[i]) }
+                            print("SIMDET \(name)#\(ci) 다시 판 | " + trace[i])
+                        } else { print("SIMDET \(name)#\(ci) 씨앗 1 두 판이 끝까지 같음") }
                     }
                     // 다시 돌리기가 제대로 됐는지: 이상에 든 팸이 어디서 어디로 갔는지 (걸은 거리) — 0번이어도 팸이 움직였는지 보려고
                     for d in s.dogs {

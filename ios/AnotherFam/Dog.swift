@@ -3259,7 +3259,7 @@ final class Dog {
                 } else {
                     if let b = s.props.filter({ kinds.contains($0.base) && $0.entity.isEnabled }).min(by: { simd_distance($0.pos, pos) < simd_distance($1.pos, pos) }) {
                         let from = pos
-                        let me = self; DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) { me.s.messBed(b, from: from) }
+                        s.later(0.9) { [weak self] in self?.s.messBed(b, from: from) }
                     }
                     PetNote.set(pid, "fun", canWalkOut ? "산책이 부족해요" : "놀이가 부족해요")
                 }
@@ -5372,7 +5372,7 @@ final class Dog {
         anim.overlay("chew_head", hold: true)
         // 0.13.55: 덴탈 껌은 오래 씹고(5~7초) 다 씹으면 입 둘레에 흰 반짝임 — 먹었는지·양치가 됐는지 보이게
         begin(.idle, for: dental ? Double.random(in: 5...7, using: &Rng.g) : 2.5)
-        if dental { let me = self; DispatchQueue.main.asyncAfter(deadline: .now() + 5) { me.s.careFX(me, kind: 1) } }
+        if dental { s.later(5) { [weak self] in guard let self else { return }; self.s.careFX(self, kind: 1) } }
         anim.overlay("chew_head", hold: true)
         lureT = 0
     }

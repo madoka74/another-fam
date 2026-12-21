@@ -23,8 +23,15 @@ struct FamRng: RandomNumberGenerator {
 }
 enum Rng {
     static var g = FamRng()
-    static func seed(_ s: UInt64) { g = FamRng(state: s, seeded: true) }
+    static func seed(_ s: UInt64) { g = FamRng(state: s, seeded: true); uidN = 0 }
     static func unseed() { g = FamRng() }
+    /// 이름표: 앱에서는 UUID, 씨앗 판에서는 차례 번호 (사전 순서가 판마다 같게)
+    private static var uidN = 0
+    static func uid() -> String {
+        guard g.seeded else { return UUID().uuidString }
+        uidN += 1
+        return String(format: "seed-%06d", uidN)
+    }
 }
 
 enum Sim {

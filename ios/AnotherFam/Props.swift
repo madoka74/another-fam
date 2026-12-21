@@ -46,7 +46,7 @@ final class Prop {
     let item: String
     /// 따로 쓰는 물건의 주인 팸 열쇠 (공용이면 nil)
     let owner: String?
-    let uid = UUID().uuidString
+    let uid = Rng.uid()
     let kind: PropKind
     let entity = Entity()
     private(set) var radius: Float = 0.06           // 잡히는 둘레
