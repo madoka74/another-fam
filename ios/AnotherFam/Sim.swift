@@ -240,6 +240,31 @@ enum Breeds {
     }
 }
 
+/// 0.14.33 아기 얼굴·귀 비율 (형선님: 새 세 종 아기 얼굴이 비현실적 — 닥스훈트 얼굴이 몸 절반, 샴 귀가 아주 큼).
+/// 원인: 아기는 머리뼈 묶음을 세 방향 모두 같은 배율(1.3~1.45)로 키우는데(말티즈·페르시안에 맞춘 곡선), 코끝까지 머리뼈 하나에 붙어 있어
+/// 다 자란 얼굴이 긴 종(닥스훈트·샴·벵갈)은 긴 주둥이 모양 그대로 커져 아기도 길고 가는 얼굴이 됨. 귀가 큰 종(샴)은 큰 귀가 그대로 커짐.
+/// 실제 새끼는 종이 달라도 서로 닮음 (둥근 머리·짧은 얼굴) — 품종 특징(긴 얼굴·큰 귀)은 자라며 드러남.
+/// 규칙: 아기 때 '얼굴 길이 / 머리 폭'과 '귀 높이 / 머리 폭'은 그 동물의 기준 품종(개 말티즈, 고양이 페르시안) 값에서 시작해
+/// 아기 정도(머리 배율이 태어날 때 1 → 다 자라면 0)가 줄어드는 만큼 그 품종 다 자란 값으로 옮겨감. 기준 품종은 그대로.
+/// 값은 몸 그물(Model/*.bin 쉬는 자세)에서 잰 것 — MeshTests.testBabyShapeTableMatchesMesh 가 그물과 같은지 검사 (새 종은 여기 넣어야 통과)
+enum BabyShape {
+    /// look → (머리·주둥이 앞뒤 길이 / 머리 폭, 귀 높이 / 머리 폭) — 다 자란 품종 그물
+    static let adult: [String: (lw: Float, ear: Float)] = [
+        "dog": (0.949, 0.535), "cocker": (1.141, 0.478), "dachshund": (1.682, 0.605),
+        "cat": (0.721, 0.247), "siamese": (0.790, 0.327), "bengal": (0.869, 0.247),
+    ]
+    static func ref(_ cat: Bool) -> String { cat ? "cat" : "dog" }
+    /// head: 지금 머리 배율(곡선), head0: 태어날 때 머리 배율, ear: 지금 귀 곡선 값(머리 배율 곱하기 전)
+    /// 반환: 머리 앞뒤 배율, 귀 배율 (머리 배율 곱한 값). 기준 품종·표에 없는 종은 그대로 (head, ear·head)
+    static func scale(look: String, cat: Bool, head h: Float, head0 h0: Float, ear e: Float) -> (headZ: Float, ear: Float) {
+        guard let b = adult[look], let r = adult[ref(cat)], look != ref(cat), h0 > 1 else { return (h, e * h) }
+        let beta = max(0, min(1, (h - 1) / (h0 - 1)))          // 아기 정도 1 → 0
+        let headZ = h * (r.lw + (b.lw - r.lw) * (1 - beta)) / b.lw
+        let ear = h * (r.ear * e + (b.ear - r.ear) * (1 - beta)) / b.ear
+        return (headZ, ear)
+    }
+}
+
 /// 팸마다 따로 쓰는 물건의 열쇠: "bowl_food:ab12cd" (물건:팸 열쇠). 공용 물건은 물건 이름 그대로 (0.11.0)
 enum Own {
     static func key(_ item: String, _ pk: String) -> String { item + ":" + pk }

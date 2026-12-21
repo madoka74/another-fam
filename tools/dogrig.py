@@ -278,7 +278,27 @@ def growth_cat(age_days):
     return {"g": g, "scale": sc}
 
 
-growth = growth_cat if CAT else growth_dog
+# 0.14.33 아기 얼굴 길이·귀 크기 (Sim.swift BabyShape 와 같음): 얼굴 길이/머리 폭, 귀 높이/머리 폭 — 얼굴이 길거나 귀가 큰 품종도 아기 땐 기준 품종(말티즈·페르시안) 비율에서 시작
+BABY_ADULT = {"dog": (.949, .535), "cocker": (1.141, .478), "dachshund": (1.682, .605),
+              "cat": (.721, .247), "siamese": (.790, .327), "bengal": (.869, .247)}
+
+
+def baby_shape(gr, look, cat, head0):
+    ref = "cat" if cat else "dog"
+    if look not in BABY_ADULT or look == ref or look == "cocker":
+        return gr
+    b, r = BABY_ADULT[look], BABY_ADULT[ref]
+    sc = dict(gr["scale"]); h = sc[1][0]; e = sc[3][0] / h
+    beta = min(1., max(0., (h - 1) / (head0 - 1)))
+    hz = h * (r[0] + (b[0] - r[0]) * (1 - beta)) / b[0]
+    ear = h * (r[1] * e + (b[1] - r[1]) * (1 - beta)) / b[1]
+    sc[1] = (sc[1][0], sc[1][1], hz); sc[2] = (sc[2][0], sc[2][1], sc[2][2] * hz / h); sc[3] = (ear, ear, ear)
+    return {"g": gr["g"], "scale": sc}
+
+
+def growth(age_days):
+    gr = (growth_cat if CAT else growth_dog)(age_days)
+    return baby_shape(gr, LOOK, CAT, (growth_cat if CAT else growth_dog)(0)["scale"][1][0])
 
 
 def fk(rot, root_pos=(0, 0, 0), age=None, rest=None):

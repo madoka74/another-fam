@@ -1,12 +1,15 @@
 import XCTest
 import Foundation
+import simd
+@testable import FamCore
 
 /// 팸 몸 그물 검사 (0.14.22) — Model/*.bin (AFD1) 모든 종
 /// 닥스훈트(0.14.18)는 머리를 들어 올리며 머리뼈 꼭대기가 만들기 상자 밖으로 나가 머리 위가 평평하게 잘려 구멍이 났음
 /// (형선님 '머리 안이 비어 보임'). 몸·턱·귀 그물이 모두 닫혀 있는지(가장자리 모서리 0), 뼈 무게가 모든 점에 있는지 봄.
 /// 새 종을 넣으면 .bin 만 있으면 저절로 검사됨.
 final class MeshTests: XCTestCase {
-    struct Mesh { var name: String; var nv: Int; var nt: Int; var pos: [SIMD3<Float>]; var rec: [Float]; var stride: Int; var tri: [UInt32]; var joints = 24 }
+    struct Mesh { var name: String; var nv: Int; var nt: Int; var pos: [SIMD3<Float>]; var rec: [Float]; var stride: Int; var tri: [UInt32]; var joints = 24
+        var groups: [Int] = []; var look = ""; var cat = false; var isPet = false }
 
     static var modelDir: URL {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
@@ -27,7 +30,14 @@ final class MeshTests: XCTestCase {
         _ = tri.withUnsafeMutableBytes { d.copyBytes(to: $0, from: (body + nv * stride * 4)..<(body + nv * stride * 4 + nt * 12)) }
         let pos = (0..<nv).map { SIMD3(rec[$0 * stride], rec[$0 * stride + 1], rec[$0 * stride + 2]) }
         let nj = ((js["joints"] as? [Any])?.count ?? 24) + ((js["extra"] as? [Any])?.count ?? 0)
-        return Mesh(name: url.lastPathComponent, nv: nv, nt: nt, pos: pos, rec: rec, stride: stride, tri: tri, joints: nj)
+        var m = Mesh(name: url.lastPathComponent, nv: nv, nt: nt, pos: pos, rec: rec, stride: stride, tri: tri, joints: nj)
+        let jg = ((js["joints"] as? [[String: Any]]) ?? []).map { ($0["g"] as? Int) ?? 0 }
+        let eg = ((js["extra"] as? [[String: Any]]) ?? []).map { ($0["g"] as? Int) ?? 0 }
+        m.groups = jg + eg
+        m.isPet = jg.count >= 24 && js["pawFront"] != nil
+        m.look = (js["look"] as? String) ?? url.deletingPathExtension().lastPathComponent
+        m.cat = (js["kind"] as? String) == "cat" || (js["species"] as? String) == "cat"
+        return m
     }
 
     func meshes() throws -> [Mesh] {
@@ -85,6 +95,46 @@ final class MeshTests: XCTestCase {
                 }
             }
             XCTAssertEqual(bad, 0, "\(m.name): 뼈 번호가 뼈 수(\(m.joints)) 밖인 무게 \(bad)개")
+        }
+    }
+
+    /// 0.14.33 아기 얼굴·귀 비율 표 (Sim.swift BabyShape.adult) 가 몸 그물에서 잰 값과 같아야 — 그물을 고치거나 새 종을 넣으면 표도 고치라는 뜻.
+    /// 잼: 점마다 무게가 가장 큰 뼈의 묶음(0 몸통 1 머리 2 주둥이 3 귀)으로 나눠, (머리+주둥이 앞뒤 길이)/(머리 가로 폭), (귀 세로 높이)/(머리 가로 폭)
+    func testBabyShapeTableMatchesMesh() throws {
+        var seen = 0
+        for m in try meshes() where m.isPet && m.stride >= 21 {
+            var lo = [Int: SIMD3<Float>](), hi = [Int: SIMD3<Float>]()
+            for i in 0..<m.nv {
+                var bk = 0
+                for k in 1..<4 where m.rec[i * m.stride + 17 + k] > m.rec[i * m.stride + 17 + bk] { bk = k }
+                let b = Int(m.rec[i * m.stride + 13 + bk].rounded())
+                let gs = m.groups[b] == 2 ? [1, 2, 12] : (m.groups[b] == 1 ? [1, 12] : [m.groups[b]])   // 12 = 머리+주둥이
+                for g in gs {
+                    lo[g] = simd_min(lo[g] ?? m.pos[i], m.pos[i]); hi[g] = simd_max(hi[g] ?? m.pos[i], m.pos[i])
+                }
+            }
+            guard let h0 = lo[12], let h1 = hi[12], let s0 = lo[1], let s1 = hi[1], let e0 = lo[3], let e1 = hi[3] else { XCTFail("\(m.name): 머리·귀 묶음 없음"); continue }
+            let skullW = s1.x - s0.x
+            let lw = (h1.z - h0.z) / skullW, ear = (e1.y - e0.y) / skullW
+            guard let t = BabyShape.adult[m.look] else { XCTFail("\(m.name): BabyShape.adult 에 '\(m.look)' 없음 — 잰 값 (\(lw), \(ear)) 을 넣기"); continue }
+            XCTAssertEqual(t.lw, lw, accuracy: 0.004, "\(m.name): 얼굴 길이/머리 폭 표 \(t.lw) ≠ 그물 \(lw)")
+            XCTAssertEqual(t.ear, ear, accuracy: 0.004, "\(m.name): 귀 높이/머리 폭 표 \(t.ear) ≠ 그물 \(ear)")
+            print("BABYSHAPE \(m.look) lw=\(lw) ear=\(ear)")
+            seen += 1
+        }
+        XCTAssertGreaterThanOrEqual(seen, 6)
+    }
+
+    /// 규칙 자체: 기준 품종은 그대로, 다 자라면(머리 배율 1) 품종 그대로, 아기일수록 기준 품종 비율에 가까움
+    func testBabyShapeConverges() {
+        let r = BabyShape.scale(look: "dog", cat: false, head: 1.32, head0: 1.42, ear: 0.69)
+        XCTAssertEqual(r.headZ, 1.32, accuracy: 1e-5); XCTAssertEqual(r.ear, 0.69 * 1.32, accuracy: 1e-5)
+        for (look, cat) in [("dachshund", false), ("siamese", true), ("bengal", true)] {
+            let a = BabyShape.scale(look: look, cat: cat, head: 1, head0: 1.42, ear: 1)
+            XCTAssertEqual(a.headZ, 1, accuracy: 1e-5); XCTAssertEqual(a.ear, 1, accuracy: 1e-5)
+            let b = BabyShape.scale(look: look, cat: cat, head: 1.42, head0: 1.42, ear: 0.5)
+            let lwB = BabyShape.adult[look]!.lw * b.headZ / 1.42, lwR = BabyShape.adult[cat ? "cat" : "dog"]!.lw
+            XCTAssertEqual(lwB, lwR, accuracy: 1e-4, "\(look): 갓난 아기 얼굴 길이/폭은 기준 품종과 같아야")
         }
     }
 }

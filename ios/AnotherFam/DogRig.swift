@@ -59,9 +59,9 @@ struct Growth: Sendable {
 
     /// look: 품종 모양 ("dog" 말티즈 · "cocker" 코카스패니얼 · "cat"). 코카스패니얼은 말티즈 뼈대 크기로 빚어 품종 크기(1.55배)를 곱함
     static func at(_ age: Float, _ k: Kind = .dog, look: String = "") -> Growth {
-        if k == .cat { return cat(age) }
+        if k == .cat { var c = cat(age); c.baby(look, cat: true, head0: cat(0).scale[1].x); return c }
         if look == "cocker" { return cocker(age) }
-        if look == "dachshund" { var d = at(age, .dog); d.g *= dachshundSize; return d }
+        if look == "dachshund" { var d = at(age, .dog); d.g *= dachshundSize; d.baby(look, cat: false, head0: at(0, .dog).scale[1].x); return d }
         let a = max(0, age)
         let g = Q.interp(a, [0, 14, 28, 56, 90, 180, 300, 365], [0.30, 0.36, 0.42, 0.52, 0.64, 0.86, 0.97, 1.0])
         let head = Q.interp(a, [0, 28, 56, 120, 240, 365], [1.42, 1.36, 1.28, 1.17, 1.06, 1.0])
@@ -76,6 +76,17 @@ struct Growth: Sendable {
         let cb = Q.interp(a, [0, 14, 28, 56, 180, 365, 3650, 4745], [0.10, 0.16, 0.27, 0.46, 0.80, 1.0, 1.0, 0.92])
         let cl = Q.interp(a, [0, 28, 56, 180, 365, 540], [0.07, 0.14, 0.26, 0.60, 0.88, 1.0])
         return Growth(g: g, scale: sc, coatBody: cb, coatLong: cl)
+    }
+
+    /// 0.14.33 아기 얼굴 길이·귀 크기를 기준 품종 아기 쪽으로 (Sim.swift BabyShape). 코카는 0.13.65 사진으로 맞춘 자기 곡선을 그대로 씀
+    /// (코카 사진 곡선은 머리 전체를 작게 — 이 규칙과 다른 방식이라 섞지 않음)
+    private mutating func baby(_ look: String, cat: Bool, head0: Float) {
+        let h = scale[1].x
+        let e = scale[3].x / h
+        let s = BabyShape.scale(look: look, cat: cat, head: h, head0: head0, ear: e)
+        scale[1].z = s.headZ
+        scale[2].z *= s.headZ / h
+        scale[3] = SIMD3<Float>(repeating: s.ear)
     }
 
     /// 코카스패니얼 (0.12.6, tools/preview.py coat 와 같음): 태어날 때 약 250g → 6달 9kg → 1살 12kg·어깨 37cm (중형견이라 말티즈보다 늦게,
