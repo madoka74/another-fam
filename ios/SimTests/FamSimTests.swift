@@ -301,6 +301,14 @@ final class FamSimTests: XCTestCase {
                         print("SIMSEED \(name)#\(ci) 씨앗 \(seed) \(k < runs ? "" : "(다시) ")| 다시 생김 \(hit ? 1 : 0) · 어울리기 미끄러짐 \(socialSlide) · " +
                               AnomalyWatch.Kind.allCases.map { "\($0.key)=\(s.watch.counts[$0] ?? 0)" }.joined(separator: " ") + " · 자리 " + fp)
                     }
+                    if seeds > 0 && k < runs {
+                        // 씨앗 판: 발 없이 미끄러짐 장면만 (어디서 몸이 옮겨졌는지 '옮김' 이 함께 찍힘)
+                        var on = false, shown = 0
+                        for l in s.simScenes ?? [] {
+                            if l.hasPrefix("###") { on = l.contains("미끄러짐") }
+                            if on && shown < 60 { print("SIMSLIDE \(name)#\(ci) 씨앗 \(seed) | " + l); shown += 1 }
+                        }
+                    }
                     if k >= runs { s.simEnd(); continue }
                     if hit { hits += 1 }
                     counts.append(AnomalyWatch.Kind.allCases.map { "\($0.key)=\(s.watch.counts[$0] ?? 0)" }.joined(separator: " "))

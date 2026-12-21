@@ -59,7 +59,7 @@ jobs:
           if [ -n "$ONLY" ]; then OPT="-only-testing:AnotherFamSim/FamSimTests/$ONLY"; fi
           xcodebuild test -project ios/AnotherFamSim.xcodeproj -scheme FamSim -configuration Debug \
             -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO $OPT > "$RUNNER_TEMP/sim.log" 2>&1 || st=$?
-          grep -E "SIMSEED|SIMDET|SIMRESULT|SIMLINE|SIMPROBE|TIMELAPSE|SIMNURSE|SIMTRICK|SIMCARE|SIMPOTTY|SIMREPLAY|SIMCUE|SIMPLACE|SIMAGE|SIMFETCH|SIMGROUND|error:|Test Case|Executed|TEST SUCCEEDED|TEST FAILED" "$RUNNER_TEMP/sim.log" | tail -n 3000 || true
+          grep -E "SIMSEED|SIMDET|SIMSLIDE|SIMRESULT|SIMLINE|SIMPROBE|TIMELAPSE|SIMNURSE|SIMTRICK|SIMCARE|SIMPOTTY|SIMREPLAY|SIMCUE|SIMPLACE|SIMAGE|SIMFETCH|SIMGROUND|error:|Test Case|Executed|TEST SUCCEEDED|TEST FAILED" "$RUNNER_TEMP/sim.log" | tail -n 3000 || true
           # 0.14.25 이상 장면 (앞 4초·뒤 3초, 다시 돌릴 자리 줄) — 길어서 따로
           grep -E "SIMSCENE" "$RUNNER_TEMP/sim.log" | head -n 6000 || true
           exit $st
