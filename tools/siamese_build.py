@@ -88,10 +88,13 @@ def sdf_body(p):
         d = smin(d, sd_cone(p, (s * .034, .036, .060), (s * .034, .015, .066), .0084, .0080), .004)
         d = smin(d, sd_ell(p, (s * .034, .0100, .069), (.0102, .0100, .0145)), .008)
         # 뒷다리: 조금 더 긴 넓적다리 → 무릎 → 정강이 → 높은 비절 → 발
-        d = smin(d, sd_cone(p, (s * .032, .170, -.084), (s * .037, .106, -.056), .0270, .0145), .018)
-        d = smin(d, sd_cone(p, (s * .037, .106, -.056), (s * .037, .054, -.098), .0122, .0084), .005)
-        d = smin(d, sd_cone(p, (s * .037, .054, -.098), (s * .037, .016, -.090), .0084, .0080), .004)
-        d = smin(d, sd_ell(p, (s * .037, .0100, -.081), (.0100, .0100, .0150)), .008)
+        # 0.14.36: 무릎·비절 자리는 뼈대(dogrig, 사진의 선 자세 각)를 따름. 넓적다리를 가늘게(.0270 → .0215) — 엉덩이 폭이 가슴의 1.19배로
+        # 사진(1.05배 남짓)보다 넓어 엉덩이만 커 보였음 (형선님 12/21 8번)
+        kn, hk, me, ft = DB.hind_pts(s, .016)
+        d = smin(d, sd_cone(p, (s * .032, .170, -.084), kn, .0215, .0130), .016)
+        d = smin(d, sd_cone(p, kn, hk, .0118, .0084), .005)
+        d = smin(d, sd_cone(p, hk, me, .0084, .0080), .004)
+        d = smin(d, sd_ell(p, ft + np.array([0, .0100, .005]), (.0100, .0100, .0150)), .008)
     tp = [REST[IDX[n]] for n in ("tail1", "tail2", "tail3", "tail4")] + [np.array(TIPS["tail4"])]
     tr = [.0092, .0076, .0062, .0047, .0028]                                       # 가늘고 긴 꼬리 (몸통 길이만큼, 끝으로 갈수록 가늘게)
     d = smin(d, sd_cone(p, (0, .178, -.114), tp[0], .015, tr[0]), .010)
@@ -104,28 +107,56 @@ def sdf_jaw(p):
     return sd_cone(p, (0, .2065, .125), (0, .2060, .1420), .0078, .0055)          # 작고 짧은 턱 (주둥이 밑에 숨듯)
 
 
-def ear_frame(s):
-    base = np.array([s * .024, .242, .094]); tip = np.array([s * .050, .274, .092])   # 머리 양옆으로 살짝 벌어진 큰 귀
-    u = tip - base; u /= np.linalg.norm(u)
-    n = np.array([s * .30, .05, 1.0]); n -= n.dot(u) * u; n /= np.linalg.norm(n)     # 귀 앞면: 앞·조금 바깥
-    b = np.cross(u, n)
-    return base, u, n, b
+def _ud_tri(p, a, b, c):
+    """점들 p 에서 삼각형 abc 까지 거리 (부호 없음)"""
+    a, b, c = (np.asarray(x, float) for x in (a, b, c))
+    ba, pa = b - a, p - a; cb, pb = c - b, p - b; ac, pc = a - c, p - c
+    nor = np.cross(ba, ac)
+    s1 = np.sign(np.cross(ba, nor) @ pa.T) + np.sign(np.cross(cb, nor) @ pb.T) + np.sign(np.cross(ac, nor) @ pc.T)
+    def seg(e, q):
+        t = np.clip((q @ e) / (e @ e), 0, 1)
+        return np.linalg.norm(q - np.outer(t, e), axis=1)
+    edge = np.minimum(np.minimum(seg(ba, pa), seg(cb, pb)), seg(ac, pc))
+    face = np.abs(pa @ nor) / np.linalg.norm(nor)
+    return np.where(s1 < 2, edge, face)
+
+
+# 0.14.36 귀 (형선님 12/21: '샴 귀가 무슨 뿔이 달린 것 같아. 모양은 얼굴에서 바로 이어지는 건데'): 전엔 머리 꼭대기 양옆에 밑 폭 3.6cm 의
+# 둥근 잎 모양을 따로 세워, 앞에서 보면 머리와 귀 사이가 잘록하고 귀가 머리 위에 꽂힌 뿔처럼 보였음.
+# 사진(형선님 첨부 정면 사진 + 12/18 샴 사진들): 귀는 아주 크고 밑이 넓은 세모 — 안쪽 밑은 정수리 가까이, 바깥쪽 밑은 눈 높이 바로 위
+# 머리 옆에서 시작해 바깥 테두리가 쐐기 얼굴선(뺨 → 관자놀이)을 그대로 이어 올라가고, 끝은 위·바깥으로 약 45° 벌어짐. 얇고 앞면은 넓게 오목.
+# 꼭짓점 셋(안쪽 밑·바깥 밑·끝)으로 얇은 판 두 장(가운데 줄을 뒤로 접어 오목)을 만들고, 밑은 머리 겉면 안쪽에 묻어 얼굴에서 바로 자라 나오게 함
+EAR_IN = (.0085, .2525, .0935)       # 안쪽 밑 (정수리 옆)
+EAR_OUT = (.0255, .2215, .1000)      # 바깥 밑 (눈 높이 바로 위 머리 옆 — 뺨·관자놀이 선을 이음)
+EAR_TIP = (.0560, .2880, .0860)      # 끝 (위·바깥 45°)
+
+
+def ear_pts(s):
+    sx = np.array([s, 1, 1])
+    A, B, C = np.array(EAR_IN) * sx, np.array(EAR_OUT) * sx, np.array(EAR_TIP) * sx
+    M = (A + B) / 2 + np.array([0, 0, -.0045])          # 밑 가운데를 뒤로 → 앞면이 오목
+    Mt = M + (C - M) * .55 + np.array([0, 0, -.0030])   # 가운데 줄 (끝 쪽으로 갈수록 덜 접힘)
+    return A, B, C, M, Mt
 
 
 def sdf_ear(s):
-    base, u, n, b = ear_frame(s)
+    A, B, C, M, Mt = ear_pts(s)
     def f(p):
-        q = p - base
-        a, w, c = q @ u, q @ b, q @ n
-        loc = np.stack([w, a, c], 1)
-        # 크고 밑이 넓은 귀: 밑은 넓게(약 3.6cm), 끝으로 좁아지되 끝은 둥글게 뾰족. 얇은 판, 앞면은 오목(귓속)
-        d1 = sd_ell(loc, (0, .010, -.0004), (.0180, .0150, .0040))
-        d2 = sd_ell(loc, (0, .025, -.0008), (.0110, .0150, .0034))
-        d3 = sd_ell(loc, (0, .037, -.0010), (.0056, .0085, .0028))
-        d = smin(smin(d1, d2, .006), d3, .006)
-        cup = sd_ell(loc, (0, .019, .0034), (.0135, .0190, .0030))              # 귓속 오목
-        return np.maximum(d, -cup)
+        d = np.minimum.reduce([_ud_tri(p, A, M, Mt), _ud_tri(p, M, B, Mt), _ud_tri(p, A, Mt, C), _ud_tri(p, Mt, B, C)])
+        # 두께: 밑 쪽 2.4mm → 끝 1.4mm (얇은 귀), 밑 둘레는 조금 도톰하게 머리와 이어짐
+        mid = (A + B) / 2
+        t = np.clip(np.linalg.norm(p - mid, axis=1) / np.linalg.norm(C - mid), 0, 1)
+        return d - (.0024 - .0010 * t)
     return f
+
+
+def ear_weight(v, s):
+    """귀 뼈 무게: 밑 줄(안쪽 밑 ~ 바깥 밑)에서 멀어질수록 귀 뼈 — 밑은 머리를 따름"""
+    A, B, C, M, Mt = ear_pts(s)
+    e = B - A
+    t = np.clip(((v - A) @ e) / (e @ e), 0, 1)
+    dist = np.linalg.norm(v - (A + np.outer(t, e)), axis=1)
+    return ss(dist, .004, .016)
 
 
 def bone_segs():
@@ -237,8 +268,8 @@ def main():
     rng = np.random.default_rng(31)
     parts = [("body", sdf_body, (-.085, -.004, -.272), (.085, .262, .176), 6400, None),
              ("jaw", sdf_jaw, (-.020, .188, .110), (.020, .216, .162), 200, ["jaw"]),
-             ("earL", sdf_ear(1), (.000, .228, .072), (.074, .292, .114), 300, ["earL", "head"]),
-             ("earR", sdf_ear(-1), (-.074, .228, .072), (-.000, .292, .114), 300, ["earR", "head"])]
+             ("earL", sdf_ear(1), (.000, .212, .074), (.068, .298, .112), 420, ["earL", "head"]),
+             ("earR", sdf_ear(-1), (-.068, .212, .074), (-.000, .298, .112), 420, ["earR", "head"])]
     V = []; Nn = []; UV = []; T = []; BI = []; BW = []; FL = []; LG = []; CB = []; PT = []; TZ = []
     off = 0
     tails = [IDX[k] for k in ("tail1", "tail2", "tail3", "tail4")]
@@ -265,7 +296,7 @@ def main():
         else:
             e = IDX[bones[0]]
             bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = e; bi[:, 1] = IDX["head"]
-            k = ss(v[:, 1], .242, .256); bw[:, 0] = k; bw[:, 1] = 1 - k
+            k = ear_weight(v, 1 if name == "earL" else -1); bw[:, 0] = k; bw[:, 1] = 1 - k
         kind = "body" if bones is None else ("jaw" if name == "jaw" else "ear")
         L, lg, cb = fur_fields(v, n, kind)
         pt = pointness(v, n, kind)

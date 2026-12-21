@@ -9,7 +9,8 @@ import simd
 /// 재는 것 (모두 '그런 상태가 이어진 한 번'을 1로 셈 — 같은 일이 계속되면 한 번):
 /// · 팸끼리 겹침: 두 몸(바닥 위 캡슐 + 높이 띠)이 3cm 넘게 0.4초 넘게 겹침. 안긴 팸·높이가 다른 팸도 봄 (서로 놀이·젖 먹이기는 뺌)
 /// · 물건에 묻힘: 정의서 물건 조각에 몸이 3cm 넘게 0.6초 넘게 들어감 (앱이 1초에 5번 잼)
-/// · 뜸·가라앉음: 디딘 면(바닥·방석·가구 면)보다 3cm 넘게 뜨거나 묻힌 채 0.6초 넘게 (뛰는 중·안김·캣휠·해먹은 뺌)
+/// · 뜸·가라앉음: 디딘 면(바닥·방석·가구 면)보다 3cm 넘게 뜨거나 묻힌 채 0.6초 넘게 (뛰는 중·안김·캣휠·해먹은 뺌).
+///   0.14.36: 발바닥·몸통 밑이 그 밑 면 속으로 2.5cm 넘게 0.2초 넘게 든 것도 (뛰는 중·높은 곳 포함, 안김·실려 감만 뺌)
 /// · 발 없이 미끄러짐: 걸음 동작 없이 몸이 바닥을 따라 12cm 넘게 나감 (뛰기·안김·실려 감은 뺌) — 끝날 때 모두 간 거리로 남김
 /// · 짧은 동작 되풀이: 같은 동작(자세가 아닌 것)을 30초에 10번 넘게 새로 시작, 또는 같은 일·단계 바뀜을 60초에 8번 넘게
 /// · 멈춤: 걸음 동작인데 6초 넘게 10cm 도 못 감(제자리 걸음), 제자리 돌기가 5초 넘게 30° 도 못 돎 또는 8초 넘게 돎,
@@ -43,6 +44,11 @@ final class AnomalyWatch {
         var support: Float? = nil       // 디딘 면 높이 (모르면 nil — 뜸은 안 봄)
         var objPen: Float? = nil        // 이번에 잰 물건 묻힘 깊이 (안 쟀으면 nil)
         var objPart = ""                // 0.14.34 가장 깊이 든 곳: "" 몸 · "앞발" · "뒷발" (형선님 12/21 3번: 장난감 상자에 앞발)
+        /// 0.14.36 발바닥·몸통 밑이 그 바로 밑 면(바닥·방석·잠자리 둘레·계단 칸·오르는 면) 속으로 든 가장 깊은 깊이 (안 쟀으면 nil).
+        /// 뛰는 중·높은 곳에서도 잼 — 몸 자리 높이(support)만 보던 '뜸·가라앉음'은 몸 높이를 얹는 셈과 같은 셈이라, 몸은 맞는데 뒷다리만
+        /// 방석에 묻힌 것(형선님 12/21 4번)을 못 봤음
+        var sink: Float? = nil
+        var sinkPart = ""               // "앞발" · "뒷발" · "몸통"
         var restful = false             // 쉬거나 기다리는 일 (오래 그대로여도 멈춤이 아님)
         var treadmill = false           // 발은 걷는데 몸은 제자리인 게 맞음 (캣휠 달리기)
         /// 사람이 이끄는 일 (쓰다듬기·당기기·내민 손·간식 재주·안기·깃털 사냥) — 사람 손짓마다 동작이 바뀌는 게 맞아 '되풀이'로 세지 않음 (0.14.12)
@@ -72,6 +78,7 @@ final class AnomalyWatch {
     static let overlapDepth: Float = 0.03, overlapHold = 0.4
     static let objDepth: Float = 0.03, objHold = 0.6
     static let floatGap: Float = 0.03, floatHold = 0.6
+    static let sinkDepth: Float = 0.025, sinkHold = 0.2
     static let slideMin: Float = 0.12
     static let loopClipN = 10, loopClipWin = 30.0, loopKeyN = 8, loopKeyWin = 60.0
     static let walkStuck = 6.0, pivotStuck = 5.0, pivotLong = 8.0, actStuck = 45.0
@@ -96,7 +103,7 @@ final class AnomalyWatch {
         var trans: [(t: Double, k: String)] = []
         var clipStarts: [(t: Double, c: String)] = []
         var slideDist: Float = 0, slideAt: Double = 0, slideOffAt: Double = 0, slideCtx = ""
-        var floatSince: Double?, objSince: Double?, objOn = false, objV: Float = 0, objPart = ""
+        var floatSince: Double?, sinkSince: Double?, objSince: Double?, objOn = false, objV: Float = 0, objPart = ""
         var walkSince: Double?, walkFrom = SIMD3<Float>(0, 0, 0)
         var pivotSince: Double?, pivotTurn: Float = 0
         var ledUntil: Double = -1       // 사람이 이끄는 일이 끝나고 3초까지는 되풀이를 세지 않음
@@ -204,6 +211,11 @@ final class AnomalyWatch {
                 mark(.float, s.name, t: t, v: abs(off), ctx: s.ctx, note: off > 0 ? "뜸" : "가라앉음", &out)
             }
         } else { tr.floatSince = nil }
+        // 0.14.36 발·몸통이 디딘 면 속으로 (뛰는 중 포함 — 짧게 지나가도 보이므로 0.2초)
+        if !s.held && !s.carried, let d = s.sink, d > AnomalyWatch.sinkDepth {
+            if tr.sinkSince == nil { tr.sinkSince = t }
+            if t - tr.sinkSince! >= AnomalyWatch.sinkHold { mark(.float, s.name, t: t, v: d, ctx: s.ctx, note: s.sinkPart + " 묻힘", &out) }
+        } else { tr.sinkSince = nil }
 
         // 물건에 묻힘 (앱이 띄엄띄엄 잼 — 안 잰 화면은 지난 값 그대로)
         if let p = s.objPen { tr.objOn = free && p > AnomalyWatch.objDepth; tr.objV = p; if tr.objOn { tr.objPart = s.objPart } }

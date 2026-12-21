@@ -71,6 +71,16 @@ def sdf_ear(s):
     return f
 
 
+def hind_pts(s, y_me):
+    """0.14.36: 뒷다리 몸 그물 자리 — 뼈대(dogrig REST·PAW_HIND)의 무릎·비절·발등뼈 끝(높이 y_me)·발 닿는 자리. s = ±1 (왼·오른)"""
+    side = "L" if s > 0 else "R"
+    kn = REST[IDX["H" + side + "1"]].copy(); hk = REST[IDX["H" + side + "2"]].copy()
+    ft = hk + PAW_HIND
+    t = (hk[1] - y_me) / max(1e-6, hk[1] - ft[1])
+    me = hk + (ft - hk) * t
+    return kn, hk, me, np.array([hk[0], 0., ft[2]])
+
+
 def mesh_of(f, lo, hi, target):
     lo = np.asarray(lo); hi = np.asarray(hi)
     n = np.ceil((hi - lo) / VOX).astype(int) + 1

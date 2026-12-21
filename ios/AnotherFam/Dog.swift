@@ -1169,15 +1169,41 @@ final class Dog {
     private var pivoting = false                     // 길 가다 크게 틀어져 제자리에서 도는 중 (0.13.45)
 
     /// 몸이 얹힐 높이 (바닥·방석·매트 위, 걸음·멈춤 공통 — 0.14.23 에 이상 동작 감시도 같은 셈을 쓰도록 떼어 냄)
-    private func bodyRestY() -> Float {
-        let L: Float = 0.12 * g
-        let fp = pos + fwd * L, bp = pos - fwd * L
+    private func bodyRestY() -> Float { bodyRest().y }
+    /// 몸을 얹는 높이와 앞뒤 기울기 (라디안, + = 앞이 높음).
+    /// 0.14.36 (형선님 12/21 4번 '방석 같은 곳에 오를 때 앞은 괜찮은데 뒤쪽 절반·뒷다리가 묻힘, 내려올 때 뒤가 겹침 — 모든 종, 특히 아기'):
+    /// ① 앞·뒤 높이를 실제 발바닥 자리(그 종 선 자세의 앞발·뒷발 앞뒤 자리 × 몸 크기)에서 잼. 전엔 모든 종을 몸 자리 앞뒤 12cm(× 크기)로 재,
+    ///    앞발(실제 +7~10cm)보다 4cm 앞에서 높이가 바뀌어, 높은 면 가장자리를 지날 때 몸의 기울기·높이가 실제 디딘 발과 어긋났음.
+    /// ② 선 자세에서 앞발과 뒷발 사이 몸통 밑에 발 디딘 면보다 솟은 것(잠자리 둘레 쿠션 9.4cm·스크래처·화장실 턱)이 있으면, 몸통 밑(뿌리·등·가슴
+    ///    뼈 자리 − 몸통 반지름, 털 눌림만큼은 봐줌)이 그 위에 오도록 몸을 올림. 다리가 짧은 아기는 앞발·뒷발이 둘 다 바닥에 있어도 둘레 쿠션이
+    ///    배 밑을 지나 몸통이 쿠션 속을 지나갔음 (어른은 배가 높아 드러나지 않음). 평평한 곳(엎드려 절하기 등)은 그대로
+    private func bodyRest() -> (y: Float, tilt: Float) {
+        let D = anim.D
+        let Lf = max(0.04, D.pawZ.x) * g, Lb = max(0.04, -D.pawZ.y) * g
+        let fp = pos + fwd * Lf, bp = pos - fwd * Lb
         let yf = supportY(fp.x, fp.z), yb = supportY(bp.x, bp.z), yc = supportY(pos.x, pos.z)
+        let slope = (yf - yb) / (Lf + Lb)
+        let tilt = max(-0.45, min(0.45, atan(slope)))
         // 0.13.81: 서서 걷는 동안엔 앞·뒷발이 디딘 높이로만 — 전엔 몸 가운데가 면 위면 그 높이(max)로 받쳐, 스크래처(5cm)·화장실을 길이로
         // 걸어 나갈 때 앞발은 이미 바닥으로 내려섰는데 몸 가운데가 면을 벗어날 때까지 네 발이 다 면 높이에 떠서 걸었음(사용자: 떠서 움직이다 나중에 내려옴).
         // 앉거나 누운 자세는 그대로 (몸 가운데가 방석·잠자리에 얹힘)
         let lying = anim.posture != standName || anim.current.hasPrefix("sleep")
-        var sy = lying ? max(yc, (yf + yb) * 0.5) : (yf + yb) * 0.5
+        let plane0 = yb + slope * Lb                       // 앞발·뒷발 디딘 높이를 잇는 선의 몸 자리 높이
+        var sy = lying ? max(yc, plane0) : plane0
+        if !lying {
+            let tn = tan(tilt)
+            var lift: Float = 0
+            for j in [J.root, J.spine, J.chest] where j < skin.T.count {
+                let l = skin.T[j]
+                let w = pos + fwd * (l.z * g)
+                let over = supportY(w.x, w.z) - (plane0 + l.z * g * tn)          // 디딘 선보다 솟은 높이
+                guard over > 0.005 else { continue }
+                let r = (cat ? 0.052 : 0.05) * skin.S[j].x
+                let clear = max(0, (l.y - r * 0.85 - D.groundSquash) * g)        // 몸통 밑이 디딘 선 위로 뜬 높이
+                lift = max(lift, over - clear)
+            }
+            sy += lift
+        }
         // 0.13.71: 누운 자세는 배·옆구리가 몸 자리보다 2cm 남짓 아래까지 내려옴(눌린 살) — 맨바닥에선 바닥에 가려 안 보이지만, 방석·매트·담요
         // 위에선 그 면이 몸을 가려 몸이 매트 속으로 가라앉아 보였음 → 면 위에 누우면 그만큼 올려 면에 얹힘 (1cm 는 눌린 채로)
         let pn = anim.posture
@@ -1185,7 +1211,7 @@ final class Dog {
             let fl = s.room.floorAt(pos.x, pos.z) ?? (s.room.floorY ?? pos.y)
             if yc > fl + 0.004 { sy += 0.013 * g }
         }
-        return sy
+        return (sy, tilt)
     }
 
     private func supportY(_ x: Float, _ z: Float) -> Float {
@@ -2587,6 +2613,10 @@ final class Dog {
                     self.tallyUp("bh_block_hindclip")
                     return false
                 }
+                if Behave.isSitUpClip(n), !Proportion.hindOK(self.breed.id) {      // 0.14.36 닥스훈트 조르기 (몸 비율)
+                    self.tallyUp("bh_block_situp")
+                    return false
+                }
                 // 0.14.33 (형선님 12/21 3번 · 기기 기록 묻힘 10번 중 8번이 '서 있다 엎드리기·앉았다 눕기·누워 발 핥기·털 고르기'): 선 자리에서 그대로
                 // 엎드리거나 누우면 몸이 앞뒤·옆으로 늘어나는데(누운 몸 폭·길이), 그 자세의 몸 자리를 보지 않아 곁의 그릇·바구니·분수·스크래처 속으로
                 // 몸이나 발이 들어갔음 (보던 곳은 대본 두 군데뿐). 이제 누운 자세로 바뀌는 모든 길(자세·동작)에서 같은 검사 — 자리가 없으면 눕지 않고
@@ -2709,11 +2739,9 @@ final class Dog {
         // 빼, 잠자리 테두리(10cm) 위에서 일어나 소파 쪽으로 걸어 나가면 그 높이 그대로 공중을 걸었음(뛰어오를 때에야 내려옴)
         let perchGround = onGroundForPerch
         if act != .held && act != .fall && (act != .perch || perchGround) && hopMove == nil && !wheelAir {
-            let L: Float = 0.12 * g
-            let fp = pos + fwd * L, bp = pos - fwd * L
-            let yf = supportY(fp.x, fp.z), yb = supportY(bp.x, bp.z)
-            pos.y += (bodyRestY() - pos.y) * min(1, dt * 10)
-            tilt = max(-0.45, min(0.45, atan2(yf - yb, 2 * L)))
+            let br = bodyRest()
+            pos.y += (br.y - pos.y) * min(1, dt * 10)
+            tilt = br.tilt
         }
         bodyTilt += (tilt - bodyTilt) * min(1, dt * 8)
         // 0.13.89 마지막 막이 (모든 움직임 — 걷기·밀려남·덮치기·뛰기·되짚기·빠져나오기 모두): 이번 화면의 움직임이 닫힌 실제 문이나 저장한 벽 줄을
@@ -4968,19 +4996,41 @@ final class Dog {
         return .off
     }
 
+    /// 0.14.36 발마다 디딘 면 높이 맞춤 (세계 높이, m) — 앞발·뒷발 한 쌍씩만 보는 몸 기울기로는 다 못 맞추는 것(왼발만 쿠션 위, 둥근 잠자리 둘레)
+    private var pawTerrain = [Float](repeating: 0, count: 4)
     private func plantFeet(_ job: inout SkinJob, _ dt: Float) {
         let mode = footMode()
-        if mode == .off && footLock.legs.allSatisfy({ simd_length($0.o) < 1e-5 }) { footLock.reset(); return }
+        if mode == .off && footLock.legs.allSatisfy({ simd_length($0.o) < 1e-5 }) && pawTerrain.allSatisfy({ abs($0) < 1e-4 }) {
+            footLock.reset(); pawTerrain = [0, 0, 0, 0]; return
+        }
         let D = anim.D
         let (R, T, S) = D.fk(job.pose, job.growth, lift: job.lift)
         var paws: [SIMD3<Float>] = []
         for (k, j) in J.paws.enumerated() { paws.append(T[j] + R[j] * ((k < 2 ? D.pawFront : D.pawHind) * S[j])) }
         let p = entity.position, q = entity.orientation, gg = g
-        let offs = footLock.step(dt: dt, pos: p, rot: q, g: gg, paws: paws, mode: mode, u: job.growth.legY)
+        var offs = footLock.step(dt: dt, pos: p, rot: q, g: gg, paws: paws, mode: mode, u: job.growth.legY)
+        // 0.14.36 (형선님 12/21 4번): 디딘 발바닥이 그 발 밑 면(바닥·방석·잠자리 둘레·스크래처·계단 칸) 높이에 오게 다리를 굽히거나 폄.
+        // 전엔 발 자리 IK 가 앞뒤·옆으로만 붙잡아, 몸 기울기(앞·뒤 한 쌍씩)와 다른 높이를 디딘 발은 면 속으로 들어가거나 떴음.
+        // 다리를 더 펼 수 없으면(reachLimit) 거기까지만 — 뜰지언정 묻히지 않음. 서서 걷거나 선 동안만 (뛰기·앉기·눕기·높은 곳은 그대로)
+        let terrain = mode != .off && onPerch == nil && anim.posture == standName && act != .held && act != .fall
+        var vterm = [SIMD3<Float>](repeating: .zero, count: 4)
+        let cap = 0.09 * gg * job.growth.legY
+        for k in 0..<4 {
+            var want: Float = 0
+            if terrain {
+                let w = p + q.act((paws[k] + offs[k]) * gg)
+                want = max(-cap, min(cap, supportY(w.x, w.z) + max(0, paws[k].y) * gg - w.y))
+            }
+            pawTerrain[k] += (want - pawTerrain[k]) * min(1, dt * 14)
+            if abs(pawTerrain[k]) > 1e-4 {
+                vterm[k] = q.inverse.act(SIMD3<Float>(0, pawTerrain[k], 0)) / max(1e-4, gg)
+                offs[k] += vterm[k]
+            }
+        }
         if offs.allSatisfy({ simd_length($0) < 1e-5 }) { return }
         let tips = J.paws.enumerated().map { paws[$0.offset] - T[$0.element] }
         let used = FootLock.solve(&job.pose.q, parent: D.parent, T: T, starts: [J.FL0, J.FR0, J.HL0, J.HR0], offs: offs, tips: tips)
-        footLock.accept(used, pos: p, rot: q, g: gg, paws: paws)
+        footLock.accept((0..<4).map { used[$0] - vterm[$0] }, pos: p, rot: q, g: gg, paws: paws)
     }
     private var lungeAt: Double = 0
     private var pounceSeen = false
@@ -10398,6 +10448,41 @@ extension Dog {
             // 낮은 물건 위에 있으면(발은 바닥) 실제로는 바닥에 바로 선 몸을 '가라앉음 6~7cm'로 셈 (깨몽 0.14.20 먹기 43.8초·어울리기)
             w.support = bodyRestY()
         }
+        // 0.14.36 발바닥·몸통 밑이 바로 밑 면 속으로 든 깊이 (선 채·걷기·뛰는 중 — 앉고 누운 자세는 자세 검사 tools/pose_audit.py 가 봄)
+        if !w.held && !w.carried && !virtual && (anim.posture == standName || w.airborne) {
+            var faces: [Perch] = []
+            if let p = onPerch { faces.append(p) }
+            if act == .perch { if let p = hopFrom { faces.append(p) }; if let p = perchGoal { faces.append(p) } }
+            func under(_ q: SIMD3<Float>) -> Float {
+                var y = s.room.floorAt(q.x, q.z) ?? (s.room.floorY ?? q.y)
+                for p in s.props where p.kind == .fixed && p.heldBy == nil {
+                    if let t = p.top(at: q) { y = max(y, p.pos.y + t) }
+                }
+                for f in faces {
+                    let d = q - f.center
+                    if abs(simd_dot(d, f.ax)) < f.half.x && abs(simd_dot(d, f.az)) < f.half.y { y = max(y, f.center.y) }
+                }
+                return y
+            }
+            var deep: Float = 0, part = ""
+            var pawN = 0
+            for q in toyParts() {
+                switch q.kind {
+                case .paw:
+                    let d = under(q.p) - q.p.y
+                    if d > deep { deep = d; part = pawN < 2 ? "앞발" : "뒷발" }
+                    pawN += 1
+                case .trunk:
+                    // 몸통은 바닥보다 솟은 것(방석·둘레 쿠션·턱·오르는 면) 밑에서만 — 맨바닥은 땅 맞춤(DogData.lowest)이 겉면 점으로 이미 맞춤
+                    let u = under(q.p), fl = s.room.floorAt(q.p.x, q.p.z) ?? (s.room.floorY ?? u)
+                    guard u > fl + 0.005 else { break }
+                    let d = u - (q.p.y - q.r * 0.85) - anim.D.groundSquash * g
+                    if d > deep { deep = d; part = "몸통" }
+                default: break
+                }
+            }
+            w.sink = deep; w.sinkPart = part
+        }
         if measure && !w.held && !w.airborne && onPerch == nil && !virtual {
             w.objPen = solidScan(at: xz, yaw: yaw, wide: lying).pen
             // 0.14.33: 네 발도 잼 — 몸 상자 밖으로 뻗은 앞발·뒷발이 바구니·분수·스크래처 속으로 들어간 것 (형선님 12/21 3번)
@@ -10428,8 +10513,8 @@ extension Dog {
         f.lying = w.lying
         let onFeet = !w.held && !w.airborne && !w.carried && onPerch == nil
         if onFeet {
-            let L: Float = 0.12 * g
-            let fp = pos + fwd * L, bp = pos - fwd * L
+            let D = anim.D
+            let fp = pos + fwd * (max(0.04, D.pawZ.x) * g), bp = pos - fwd * (max(0.04, -D.pawZ.y) * g)
             f.footY = SIMD2<Float>(supportY(fp.x, fp.z), supportY(bp.x, bp.z))
         }
         f.planted = footLock.legs.map { (l: FootLock.Leg) -> SIMD3<Float>? in (l.planted && l.have) ? l.W : nil }

@@ -219,6 +219,8 @@ final class DogData: @unchecked Sendable {
     private(set) var restAll: [SIMD3<Float>] = []
     let eye: SIMD3<Float>, eyeR: Float, nose: SIMD3<Float>, noseS: SIMD3<Float>
     let pawFront: SIMD3<Float>, pawHind: SIMD3<Float>, hipY: Float
+    /// 0.14.36 선 자세 발바닥 앞뒤 자리 (앞발 · 뒷발, 몸 자리에서 앞(+)·뒤(−), 성견 단위). 몸을 얹는 높이·기울기를 실제 발 자리 높이로 잼
+    let pawZ: SIMD2<Float>
     let stride: Int
     let frames: [Int16]
     let clips: [String: Clip]
@@ -241,6 +243,7 @@ final class DogData: @unchecked Sendable {
         self.nv = nv; self.nt = nt; self.pos = pos; self.nrm = nrm; self.comb = comb; self.uv = uv; self.fur = fur; self.lng = lng
         self.bi = bi; self.bw = bw; self.idx = idx; self.parent = parent; self.rest = rest; self.group = group
         self.eye = eye; self.eyeR = eyeR; self.nose = nose; self.noseS = noseS; self.pawFront = pawFront; self.pawHind = pawHind; self.hipY = hipY
+        self.pawZ = SIMD2<Float>(rest[J.FL2].z + pawFront.z, rest[J.HL2].z + pawHind.z)
         self.stride = stride; self.frames = frames; self.clips = clips
         self.kind = kind; self.look = look; self.zones = zones; self.mouthP = mouthP; self.mouthS = mouthS; self.tongueP = tongueP; self.tongueS = tongueS; self.furTex = furTex
         // 땅 맞춤용 겉면 점 (약 400개, 고르게) — 0.13.9: 다리·귀에 붙은 점은 뺌. 다리는 발바닥 자리(pawFront/pawHind)로만 맞추고,
@@ -261,6 +264,12 @@ final class DogData: @unchecked Sendable {
             v += step
         }
         self.ground = g
+        // 0.14.36 (형선님 12/21 '뒷다리가 너무 자주 묻혀', 쿠션·바닥에 몸이 묻힘): 바닥에 눌려도 되는 깊이를 그 종의 털 길이로 —
+        // 전엔 모든 종 2.5cm(말티즈·코카·페르시안의 긴 털 기준)라, 털이 2~4mm 인 샴·벵갈·닥스훈트는 엎드리면 몸통이 바닥 속 2.5cm,
+        // 접힌 다리는 4~5cm 까지 들어가 묻혀 보였음 (tools/pose_audit.py '바닥 밑'). 땅 맞춤 점들의 털 길이 가운데값 + 살 눌림 3mm, 2.5cm 넘지 않게
+        var fl = g.map { fur[$0] }.sorted()
+        if fl.isEmpty { fl = [0.022] }
+        self.groundSquash = min(0.025, fl[fl.count / 2] + 0.003)
         // 꼬리 끝(쉬는 자세)과 꼬리 굵기 반지름: 꼬리 마디 뼈에 붙은 점들로 잼 — 종마다 따로 적은 값 없음
         let tails = [J.tail1, J.tail2, J.tail3, J.tail4]
         var tip = rest[J.tail4], far: Float = 0
@@ -301,6 +310,8 @@ final class DogData: @unchecked Sendable {
 
     /// 땅에 닿는지 볼 겉면 점들 (다리·귀·꼬리 점은 뺌)
     let ground: [Int]
+    /// 0.14.36 몸 겉면이 바닥에 눌려도 되는 깊이 (털 길이로, 성견 몸 단위)
+    let groundSquash: Float
     /// 0.14.32 꼬리 끝 (쉬는 자세, 꼬리 마지막 마디 뼈 점 가운데 가장 먼 점) · 꼬리 굵기 반지름 (성견 단위)
     let tailTip: SIMD3<Float>
     let tailR: Float
@@ -528,9 +539,9 @@ final class DogData: @unchecked Sendable {
         }
         // 몸 겉면 점들을 실제로 옮겨 가장 낮은 곳 (0.7.0 까지는 몸통 뼈 아래 5cm 로 어림해서, 배를 보이고 눕거나
         // 옆으로 누우면 등·머리가 바닥 속으로 최대 9cm 파묻혔음 — 머리는 아예 셈에 없었음)
-        // 몸통·머리·꼬리 겉면은 2.5cm(성견 몸 단위)까지 바닥에 눌려도 됨 — 엎드리면 가슴·배 털이 바닥에 닿아 납작해지는 만큼.
+        // 몸통·머리·꼬리 겉면은 털 길이만큼(최대 2.5cm, 성견 몸 단위 — 0.14.36 groundSquash)까지 바닥에 눌려도 됨 — 엎드리면 가슴·배 털이 바닥에 닿아 납작해지는 만큼.
         // 그 이상 내려가면(배를 보이고 눕기·옆으로 눕기에서 등·옆구리) 그만큼 들어 올림
-        let squash: Float = 0.025
+        let squash: Float = groundSquash
         for v in ground {
             var y: Float = 0
             for k in 0..<4 {

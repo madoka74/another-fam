@@ -53,6 +53,63 @@ def mix(a, b, t):
     return {k: lerp(a[k], b[k], t) for k in a}
 
 
+# ---------- 0.14.36 관절이 꺾일 수 있는 쪽 (형선님 12/21: '앞다리가 어떻게 뒤로 접혀 들어가지?') ----------
+# 다리를 각으로 바로 적는 자세('a': 어깨, 벌림, 가운데 관절, 끝 관절)는 가운데 관절 값을 '+ = 접음'으로 적어 왔는데,
+# rx(+) 는 아래를 보던 뼈를 뒤로 돌림 — 앞다리에선 아래팔이 위팔 뒤로 넘어가는 쪽(팔꿈치가 거꾸로 꺾임)이고 뒷다리에선 무릎을 접는 쪽.
+# 그래서 식빵 자세·웅크리기·배 보이기·뒷다리로 서기·조르기·안기·얼굴 씻기에서 앞다리가 뒤로 접혀 가슴·옆구리 속으로 들어갔음 (여섯 종 모두).
+# 실제 개·고양이 앞다리는 팔꿈치가 뒤에 있고 아래팔이 앞으로 접힘(손목은 발이 뒤로 접힘), 뒷다리는 무릎이 앞·정강이가 뒤로, 비절은 발등이 앞으로 접힘.
+# → 각으로 적은 다리의 관절이 곧게 편 것 너머로 꺾이면, 그 다리의 손목·비절 자리와 발 기울기는 그대로 두고 다리를 풀기(IK)로 다시 풂 —
+#   풀기는 늘 쉬는 자세와 같은 쪽으로만 굽힘(leg_ik). 끝 관절(손목·비절)도 꺾일 수 있는 범위 안으로. 자세마다 고칠 것 없이 모든 동작·모든 종에 같은 셈.
+# 검사: tools/pose_audit.py '관절 … 꺾일 수 없는 쪽'
+def _hinge(qq):
+    return float(np.degrees(2 * np.arctan2(qq[1], qq[0])) + 180) % 360 - 180
+
+
+def _inner(a, b, c):
+    u = a - b; w = c - b
+    return float(np.degrees(np.arccos(np.clip(u @ w / np.linalg.norm(u) / np.linalg.norm(w), -1, 1))))
+
+
+REST_IN = {}
+for _l in LEGS:
+    _p = REST[IDX[_l + "2"]] + (PAW_FRONT if _l[0] == "F" else PAW_HIND)
+    REST_IN[_l + "1"] = _inner(REST[IDX[_l + "0"]], REST[IDX[_l + "1"]], REST[IDX[_l + "2"]])
+    REST_IN[_l + "2"] = _inner(REST[IDX[_l + "1"]], REST[IDX[_l + "2"]], _p)
+# 굽힘 부호 (rx 의 어느 쪽이 굽힘인가): 팔꿈치 −, 손목 +, 무릎 +, 비절 −. 펴는 쪽 한도 = 곧게 편 것 + 5°. 손목은 발을 앞으로 젖히는 것 70° 까지
+FLEX = {"F": (-1, 1), "H": (1, -1)}
+
+
+def anat_fix(q, leg, Rp, pj):
+    i0 = IDX[leg + "0"]
+    sm, se = FLEX[leg[0]]
+    fm = _hinge(q[i0 + 1]) * sm; fe = _hinge(q[i0 + 2]) * se
+    lim_m = 180 - REST_IN[leg + "1"] + 5
+    lim_e = 70. if leg[0] == "F" else 180 - REST_IN[leg + "2"] + 5
+    if -fm <= lim_m and -fe <= lim_e:
+        return
+    R0 = Rp @ qmat(q[i0]); mid = pj + R0 @ (REST[i0 + 1] - REST[i0])
+    R1 = R0 @ qmat(q[i0 + 1]); end = mid + R1 @ (REST[i0 + 2] - REST[i0 + 1])
+    q0, q1, _ = leg_ik(leg, Rp, pj, end, 0.)
+    # 끝 관절: 적은 값이 굽히는 쪽이면 그대로, 펴는 쪽으로 넘으면 한도까지
+    e = _hinge(q[i0 + 2]) * se
+    e = max(e, -lim_e)
+    q[i0], q[i0 + 1], q[i0 + 2] = q0, q1, rx(np.radians(e * se))
+
+
+def end_clamp(q, leg):
+    """0.14.36: 풀기(IK)로 둔 다리도 끝 관절(손목·비절)이 꺾일 수 없는 쪽으로 넘지 않게 — 발 기울기를 적은 대로 맞추느라
+    비절이 곧게 편 것 너머로 젖혀지던 것(놀라 물러서기 63°·기어가기·뛰어내리기)"""
+    i2 = IDX[leg + "0"] + 2
+    se = FLEX[leg[0]][1]
+    lim = 70. if leg[0] == "F" else 180 - REST_IN[leg + "2"] + 5
+    e = _hinge(q[i2]) * se
+    if -e > lim:
+        w, x, y, z = q[i2]
+        # 경첩(x) 둘레만 한도로 되돌림 — 옆 기울기·비틀림은 그대로
+        dq = rx(np.radians((-lim - e) * se))
+        q[i2] = qnorm(qmul(q[i2], dq))
+
+
 def solve(s, pre=0., skip={}):
     """자세 → (뿌리 옮김 3, 관절 사원수 NJ×4, 덤 4). 디딘 발이 땅에 못 닿으면(다리가 다 펴짐) 몸을 그만큼 내림.
     pre: 미리 내려 둘 몸 높이 (clip 이 앞뒤 장과 이어지게 고른 값)"""
@@ -89,6 +146,7 @@ def solve(s, pre=0., skip={}):
             v = s[leg]
             if v[0] == 'a':
                 q[i0] = qmul(rz(side * v[2]), rx(v[1])); q[i0 + 1] = rx(v[3]); q[i0 + 2] = rx(v[4])
+                anat_fix(q, leg, R[par], T[par] + R[par] @ (REST[i0] - REST[par]))
             else:
                 paw = PAW_FRONT if leg[0] == "F" else PAW_HIND
                 c = STANCE[leg] + np.array([side * v[0], v[1] * LK, v[2] * LK])
@@ -103,6 +161,7 @@ def solve(s, pre=0., skip={}):
                 tgt = c - qmat(ry(fyaw)) @ qmat(rx(v[3])) @ paw
                 pj = T[par] + R[par] @ (REST[i0] - REST[par])
                 q[i0], q[i0 + 1], q[i0 + 2] = leg_ik(leg, R[par], pj, tgt, v[3], fyaw)
+                end_clamp(q, leg)
                 far[leg] = np.linalg.norm(tgt - pj) > LEGLEN[leg] - .001
         R, T, _ = fk(q, pos)
         err = 0.
@@ -277,6 +336,10 @@ def clip(name, keys, loop=False, speed=0., mod=None, events=(), mask=None, tag="
         t0, a = keys[k]; t1, b = keys[k + 1]
         u = 0 if t1 <= t0 else min(1, max(0, (t - t0) / (t1 - t0)))
         s = mix(a, b, u if lin else ease(u))
+        # 0.14.36: 열쇠 자세에 적은 몸 옮김(dx·dz)도 다리 길이 비율(LK)만큼 — 발 자리는 LK 를 곱하는데 몸 옮김은 말티즈 크기 그대로라,
+        # 다리가 짧은 닥스훈트는 놀라 물러설 때(몸 6cm 뒤로) 뒷발이 엉덩이보다 한참 앞에 남아 비절이 거꾸로 94° 꺾이고 몸이 바닥 밑으로 내려앉았음.
+        # 동작 식(mod: 돌기·걸음)이 더하는 옮김은 이미 다리 길이를 따르므로 그 앞에서만
+        if LK != 1.: s = dict(s, dx=s["dx"] * LK, dz=s["dz"] * LK)
         if mod: s = mod(copy.deepcopy(s), t)
         # 다리 방식(풀기/직접)이 바뀌는 구간은 양 끝을 풀어 사원수로 섞음
         swap = [l for l in LEGS if (a[l][0] == 'a') != (b[l][0] == 'a')]
@@ -400,6 +463,18 @@ if CAT:
     # 식빵 자세: 앞발을 가슴 밑으로 접어 넣고 꼬리를 옆에 둘러 엎드림
     LOAF = S(DOWN, raw=1, dy=-.098, nk=(-.15, 0, 0), hd=(.15, 0, 0), tail=(-.4, .5), tailY=-1.7, wag=.1,
              FL=('a', .3, .02, 1.9, 1.2), FR=('a', .3, .02, 1.9, 1.2))
+
+
+# 0.14.36 앉기 기울기를 몸 비율로 (형선님 12/21 4번 '뒷다리로 앉을 때 저렇게 묻히고 구부러지는 게 정상이야?'):
+# 앉기는 몸을 35°(.62) 세우는데, 몸통이 긴 닥스훈트는 그만큼 세우면 가슴이 높아져 짧은 앞다리가 바닥에 못 닿고 → 몸 전체가 앞발이 닿을 때까지
+# 내려가 엉덩 관절이 바닥(0.2cm)까지 내려앉았음 — 넓적다리가 엉덩이 뒤로 꺾여 올라가고 발이 꼬리 옆으로 삐져나와 묻혀 보였음.
+# 실제 앉은 개·고양이는 엉덩 관절이 넓적다리 길이쯤 위에 있고 앞다리는 거의 곧게 섬 → 앞다리 길이·넓적다리 길이·어깨~엉덩이 길이로
+# 그 둘이 맞는 기울기를 셈 (말티즈 비율을 기준 1 — 말티즈·코카·샴·벵갈은 그대로, 페르시안 0.96, 닥스훈트 0.69). 종마다 따로 적은 값 없음
+_THIGH = float(np.linalg.norm(REST[IDX["HL1"]] - REST[IDX["HL0"]]))
+_SPAN = float(REST[IDX["FL0"]][2] - REST[IDX["HL0"]][2])
+SIT_FIT = min(1., float(np.arcsin(np.clip((REST[IDX["FL0"]][1] * .95 - _THIGH) / _SPAN, -1, 1)) / np.arcsin(.450)))
+if SIT_FIT < .999:
+    SIT = S(SIT, pitch=SIT["pitch"] * SIT_FIT, ch=(SIT["ch"][0] * SIT_FIT, 0, 0))
 
 
 def sway(a=.01, f=.5, k="roll"):

@@ -28,6 +28,8 @@ final class FamSimTests: XCTestCase {
         let seconds: Double
         let every: Double
         let props: [(id: String, at: SIMD3<Float>, yaw: Float)]
+        /// 0.14.36 이 장면 가족의 나이 (날, 종 차례로 돌려 씀 — 비우면 젊은 어른 280일)
+        var ages: [Double] = []
         let poke: (@MainActor (PlaySession, [Prop], Int) -> Void)?
     }
 
@@ -35,13 +37,14 @@ final class FamSimTests: XCTestCase {
     static var simThrows = 0
 
     /// 시험 가족: 모든 종 하나씩, 젊은 어른(약 280일)
-    static func family(now: Double) -> Family {
+    static func family(now: Double, ages: [Double] = []) -> Family {
         var f = Family()
-        for b in Breeds.all {
+        for (i, b) in Breeds.all.enumerated() {
             var p = PetState()
             p.species = b.id
             p.name = b.name
-            p.born = now - 280 / max(0.01, b.rate) * 86400
+            let days = ages.isEmpty ? 280 : ages[i % ages.count]
+            p.born = now - days / max(0.01, b.rate) * 86400
             p.lastSim = now
             p.bond = 0.6; p.love = 0.8; p.energy = 0.9; p.fun = 0.5; p.food = 0.7; p.water = 0.8; p.potty = 0.9
             p.together = true
@@ -97,6 +100,12 @@ final class FamSimTests: XCTestCase {
                     FamSimTests.simThrows += 1
                 }
             },
+            // 0.14.36 오르내리기 (형선님 12/21 4번 '방석 같은 곳에 오를 때 뒤쪽 절반·뒷다리 묻힘, 내려올 때 뒤가 겹침 — 모든 종, 특히 아기'):
+            // 잠자리(둘레 쿠션 9.4cm)·방석·스크래처·화장실·계단을 놓고, 5초마다 다음 팸을 물건 하나 건너편 45cm 에 세워 물건을 가로질러 걸어가게 함.
+            // 발바닥·몸통 밑이 그 밑 면 속으로 든 것(뜸·가라앉음 '… 묻힘')을 셈. 아기(40일)·어린(100일)·어른(280일) 세 번
+            climbScene("climb_baby", ages: [40], len: len(200)),
+            climbScene("climb_young", ages: [100], len: len(200)),
+            climbScene("climb", ages: [280], len: len(200)),
             // 산책 (현실 모드): 사람이 방 안을 네모(2.4m × 1.6m)로 돌며 걷고(초당 0.6m, 10초마다 3초 섬) 강아지 종을 차례로 줄에 맴 —
             // 줄에 끌려가며 미끄러지는지·멈추는지·겹치는지. 가상 산책·고양이 탐험은 스캔한 산책 공간과 날씨가 있어야 해 여기서는 못 돌림
             SimScene(name: "walk", seconds: len(240), every: 0.05, props: []) { s, _, k in
@@ -126,6 +135,23 @@ final class FamSimTests: XCTestCase {
         ]
     }
 
+    /// 0.14.36 오르내리기 장면: 물건을 가로질러 걷게 세움 (물건마다 차례로, 들어갈 쪽은 번갈아)
+    static func climbScene(_ name: String, ages: [Double], len: Double) -> SimScene {
+        let items: [(id: String, at: SIMD3<Float>, yaw: Float)] = [("bed", SIMD3<Float>(0, 0, -1.5), 0), ("cushion", SIMD3<Float>(0.85, 0, -1.2), 0.4),
+                                                                     ("scratcher", SIMD3<Float>(-0.85, 0, -1.25), -0.3), ("litterbox", SIMD3<Float>(0.1, 0, -0.55), 0.2),
+                                                                     ("steps", SIMD3<Float>(-0.4, 0, -2.25), 0)]
+        return SimScene(name: name, seconds: len, every: 5, props: items, ages: ages) { s, ps, k in
+            guard !s.dogs.isEmpty, !ps.isEmpty else { return }
+            let d = s.dogs[k % s.dogs.count]
+            let it = ps[(k / s.dogs.count) % min(4, ps.count)]
+            let a = Float(k) * 2.4
+            let dir = SIMD2<Float>(sin(a), cos(a))
+            let c = SIMD2<Float>(it.pos.x, it.pos.z)
+            let from = c - dir * 0.48, to = c + dir * 0.48
+            d.simPlace(SIMD3<Float>(from.x, 0, from.y), yaw: atan2(dir.x, dir.y), act: "wander", goal: to)
+        }
+    }
+
     private func host(_ root: Entity) async throws {
         let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
         guard let w = scenes.flatMap({ $0.windows }).first else { throw XCTSkip("앱 창이 없어 장면을 만들 수 없음") }
@@ -142,7 +168,7 @@ final class FamSimTests: XCTestCase {
             let wall = Date()
             let s = PlaySession()
             let t0: Double = 1000
-            guard s.simBegin(Self.family(now: Date().timeIntervalSince1970), t0: t0) else {
+            guard s.simBegin(Self.family(now: Date().timeIntervalSince1970, ages: sc.ages), t0: t0) else {
                 XCTFail("\(sc.name): 팸 몸을 만들지 못함"); continue
             }
             try await host(s.root)

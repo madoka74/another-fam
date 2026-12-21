@@ -13,7 +13,7 @@ jobs:
   # 실패하면 아래 두 빌드(TestFlight)를 하지 않음
   spec:
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
@@ -24,6 +24,14 @@ jobs:
           cp ios/AnotherFam/Sim.swift ios/Spec/Stubs/*.swift ios/Spec/Sources/FamCore/_app/
       - name: 자동 검사
         run: swift test --package-path ios/Spec 2>&1 | tee spec.log; test ${PIPESTATUS[0]} -eq 0
+      # 0.14.36 (형선님 12/21 '몸 비율에 맞지 않는 동작·묻힘을 매번 알려 주지 않아도 되게'): 앱이 쓰는 몸·동작 파일 그대로 여섯 종 × 나이(7일·60일·다 큼)
+      # × 모든 동작을 검사 — 꺾일 수 없는 쪽으로 꺾인 관절, 선 자세 무릎·비절·엉덩이 높이와 폭(사진 비율 표), 두 발 서기, 앉은 엉덩이는 반드시 0.
+      # 다리 살이 몸통 속·발이 넓적다리 속·바닥 밑·무게 중심은 기준(tools/pose_baseline.json)보다 늘면 실패. 종마다 따로 둔 규칙 없음 (새 종은 표에 한 줄)
+      - name: 몸 비율·자세 검사 (tools/pose_audit.py)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pa"
+          "$RUNNER_TEMP/pa/bin/pip" install -q numpy
+          "$RUNNER_TEMP/pa/bin/python" tools/pose_audit.py --baseline tools/pose_baseline.json 2>&1 | tee pose.log; test ${PIPESTATUS[0]} -eq 0
   vision:
     needs: spec
     runs-on: macos-26

@@ -78,6 +78,14 @@ enum Behave: String, CaseIterable, Sendable {
         return false
     }
 
+    /// 0.14.36 (형선님 12/21 3번 '저 비율로 어떻게 앞다리를 둘 다 들어?'): 앉은 채 몸을 세워 앞발 둘을 드는 조르기(beg·beg_paws·sit>beg).
+    /// 뒷발 서기와 같은 몸 꼴(긴 허리를 세움)이라 몸 비율(Proportion.hindOK)로만 막음 — 나이 한도는 그대로(재주 '애교'는 Info.from).
+    /// 전엔 재주 '애교'만 막혀, 간식을 머리 위로 들 때(lure)·사람 곁에서 조를 때(beg_paws) 닥스훈트도 몸을 세웠음. 내려오는 beg>sit 은 됨.
+    /// tools/pose_audit.py '두 발로 세운 몸'(몸통이 40° 넘게 서고 앞발 둘이 뜸)과 같은 동작들
+    static func isSitUpClip(_ name: String) -> Bool {
+        name == "beg" || name == "beg_paws" || name.hasSuffix(">beg")
+    }
+
     /// 0.14.32 사람이 시키는 재주 가운데 몸 꼴을 보는 것 — 애교(앞발 들고 앉아 조르기)·일어서는 뒷다리로 몸을 세우므로 뒷발 서기와 같은 몸 꼴 (닥스훈트는 안 함).
     /// 나이는 재주마다 배우는 나이(Info.from)를 따로 봄. 화면 재주 칩·팸이 말을 듣는 곳·자동 검사가 모두 이것을 봄
     static let trickNeeds: [String: Behave] = ["beg": .hindStand, "hind": .hindStand]

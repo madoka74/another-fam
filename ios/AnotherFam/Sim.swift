@@ -279,7 +279,7 @@ enum BabyShape {
     /// look → (머리·주둥이 앞뒤 길이 / 머리 폭, 귀 높이 / 머리 폭) — 다 자란 품종 그물
     static let adult: [String: (lw: Float, ear: Float)] = [
         "dog": (0.949, 0.535), "cocker": (1.141, 0.478), "dachshund": (1.682, 0.605),
-        "cat": (0.721, 0.247), "siamese": (0.790, 0.327), "bengal": (0.869, 0.247),
+        "cat": (0.721, 0.247), "siamese": (1.282, 0.923), "bengal": (0.868, 0.247),
     ]
     static func ref(_ cat: Bool) -> String { cat ? "cat" : "dog" }
     /// head: 지금 머리 배율(곡선), head0: 태어날 때 머리 배율, ear: 지금 귀 곡선 값(머리 배율 곱하기 전)

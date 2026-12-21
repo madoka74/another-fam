@@ -56,6 +56,9 @@ final class BehaveTests: XCTestCase {
         XCTAssertFalse(Behave.isHindClip("greet_jump", cat: true))
         XCTAssertFalse(Behave.isHindClip("hind>stand", cat: false))
         XCTAssertFalse(Behave.isHindClip("beg_paws", cat: false))
+        // 0.14.36 앉아 몸을 세우는 조르기는 몸 비율로만 막음
+        XCTAssertTrue(Behave.isSitUpClip("beg")); XCTAssertTrue(Behave.isSitUpClip("beg_paws")); XCTAssertTrue(Behave.isSitUpClip("sit>beg"))
+        XCTAssertFalse(Behave.isSitUpClip("beg>sit")); XCTAssertFalse(Behave.isSitUpClip("sit"))
     }
 
     /// 앱의 일과(Dog.pickRoutine 의 add("이름", …))가 모두 표(Behave.routines)에 있음 — 새 일과를 넣고 나이·몸 꼴을 정하지 않으면 실패
