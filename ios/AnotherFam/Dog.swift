@@ -10316,7 +10316,7 @@ extension Dog {
             // 0.14.33: 네 발도 잼 — 몸 상자 밖으로 뻗은 앞발·뒷발이 바구니·분수·스크래처 속으로 들어간 것 (형선님 12/21 3번)
             if !w.carried {
                 let items = solidItems(near: xz)
-                for q in toyParts() where q.kind == .paw { w.objPen = max(w.objPen, Fit.pointPen(q.p, r: q.r, items)) }
+                for q in toyParts() where q.kind == .paw { w.objPen = max(w.objPen ?? 0, Fit.pointPen(q.p, r: q.r, items)) }
             }
         }
         let restActs: [Act] = [.idle, .sleep, .eat, .drink, .petted, .held, .hand, .nurse, .perch, .watch, .ask, .gate, .potty, .trick, .heel, .greet, .come]
