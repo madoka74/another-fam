@@ -1177,25 +1177,49 @@ final class Dog {
         let turningNow = (turning || pivoting) && tr > 0.4
         guard mv > 0.04 || turningNow else { return }
         let f = SIMD2<Float>(fwd.x, fwd.z)
-        let a = xz - f * 0.12 * g, b = xz + f * 0.17 * g
-        // 0.14.9: 놀고 있는 장난감(target)은 지금 그 장난감으로 노는 일(장난감·가져오기·당기기·캣닢 등) 동안만 뺌 — 일이 끝나도 target 은
-        // 그대로 남아, 한 번 갖고 논 장난감은 그 뒤 다른 장난감을 고를 때까지 몸이 그냥 지나갔음(없는 것처럼). 놀고 있는 장난감이라도
-        // 몸통 밑(엉덩이~가슴 앞 6cm × 크기)에 들어가 있으면 밀어냄 — 입·앞발이 닿는 앞쪽은 그대로
+        // 0.14.33 (형선님 12/21 4번 '장풍·염력도 아니고'): 몸 줄에서 '7cm × 크기 + 장난감 잡히는 둘레(로프 10cm)'를 닿음으로 봐, 아기일수록
+        // 몸 겉에서 5~10cm 떨어진 장난감이 밀렸음. 이제 그 순간 뼈 자리의 입·머리·네 발·몸통 마디를 작은 공으로 보고, 장난감 실제 모양 상자까지
+        // 3차원 틈이 6mm 안일 때만 밈 (FamCore ToyTouch — 높이도 봄: 고개 든 입 밑 바닥 장난감은 입에 안 닿음). 모든 종·나이 같은 식
+        let parts = toyParts()
+        let frame = entity.parent
+        // 0.14.9: 놀고 있는 장난감(target)은 지금 그 장난감으로 노는 일(장난감·가져오기·당기기·캣닢 등) 동안은 몸통 밑에 들어갔을 때만 밀어냄 —
+        // 입·앞발이 닿는 앞쪽은 노는 동작이 맡음
         let playing = [Act.toy, .fetch, .tug, .scratch].contains(act)
         for t in s.props where t.kind == .toy && t.heldBy == nil && !t.inMouth && t !== carry {
-            guard t.pos.y - fy < 0.15, s.now - t.kickAt > 0.25 else { continue }
-            let q = SIMD2<Float>(t.pos.x, t.pos.z)
+            guard t.pos.y - fy < 0.15, s.now - t.kickAt > 0.25, simd_distance(SIMD2<Float>(t.pos.x, t.pos.z), xz) < 0.6 * g + t.radius else { continue }
             let mine = t === target && playing
-            let bb = mine ? xz + f * 0.06 * g : b
-            let ab = bb - a, u = max(0, min(1, simd_dot(q - a, ab) / max(1e-5, simd_dot(ab, ab))))
-            let near = a + ab * u, dv = q - near, dd = simd_length(dv)
-            guard dd < (mine ? 0.06 * g : 0.07 * g + t.radius) else { continue }
+            guard let h = ToyTouch.hit(parts, dist: { t.shapeDist($0, frame: frame) }, trunkOnly: mine) else { continue }
             if mine { dbg("놀던 장난감이 몸 밑 — 밀어냄") }
+            // 닿은 부위에서 장난감 쪽으로 (닿은 곳이 장난감 속이면 몸 가운데에서)
+            var dv = SIMD2<Float>(t.pos.x - h.part.p.x, t.pos.z - h.part.p.z)
+            if simd_length(dv) < 1e-3 { dv = SIMD2<Float>(t.pos.x, t.pos.z) - xz }
+            let dd = simd_length(dv)
             let n = dd > 1e-3 ? dv / dd : SIMD2<Float>(-f.y, f.x)
             let push = n * (min(0.25, 0.06 + mv * 0.5 + (turningNow ? tr * 0.05 : 0)) + mv * 0.6) + f * mv * 0.5
             t.kickAt = s.now
+            s.simLog?.append(String(format: "%@ 장난감 밂 %@ · %@ 틈 %.1fcm", pet.name, t.base, "\(h.part.kind)", h.gap * 100))
             t.setVelocity(SIMD3<Float>(push.x, 0.04, push.y), spin: SIMD3<Float>(push.y, 0, -push.x) * 8)
         }
+    }
+
+    /// 0.14.33 장난감에 닿는 몸 부위 (방 뿌리 좌표): 입·머리·네 발바닥·몸통 세 마디. 반지름은 뼈대 단위(다 큰 말티즈 몸 기준)에 그 마디 굵기와
+    /// 몸 크기를 곱함 — 아기는 머리가 크고 몸통이 굵은 것(Growth)도 그대로 따라감
+    private func toyParts() -> [ToyPart] {
+        let fr = entity.parent
+        let gg = entity.scale.x
+        func w(_ l: SIMD3<Float>) -> SIMD3<Float> { entity.convert(position: l, to: fr) }
+        var a: [ToyPart] = []
+        a.append(ToyPart(kind: .mouth, p: mouthWorld, r: 0.016 * skin.S[J.head].x * gg))
+        a.append(ToyPart(kind: .head, p: headWorld, r: (cat ? 0.036 : 0.034) * skin.S[J.head].x * gg))
+        let D = anim.D
+        for (k, j) in J.paws.enumerated() where j < skin.T.count {
+            let l = skin.T[j] + skin.R[j] * ((k < 2 ? D.pawFront : D.pawHind) * skin.S[j])
+            a.append(ToyPart(kind: .paw, p: w(l), r: 0.015 * gg))
+        }
+        for j in [J.root, J.spine, J.chest] where j < skin.T.count {
+            a.append(ToyPart(kind: .trunk, p: w(skin.T[j]), r: (cat ? 0.052 : 0.05) * skin.S[j].x * gg))
+        }
+        return a
     }
 
     /// 0.13.93 갇힘에서 빠져나오기 (모든 팸 · 모든 곳): 12초 넘게 15cm 도 못 움직였는데 그 사이 길이 세 번 넘게 막혔으면(살림·벽·잠든 팸 사이

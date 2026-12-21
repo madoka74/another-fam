@@ -149,7 +149,7 @@ enum Specs {
     static let toyboxWall: Float = 0.09, toyboxWallT: Float = 0.015, toyboxFloor: Float = 0.015
     static let toyboxHalf = SIMD2<Float>(0.20, 0.15)
 
-    static let houseHalf = SIMD2<Float>(0.31, 0.28), houseWall: Float = 0.42, houseDoorHalf: Float = 0.18, houseDoorTop: Float = 0.39, houseFloor: Float = 0.04
+    static let houseHalf = SIMD2<Float>(0.31, 0.28), houseWall: Float = 0.42, houseDoorHalf: Float = 0.18, houseDoorTop: Float = 0.42, houseFloor: Float = 0.04
 
     static let all: [ItemSpec] = [
         ItemSpec(base: "bowl_food", blocks: [Block(c: .zero, h: SIMD2<Float>(0.078, 0.078), y0: 0, y1: 0.045, round: true)], feedRim: 0.085, feedR: 0.07),
@@ -166,14 +166,14 @@ enum Specs {
         // 장난감 바구니: 40×30cm, 벽 9cm (0.13.96: 18cm → 9cm) — 가슴을 벽에 대고 목을 넘겨 벽 곁 장난감을 물어 꺼냄 (Fit.boxReach).
         // 몸이 작아 머리가 벽을 못 넘거나 장난감이 벽에서 멀면 꺼내 달라고 사람을 봄
         ItemSpec(base: "toybox", blocks: [Block(c: .zero, h: SIMD2<Float>(0.20, 0.15), y0: 0, y1: toyboxWall)]),
-        // 하우스: 뒤·옆 벽(지붕까지), 입구 양옆 벽, 입구 위 상인방, 지붕 (안은 비어 입구로만 드나듦)
+        // 하우스: 뒤·옆 벽(지붕까지), 입구 양옆 벽, 지붕 (안은 비어 입구로만 드나듦).
+        // 0.14.33 (형선님 12/21 6번): 입구 위 상인방·앞 세모 벽을 뺌 — 입구가 벽 높이(42cm)까지 트임
         ItemSpec(base: "house",
                  blocks: [Block(c: SIMD2<Float>(0, -0.265), h: SIMD2<Float>(0.31, 0.015), y0: 0, y1: 0.6),
                           Block(c: SIMD2<Float>(-0.295, 0), h: SIMD2<Float>(0.015, 0.28), y0: 0, y1: 0.6),
                           Block(c: SIMD2<Float>(0.295, 0), h: SIMD2<Float>(0.015, 0.28), y0: 0, y1: 0.6),
                           Block(c: SIMD2<Float>(-0.245, 0.265), h: SIMD2<Float>(0.065, 0.015), y0: 0, y1: 0.6),
                           Block(c: SIMD2<Float>(0.245, 0.265), h: SIMD2<Float>(0.065, 0.015), y0: 0, y1: 0.6),
-                          Block(c: SIMD2<Float>(0, 0.265), h: SIMD2<Float>(0.18, 0.015), y0: houseDoorTop, y1: 0.6),
                           Block(c: .zero, h: SIMD2<Float>(0.31, 0.28), y0: houseWall, y1: 0.6)],
                  doors: [Doorway(c: SIMD2<Float>(0, 0.28), inward: SIMD2<Float>(0, -1), width: 2 * houseDoorHalf, height: houseDoorTop, floor: houseFloor, rest: SIMD2<Float>(0, 0))]),
         // 바스락 터널 (고양이): 길이 1m, 판판한 바닥 22cm, 높이 29cm — 양쪽 입구로 꿰뚫림
