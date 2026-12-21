@@ -6,6 +6,27 @@ import SwiftUI
 /// - 나이는 현실 하루에 13일씩 먹음: 13년(4,745일) ÷ 13 = 365일 = 현실 1년 (현실 한 달 ≈ 강아지 1년).
 ///   0.10.7 까지 26배(6달)였음 — 초반에 너무 빨리 자라 1년으로 늘림 (PetState.rate 로 이미 키우던 팸의 나이는 그대로 이어 감)
 ///   13살이 되면 그 모습 그대로 머묾
+/// 0.14.35 팸 행동의 무작위 (형선님 12/21: 시뮬레이션 판마다 결과가 크게 갈려 고친 전·후를 견줄 수 없었음).
+/// 팸·물건·방이 쓰는 무작위는 모두 이 생성기 하나에서 나옴. 앱에서는 씨앗 없이 시스템 무작위 그대로이고,
+/// 시뮬레이션이 `Rng.seed(_:)` 로 씨앗을 주면 같은 씨앗 = 같은 고르기 (판끼리 견주기). 소리·풍경(산책 세상)은 따로 시스템 무작위를 씀
+struct FamRng: RandomNumberGenerator {
+    var state: UInt64 = 0
+    var seeded = false
+    mutating func next() -> UInt64 {
+        guard seeded else { var g = SystemRandomNumberGenerator(); return g.next() }
+        state &+= 0x9E3779B97F4A7C15                // splitmix64
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
+}
+enum Rng {
+    static var g = FamRng()
+    static func seed(_ s: UInt64) { g = FamRng(state: s, seeded: true) }
+    static func unseed() { g = FamRng() }
+}
+
 enum Sim {
     /// 말티즈 기준 (종마다 다르면 Breed.rate·maxAge 를 씀 — 평균 수명이 현실 1년이 되게)
     static let ageRate: Double = 13
@@ -1542,7 +1563,7 @@ enum Care {
         // 귀: 덮인 귀(코카)는 닦지 않으면 외이염이 잘 생김, 다른 팸은 드묾 (0.13.84)
         let ck = p.breed.dropEars
         if ag >= max(earAt(p.earAge, drop: ck, rate: rt), p.careFrom) + realDays(7, rate: rt) { c.append(("ear", ck ? 0.0008 : 0.0001)) }
-        for (id, perH) in c where Float.random(in: 0...1) < perH * h {
+        for (id, perH) in c where Float.random(in: 0...1, using: &Rng.g) < perH * h {
             p.ill = id
             p.illSince = ag
             return

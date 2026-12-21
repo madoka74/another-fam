@@ -6,10 +6,13 @@ on:
   workflow_dispatch:
     inputs:
       scale: { description: '장면 길이 배수 (1 = 기본 3~4분)', default: '1' }
+      seeds: { description: '0.14.35 다시 돌리기 씨앗 수 (비우면 무작위 3번)', default: '' }
+      replay: { description: '다시 돌리기 파일 이름 조각, 쉼표 (비우면 전부)', default: '' }
+      only: { description: '이 시험만 (예: testReplays, 비우면 전부)', default: '' }
   push:
     branches: [main]
     paths: ['ios/**', 'version.json', '.github/workflows/sim.yml', 'tools/sim_compare.py']
-concurrency: { group: sim, cancel-in-progress: true }
+concurrency: { group: 'sim-${{ github.ref }}', cancel-in-progress: true }
 jobs:
   sim:
     runs-on: macos-26
@@ -45,17 +48,23 @@ jobs:
         env:
           TEST_RUNNER_SIM_OUT: ${{ runner.temp }}/sim
           TEST_RUNNER_SIM_SCALE: ${{ github.event.inputs.scale || '1' }}
+          TEST_RUNNER_SIM_SEEDS: ${{ github.event.inputs.seeds || '' }}
+          TEST_RUNNER_SIM_REPLAY: ${{ github.event.inputs.replay || '' }}
+          TEST_RUNNER_SWIFT_DETERMINISTIC_HASHING: '1'
+          ONLY: ${{ github.event.inputs.only || '' }}
         run: |
           mkdir -p "$TEST_RUNNER_SIM_OUT"
           st=0
+          OPT=""
+          if [ -n "$ONLY" ]; then OPT="-only-testing:AnotherFamSim/FamSimTests/$ONLY"; fi
           xcodebuild test -project ios/AnotherFamSim.xcodeproj -scheme FamSim -configuration Debug \
-            -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/sim.log" 2>&1 || st=$?
-          grep -E "SIMRESULT|SIMLINE|SIMPROBE|TIMELAPSE|SIMNURSE|SIMTRICK|SIMCARE|SIMPOTTY|SIMREPLAY|SIMCUE|SIMPLACE|SIMAGE|SIMFETCH|SIMGROUND|error:|Test Case|Executed|TEST SUCCEEDED|TEST FAILED" "$RUNNER_TEMP/sim.log" | tail -n 3000 || true
+            -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO $OPT > "$RUNNER_TEMP/sim.log" 2>&1 || st=$?
+          grep -E "SIMSEED|SIMRESULT|SIMLINE|SIMPROBE|TIMELAPSE|SIMNURSE|SIMTRICK|SIMCARE|SIMPOTTY|SIMREPLAY|SIMCUE|SIMPLACE|SIMAGE|SIMFETCH|SIMGROUND|error:|Test Case|Executed|TEST SUCCEEDED|TEST FAILED" "$RUNNER_TEMP/sim.log" | tail -n 3000 || true
           # 0.14.25 이상 장면 (앞 4초·뒤 3초, 다시 돌릴 자리 줄) — 길어서 따로
           grep -E "SIMSCENE" "$RUNNER_TEMP/sim.log" | head -n 6000 || true
           exit $st
       - name: 기준과 견주기
-        if: always()
+        if: always() && github.event.inputs.only == ''
         run: python3 tools/sim_compare.py "$RUNNER_TEMP/sim/fam-sim.json" ios/SimTests/baseline.json "$RUNNER_TEMP/sim.log"
       - name: 실패하면 오류 줄만 모아 보기
         if: failure()

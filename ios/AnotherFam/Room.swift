@@ -343,7 +343,7 @@ final class NavGrid {
     /// 둘레에서 아무 갈 수 있는 자리 (거닐 때)
     func randomSpot(near p: SIMD2<Float>, rMin: Float, rMax: Float) -> SIMD2<Float>? {
         for _ in 0..<24 {
-            let a = Float.random(in: 0..<(2 * .pi)), r = Float.random(in: rMin...rMax)
+            let a = Float.random(in: 0..<(2 * .pi), using: &Rng.g), r = Float.random(in: rMin...rMax, using: &Rng.g)
             let q = p + SIMD2<Float>(cos(a), sin(a)) * r
             if walkable(q.x, q.y) && walkable(q.x + 0.12, q.y) && walkable(q.x - 0.12, q.y) && walkable(q.x, q.y + 0.12) && walkable(q.x, q.y - 0.12) { return q }
         }

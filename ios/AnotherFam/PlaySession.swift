@@ -1859,10 +1859,10 @@ final class PlaySession {
         guard ["bed", "blanket", "cushion"].contains(p.base), p.heldBy == nil else { return }
         var d = SIMD2<Float>(p.pos.x - q.x, p.pos.z - q.z)
         d = simd_length(d) > 1e-3 ? simd_normalize(d) : SIMD2<Float>(1, 0)
-        let shift = d * Float.random(in: 0.07...0.13)
+        let shift = d * Float.random(in: 0.07...0.13, using: &Rng.g)
         let np = SIMD3<Float>(p.pos.x + shift.x, p.pos.y, p.pos.z + shift.y)
         if room.nav.ready && !room.nav.open && !room.nav.walkable(np.x, np.z) { return }
-        let turn = Float.random(in: 0.25...0.45) * (Bool.random() ? 1 : -1)
+        let turn = Float.random(in: 0.25...0.45, using: &Rng.g) * (Bool.random(using: &Rng.g) ? 1 : -1)
         p.entity.setPosition(np, relativeTo: nil)
         p.entity.setOrientation(simd_quatf(angle: turn, axis: SIMD3<Float>(0, 1, 0)) * p.entity.orientation(relativeTo: nil), relativeTo: nil)
         settleFixed()
@@ -2093,7 +2093,7 @@ final class PlaySession {
         let p = Prop(id)
         var q = at
         q.y = room.floorY ?? at.y
-        add(p, at: q, yaw: Float.random(in: 0...6))
+        add(p, at: q, yaw: Float.random(in: 0...6, using: &Rng.g))
         q.y = restY(p, q.x, q.z)
         p.entity.setPosition(q, relativeTo: nil)
     }
@@ -2810,7 +2810,7 @@ final class PlaySession {
             let n = p.entity.convert(direction: SIMD3<Float>(0, 1, 0), to: nil)
             p.setVelocity(v, spin: n * (n.y >= 0 ? 1 : -1) * 16 * min(1, sp / 1.5))
         } else {
-            p.setVelocity(v, spin: SIMD3<Float>(Float.random(in: -3...3), Float.random(in: -3...3), Float.random(in: -3...3)) * min(1, sp))
+            p.setVelocity(v, spin: SIMD3<Float>(Float.random(in: -3...3, using: &Rng.g), Float.random(in: -3...3, using: &Rng.g), Float.random(in: -3...3, using: &Rng.g)) * min(1, sp))
         }
         p.thrownAt = now
         p.releasePos = p.pos
@@ -2861,8 +2861,8 @@ final class PlaySession {
             p.animateFlow(now)
             home.fountain = p.fill
             if p.fill > 0.05 && now > fountainSoundAt && simd_distance(p.pos, userPos) < 2.5 {
-                fountainSoundAt = now + Double.random(in: 1.6...2.2)
-                SoundBank.shared.play(SoundBank.shared.has("trickle") ? "trickle" : "pour", on: p.entity, gain: -30, speed: Double.random(in: 0.92...1.06))
+                fountainSoundAt = now + Double.random(in: 1.6...2.2, using: &Rng.g)
+                SoundBank.shared.play(SoundBank.shared.has("trickle") ? "trickle" : "pour", on: p.entity, gain: -30, speed: Double.random(in: 0.92...1.06, using: &Rng.g))
             }
         }
         // 창가 해먹 (0.13.86): 누가 누워 있으면 천이 깊게 처지고, 올라타는 순간 출렁임
@@ -3377,9 +3377,9 @@ final class PlaySession {
         g.position = c
         let m = UnlitMaterial(color: kind == 1 ? UIColor(white: 1, alpha: 1) : (kind == 2 ? UIColor(red: 0.6, green: 0.85, blue: 1, alpha: 1) : UIColor(red: 0.35, green: 0.92, blue: 0.55, alpha: 1)))
         for i in 0..<6 {
-            let a = Float(i) / 6 * 2 * .pi + Float.random(in: -0.3...0.3)
+            let a = Float(i) / 6 * 2 * .pi + Float.random(in: -0.3...0.3, using: &Rng.g)
             let x = Entity()
-            x.position = SIMD3<Float>(cos(a) * 0.09 * k, Float.random(in: 0...0.04), sin(a) * 0.09 * k)
+            x.position = SIMD3<Float>(cos(a) * 0.09 * k, Float.random(in: 0...0.04, using: &Rng.g), sin(a) * 0.09 * k)
             if kind == 2 { x.addChild(ModelEntity(mesh: .generateSphere(radius: 0.007), materials: [m])) }
             else {
                 x.addChild(ModelEntity(mesh: .generateBox(width: 0.016, height: 0.005, depth: 0.005), materials: [m]))
@@ -3720,7 +3720,7 @@ final class PlaySession {
     /// 몇 초마다 가까이 있는 두 팸을 골라 어울리게 함 (사이·기운·기분·나이·크기에 맞게 — Dog.chooseSocial)
     private func pack(_ dt: Float) {
         guard dogs.count > 1, spawned, now > packAt else { return }
-        packAt = now + Double.random(in: 3...6)
+        packAt = now + Double.random(in: 3...6, using: &Rng.g)
         claims = claims.filter { $0.value.until > now }
         let free = dogs.filter { $0.entity.isEnabled && $0.socialReady }
         guard free.count >= 2 else { return }
@@ -3731,7 +3731,7 @@ final class PlaySession {
                 if d < 3.5 && (best == nil || d < best!.2) { best = (free[i], free[j], d) }
             }
         }
-        guard let pair = best, Float.random(in: 0...1) < 0.5 else { return }
+        guard let pair = best, Float.random(in: 0...1, using: &Rng.g) < 0.5 else { return }
         let a = pair.0.eagerness >= pair.1.eagerness ? pair.0 : pair.1
         let b = a === pair.0 ? pair.1 : pair.0
         let kind = Dog.chooseSocial(a, b, rel: fam.relation(a.pid, b.pid))
@@ -4014,10 +4014,10 @@ final class PlaySession {
             if rubbing, let p = d.touchPointW, now > sudsAt[d.pid, default: 0], suds.count < 40 {
                 sudsAt[d.pid] = now + 0.07
                 let k = d.entity.scale.x
-                let b = ModelEntity(mesh: .generateSphere(radius: Float.random(in: 0.004...0.009) * max(0.6, k)), materials: [PhysicallyBasedMaterial.bubble])
-                b.position = p + SIMD3<Float>(Float.random(in: -0.03...0.03), Float.random(in: 0...0.02), Float.random(in: -0.03...0.03))
+                let b = ModelEntity(mesh: .generateSphere(radius: Float.random(in: 0.004...0.009, using: &Rng.g) * max(0.6, k)), materials: [PhysicallyBasedMaterial.bubble])
+                b.position = p + SIMD3<Float>(Float.random(in: -0.03...0.03, using: &Rng.g), Float.random(in: 0...0.02, using: &Rng.g), Float.random(in: -0.03...0.03, using: &Rng.g))
                 root.addChild(b)
-                suds.append((b, 0, SIMD3<Float>(Float.random(in: -0.04...0.04), Float.random(in: 0.08...0.16), Float.random(in: -0.04...0.04))))
+                suds.append((b, 0, SIMD3<Float>(Float.random(in: -0.04...0.04, using: &Rng.g), Float.random(in: 0.08...0.16, using: &Rng.g), Float.random(in: -0.04...0.04, using: &Rng.g))))
             }
         }
         for k in suds.indices.reversed() {
@@ -4156,7 +4156,7 @@ extension PlaySession {
         lastGrabAt = now
         p.setMode(.dynamic)
         let sp = simd_length(v)
-        p.setVelocity(v, spin: SIMD3<Float>(Float.random(in: -3...3), Float.random(in: -3...3), Float.random(in: -3...3)) * min(1, sp))
+        p.setVelocity(v, spin: SIMD3<Float>(Float.random(in: -3...3, using: &Rng.g), Float.random(in: -3...3, using: &Rng.g), Float.random(in: -3...3, using: &Rng.g)) * min(1, sp))
         p.thrownAt = now
         p.releasePos = p.pos
         p.chaseSent = sp > 1.1

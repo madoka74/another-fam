@@ -263,7 +263,7 @@ final class Prop {
             g.addChild(ModelEntity(mesh: .generatePlane(width: w, depth: d, cornerRadius: min(w, d) * 0.4), materials: [coreDark]))
             // 부풀어 나온 솜뭉치
             for _ in 0..<7 {
-                let lump = ModelEntity(mesh: .generateSphere(radius: 1), materials: [Bool.random() ? core : coreDark])
+                let lump = ModelEntity(mesh: .generateSphere(radius: 1), materials: [Bool.random(using: &Rng.g) ? core : coreDark])
                 let rr = r(0.012, 0.024)
                 lump.scale = SIMD3<Float>(rr * r(1.0, 1.6), rr * 0.55, rr)
                 lump.position = SIMD3<Float>(r(-w * 0.38, w * 0.38), rr * 0.3, r(-d * 0.38, d * 0.38))
@@ -407,7 +407,7 @@ final class Prop {
         let mn = min(h.x, min(h.y, h.z))
         guard vy > max(2.2 * mn, mn + 0.02) else { return nil }
         var d = SIMD3<Float>(ax[top].x, 0, ax[top].z)
-        if simd_length(d) < 0.05 { let a = Float.random(in: 0...(2 * .pi)); d = SIMD3<Float>(cos(a), 0, sin(a)) }
+        if simd_length(d) < 0.05 { let a = Float.random(in: 0...(2 * .pi), using: &Rng.g); d = SIMD3<Float>(cos(a), 0, sin(a)) }
         return simd_normalize(d) * (ax[top].y >= 0 ? 1 : -1)
     }
     var stillT: Float = 0
@@ -1188,7 +1188,7 @@ final class Prop {
             m.roughness = .init(floatLiteral: 0.03)
             m.clearcoat = .init(scale: 1)
             m.blending = .transparent(opacity: .init(floatLiteral: 0.5))
-            let c = ModelEntity(mesh: Geo.puddle(0.075, seed: Int.random(in: 0...99)) ?? .generateBox(size: 0.001), materials: [m])
+            let c = ModelEntity(mesh: Geo.puddle(0.075, seed: Int.random(in: 0...99, using: &Rng.g)) ?? .generateBox(size: 0.001), materials: [m])
             c.position = SIMD3<Float>(0, 0.0015, 0)
             entity.addChild(c)
             content = c
@@ -1496,7 +1496,7 @@ final class Prop {
         // 숨 쉬듯 2.2초에 커졌다 작아짐 + 빛무리(반투명, 깊이 안 씀)
         let ob = box(3)
         let cols: [SIMD3<Float>] = [[0.2, 0.78, 0.86], [0.84, 0.58, 0.16], [1.0, 0.36, 0.72], [0.62, 1.0, 0.38], [1.0, 0.88, 0.35], [0.45, 0.6, 1.0], [0.75, 0.5, 1.0]]
-        let c = cols.randomElement() ?? cols[0]
+        let c = cols.randomElement(using: &Rng.g) ?? cols[0]
         let col = UIColor(red: CGFloat(c.x), green: CGFloat(c.y), blue: CGFloat(c.z), alpha: 1)
         let r = max(0.002, ob.h.x * 0.8)
         let sph = MeshResource.generateSphere(radius: 1)

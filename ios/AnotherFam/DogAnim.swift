@@ -45,7 +45,7 @@ final class DogAnimator {
     private var lookYP = SIMD2<Float>(0, 0)
     var asleep = false
     var breathRate: Float = 0.38                  // 초당 숨 (쉬는 개 20~30회/분)
-    private var breathPh: Float = 0, wagPh: Float = 0, noisePh: Float = Float.random(in: 0...10)
+    private var breathPh: Float = 0, wagPh: Float = 0, noisePh: Float = Float.random(in: 0...10, using: &Rng.g)
     private var blinkT: Float = 2, blink: Float = 0
     private var voice: [Float] = []
     private var voiceT: Float = -1, voiceRate: Float = 1
@@ -463,7 +463,7 @@ final class DogAnimator {
         // 눈 깜빡임
         if !asleep {
             blinkT -= dt
-            if blinkT <= 0 { blinkT = Float.random(in: 1.8...6.5); blink = 0.16 }
+            if blinkT <= 0 { blinkT = Float.random(in: 1.8...6.5, using: &Rng.g); blink = 0.16 }
             if blink > 0 { blink -= dt; p.lid = max(p.lid, sin(.pi * (1 - blink / 0.16))) }
         } else { p.lid = 1 }
         // 꼬리: 나이 자세(갓난 강아지는 곧게) + 흔들기

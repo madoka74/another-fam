@@ -237,7 +237,13 @@ final class FamSimTests: XCTestCase {
         let all = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
         let files = all.filter { $0.pathExtension == "txt" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
         guard !files.isEmpty else { print("SIMREPLAY 장면 파일 없음 (\(dir.path))"); return }
-        for fu in files {
+        // 0.14.35 씨앗 고정 견주기: SIM_SEEDS=N 이면 장면마다 씨앗 1…N 으로 N 번 (같은 씨앗 = 같은 고르기 — Rng), SIM_REPLAY 는 파일 이름 조각(쉼표)
+        let env = ProcessInfo.processInfo.environment
+        let seeds = Int(env["SIM_SEEDS"] ?? "") ?? 0
+        let only = (env["SIM_REPLAY"] ?? "").split(separator: ",").map(String.init).filter { !$0.isEmpty }
+        let runs = seeds > 0 ? seeds : 3
+        defer { Rng.unseed() }
+        for fu in files where only.isEmpty || only.contains(where: { fu.lastPathComponent.contains($0) }) {
             guard let text = try? String(contentsOf: fu, encoding: .utf8) else { continue }
             let cases = ReplayCase.parse(text)
             let guardNone = text.contains("@expect none")
@@ -247,7 +253,10 @@ final class FamSimTests: XCTestCase {
                 guard let kind = AnomalyWatch.Kind.allCases.first(where: { $0.key == rc.kind }) else { continue }
                 let focus = rc.pets.filter { $0.focus }.map { $0.name }
                 var hits = 0, counts: [String] = []
-                for k in 0..<3 {
+                for k in 0..<(runs + (seeds > 0 ? 1 : 0)) {
+                    // 씨앗 판: 마지막 한 판은 씨앗 1 을 다시 — 같은 결과가 나오는지(결정성) 봄
+                    let seed = seeds > 0 ? UInt64(k < runs ? k + 1 : 1) : 0
+                    if seeds > 0 { Rng.seed(seed &* 7919) } else { Rng.unseed() }
                     let s = PlaySession()
                     guard s.simBeginReplay(rc) else { XCTFail("\(name)#\(ci): 팸 몸을 만들지 못함"); break }
                     try await host(s.root)
@@ -266,6 +275,14 @@ final class FamSimTests: XCTestCase {
                         print(String(format: "SIMREPLAY %@#%d %d번째 | %@ (%.0f,%.0f)cm → (%.0f,%.0f)cm, %.0fcm 옮김", name, ci, k + 1, rp.name, a.x * 100, a.y * 100, b.x * 100, b.y * 100, simd_distance(a, b) * 100))
                     }
                     let hit = focus.contains { (s.watch.byPet[$0]?[kind] ?? 0) > 0 }
+                    if seeds > 0 {
+                        // 씨앗마다 한 줄: 이상 수, 어울리기 중 발 없이 미끄러짐 수, 팸 자리 지문 (결정성 확인)
+                        let socialSlide = (s.simLog ?? []).filter { $0.contains("발 없이 미끄러짐") && $0.contains("· social") }.count
+                        let fp = s.dogs.map { String(format: "%.3f,%.3f", $0.pos.x, $0.pos.z) }.joined(separator: ";")
+                        print("SIMSEED \(name)#\(ci) 씨앗 \(seed) \(k < runs ? "" : "(다시) ")| 다시 생김 \(hit ? 1 : 0) · 어울리기 미끄러짐 \(socialSlide) · " +
+                              AnomalyWatch.Kind.allCases.map { "\($0.key)=\(s.watch.counts[$0] ?? 0)" }.joined(separator: " ") + " · 자리 " + fp)
+                    }
+                    if k >= runs { s.simEnd(); continue }
                     if hit { hits += 1 }
                     counts.append(AnomalyWatch.Kind.allCases.map { "\($0.key)=\(s.watch.counts[$0] ?? 0)" }.joined(separator: " "))
                     // 다시 생긴 일과 그 장면 머리 (처음 한 번만 자세히)
@@ -274,8 +291,8 @@ final class FamSimTests: XCTestCase {
                     if k == 0 { for l in (s.simScenes ?? []).prefix(120) { print("SIMREPLAY \(name)#\(ci) 장면 | " + l) } }
                     s.simEnd()
                 }
-                print("SIMREPLAY \(name)#\(ci) \(kind.title) (\(focus.joined(separator: "·"))) 3번 중 \(hits)번 다시 생김 · " + counts.joined(separator: " / "))
-                if guardNone { XCTAssertEqual(hits, 0, "\(name)#\(ci): 고친 \(kind.title)이(가) 다시 생김") }
+                print("SIMREPLAY \(name)#\(ci) \(kind.title) (\(focus.joined(separator: "·"))) \(runs)번 중 \(hits)번 다시 생김 · " + counts.joined(separator: " / "))
+                if guardNone && seeds == 0 { XCTAssertEqual(hits, 0, "\(name)#\(ci): 고친 \(kind.title)이(가) 다시 생김") }
             }
         }
     }
@@ -543,10 +560,15 @@ final class FamSimTests: XCTestCase {
                 try await run(8)
                 // 0.14.28: 시험 끝 무렵 막 내려온 고양이의 바퀴는 아직 천천히 멈추는 중일 수 있음 (0.14.28 첫 시험: 내려온 직후 −0.44 rad/s 로 실패 —
                 // 타는 팸 없이 돈 시간은 0.2초). 타는 팸이 없는 채로 10초까지 더 보아 멈추는지 봄 — 멈추지 않으면 실패 (끝없이 돎)
+                // 0.14.35: 이 시험의 가족엔 고양이가 셋 — 내려놓은 고양이가 내려온 뒤 다른 고양이(샴·벵갈)가 스스로 올라타 굴리면 바퀴가 도는 게 맞음.
+                // 전엔 내려놓은 고양이만 보고 '아무도 안 타는데 돎'으로 셈해 판마다 갈렸음 (0.14.33 1판 −3.1 rad/s · #67 −2.8 rad/s — 둘 다 '아무도 안 탄 채
+                // 돈 시간'은 0~0.5초인데 바퀴는 10초 넘게 돌았음 → 그동안 다른 팸이 타고 있었던 것으로 보임). 이제 어느 팸도 타지 않을 때만 보고, 탄 팸 이름을 적어 확인함
+                func riders() -> [String] { s.dogs.filter { $0.ridesWheel(w) }.map { s.fam.pet($0.pid)?.name ?? "?" } }
                 var extra: Float = 0
-                while !cat.ridesWheel(w) && abs(w.wheelW) > 0.05 && extra < 10 { try await run(0.5); extra += 0.5 }
-                print("SIMCARE 캣휠 \(s.fam.pet(cat.pid)?.name ?? "?") 탔음 \(rode) · 지금 타는 중 \(cat.ridesWheel(w)) · 바퀴 빠르기 \(w.wheelW) · 아무도 안 탄 채 가장 오래 돈 시간 \(String(format: "%.1f", s.simWheelFreeMax))초")
-                if !cat.ridesWheel(w) && abs(w.wheelW) > 0.05 { fails.append("캣휠: 고양이가 내려온 뒤에도 바퀴가 계속 돎 (\(w.wheelW) rad/s)") }
+                while abs(w.wheelW) > 0.05 && extra < 20 && (!riders().isEmpty || extra < 10) { try await run(0.5); extra += 0.5 }
+                let rs = riders()
+                print("SIMCARE 캣휠 \(s.fam.pet(cat.pid)?.name ?? "?") 탔음 \(rode) · 지금 타는 팸 \(rs.isEmpty ? "없음" : rs.joined(separator: "·")) · 바퀴 빠르기 \(w.wheelW) · 아무도 안 탄 채 가장 오래 돈 시간 \(String(format: "%.1f", s.simWheelFreeMax))초")
+                if rs.isEmpty && abs(w.wheelW) > 0.05 { fails.append("캣휠: 아무도 타지 않는데 바퀴가 계속 돎 (\(w.wheelW) rad/s)") }
                 if s.simWheelFreeMax > 12 { fails.append("캣휠: 아무도 안 탄 바퀴가 \(Int(s.simWheelFreeMax))초 이어서 돎") }
             }
             for l in (s.simLog ?? []) where l.contains("캣휠") { print("SIMCARE 기록 " + l) }
