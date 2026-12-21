@@ -648,9 +648,11 @@ final class Dog {
         lyingClipMemo[n] = v
         return v
     }
-    /// 누울 자리를 볼 때 — 들림·떨어짐·젖 먹기·산책 줄·문 앞, 높은 자리 위(해먹·캣타워), 물건 안에서 쉬는 일(하우스·터널·캣휠 등)은 그 일이 자리를 맞춤
+    /// 누울 자리를 볼 때 — 들림·떨어짐·젖 먹기·산책 줄·문 앞, 높은 자리 위(해먹·캣타워), 물건 안에서 쉬는 일(하우스·터널·캣휠 등)은 그 일이 자리를 맞춤.
+    /// 시킨 재주(엎드려·기어 등)도 뺌 — 재주가 자리를 봄(0.14.23 기어: 앞이 막히면 트인 쪽으로 돌아 김). 시뮬레이션 첫 판에서 코카가 상자 앞에서
+    /// '기어'를 받고 엎드리려다 이 검사에 막혀 딴 데로 걸어가 재주를 못 함 (testTricksAllBreeds '기어(앞 막힘)')
     private var mayCheckLie: Bool {
-        onPerch == nil && !baby && ![Act.held, .fall, .nurse, .heel, .gate, .perch, .scratch].contains(act) && s.walkWorld?.hidesReal != true
+        onPerch == nil && !baby && ![Act.held, .fall, .nurse, .heel, .gate, .perch, .scratch, .trick].contains(act) && s.walkWorld?.hidesReal != true
     }
     /// 누우려는데 자리가 없음: 가까운(몸 크기 비례 40cm 안) 누워도 닿지 않는 자리를 찾아 다음 화면에 그리로 옮겨 감. 15초 안에 또 막히면 선 채로 둠
     private func lieBlocked(_ n: String) {
