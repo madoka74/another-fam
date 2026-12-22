@@ -5017,16 +5017,21 @@ final class Dog {
     private var sinkLogAt: Double = 0
     /// 시뮬레이션 기록용: 지난 화면 발 맞춤 (모드, 발마다 바랐던 높이 → 맞춘 높이 cm)
     private var footDbg = "-"
+    /// 0.14.36 이번 화면 자세(발 IK 까지 넣은 것)의 발바닥 넷·몸통 세 점 (팸 부모 좌표) — 묻힘 감시가 씀. 몸 그물(skin)은 따로 셈해 한두 화면,
+    /// 화면 없는 시뮬레이션에선 0.3초 남짓 늦게 와, 걷는 동안 그 늦은 발 자리를 지금 몸 자리에 붙이면 아직 바닥에 있는 발이 곁 물건(스크래처 5cm) 속으로 잡혔음
+    private var pawNow: [SIMD3<Float>] = [], trunkNow: [(p: SIMD3<Float>, r: Float)] = []
     private func plantFeet(_ job: inout SkinJob, _ dt: Float) {
         let mode = footMode()
-        if mode == .off && footLock.legs.allSatisfy({ simd_length($0.o) < 1e-5 }) && pawTerrain.allSatisfy({ abs($0) < 1e-4 }) {
-            footLock.reset(); pawTerrain = [0, 0, 0, 0]; footDbg = "꺼짐"; return
-        }
         let D = anim.D
         let (R, T, S) = D.fk(job.pose, job.growth, lift: job.lift)
         var paws: [SIMD3<Float>] = []
         for (k, j) in J.paws.enumerated() { paws.append(T[j] + R[j] * ((k < 2 ? D.pawFront : D.pawHind) * S[j])) }
         let p = entity.position, q = entity.orientation, gg = g
+        pawNow = paws.map { p + q.act($0 * gg) }
+        trunkNow = [J.root, J.spine, J.chest].map { j -> (p: SIMD3<Float>, r: Float) in (p: p + q.act(T[j] * gg), r: (cat ? 0.052 : 0.05) * S[j].x * gg) }
+        if mode == .off && footLock.legs.allSatisfy({ simd_length($0.o) < 1e-5 }) && pawTerrain.allSatisfy({ abs($0) < 1e-4 }) {
+            footLock.reset(); pawTerrain = [0, 0, 0, 0]; footDbg = "꺼짐"; return
+        }
         var offs = footLock.step(dt: dt, pos: p, rot: q, g: gg, paws: paws, mode: mode, u: job.growth.legY)
         // 0.14.36 (형선님 12/21 4번): 디딘 발바닥이 그 발 밑 면(바닥·방석·잠자리 둘레·스크래처·계단 칸) 높이에 오게 다리를 굽히거나 폄.
         // 전엔 발 자리 IK 가 앞뒤·옆으로만 붙잡아, 몸 기울기(앞·뒤 한 쌍씩)와 다른 높이를 디딘 발은 면 속으로 들어가거나 떴음.
@@ -5042,7 +5047,8 @@ final class Dog {
                 want = max(-cap, min(cap, supportY(w.x, w.z) + max(0, paws[k].y) * gg - w.y))
             }
             wantLog[k] = want
-            pawTerrain[k] += (want - pawTerrain[k]) * min(1, dt * 14)
+            // 올라설 땐 빨리(초당 30), 내려설 땐 천천히(14) — 걸음 중 발이 면 가장자리를 넘을 때 늦게 따라가 몇 화면 면 속을 지났음 (시뮬레이션 climb 기록)
+            pawTerrain[k] += (want - pawTerrain[k]) * min(1, dt * (want > pawTerrain[k] ? 30 : 14))
             if abs(pawTerrain[k]) > 1e-4 {
                 vterm[k] = q.inverse.act(SIMD3<Float>(0, pawTerrain[k], 0)) / max(1e-4, gg)
                 offs[k] += vterm[k]
@@ -5054,6 +5060,7 @@ final class Dog {
         let used = FootLock.solve(&job.pose.q, parent: D.parent, T: T, starts: [J.FL0, J.FR0, J.HL0, J.HR0], offs: offs, tips: tips)
         if s.simLog != nil { footDbg += " 쓴높이 " + (0..<4).map { String(format: "%.1f", q.act(used[$0] * gg).y * 100) }.joined(separator: " ") }
         footLock.accept((0..<4).map { used[$0] - vterm[$0] }, pos: p, rot: q, g: gg, paws: paws)
+        pawNow = (0..<4).map { p + q.act((paws[$0] + used[$0]) * gg) }
     }
     private var lungeAt: Double = 0
     private var pounceSeen = false
@@ -10493,7 +10500,13 @@ extension Dog {
             // 바닥보다 솟은 것(방석·둘레 쿠션·턱·오르는 면) 밑에서만 — 맨바닥(방 바닥 칸마다 1~3cm 다름)은 땅 맞춤과 '뜸·가라앉음'이 봄
             var deep: Float = 0, part = ""
             var pawN = 0
-            for q in toyParts() {
+            var parts: [ToyPart] = toyParts()
+            if pawNow.count == 4 && trunkNow.count == 3 {
+                let gg = g
+                parts = pawNow.map { ToyPart(kind: .paw, p: $0, r: 0.015 * gg) }
+                parts += trunkNow.map { ToyPart(kind: .trunk, p: $0.p, r: $0.r) }
+            }
+            for q in parts {
                 let u = under(q.p), fl = s.room.floorAt(q.p.x, q.p.z) ?? (s.room.floorY ?? u)
                 switch q.kind {
                 case .paw:
