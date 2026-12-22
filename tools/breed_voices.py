@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """종마다 목소리 (0.14.36, 형선님 12/21 6번 — '지금 방식으로 종마다'):
-지금 쓰는 소리(Sounds/*.wav 강아지, Sounds/cat/*.wav 고양이)를 그 종의 실제 소리 특징에 맞게 다듬어 Sounds/voice/<종 id>/ 에 둠.
+지금 쓰는 소리(Sounds/*.wav 강아지, Sounds/cat/*.wav 고양이 — 형선님이 Freesound 에서 받아 올린 일반 강아지·고양이의 상황·나이별 녹음)를
+상황·나이 이름은 그대로 두고 그 종의 실제 소리 특징에 맞게 다듬어 Sounds/voice/<종 id>/ 에 둠.
 새 녹음·바깥 서비스 없이 지금 소리에서 만듦. 앱(Dog.say)은 그 종 폴더에 같은 이름 소리가 있으면 그것을, 없으면 지금 소리를 씀.
 높낮이(몸 크기)는 앱이 종의 voice 배율(Breed.voice)로 소리 빠르기를 바꿔 냄 — 여기서는 높이를 바꾸지 않고, 울림·거친 정도·길이·크기만 바꿈.
 
@@ -143,10 +144,17 @@ def main():
         make('cocker', '', base, lambda x: shelf(x, 300, 3))
         make('dachshund', '', base, lambda x: tail(rasp(shelf(peak_eq(x, 450, 3, 1.2), 250, 6), 42, .18, 1.4), .14, .05), louder=1.1)
     make('dachshund', '', 'growl', lambda x: rasp(shelf(x, 220, 5), 30, .2, 1.3))
+    # 다 큰 강아지의 다른 상황 소리 (낑낑·끙끙·장난 으르렁) — 같은 울림만 (닥스훈트는 굵게, 거친 떨림은 짖음보다 약하게)
+    for base in ('whine', 'whimper', 'growl_play'):
+        make('cocker', '', base, lambda x: shelf(x, 300, 3))
+        make('dachshund', '', base, lambda x: rasp(shelf(x, 250, 5), 36, .1, 1.2))
     # 고양이
     make('persian_chinchilla', 'cat', 'meow', lambda x: lowpass(shorten(x, .6), 3000), louder=.6)
     make('persian_chinchilla', 'cat', 'trill', lambda x: lowpass(x, 3200), louder=.6)
     make('siamese', 'cat', 'meow', lambda x: rasp(peak_eq(stretch(x, 1.5), 2200, 5, 1.1), 34, .22, 1.8), louder=1.15)
+    make('siamese', 'cat', 'trill', lambda x: rasp(peak_eq(x, 2200, 4, 1.1), 34, .12, 1.4), louder=1.1)
+    make('siamese', 'cat', 'growl', lambda x: rasp(peak_eq(x, 2200, 3, 1.1), 30, .15, 1.4))
+    make('persian_chinchilla', 'cat', 'chirp', lambda x: lowpass(x, 3200), louder=.6)
     nb = make('bengal', 'cat', 'meow', lambda x: shelf(shorten(x, .55), 2500, 3, low=False), louder=.9, src_base='meow')
     # 벵갈: 야옹 자리 절반을 짹짹·트릴로 (같은 이름 무리에 넣어 고를 때 섞이게)
     nb = make('bengal', 'cat', 'meow', lambda x: x, src_base='chirp', start=nb)
