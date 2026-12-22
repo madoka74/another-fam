@@ -140,6 +140,22 @@ final class SpaceEditTests: XCTestCase {
         XCTAssertTrue(r3.walkable(V2(3.95, 1.5)))
     }
 
+    /// 큰 가구(1m 넘는 침대) 곁 바닥을 고쳐도 가구 가운데에 벽이 서지 않음 (0.14.38 화면 확인에서 본 것)
+    func testNoWallsInsideBigFurniture() {
+        var g = room()
+        for a in 5...20 { for b in 12...26 { g.furn[Key(Int32(a), Int32(b))] = 0.5 } }       // 1.6m × 1.5m
+        for j in 0..<g.H { for i in 0..<g.W where g.furnTop(g.center(i, j)) >= 0.04 { g.walk[j * g.W + i] = 0 } }
+        var e = SpaceEdits()
+        // 침대 가운데(가장자리에서 50cm 넘게 안쪽)를 막기 — 이미 걸을 칸이 아닌 곳이라 바뀌는 칸은 없고, 벽도 서지 않아야 함
+        e.floor.append(.init(r: .init(V2(1.0, 1.6), V2(1.4, 2.0)), add: false))
+        let r = SpaceEdit.apply(e, to: g)
+        let inBed = r.walls.filter { w in
+            let m = (w.a + w.b) / 2
+            return m.x > 0.6 && m.x < 2.0 && m.y > 1.3 && m.y < 2.6
+        }
+        XCTAssertTrue(inBed.isEmpty, "가구 안 벽 \(inBed.count)줄")
+    }
+
     func testCodableRoundTrip() throws {
         var e = SpaceEdits()
         e.adds.append(.init(cx: 1, cz: 2, w: 0.5, d: 0.4, h: 0.3, y: 0.7))

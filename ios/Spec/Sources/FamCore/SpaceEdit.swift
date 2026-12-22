@@ -182,17 +182,9 @@ enum SpaceEdit {
         // 새 경계 (고친 곳 안만)
         func inside(_ i: Int, _ j: Int) -> Bool {
             guard i >= 0, j >= 0, i < g.W, j < g.H else { return false }
-            if g.walk[j * g.W + i] != 0 { return true }
-            return g.furnTop(g.center(i, j)) >= minFurn && near(i, j)
-        }
-        // 가구 칸은 걸을 칸 곁(30cm)일 때만 집 안으로 (벽 너머 조각 막기 — 스캔 build 와 같은 생각)
-        func near(_ i: Int, _ j: Int) -> Bool {
-            let r = max(1, Int((0.3 / g.res).rounded(.up)))
-            for dj in -r...r { for di in -r...r {
-                let a = i + di, b = j + dj
-                if a >= 0, b >= 0, a < g.W, b < g.H, g.walk[b * g.W + a] != 0 { return true }
-            } }
-            return false
+            // 가구 칸도 집 안 (가구 밑 바닥은 스캔이 못 봄). 0.14.38 화면 확인: 곁 30cm 안만 집 안으로 셌더니 큰 가구(침대·탁자) 가운데에 벽 줄이 섰음.
+            // 저장된 가구 기둥은 처음부터 걸을 칸 곁 것만 남아 있어(스캔 build) 벽 너머 조각은 없음
+            return g.furnTop(g.center(i, j)) >= minFurn
         }
         // 가로 경계 (v = v0 + j·res: 칸 (i, j-1) 과 (i, j) 사이)
         for j in 0...g.H {
