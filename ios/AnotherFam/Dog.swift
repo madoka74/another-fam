@@ -3113,9 +3113,9 @@ final class Dog {
             let hq = headRotWorld
             let fwdH = hq.act(SIMD3<Float>(0, 0, 1)), upH = hq.act(SIMD3<Float>(0, 1, 0))
             let jq = entity.orientation(relativeTo: nil) * simd_quatf(skin.R[J.jaw])
-            let low = jq.act(SIMD3<Float>(0, 0, 1))
-            let th = max(0.05, acos(min(1, max(-1, simd_dot(fwdH, low)))))          // 지금 실제로 벌어진 각
-            let bis = simd_normalize(fwdH + low)
+            let jawDir = jq.act(SIMD3<Float>(0, 0, 1))
+            let th = max(0.05, acos(min(1, max(-1, simd_dot(fwdH, jawDir)))))       // 지금 실제로 벌어진 각
+            let bis = simd_normalize(fwdH + jawDir)
             let tilt = simd_quatf(from: fwdH, to: bis)
             let apex = entity.convert(position: skin.T[J.jaw], to: entity.parent) + upH * lipYW
             var at: SIMD3<Float>
