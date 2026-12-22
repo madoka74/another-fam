@@ -2536,7 +2536,7 @@ final class Dog {
         var hold = false
         var mid = SIMD3<Float>(0, 0, 0)
         let hs = s.room.hands
-        let bodyC = entity.convert(position: (a + b) * 0.5, to: nil)
+        let bodyC = entity.convert(position: (skin.T[J.root] + skin.T[J.chest]) * 0.5, to: nil)
         let reachR: Float = 0.10 + 0.16 * g
         if hs[0].seen && hs[1].seen && hs[0].palmN.y > 0.25 && hs[1].palmN.y > 0.25 {
             let m: SIMD3<Float> = (hs[0].palm + hs[1].palm) * 0.5
