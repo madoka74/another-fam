@@ -10,16 +10,17 @@ import simd
 /// · 팸끼리 겹침: 두 몸(바닥 위 캡슐 + 높이 띠)이 3cm 넘게 0.4초 넘게 겹침. 안긴 팸·높이가 다른 팸도 봄 (서로 놀이·젖 먹이기는 뺌)
 /// · 물건에 묻힘: 정의서 물건 조각에 몸이 3cm 넘게 0.6초 넘게 들어감 (앱이 1초에 5번 잼)
 /// · 뜸·가라앉음: 디딘 면(바닥·방석·가구 면)보다 3cm 넘게 뜨거나 묻힌 채 0.6초 넘게 (뛰는 중·안김·캣휠·해먹은 뺌).
-///   0.14.36: 발바닥·몸통 밑이 그 밑 면 속으로 2.5cm 넘게 0.2초 넘게 든 것도 (뛰는 중·높은 곳 포함, 안김·실려 감만 뺌)
+/// · 발·몸통이 디딘 면 속 (0.14.36): 바닥보다 솟은 면(방석·잠자리 둘레·스크래처·화장실·계단 칸·오르는 면) 속으로 발바닥·몸통 밑이 2.5cm 넘게 0.2초 넘게
+///   (뛰는 중·높은 곳 포함, 안김·실려 감만 뺌) — 몸 자리 높이만 보는 '뜸·가라앉음'이 못 보는 '몸은 맞는데 뒷다리만 방석 속'
 /// · 발 없이 미끄러짐: 걸음 동작 없이 몸이 바닥을 따라 12cm 넘게 나감 (뛰기·안김·실려 감은 뺌) — 끝날 때 모두 간 거리로 남김
 /// · 짧은 동작 되풀이: 같은 동작(자세가 아닌 것)을 30초에 10번 넘게 새로 시작, 또는 같은 일·단계 바뀜을 60초에 8번 넘게
 /// · 멈춤: 걸음 동작인데 6초 넘게 10cm 도 못 감(제자리 걸음), 제자리 돌기가 5초 넘게 30° 도 못 돎 또는 8초 넘게 돎,
 ///   쉬는 일이 아닌데 같은 일·단계로 45초 넘게 5cm 도 안 움직임
 final class AnomalyWatch {
     enum Kind: Int, CaseIterable, Sendable {
-        case overlap, object, float, slide, loop, stuck
-        var title: String { ["팸끼리 겹침", "물건에 묻힘", "뜸·가라앉음", "발 없이 미끄러짐", "짧은 동작 되풀이", "멈춤·제자리 걸음"][rawValue] }
-        var key: String { ["overlap", "object", "float", "slide", "loop", "stuck"][rawValue] }
+        case overlap, object, float, slide, loop, stuck, sink
+        var title: String { ["팸끼리 겹침", "물건에 묻힘", "뜸·가라앉음", "발 없이 미끄러짐", "짧은 동작 되풀이", "멈춤·제자리 걸음", "발·몸통이 디딘 면 속"][rawValue] }
+        var key: String { ["overlap", "object", "float", "slide", "loop", "stuck", "sink"][rawValue] }
     }
 
     /// 팸 하나의 이 화면 상태
@@ -138,7 +139,7 @@ final class AnomalyWatch {
         for (k, e) in open where t - e.lastTrue > (e.kind == .loop ? 20 : 0.6) {
             open[k] = nil
             closedDur[e.kind, default: 0] += e.lastTrue - e.start
-            if e.kind == .overlap || e.kind == .object || e.kind == .float {
+            if e.kind == .overlap || e.kind == .object || e.kind == .float || e.kind == .sink {
                 out.append(Event(kind: e.kind, pet: e.who, line: endLine(e)))
             } else if e.kind == .stuck || e.kind == .loop {
                 if e.lastTrue - e.start > 5 { out.append(Event(kind: e.kind, pet: e.who, line: "\(e.who) · \(e.kind.title) 끝 (\(Int(e.lastTrue - e.start + 0.5))초 이어짐)")) }
@@ -169,7 +170,7 @@ final class AnomalyWatch {
             }.sorted().joined(separator: ", ")
             var w = ""
             if let v = worst[k] {
-                w = k == .slide || k == .overlap || k == .object || k == .float ? " · 가장 큰 것 \(Int(v * 100 + 0.5))cm" : " · 가장 긴 것 \(Int(v + 0.5))초"
+                w = k == .slide || k == .overlap || k == .object || k == .float || k == .sink ? " · 가장 큰 것 \(Int(v * 100 + 0.5))cm" : " · 가장 긴 것 \(Int(v + 0.5))초"
             }
             l.append("- \(k.title) \(n)번 (\(who))\(w)")
         }
@@ -214,7 +215,7 @@ final class AnomalyWatch {
         // 0.14.36 발·몸통이 디딘 면 속으로 (뛰는 중 포함 — 짧게 지나가도 보이므로 0.2초)
         if !s.held && !s.carried, let d = s.sink, d > AnomalyWatch.sinkDepth {
             if tr.sinkSince == nil { tr.sinkSince = t }
-            if t - tr.sinkSince! >= AnomalyWatch.sinkHold { mark(.float, s.name, t: t, v: d, ctx: s.ctx, note: s.sinkPart + " 묻힘", &out) }
+            if t - tr.sinkSince! >= AnomalyWatch.sinkHold { mark(.sink, s.name, t: t, v: d, ctx: s.ctx, note: s.sinkPart, &out) }
         } else { tr.sinkSince = nil }
 
         // 물건에 묻힘 (앱이 띄엄띄엄 잼 — 안 잰 화면은 지난 값 그대로)

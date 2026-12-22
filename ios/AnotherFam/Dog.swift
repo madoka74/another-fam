@@ -4998,10 +4998,13 @@ final class Dog {
 
     /// 0.14.36 발마다 디딘 면 높이 맞춤 (세계 높이, m) — 앞발·뒷발 한 쌍씩만 보는 몸 기울기로는 다 못 맞추는 것(왼발만 쿠션 위, 둥근 잠자리 둘레)
     private var pawTerrain = [Float](repeating: 0, count: 4)
+    private var sinkLogAt: Double = 0
+    /// 시뮬레이션 기록용: 지난 화면 발 맞춤 (모드, 발마다 바랐던 높이 → 맞춘 높이 cm)
+    private var footDbg = "-"
     private func plantFeet(_ job: inout SkinJob, _ dt: Float) {
         let mode = footMode()
         if mode == .off && footLock.legs.allSatisfy({ simd_length($0.o) < 1e-5 }) && pawTerrain.allSatisfy({ abs($0) < 1e-4 }) {
-            footLock.reset(); pawTerrain = [0, 0, 0, 0]; return
+            footLock.reset(); pawTerrain = [0, 0, 0, 0]; footDbg = "꺼짐"; return
         }
         let D = anim.D
         let (R, T, S) = D.fk(job.pose, job.growth, lift: job.lift)
@@ -5015,21 +5018,25 @@ final class Dog {
         let terrain = mode != .off && onPerch == nil && anim.posture == standName && act != .held && act != .fall
         var vterm = [SIMD3<Float>](repeating: .zero, count: 4)
         let cap = 0.09 * gg * job.growth.legY
+        var wantLog = [Float](repeating: 0, count: 4)
         for k in 0..<4 {
             var want: Float = 0
             if terrain {
                 let w = p + q.act((paws[k] + offs[k]) * gg)
                 want = max(-cap, min(cap, supportY(w.x, w.z) + max(0, paws[k].y) * gg - w.y))
             }
+            wantLog[k] = want
             pawTerrain[k] += (want - pawTerrain[k]) * min(1, dt * 14)
             if abs(pawTerrain[k]) > 1e-4 {
                 vterm[k] = q.inverse.act(SIMD3<Float>(0, pawTerrain[k], 0)) / max(1e-4, gg)
                 offs[k] += vterm[k]
             }
         }
+        if s.simLog != nil { footDbg = "\(mode) \(terrain ? "면맞춤" : "면맞춤꺼짐") " + (0..<4).map { String(format: "%.1f→%.1f", wantLog[$0] * 100, pawTerrain[$0] * 100) }.joined(separator: " ") }
         if offs.allSatisfy({ simd_length($0) < 1e-5 }) { return }
         let tips = J.paws.enumerated().map { paws[$0.offset] - T[$0.element] }
         let used = FootLock.solve(&job.pose.q, parent: D.parent, T: T, starts: [J.FL0, J.FR0, J.HL0, J.HR0], offs: offs, tips: tips)
+        if s.simLog != nil { footDbg += " 쓴높이 " + (0..<4).map { String(format: "%.1f", q.act(used[$0] * gg).y * 100) }.joined(separator: " ") }
         footLock.accept((0..<4).map { used[$0] - vterm[$0] }, pos: p, rot: q, g: gg, paws: paws)
     }
     private var lungeAt: Double = 0
@@ -8014,9 +8021,12 @@ extension Dog {
                 b.takeHidden(i)
                 s.syncHidden(b)
                 fx("kibble", gain: -22)
-                var v = SIMD2<Float>(b.pos.x, b.pos.z) - xz
+                // 0.14.36 (형선님 12/21 5번): 공 안에서 보이던 바로 그 간식이 지금 아래쪽 구멍으로 나와 바깥으로 굴러감 (전엔 공 앞 5cm 에서 생겨남)
+                let hole = b.treatballMouth
+                var v = SIMD2<Float>(hole.x - b.pos.x, hole.z - b.pos.z)
+                if simd_length(v) < 0.01 { v = SIMD2<Float>(b.pos.x, b.pos.z) - xz }
                 v = simd_length(v) > 0.01 ? simd_normalize(v) : SIMD2<Float>(fwd.x, fwd.z)
-                v = simd_normalize(v + SIMD2<Float>(-v.y, v.x) * Float.random(in: -0.6...0.6, using: &Rng.g))
+                v = simd_normalize(v + SIMD2<Float>(-v.y, v.x) * Float.random(in: -0.3...0.3, using: &Rng.g))
                 let fy = s.room.floorY ?? pos.y
                 if kibble == nil {
                     let e = ModelEntity(mesh: .generateSphere(radius: 0.0085), materials: [Geo.mat(SIMD3<Float>(0.50, 0.30, 0.15), rough: 0.75)])
@@ -8026,7 +8036,7 @@ extension Dog {
                 }
                 guard let k = kibble else { return }
                 k.isEnabled = true
-                kibPos = SIMD3<Float>(b.pos.x, fy + 0.007, b.pos.z) + SIMD3<Float>(v.x, 0, v.y) * 0.05
+                kibPos = SIMD3<Float>(b.pos.x, fy + 0.007, b.pos.z) + SIMD3<Float>(v.x, 0, v.y) * 0.05      // 구멍 바로 밖 (공 반지름 4.5cm)
                 kibVel = v * Float.random(in: 0.25...0.45, using: &Rng.g)
                 k.position = kibPos
                 phase = 3; actT = 0
@@ -10464,17 +10474,18 @@ extension Dog {
                 }
                 return y
             }
+            // 바닥보다 솟은 것(방석·둘레 쿠션·턱·오르는 면) 밑에서만 — 맨바닥(방 바닥 칸마다 1~3cm 다름)은 땅 맞춤과 '뜸·가라앉음'이 봄
             var deep: Float = 0, part = ""
             var pawN = 0
             for q in toyParts() {
+                let u = under(q.p), fl = s.room.floorAt(q.p.x, q.p.z) ?? (s.room.floorY ?? u)
                 switch q.kind {
                 case .paw:
-                    let d = under(q.p) - q.p.y
+                    defer { pawN += 1 }
+                    guard u > fl + 0.005 else { break }
+                    let d = u - q.p.y
                     if d > deep { deep = d; part = pawN < 2 ? "앞발" : "뒷발" }
-                    pawN += 1
                 case .trunk:
-                    // 몸통은 바닥보다 솟은 것(방석·둘레 쿠션·턱·오르는 면) 밑에서만 — 맨바닥은 땅 맞춤(DogData.lowest)이 겉면 점으로 이미 맞춤
-                    let u = under(q.p), fl = s.room.floorAt(q.p.x, q.p.z) ?? (s.room.floorY ?? u)
                     guard u > fl + 0.005 else { break }
                     let d = u - (q.p.y - q.r * 0.85) - anim.D.groundSquash * g
                     if d > deep { deep = d; part = "몸통" }
@@ -10482,6 +10493,12 @@ extension Dog {
                 }
             }
             w.sink = deep; w.sinkPart = part
+            // 시뮬레이션 기록만: 묻힘이 보일 때 발 맞춤 속 값 (원인 가리기 — 1초에 한 번)
+            if s.simLog != nil && deep > AnomalyWatch.sinkDepth && s.now - sinkLogAt > 1 {
+                sinkLogAt = s.now
+                s.simLog?.append(String(format: "%@ 묻힘 %@ %.1fcm · 일 %@ %ld · 동작 %@ · 발맞춤 %@ · %@", pet.name, part, deep * 100, actName, phase, anim.current,
+                                        footDbg, w.airborne ? "뛰는 중" : (onPerch != nil ? "높은 곳" : "바닥")))
+            }
         }
         if measure && !w.held && !w.airborne && onPerch == nil && !virtual {
             w.objPen = solidScan(at: xz, yaw: yaw, wide: lying).pen

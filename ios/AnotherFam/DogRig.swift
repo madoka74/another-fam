@@ -295,17 +295,30 @@ final class DogData: @unchecked Sendable {
 
     /// 0.14.32 앱 땅 맞춤(DogAnimator)과 같은 셈을 한 장에: 몸 맞춤(lowest) → 꼬리 눕히기(tailRest) → 발바닥 넷 높이·꼬리(둘째 마디~끝) 가장 낮은 곳.
     /// 자동 검사가 모든 종·모든 동작에서 '몸이 떠 있음'·'꼬리가 바닥 속'을 봄 (FamSimTests.testBodyOnGroundAllBreeds). 성견 단위
-    func groundFit(_ p0: Pose, _ gr: Growth) -> (paws: [Float], tail: Float) {
+    /// 0.14.36 body: 몸통·머리 겉면 가장 낮은 곳 + 털 눌림 (0 이면 몸이 바닥에 얹힘 — 다리가 짧은 종이 구르기·옆으로 누울 때 발은 떠도 맞음)
+    func groundFit(_ p0: Pose, _ gr: Growth) -> (paws: [Float], tail: Float, body: Float) {
         var p = p0
         let (R, T, S) = fkAll(p, gr)
         let lift = -lowest(R, T, S)
+        var body: Float = 9
+        for v in ground {
+            var y: Float = 0
+            for k in 0..<4 {
+                let w = bw[v * 4 + k]
+                if w <= 0 { continue }
+                let b = Int(bi[v * 4 + k])
+                if b >= T.count { continue }
+                y += w * (T[b] + R[b] * ((pos[v] - restAll[b]) * S[b])).y
+            }
+            body = min(body, y + groundSquash + lift)
+        }
         tailRest(&p, gr, lift: lift)
         let (R2, T2, S2) = fk(p, gr, lift: lift)
         var paws: [Float] = []
         for (k, j) in J.paws.enumerated() { paws.append((T2[j] + R2[j] * ((k < 2 ? pawFront : pawHind) * S2[j])).y) }
         var tail = min(T2[J.tail2].y, T2[J.tail3].y, T2[J.tail4].y)
         tail = min(tail, (T2[J.tail4] + R2[J.tail4] * ((tailTip - rest[J.tail4]) * S2[J.tail4])).y)
-        return (paws, tail)
+        return (paws, tail, body)
     }
 
     /// 땅에 닿는지 볼 겉면 점들 (다리·귀·꼬리 점은 뺌)

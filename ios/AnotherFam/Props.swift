@@ -150,11 +150,34 @@ final class Prop {
                     e.position = SIMD3<Float>(q.x, top - 0.002, q.y)
                     e.scale = SIMD3<Float>(1.15, 0.7, 1)
                 }
+            } else if base == "treatball" {
+                e.scale = SIMD3<Float>(1.0, 0.7, 0.9)            // 공 안 (자리는 settleTreats 가 화면마다 아래쪽으로)
             } else {
                 let a = Float(k) * 2.4
                 e.position = SIMD3<Float>(cos(a) * (0.05 + 0.02 * Float(k)), 0.017, sin(a) * (0.04 + 0.015 * Float(k)))
             }
         }
+        if base == "treatball" { settleTreats() }
+    }
+    /// 0.14.36 간식 공의 구멍 둘 (공 기준 바깥쪽 방향)
+    static let treatballHoles: [SIMD3<Float>] = [SIMD3<Float>(cos(0.6), 0.3, sin(0.6)), SIMD3<Float>(cos(2.7), -0.3, sin(2.7))]
+    /// 0.14.36 공 안 간식은 공이 굴러도 늘 공 안 아래쪽에 모여 있음 (세계 아래 방향을 공 기준으로 바꿔 놓음 — 공과 같이 돌지 않음)
+    func settleTreats() {
+        guard base == "treatball", hiddenTreats > 0 else { return }
+        let down = simd_normalize(entity.convert(direction: SIMD3<Float>(0, -1, 0), from: nil))
+        var side = simd_cross(down, SIMD3<Float>(0, 0, 1))
+        if simd_length(side) < 1e-3 { side = simd_cross(down, SIMD3<Float>(1, 0, 0)) }
+        side = simd_normalize(side)
+        let fwd2 = simd_cross(side, down)
+        for (k, e) in treatBits.enumerated() where e.isEnabled {
+            let a = Float(k) * 2.4, r: Float = k == 0 ? 0 : 0.014
+            e.position = down * (k < 4 ? 0.031 : 0.024) + side * (cos(a) * r) + fwd2 * (sin(a) * r)
+        }
+    }
+    /// 0.14.36 간식이 나올 구멍 (세계): 지금 바닥에 가장 가까운 구멍
+    var treatballMouth: SIMD3<Float> {
+        let ws = Prop.treatballHoles.map { entity.convert(position: simd_normalize($0) * 0.045, to: nil) }
+        return ws.min { $0.y < $1.y } ?? pos
     }
 
     // MARK: 물건 정의서 (0.13.90)
@@ -712,10 +735,23 @@ final class Prop {
             careTip = SIMD3<Float>(0, 0, -0.064)
             r = 0.06; shape = .generateBox(size: SIMD3<Float>(0.014, 0.014, 0.12)); mass = 0.03; bounce = 0.1
         case "treatball":
-            // 간식 굴리는 공: 반은 주황 반은 하양인 단단한 공(지름 9cm), 옆에 간식이 나오는 구멍 둘
-            add(.generateSphere(radius: 0.045), Geo.mat(SIMD3<Float>(0.95, 0.55, 0.20), rough: 0.35))
-            add(.generateBox(width: 0.092, height: 0.004, depth: 0.092, cornerRadius: 0.04), Geo.mat(SIMD3<Float>(0.96, 0.95, 0.92), rough: 0.35))
-            for a: Float in [0.6, 2.7] { add(.generateSphere(radius: 0.011), Geo.mat(SIMD3<Float>(0.18, 0.12, 0.08), rough: 0.9), at: SIMD3<Float>(cos(a) * 0.04, 0.012, sin(a) * 0.04)) }
+            // 간식 굴리는 공 (지름 9cm). 0.14.36 (형선님 12/21 5번): 비치는 주황 껍데기 + 흰 이음 띠 + 간식이 나오는 구멍 둘 — 안에 든 간식이 껍데기 너머로
+            // 보임(아래쪽에 모여 있고 공이 굴러도 늘 아래로 — settleTreats). 전엔 '반은 하양'을 공을 가로지르는 납작한 흰 판(9.2cm)으로 만들어 공이
+            // 구르면 판이 공 밖으로 비스듬히 튀어나와 보였고, 간식 조각은 공 겉(가운데에서 5~9cm, 공 반지름 4.5cm)에 붙어 공과 함께 돌았음
+            var shell = PhysicallyBasedMaterial()
+            shell.baseColor = .init(tint: UIColor(red: 0.98, green: 0.58, blue: 0.22, alpha: 1))
+            shell.roughness = .init(floatLiteral: 0.25)
+            shell.clearcoat = .init(floatLiteral: 1)
+            shell.blending = .transparent(opacity: .init(floatLiteral: 0.55))
+            add(.generateSphere(radius: 0.045), shell)
+            add(Geo.lathe([(0.0446, -0.0024), (0.0462, -0.0016), (0.0462, 0.0016), (0.0446, 0.0024)], seg: 32), Geo.mat(SIMD3<Float>(0.96, 0.95, 0.92), rough: 0.35))
+            for a in Prop.treatballHoles {
+                let n = simd_normalize(a)
+                let h = ModelEntity(mesh: .generateCylinder(height: 0.002, radius: 0.009), materials: [Geo.mat(SIMD3<Float>(0.14, 0.10, 0.07), rough: 0.9)])
+                h.position = n * 0.0445
+                h.orientation = simd_quatf(from: SIMD3<Float>(0, 1, 0), to: n)
+                entity.addChild(h)
+            }
             r = 0.045; shape = .generateSphere(radius: 0.045); mass = 0.12; bounce = 0.25
         case "catnip":
             // 캣닢 쿠션: 연두 바탕 손바닥만 한 베개(16×11cm) + 짙은 잎 무늬

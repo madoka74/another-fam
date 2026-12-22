@@ -137,9 +137,10 @@ final class FamSimTests: XCTestCase {
 
     /// 0.14.36 오르내리기 장면: 물건을 가로질러 걷게 세움 (물건마다 차례로, 들어갈 쪽은 번갈아)
     static func climbScene(_ name: String, ages: [Double], len: Double) -> SimScene {
-        let items: [(id: String, at: SIMD3<Float>, yaw: Float)] = [("bed", SIMD3<Float>(0, 0, -1.5), 0), ("cushion", SIMD3<Float>(0.85, 0, -1.2), 0.4),
-                                                                     ("scratcher", SIMD3<Float>(-0.85, 0, -1.25), -0.3), ("litterbox", SIMD3<Float>(0.1, 0, -0.55), 0.2),
-                                                                     ("steps", SIMD3<Float>(-0.4, 0, -2.25), 0)]
+        // 처음 선 줄(앞 1.2m, 옆으로 45cm 마다)과 겹치지 않게 그 뒤·앞에 둠 (0.14.36 첫 판은 잠자리 둘레에 걸쳐 선 채 시작해 그 묻힘이 섞였음)
+        let items: [(id: String, at: SIMD3<Float>, yaw: Float)] = [("bed", SIMD3<Float>(0, 0, -1.95), 0), ("cushion", SIMD3<Float>(0.85, 0, -1.85), 0.4),
+                                                                     ("scratcher", SIMD3<Float>(-0.95, 0, -1.75), -0.3), ("litterbox", SIMD3<Float>(0.1, 0, -0.55), 0.2),
+                                                                     ("steps", SIMD3<Float>(-0.6, 0, -2.3), 0)]
         return SimScene(name: name, seconds: len, every: 5, props: items, ages: ages) { s, ps, k in
             guard !s.dogs.isEmpty, !ps.isEmpty else { return }
             let d = s.dogs[k % s.dogs.count]
@@ -769,7 +770,9 @@ final class FamSimTests: XCTestCase {
                     frames += 1
                     if r.tail < tailLow { tailLow = r.tail; tailAt = "\(name)@\(f)" }
                     guard rb.paws.filter({ $0 < 0.01 }).count >= 2 else { continue }
-                    let h = r.paws.min() ?? 0
+                    // 0.14.36: 몸통이 바닥에 얹혀 있으면 뜬 것이 아님 — 다리가 짧은 닥스훈트는 구를 때(tumble) 몸통 옆구리가 바닥에 닿고 발은 5~6cm 위가
+                    // 맞음. 말티즈는 털 눌림(2.5cm)만큼 몸이 바닥에 들어가 발이 닿았던 것. 몸 전체가 떠 있을 때만 셈
+                    let h = min(r.paws.min() ?? 0, r.body)
                     if h > hover { hover = h; hoverAt = "\(name)@\(f)" }
                 }
             }

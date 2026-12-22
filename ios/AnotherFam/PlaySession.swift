@@ -2367,6 +2367,7 @@ final class PlaySession {
             for i in fam.pets.indices { fam.pets[i].lastSim = t }
             Store.save(family: fam, force: true)
         }
+        for p in props where p.base == "treatball" && p.hiddenTreats > 0 && p.entity.isEnabled { p.settleTreats() }      // 0.14.36 공 안 간식은 늘 아래쪽
         for d in dogs where !(hiddenForWalk && d.pid != outPid) { d.tick(dt) }
         anomalyTick()
         pack(dt)
