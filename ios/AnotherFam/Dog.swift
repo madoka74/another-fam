@@ -3057,10 +3057,26 @@ final class Dog {
         if anim.overlayName == "pant" && s.now > fxGap["pant", default: 0] { fxGap["pant"] = s.now + Double.random(in: 1.3...1.8, using: &Rng.g); fx("pant", gain: -24) }
         while let t = squeakQ.first, s.now >= t { squeakQ.removeFirst(); fx("squeak", gain: -8 - Double.random(in: 0...5, using: &Rng.g)) }
         // 물고 있는 것: 입에 물린 채 고개를 따라 기울고 돎 (길쭉한 것은 가로로 묾, 인형은 옆으로 늘어뜨림)
+        // 0.14.36 (형선님 12/21 7번 '물 때 물건 크기만큼 입이 벌어지게, 물건이 입을 대신하거나 입에 붙어 있지 않게'): 무는 물건 두께만큼 턱을 벌림 —
+        // 이 사이 거리(아래턱 무는 자리까지 길이 × 벌린 각)가 두께의 90% 가 되게, 하품만큼(0.85 rad)까지. 전엔 무엇을 물든 늘 0.24 rad(14°)라 공(지름 5.4cm)이
+        // 입보다 커서 공이 입 자리를 덮었음. 물러 가는 동안(물기 동작)은 그보다 조금 더 벌림
+        let biteL = 0.04 * skin.S[J.jaw].z * g
+        func jawFor(_ p: Prop) -> Float { min(0.85, max(0.1, p.biteThick * 0.9 / max(0.01, biteL))) }
+        if let c = carry { anim.jawOpen = max(0, jawFor(c) - 0.24) }
+        else if let t = pickTarget, pickStarted { anim.jawOpen = max(0, jawFor(t) + 0.1 - 0.38) }
+        else if act == .tug && phase >= 1, let t = target { anim.jawOpen = max(0, jawFor(t) - 0.22) }
+        else { anim.jawOpen = 0 }
         if let c = carry {
             let hq = headRotWorld
             let hf = hq.act(SIMD3<Float>(0, 0, 1))
-            var at = mouthWorld + hf * (c.base == "ball" ? 0.012 : 0.004) - SIMD3<Float>(0, c.base == "blanky" ? 0.03 : 0, 0)
+            // 위아래 이 사이 한가운데에 물림: 아래턱 무는 자리와, 턱을 다문 때의 같은 자리(= 윗니) 가운데. 전엔 아래턱 한 점(입 자리)에 물건 가운데를 둬
+            // 물건 반이 아래턱·주둥이 속에 들었음
+            let open = 0.24 + anim.jawOpen
+            let jR = skin.R[J.jaw] * simd_float3x3(Q.rx(-open))
+            let upL: SIMD3<Float> = skin.T[J.jaw] + jR * (skin.S[J.jaw] * SIMD3<Float>(0, 0.004, 0.04))
+            let upper = entity.convert(position: upL, to: entity.parent)
+            let mid = (mouthWorld + upper) * 0.5
+            var at = mid + hf * (c.biteThick * 0.25) - SIMD3<Float>(0, c.base == "blanky" ? 0.03 : 0, 0)
             var ori = c.base == "blanky" ? hq * Q.rz(.pi / 2) : hq * Q.ry(.pi / 2)
             if c.biteOff > 0 {
                 // 원반 (0.13.10): 가장자리를 물어 세워 듦 — 원반 면이 고개 앞뒤·위아래로 서고, 가운데는 입 앞 아래쪽에 처짐

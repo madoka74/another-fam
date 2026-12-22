@@ -75,6 +75,9 @@ final class DogAnimator {
     /// 자세가 자리 잡았는지 (이음 동작·한 번 하는 동작이 끝남)
     var settled: Bool { queue.isEmpty && !oneShot && gait == nil && cur.name == posture && fade >= 1 }
     var dip: Float = 0                                // 고개를 더 숙이는 양 (라디안, + 가 아래)
+    /// 0.14.36 턱을 더 벌리는 양 (라디안, 바라는 값 — 0.1초 남짓에 따라감). Dog 가 무는 물건 두께만큼 둠 (형선님 12/21 7번)
+    var jawOpen: Float = 0
+    private var jawNow: Float = 0
     var busy: Bool { oneShot || inTransition }
     /// 붙들어 둔 되풀이 동작(hold) 중 — 언제든 멈춰도 되는 것
     var holding: Bool { oneShot && ((cur.loop && !inTransition) || pendingHold != nil) }
@@ -365,6 +368,8 @@ final class DogAnimator {
             p.q[J.neck] = p.q[J.neck] * Q.rx(dip * 0.55)
             p.q[J.head] = p.q[J.head] * Q.rx(dip * 0.45)
         }
+        jawNow += (jawOpen - jawNow) * min(1, dt * 12)
+        if jawNow > 1e-3 { p.q[J.jaw] = p.q[J.jaw] * Q.rx(jawNow) }
         // 땅에 맞춤 (뛰는 동작은 그대로) — 0.14.32: 꼬리는 맞춤에서 빠지고, 바닥 밑으로 가면 바닥을 따라 눕힘 (DogData.tailRest)
         let (R, T, S) = D.fkAll(p, growth)
         if !airborne {
@@ -592,7 +597,7 @@ final class DogAnimator {
             if i < voice.count {
                 let e = voice[i]
                 // 0.13.64: 입을 더 크게 (24° → 짖을 땐 32° 남짓) — 털에 가려 입을 벌리는지 거의 안 보였음
-                p.q[J.jaw] = p.q[J.jaw] * Q.rx(0.56 * min(1, e * 1.5).squareRoot())
+                p.q[J.jaw] = p.q[J.jaw] * Q.rx(0.7 * min(1, e * 1.5).squareRoot())      // 0.14.36: 0.56 → 0.7 (하품 0.85 에 가깝게 — 형선님 12/21 7번)
                 p.q[J.head] = p.q[J.head] * Q.rx(-0.06 * e)
                 voiceT += dt
             } else { voiceT = -1 }

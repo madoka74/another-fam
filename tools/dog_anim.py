@@ -829,12 +829,12 @@ hold("box_far", S(pitch=.3, dy=-.02, nk=(.4, 0, 0), hd=(-.35, 0, 0), tail=(-.1, 
 EAT = S(pitch=.1, nk=(.8, 0, 0), hd=(.42, 0, 0), tail=(-.1, 0), wag=.5)
 # 0.12.8: 먹는 모습이 소리 말고는 거의 안 보였음(고개 끄덕임 ±5°·하나뿐이라 그릇 테두리·볼 털에 가려짐) →
 # 한 입마다 고개를 크게 숙였다 들고(±9°, 목도 함께), 씹을 땐 고개를 옆으로 기울이며(어금니 쪽으로 씹음) 귀·꼬리도 따라 움직임
-hold("eat", EAT, 1.6, mod=chain(osc("hd", .16, 1.875, idx=0), osc("nk", .06, 1.875, .1, idx=0), osc("hd", .11, .625, idx=2), osc("jaw", .20, 3.75, .25),
+hold("eat", EAT, 1.6, mod=chain(osc("hd", .16, 1.875, idx=0), osc("nk", .06, 1.875, .1, idx=0), osc("hd", .11, .625, idx=2), osc("jaw", .34, 3.75, .25),
                                 lambda s, t: dict(s, jaw=abs(s["jaw"])), osc("dz", .004, 1.875, .3), osc("ear", .08, .625, idx=0)),
      events=[(.0, "chomp"), (.533, "chomp"), (1.067, "chomp")], tag="act")
 # 몇 입 먹고 고개를 들어 씹기 / 물 마시다 고개 들고 입맛 다시기 (0.10.0)
 seq("eat_lift", [(0, EAT), (.35, S(nk=(.15, 0, 0), hd=(.12, 0, 0), wag=.5, jaw=.1)), (1.0, S(nk=(.12, 0, 0), hd=(.15, 0, 0), wag=.5, jaw=.1)), (.4, EAT)],
-    mod=lambda s, t: dict(s, jaw=s["jaw"] + (abs(.13 * np.sin(2 * np.pi * 3.2 * t)) if .35 < t < 1.35 else 0)), events=[(.45, "chew"), (.75, "chew"), (1.05, "chew")], tag="act")
+    mod=lambda s, t: dict(s, jaw=s["jaw"] + (abs(.22 * np.sin(2 * np.pi * 3.2 * t)) if .35 < t < 1.35 else 0)), events=[(.45, "chew"), (.75, "chew"), (1.05, "chew")], tag="act")
 seq("drink_lift", [(0, S(EAT, nk=(.86, 0, 0), wag=.2)), (.3, S(nk=(.2, 0, 0), hd=(.15, 0, 0), wag=.3)), (.7, S(nk=(.2, 0, 0), hd=(.15, 0, 0), wag=.3)), (.35, S(EAT, nk=(.86, 0, 0), wag=.2))],
     mod=lambda s, t: dict(s, tongue=(.9 if .45 < t < .65 else 0), jaw=(.12 if .45 < t < .65 else 0)), events=[(.5, "lick")], tag="act")
 # 장난감 물기·내려놓기: 고개를 바닥까지 숙여 입을 벌렸다 다물고 듦 / 숙여서 입을 벌려 놓음
@@ -844,7 +844,7 @@ seq("drink_lift", [(0, S(EAT, nk=(.86, 0, 0), wag=.2)), (.3, S(nk=(.2, 0, 0), hd
 seq("pick_up", [(0, STAND), (.3, S(pitch=.2, dy=-.03, dz=.02, nk=(.9, 0, 0), hd=(-.1, 0, 0), jaw=.38, wag=.6)), (.08, S(pitch=.2, dy=-.03, dz=.02, nk=(.9, 0, 0), hd=(-.1, 0, 0), jaw=.2, wag=.6)), (.37, S(jaw=.22, wag=.7))], tag="act")
 seq("drop_toy", [(0, S(jaw=.22)), (.32, S(pitch=.12, nk=(.95, 0, 0), hd=(.5, 0, 0), jaw=.22)), (.1, S(pitch=.12, nk=(.95, 0, 0), hd=(.5, 0, 0), jaw=.45)), (.38, STAND)], tag="act")
 # 0.12.8: 혀로 떠 마실 때마다 고개가 까딱(±6°)하고 혀가 더 나왔다 들어감 — 예전엔 ±1.7° 라 가만히 있는 것처럼 보였음
-hold("drink", S(EAT, nk=(.86, 0, 0), wag=.2), 1.2, mod=lambda s, t: dict(s, jaw=.16 + .04 * max(0, np.sin(2 * np.pi * t / .3)), tongue=.55 + .45 * np.sin(2 * np.pi * t / .3),
+hold("drink", S(EAT, nk=(.86, 0, 0), wag=.2), 1.2, mod=lambda s, t: dict(s, jaw=.22 + .08 * max(0, np.sin(2 * np.pi * t / .3)), tongue=.55 + .45 * np.sin(2 * np.pi * t / .3),
      hd=(s["hd"][0] + .10 * np.sin(2 * np.pi * t / .3), 0, 0), nk=(s["nk"][0] + .03 * np.sin(2 * np.pi * t / .3 - .6), 0, 0)), events=[(.075 + i * .3, "lap") for i in range(4)], tag="act")
 hold("pee_squat", S(dy=-.045, pitch=-.28, dz=.01, nk=(-.1, 0, 0), tail=(.35, 0), wag=0, HL=(.03, 0, .02, -.3), HR=(.03, 0, .02, -.3)), 2.0, tag="act")
 hold("pee_leg", S(roll=-.12, yaw=.0, tail=(.2, 0), wag=0, HL=('a', -.5, 1.0, -.9, .3)), 2.0, tag="act")
@@ -995,7 +995,7 @@ head("ear_perk", [(0, {}), (.12, dict(ear=(.4, -.25), nk=(-.1, 0, 0))), (.9, dic
 head("ear_back", [(0, {}), (.2, dict(ear=(.05, .5), lid=.3)), (.9, dict(ear=(.05, .5), lid=.3)), (.3, {})])
 head("chew_head", [(0, dict(jaw=.05)), (.8, dict(jaw=.05))], loop=True, mod=chain(osc("jaw", .12, 2.5), lambda s, t: dict(s, jaw=abs(s["jaw"])), osc("hd", .04, 1.25, idx=2)), events=[(.1, "chomp"), (.5, "chomp")])
 head("lick", [(0, dict(jaw=.12)), (.6, dict(jaw=.12))], loop=True, mod=lambda s, t: dict(s, tongue=.55 + .45 * np.sin(2 * np.pi * t / .3), hd=(-.06 * np.sin(2 * np.pi * t / .3), 0, 0)), events=[(.07, "lick"), (.37, "lick")])
-head("growl", [(0, {}), (.2, dict(nk=(.15, 0, 0), hd=(.05, 0, 0), jaw=.07, ear=(0, .35), lid=.2)), (1.2, dict(nk=(.15, 0, 0), hd=(.05, 0, 0), jaw=.09, ear=(0, .35), lid=.2)), (.3, {})])
+head("growl", [(0, {}), (.2, dict(nk=(.15, 0, 0), hd=(.05, 0, 0), jaw=.14, ear=(0, .35), lid=.2)), (1.2, dict(nk=(.15, 0, 0), hd=(.05, 0, 0), jaw=.16, ear=(0, .35), lid=.2)), (.3, {})])
 head("sleepy", [(0, {}), (.8, dict(lid=.75, nk=(.12, 0, 0))), (1.0, dict(lid=.9, nk=(.25, 0, 0))), (.2, dict(lid=.3, nk=(.0, 0, 0))), (.4, {})])
 head("blink_slow", [(0, {}), (.35, dict(lid=1)), (.3, dict(lid=1)), (.4, {})])
 head("sniff_hand", [(0, {}), (.25, dict(nk=(-.1, 0, 0), hd=(-.1, 0, 0))), (1.2, dict(nk=(-.1, 0, 0), hd=(-.1, 0, 0))), (.3, {})], mod=chain(osc("hd", .05, 5, idx=0), osc("hd", .08, 1.1, idx=1)), events=[(.3, "sniff"), (.8, "sniff"), (1.3, "sniff")])

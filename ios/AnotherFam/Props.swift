@@ -1656,6 +1656,20 @@ final class Prop {
 
     var pos: SIMD3<Float> { entity.position(relativeTo: nil) }
 
+    /// 0.14.36 입에 물었을 때 위아래 이 사이에 드는 두께 (m) — 턱을 이만큼 벌림 (형선님 12/21 7번: 물건 크기만큼 입을 벌려 묾).
+    /// 물 때 물건은 고개 옆으로 눕혀 무니(Dog 물기 ry 90°) 세로 두께, 인형은 옆으로 늘어뜨려(rz 90°) 가로 두께, 원반은 가장자리 테 두께
+    var biteThick: Float {
+        if biteOff > 0 { return 0.014 }
+        switch base {
+        case "ball": return 0.054
+        case "ball_mini": return 0.04
+        case "squeak_ball": return 0.062
+        case "rope_ring": return 0.025
+        case "blanky": return 2 * half.x
+        default: return max(0.008, min(0.07, 2 * half.y))
+        }
+    }
+
     /// 물건의 대략적인 상자 (절반 크기). 바닥에 놓는 것은 밑면이 원점
     private var half: SIMD3<Float> {
         switch item {
