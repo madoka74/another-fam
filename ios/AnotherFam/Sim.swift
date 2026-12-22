@@ -242,12 +242,12 @@ enum Breeds {
         // 0.14.16 샴: 크림빛 몸에 짙은 밤색 얼굴·귀·발·꼬리, 파란 아몬드 눈, 아주 짧은 털. 말이 많고 사람을 따르며 활발함
         Breed(id: "siamese", name: "샴", kind: .cat, icon: "cat.fill", note: "짙은 포인트 무늬", kgMale: 5, kgFemale: 3.5,
               about: "파란 눈에 얼굴·귀·발이 짙은 짧은 털 고양이 · 수다스럽고 사람을 졸졸 따라요 · 15살까지",
-              lifeYears: 15, modelFile: "siamese", vocal: 2, people: 1.5, active: 1.4, voice: 0.94),
+              lifeYears: 15, modelFile: "siamese", vocal: 2, people: 1.5, active: 1.4, voice: 0.9),
         // 0.14.18 닥스훈트 (미니어처, 블랙 앤 탄): 짧은 다리에 긴 허리, 길고 곧은 주둥이, 높게 붙어 늘어진 둥근 귀 · 몸집에 비해 굵은 목소리.
         // 0.14.20: 냄새 사냥개라 코카만큼 킁킁·땅 파기·짖음, 물어 오기는 덜(0.25), 들뜸은 중간(0.4), 짧은 다리로 종종 빠르게(1.08)
         Breed(id: "dachshund", name: "닥스훈트", kind: .dog, icon: "dog.fill", note: "블랙 앤 탄 긴 허리", kgMale: 5, kgFemale: 4.5,
               about: "짧은 다리에 허리가 긴 블랙 앤 탄 강아지 · 냄새 맡기를 좋아하고 씩씩해요 · 14살까지",
-              lifeYears: 14, modelFile: "dachshund", voice: 0.9, scent: 1, retrieve: 0.25, bark: 1, romp: 0.4, pace: 1.08, dropEars: true),
+              lifeYears: 14, modelFile: "dachshund", voice: 0.84, scent: 1, retrieve: 0.25, bark: 1, romp: 0.4, pace: 1.08, dropEars: true),
         // 0.14.20 벵갈: 짧고 윤기 나는 금빛 털에 로제트·마블 무늬, 길고 가는 몸, 초록빛 눈. 가장 활발하고(1.8) 빠르며(1.12) 한곳에 오래 있지 않음(0.8),
         // 사람과 잘 놀고(1.2) 샴보다는 덜 수다스러움(1.3)
         Breed(id: "bengal", name: "벵갈", kind: .cat, icon: "cat.fill", note: "로제트 무늬", kgMale: 6, kgFemale: 4.5,

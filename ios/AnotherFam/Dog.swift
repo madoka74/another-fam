@@ -327,6 +327,12 @@ final class Dog {
         var name = base
         if age < 90, bank.has(base + "_pup") { name = base + "_pup" }
         else if stage == .senior, bank.has(base + "_old") { name = base + "_old" }
+        // 0.14.36 (형선님 12/21 6번): 다 큰 팸은 그 종 목소리가 있으면 그것으로 (tools/breed_voices.py — 닥스훈트 굵고 큰 짖음, 샴 길고 거친 야옹,
+        // 페르시안 조용하고 짧은 야옹, 벵갈 짧고 밝은 소리·짹짹, 코카 가슴 울림). 아기·노견 소리는 그대로
+        else if age >= 90 {
+            let plain = base.hasPrefix("cat/") ? String(base.dropFirst(4)) : base
+            if bank.has(breed.id + "/" + plain) { name = breed.id + "/" + plain }
+        }
         let young = base == "yip" || base == "mewl" || base == "cat/mew" || name.hasSuffix("_pup")
         var sp = !young && age < 90 ? min(1.12, pitch) * Double.random(in: 0.97...1.03, using: &Rng.g) : Double.random(in: 0.96...1.04, using: &Rng.g)
         if cat && stage == .senior { sp *= 0.93 }                   // 늙은 고양이는 조금 낮고 쉰 목소리

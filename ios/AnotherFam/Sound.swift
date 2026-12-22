@@ -44,6 +44,23 @@ final class SoundBank {
             while let l = base.last, l.isNumber { base.removeLast() }
             groups[base, default: []].append(name)
         }
+        // 0.14.36 종 목소리 (tools/breed_voices.py): Sounds/voice/<종 id>/ 의 소리는 '<종 id>/이름' 으로 — Dog.say 가 그 종 소리가 있으면 그것을 냄
+        let fm = FileManager.default
+        if let root = Bundle.main.url(forResource: "voice", withExtension: nil, subdirectory: "Sounds"),
+           let dirs = try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil) {
+            for d in dirs {
+                for u in (try? fm.contentsOfDirectory(at: d, includingPropertiesForKeys: nil)) ?? [] where u.pathExtension == "wav" {
+                    let name = d.lastPathComponent + "/" + u.deletingPathExtension().lastPathComponent
+                    guard let r = try? AudioFileResource.load(contentsOf: u, withName: name,
+                                                              configuration: AudioFileResource.Configuration(loadingStrategy: .preload, shouldLoop: false)) else { continue }
+                    res[name] = r
+                    env[name] = SoundBank.envelope(u)
+                    var base = name
+                    while let l = base.last, l.isNumber { base.removeLast() }
+                    groups[base, default: []].append(name)
+                }
+            }
+        }
         for k in Array(groups.keys) { groups[k]?.sort() }
     }
 
