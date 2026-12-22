@@ -78,6 +78,8 @@ targets:
       - path: AnotherFam/PetStrip.swift
       # 지금 모습을 3D 로 보여 주려고 강아지 그물·털·움직임도 비전 앱과 같은 파일·같은 자료를 씀 (0.4.0)
       - path: AnotherFam/DogRig.swift
+      # 0.14.36 DogRig 이 몸 그물에서 손 닿는 자리를 잼 (FamCore TouchZone — 비전 앱과 같은 파일)
+      - path: Spec/Sources/FamCore/TouchZone.swift
       - path: AnotherFam/DogAnim.swift
       - path: AnotherFam/DogSkin.swift
       - path: AnotherFam/Model

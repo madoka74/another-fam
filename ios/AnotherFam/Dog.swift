@@ -2479,29 +2479,34 @@ final class Dog {
     }
 
     // MARK: 손
+    /// 0.14.36 세계 점 w 가 몸에 닿은 자리 ("head"·"chin"·"back"·"side"·"belly", 아니면 nil). pad: 손·도구 두께 (세계 m) — FamCore TouchZone
+    func bodyRegion(_ w: SIMD3<Float>, pad: Float) -> String? {
+        guard entity.isEnabled else { return nil }
+        let l = entity.convert(position: w, from: nil)
+        let hc: SIMD3<Float> = skin.T[J.head] + skin.R[J.head] * (skin.S[J.head] * TouchZone.headOff)
+        let girth = (skin.S[J.root].x + skin.S[J.chest].x) * 0.5
+        return anim.D.touch.region(l, a: skin.T[J.root], b: skin.T[J.chest], hc: hc, girth: girth, headS: skin.S[J.head].x,
+                                   g: max(0.2, entity.scale.x), pad: pad)
+    }
+    /// 0.14.36 빗이 몸에 닿아 있는지 — 전엔 '빗이 팸 발밑 한 점에서 35cm 안'이라 몸과 상관없었음 (다리 곁·몸 밖 허공도 빗질)
+    private var brushOnBody: Bool {
+        s.props.contains { $0.base == "brush" && $0.heldBy != nil && bodyRegion($0.pos, pad: 0.02) != nil }
+    }
     private func senseHands(_ dt: Float) {
         var touch = false
         var region = ""
         var fastHit = false
-        let headC: SIMD3<Float> = skin.T[J.head] + skin.R[J.head] * SIMD3<Float>(0, 0.02, 0.03)
-        let a = skin.T[J.root], b = skin.T[J.chest]
+        // 0.14.36 닿는 자리를 그 종 몸 굵기(몸 그물에서 잰 털 끝까지)와 손·든 도구 두께(세계 m)로 — FamCore TouchZone 설명.
+        // 전엔 모든 종·나이 같은 모델 좌표 값(머리 8.5cm·몸통 9.8cm)이라, 작은 아기는 빗을 든 손이 등·옆구리에 닿지 않고 다리 곁에서만 닿았음
         var touchPt: SIMD3<Float>?
-        for h in s.room.hands where h.seen {
+        for (hi, h) in s.room.hands.enumerated() where h.seen {
+            let tool = s.props.contains { $0.heldBy == hi && $0.kind == .tool }
+            let pad = TouchZone.handPad + (tool ? TouchZone.toolPad : 0)
             for pt in [h.palm, h.index, h.middle, h.thumb] {          // 쓰다듬을 땐 가운뎃손가락·엄지가 먼저 닿기도 함 (0.10.9)
-                let l = entity.convert(position: pt, from: nil)
-                let dh = simd_distance(l, headC)
-                let ab = b - a
-                let tt = min(1, max(0, simd_dot(l - a, ab) / max(1e-6, simd_dot(ab, ab))))
-                let c: SIMD3<Float> = a + ab * tt
-                let db = simd_distance(l, c)
-                if dh < 0.085 {
-                    touch = true; touchPt = pt
-                    region = l.y < headC.y - 0.015 ? "chin" : "head"
-                } else if db < 0.098 {
-                    touch = true; touchPt = touchPt ?? pt
-                    // 배는 몸 아래로 손이 들어갔을 때만 (0.10.0: 옆구리를 쓰다듬어도 배로 쳐서 매번 배를 보였음)
-                    if region.isEmpty { region = l.y > c.y + 0.01 ? "back" : (l.y < c.y - 0.03 ? "belly" : "side") }
-                }
+                guard let r = bodyRegion(pt, pad: pad) else { continue }
+                touch = true
+                if r == "head" || r == "chin" { touchPt = pt; region = r }
+                else { touchPt = touchPt ?? pt; if region.isEmpty { region = r } }
             }
             if touch && simd_length(h.vel - velo) > 2.2 { fastHit = true }
         }
@@ -5184,7 +5189,7 @@ final class Dog {
             return
         }
         if touching {
-            let brush = s.props.contains { $0.base == "brush" && $0.heldBy != nil && simd_distance($0.pos, pos) < 0.35 }
+            let brush = brushOnBody
             p.love = min(1, p.love + 0.012 * dt)
             p.bond = min(1, p.bond + 0.0012 * dt)
             strokes += dt
@@ -9416,7 +9421,10 @@ extension Dog {
         case 1:
             let r = travel(dt, to: spot, reach: target != nil ? 0.04 : 0.09, fast: pet.potty < 0.1 ? 1 : 0)
             if r == 0 { return }
-            if !(target != nil && r == 1), !s.pottyOK(pottyRear, margin: 0.04) { _ = pottyRepick(); return }
+            // 0.14.36 (시뮬레이션 testPottyAlone: 벵갈이 화장실 앞이 막히자 바닥에 봄): 화장실 쪽을 바꿔 보기를 '지금 선 자리가 볼일 봐도 되는 곳인가'보다
+            // 먼저 함. 전엔 이 순서가 반대라, 막힌 앞자리 곁(장난감 상자·화장실 곁 — 볼일 보면 안 되는 곳)에서 길이 끊기면 다른 쪽을 보지 않고
+            // 바로 바닥 볼일 자리 고르기(pottyRepick, 화장실을 잊음)로 갔음. 몸이 작은 샴은 끊긴 자리가 물건에서 조금 떨어져 다른 쪽으로 갔고,
+            // 벵갈은 엉덩이가 상자 곁에 걸려 바닥에 봤음 (기록: '화장실까지 못 감'에 까닭이 비어 있고 '다른 쪽으로' 기록이 없음)
             if let b = target, r != 1 {
                 litterMiss = "길 \(r) · \(travWhy)"      // 0.14.28: 화장실까지 못 간 까닭 (기록용)
                 // 0.14.29: 이 쪽으로 못 가면 다음 쪽으로 (앞 → 왼쪽 → 오른쪽 → 뒤). 네 쪽 다 못 가면 그때 바닥에
@@ -9428,6 +9436,7 @@ extension Dog {
                 }
                 litterMiss += " · 네 쪽 다"
             }
+            if !(target != nil && r == 1), !s.pottyOK(pottyRear, margin: 0.04) { _ = pottyRepick(); return }
             if let b = target, r == 1 {
                 // 화장실을 보고 섬 → 앞 낮은 벽을 깡충 넘어 모래 위로
                 // 0.13.75: 4초 안에 다 못 돌면 그대로 넘어감 (화장실 앞에서 몇 분씩 제자리 돌기 걸음만 하다 그 자리에 볼일을 봤음 — 원인은 face 의 빠르기 0, 위에서 고침)
@@ -9606,7 +9615,7 @@ extension Dog {
     func pettedCatStep(_ dt: Float) {
         var p = pet
         if touching {
-            let brush = s.props.contains { $0.base == "brush" && $0.heldBy != nil && simd_distance($0.pos, pos) < 0.35 }
+            let brush = brushOnBody
             p.love = min(1, p.love + 0.011 * dt)
             p.bond = min(1, p.bond + 0.001 * dt)
             strokes += dt

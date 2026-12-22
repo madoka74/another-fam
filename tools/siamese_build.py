@@ -67,13 +67,18 @@ def sdf_core(p):
 
 
 def sdf_head(p):
-    """작은 머리: 정면은 둥근 편, 살짝 쐐기 — 짧고 둥근 주둥이(머리 길이의 1/4 아래), 살짝 풍성한 뺨, 작은 코"""
-    d = sd_ell(p, (0, .232, .098), (.0235, .0215, .0285))                         # 머리뼈 (작고 둥긂)
-    d = smin(d, sd_ell(p, (0, .2265, .1215), (.0215, .0170, .0195)), .011)        # 눈 둘레 (눈이 박힐 자리 — 눈꺼풀이 얼굴과 평평)
+    """0.14.36 (형선님 12/22: '귀만 사진처럼 바꾸니 뿔이 됐다 — 얼굴 형태도 어울리게'): 쐐기 얼굴.
+    사진(정면): 머리는 귀 밑 높이(관자놀이·광대)에서 가장 넓고, 눈 아래로 곧게 좁아져 좁은 주둥이·작은 턱 — 귀 바깥 선이 뺨 선을 그대로 이어
+    머리+귀가 큰 세모 하나로 보임. 정수리는 평평하고 넓음(귀 안쪽 밑이 그 양 끝). 옆에서는 이마에서 코끝까지 거의 곧은 선.
+    전(0.14.28)엔 머리뼈가 좁고 둥근 공(폭 4.7cm, 정수리가 귀 사이로 솟음)에 둥근 주둥이가 높이 붙어, 귀가 공 위에 꽂힌 뿔처럼 보였음.
+    주둥이 앞 길이는 0.14.28 기준(짧게)을 거의 그대로 두고, 얼굴을 아래로 조금 길게(코 6mm 낮게)·옆을 세모로 바꿈"""
+    d = sd_ell(p, (0, .2365, .0960), (.0235, .0185, .0275))                       # 머리뼈 (정수리는 귀 사이로 완만히 둥글게)
+    d = smin(d, sd_ell(p, (0, .2265, .1215), (.0215, .0170, .0195)), .011)        # 눈 둘레 (눈이 박힐 자리 — 눈꺼풀이 얼굴과 평평, 전과 같음)
     for s in (1, -1):
-        d = smin(d, sd_ell(p, (s * .0150, .2180, .1120), (.0118, .0128, .0180)), .010)   # 뺨 (살짝 풍성, 앞으로 갈수록 좁아짐 — 살짝 쐐기)
-    d = smin(d, sd_ell(p, (0, .2150, .1410), (.0104, .0084, .0100)), .008)        # 짧고 둥근 주둥이 (눈 앞에서 1.3cm 남짓)
-    d = smin(d, sd_ell(p, (0, .2205, .1400), (.0066, .0058, .0085)), .006)        # 콧등
+        d = smin(d, sd_ell(p, (s * .0195, .2330, .1030), (.0110, .0115, .0170)), .010)   # 관자놀이·광대 위 (귀 바깥 밑을 받치는 머리 옆 — 얼굴에서 가장 넓은 곳, 눈 높이 바로 위)
+        d = smin(d, sd_cone(p, (s * .0215, .2290, .1080), (s * .0085, .2095, .1400), .0085, .0050), .009)   # 광대 → 주둥이 옆 (쐐기의 옆선)
+    d = smin(d, sd_ell(p, (0, .2115, .1415), (.0090, .0080, .0100)), .008)        # 좁은 주둥이 (눈 앞 1.3cm 남짓 — 전과 같은 길이, 6mm 낮게)
+    d = smin(d, sd_cone(p, (0, .2420, .1150), (0, .2150, .1480), .0075, .0050), .006)   # 이마 → 콧등 곧은 선
     return d
 
 
@@ -104,7 +109,7 @@ def sdf_body(p):
 
 
 def sdf_jaw(p):
-    return sd_cone(p, (0, .2065, .125), (0, .2060, .1420), .0078, .0055)          # 작고 짧은 턱 (주둥이 밑에 숨듯)
+    return sd_cone(p, (0, .2025, .124), (0, .2015, .1405), .0074, .0050)          # 작고 짧은 턱 (주둥이 밑에 숨듯) — 0.14.36 주둥이와 함께 4mm 낮게
 
 
 def _ud_tri(p, a, b, c):
@@ -126,9 +131,11 @@ def _ud_tri(p, a, b, c):
 # 사진(형선님 첨부 정면 사진 + 12/18 샴 사진들): 귀는 아주 크고 밑이 넓은 세모 — 안쪽 밑은 정수리 가까이, 바깥쪽 밑은 눈 높이 바로 위
 # 머리 옆에서 시작해 바깥 테두리가 쐐기 얼굴선(뺨 → 관자놀이)을 그대로 이어 올라가고, 끝은 위·바깥으로 약 45° 벌어짐. 얇고 앞면은 넓게 오목.
 # 꼭짓점 셋(안쪽 밑·바깥 밑·끝)으로 얇은 판 두 장(가운데 줄을 뒤로 접어 오목)을 만들고, 밑은 머리 겉면 안쪽에 묻어 얼굴에서 바로 자라 나오게 함
-EAR_IN = (.0085, .2525, .0935)       # 안쪽 밑 (정수리 옆)
-EAR_OUT = (.0255, .2215, .1000)      # 바깥 밑 (눈 높이 바로 위 머리 옆 — 뺨·관자놀이 선을 이음)
-EAR_TIP = (.0560, .2880, .0860)      # 끝 (위·바깥 45°)
+EAR_IN = (.0110, .2505, .0955)       # 안쪽 밑 (평평한 정수리 양 끝)
+EAR_OUT = (.0310, .2320, .1005)      # 바깥 밑 (관자놀이 — 뺨·광대 선이 귀 바깥 테두리로 이어짐)
+EAR_TIP = (.0450, .2790, .0890)      # 끝 (위·바깥으로 벌어짐, 둥글게)
+# 0.14.36 (형선님 12/22): 귀를 얼굴에 맞춤 — 밑 폭 약 2.7cm · 밑에서 끝까지 약 4cm (사진: 귀 밑 폭 ≈ 머리 폭의 0.4, 길이 ≈ 밑 폭의 1.3배).
+# 전엔 밑 3.5cm · 길이 6.4cm 의 바늘처럼 뾰족한 세모라 좁은 머리 위에서 뿔처럼 보였음. 끝은 둥글게(반지름 4mm), 앞면은 넓게 오목.
 
 
 def ear_pts(s):
@@ -139,14 +146,44 @@ def ear_pts(s):
     return A, B, C, M, Mt
 
 
+def _sd_tri2(q, p0, p1, p2):
+    """2D 삼각형까지 부호 거리 (안 음수)"""
+    e0, e1, e2 = p1 - p0, p2 - p1, p0 - p2
+    v0, v1, v2 = q - p0, q - p1, q - p2
+    def pq(v, e):
+        return v - np.outer(np.clip((v @ e) / (e @ e), 0, 1), e)
+    s = np.sign(e0[0] * e2[1] - e0[1] * e2[0])
+    q0, q1, q2 = pq(v0, e0), pq(v1, e1), pq(v2, e2)
+    dx = np.minimum.reduce([(q0 * q0).sum(1), (q1 * q1).sum(1), (q2 * q2).sum(1)])
+    dy = np.minimum.reduce([s * (v0[:, 0] * e0[1] - v0[:, 1] * e0[0]), s * (v1[:, 0] * e1[1] - v1[:, 1] * e1[0]), s * (v2[:, 0] * e2[1] - v2[:, 1] * e2[0])])
+    return -np.sqrt(dx) * np.sign(dy)
+
+
 def sdf_ear(s):
+    """밑이 넓은 세모를 귀 판 위에 그리고(끝·모서리 둥글게) 두께를 줌. 판 가운데는 뒤로 오목 (앞에서 보면 넓은 귓속)"""
     A, B, C, M, Mt = ear_pts(s)
+    u = (B - A) / np.linalg.norm(B - A)
+    n = np.cross(u, C - A); n /= np.linalg.norm(n)
+    if n[2] < 0: n = -n                                  # 앞(+z)을 보는 면
+    v = np.cross(n, u)
+    if (C - A) @ v < 0: v = -v
+    a2 = np.zeros(2); b2 = np.array([np.linalg.norm(B - A), 0]); c2 = np.array([(C - A) @ u, (C - A) @ v])
+    R = .0040                                            # 둥근 끝 반지름
+    g = (a2 + b2 + c2) / 3
+    sh = lambda q: g + (q - g) * .80                     # 둥글게 부풀릴 만큼 세모를 줄여 둠
+    m2 = (a2 + b2) / 2; L = np.linalg.norm(c2 - m2); ax = (c2 - m2) / L
     def f(p):
-        d = np.minimum.reduce([_ud_tri(p, A, M, Mt), _ud_tri(p, M, B, Mt), _ud_tri(p, A, Mt, C), _ud_tri(p, Mt, B, C)])
-        # 두께: 밑 쪽 2.4mm → 끝 1.4mm (얇은 귀), 밑 둘레는 조금 도톰하게 머리와 이어짐
-        mid = (A + B) / 2
-        t = np.clip(np.linalg.norm(p - mid, axis=1) / np.linalg.norm(C - mid), 0, 1)
-        return d - (.0024 - .0010 * t)
+        r = p - A
+        q = np.stack([r @ u, r @ v], 1)
+        e = _sd_tri2(q, sh(a2), sh(b2), sh(c2)) - R
+        t = np.clip(((q - m2) @ ax) / L, 0, 1)
+        lat = np.abs((q - m2) @ np.array([-ax[1], ax[0]]))
+        hw = (1 - t) * b2[0] / 2 + t * R + 1e-6
+        bump = np.clip(1 - (lat / hw) ** 2, 0, 1) * (1 - .5 * t)
+        h = r @ n + .0042 * bump                         # 가운데를 뒤로 4mm 오목
+        th = .0022 - .0010 * t                           # 두께 밑 2.2mm → 끝 1.2mm
+        k = np.abs(h) - th
+        return np.sqrt(np.maximum(e, 0) ** 2 + np.maximum(k, 0) ** 2) + np.minimum(np.maximum(e, k), 0)
     return f
 
 
@@ -167,8 +204,8 @@ def bone_segs():
             if PARENT[j] == i and not NAMES[j].startswith(("ear", "jaw", "FL0", "FR0", "HL0", "HR0", "tail1")):
                 segs[i].append((REST[i], REST[j]))
         if n in TIPS: segs[i].append((REST[i], np.array(TIPS[n])))
-    segs[IDX["head"]].append((np.array([0, .232, .100]), np.array([0, .214, .152])))
-    segs[IDX["head"]].append((np.array([.018, .218, .116]), np.array([-.018, .218, .116])))
+    segs[IDX["head"]].append((np.array([0, .234, .100]), np.array([0, .2115, .151])))
+    segs[IDX["head"]].append((np.array([.020, .226, .110]), np.array([-.020, .226, .110])))
     segs[IDX["root"]].append((REST[IDX["root"]], np.array([0, .178, -.112])))
     segs[IDX["chest"]].append((REST[IDX["chest"]], np.array([0, .168, .076])))
     return segs
@@ -225,7 +262,7 @@ def pointness(v, n, part):
     if part == "jaw":
         return np.full(len(v), .97)                          # 턱도 마스크
     # 얼굴 마스크: 얼굴 앞 둥근 영역 — 가운데(코 뒤)에서 눈 바깥·미간 위까지 꽉 짙고 가장자리 1cm 남짓에서 섞임
-    e = np.linalg.norm((v - np.array([0, .2205, .1430])) * np.array([.92, 1.05, .78]), axis=1)
+    e = np.linalg.norm((v - np.array([0, .2170, .1420])) * np.array([.92, .98, .78]), axis=1)   # 0.14.36 주둥이와 함께 낮게
     m = 1 - ss(e, .0205, .0325)
     m *= ss(z, .100, .118)                                  # 뒤(정수리·뺨 바깥)로는 사라짐
     # 다리: 앞다리 팔꿈치(약 .094) 아래, 뒷다리 뒷무릎(약 .106) 아래부터 진해지고 위로 부드럽게 번짐
@@ -329,7 +366,7 @@ def main():
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE), "eyeR": EYE_R, "nose": list(NOSE),
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
             "noseS": [.0062, .0042, .0034], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones,
-            "mouth": [0, .2070, .1370], "mouthS": [.0064, .0026, .0076], "tongue": [0, .2085, .1370], "tongueS": [.0040, .0016, .0068],
+            "mouth": [0, .2032, .1365], "mouthS": [.0060, .0026, .0074], "tongue": [0, .2047, .1365], "tongueS": [.0040, .0016, .0068],
             "fur": "siamese_fur",
             # 0.14.16 빛깔·얼굴 값 (앱이 있으면 쓰고 없으면 종류 기본값): 구역 빛깔(다 자란·새끼), 털 뿌리 그늘, 눈·코 빛깔, 눈 꼴·기울기
             "zoneRGB": [list(c) for c in ZONE_RGB], "zoneRGBYoung": [list(c) for c in ZONE_RGB_YOUNG], "rootK": .86,

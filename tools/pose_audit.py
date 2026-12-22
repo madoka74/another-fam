@@ -44,6 +44,8 @@ AIRBORNE = {"jump_down", "jump_up", "pounce", "hop", "greet_jump", "tumble", "bo
 LEGS = ("FL", "FR", "HL", "HR")
 # 한도: body·fold 는 그 자리 몸통·넓적다리 반지름에 대한 비율, floor 는 cm (나이 따라 몸 크기 g, 아기는 0.5 까지), hyper 는 도
 LIM = dict(body=.35, fold=.6, floor=1.5, hyper=15.)
+# 0.14.36 위팔이 아래에서 뒤로 돌 수 있는 한도 (도, 가슴 기준) — 개·고양이 어깨는 위팔을 뒤로 수평 조금 넘게까지만 (기지개 stretch_back 60일 -110°·7일 구르기 -112° 가 원래 동작 가운데 가장 큼 — 식빵은 -119°·식빵 → 엎드림 -154° 였음)
+SHOULDER_BACK = 112.
 
 
 def load(look):
@@ -205,6 +207,17 @@ def audit_look(look, ages=AGES, clip_filter=None, step=2):
                         if bad > LIM['hyper']:
                             key = f"관절 {l}{nm} 꺾일 수 없는 쪽"
                             if bad > worst.get(key, (0,))[0]: worst[key] = (bad, k)
+                # 1-2. 0.14.36 (형선님 12/22 '앉을 때 앞다리가 뒤로 휙 돌아 들어감'): 위팔이 어깨 뒤로 젖혀짐 — 가슴 기준 옆에서 본 위팔(어깨 → 팔꿈치)이
+                # 아래에서 뒤로 SHOULDER_BACK 도 넘게 돌아감(팔꿈치가 어깨 높이 뒤 위로). 관절 방향 검사는 팔꿈치·손목 꺾인 쪽만 봐서,
+                # 팔꿈치를 바른 쪽으로 접은 채 다리 전체가 어깨 뒤로 돌아 몸통 옆으로 들어간 식빵 자세(-119°)·식빵 → 엎드림(-154°)을 못 잡았음
+                Rc = R[I["chest"]]
+                for l in ("FL", "FR"):
+                    d = Rc.T @ (T[I[l + "1"]] - T[I[l + "0"]])
+                    ua = float(np.degrees(np.arctan2(d[2], -d[1])))
+                    bad = -ua - SHOULDER_BACK
+                    if bad > 0:
+                        key = f"관절 {l}어깨 위팔이 뒤로 젖혀짐"
+                        if bad > worst.get(key, (0,))[0]: worst[key] = (bad, k)
                 # 2·3·4: 그물 점
                 idx = np.concatenate([lowv[l] for l in LEGS])
                 P, _ = skin(rig, M, rot, root, age, idx)

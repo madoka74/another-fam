@@ -289,6 +289,16 @@ final class DogData: @unchecked Sendable {
             }
         }
         radii.sort()
+        // 0.14.36 손이 닿는 몸통·머리 굵기 (FamCore TouchZone.measure) — 점마다 무게가 가장 큰 뼈로 나눔. 등 덧뼈(닥스훈트 등뼈 마디)도 몸통
+        var dom = [Int](repeating: 0, count: nv)
+        for v in 0..<nv {
+            var best = 0, bw0: Float = -1
+            for k in 0..<4 where bw[v * 4 + k] > bw0 { bw0 = bw[v * 4 + k]; best = Int(bi[v * 4 + k]) }
+            dom[v] = best
+        }
+        self.touch = TouchZone.measure(pos: pos, fur: fur, dom: dom,
+                                       torso: { j in j == J.root || j == J.spine || j == J.chest || (j >= J.count && j - J.count < extras.count && extras[j - J.count].mid) },
+                                       head: J.head, root: rest[J.root], chest: rest[J.chest], headP: rest[J.head])
         self.tailTip = tip
         self.tailR = radii.isEmpty ? 0.008 : max(0.003, min(0.03, radii[radii.count * 3 / 4]))
     }
@@ -328,6 +338,8 @@ final class DogData: @unchecked Sendable {
     /// 0.14.32 꼬리 끝 (쉬는 자세, 꼬리 마지막 마디 뼈 점 가운데 가장 먼 점) · 꼬리 굵기 반지름 (성견 단위)
     let tailTip: SIMD3<Float>
     let tailR: Float
+    /// 0.14.36 손·빗이 닿는 자리 — 몸통·머리 굵기(털 끝까지)를 몸 그물에서 잼 (FamCore TouchZone)
+    let touch: TouchZone
 
     /// 0.14.32 꼬리가 바닥(이 팸 자리의 땅 높이 0) 밑으로 들어가면, 꼬리 마디를 뿌리부터 차례로 위로 접어 바닥 위에 눕힘.
     /// 몸 맞춤(lowest)에서 꼬리를 빼므로 꼬리는 몸을 들어 올리지 않고 바닥을 따라 늘어짐 — 실제 개·고양이가 앉거나 엎드릴 때처럼.
