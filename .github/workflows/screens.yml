@@ -66,10 +66,15 @@ jobs:
           for n in $LIST; do
             xcrun simctl terminate "$UDID" com.blankishworks.another-fam 2>/dev/null || true
             sleep 2
-            xcrun simctl launch "$UDID" com.blankishworks.another-fam -afScreens "$n"
+            xcrun simctl launch --stdout="$RUNNER_TEMP/$n.out" --stderr="$RUNNER_TEMP/$n.err" "$UDID" com.blankishworks.another-fam -afScreens "$n"
             sleep 25
             xcrun simctl io "$UDID" screenshot "$OUT/$n.png" && echo "찍음 $n"
+            echo "--- $n 살아 있나:"; xcrun simctl spawn "$UDID" launchctl list | grep -i another || echo "(없음 — 꺼졌음)"
+            echo "--- $n 출력:"; tail -n 30 "$RUNNER_TEMP/$n.out" 2>/dev/null; tail -n 30 "$RUNNER_TEMP/$n.err" 2>/dev/null
           done
+          echo "--- 앱 오류 기록:"
+          for f in $(ls -t ~/Library/Logs/DiagnosticReports/AnotherFam* 2>/dev/null | head -2); do echo "== $f"; head -c 6000 "$f"; echo; done
+          xcrun simctl spawn "$UDID" log show --last 6m --style compact --predicate 'process == "AnotherFam" AND (messageType == fault OR messageType == error)' 2>/dev/null | tail -n 40 || true
           ls -la "$OUT"
           # 결과물 내려받기가 막힌 곳에서도 볼 수 있게: 줄인 JPEG 를 기록에 base64 로 (SHOT-BEGIN/END 사이)
           for f in "$OUT"/*.png; do
