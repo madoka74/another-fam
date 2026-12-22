@@ -240,10 +240,16 @@ def fur_texture(size=512, seed=7):
     return strand_texture(size, seed)
 
 
+MOUTH = (.2120, .160, .236, .032, .040)      # 입 가르기 (0.14.37): 입술 선 y · 입꼬리 z · 앞 z · 깊이 · 반너비
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
-    parts = [("body", sdf_body, (-.085, -.005, -.20), (.085, .31, .235), 5600, None),
-             ("jaw", sdf_jaw, (-.03, .190, .13), (.03, .235, .215), 260, ["jaw"]),
+    box = mouth_box(*MOUTH)
+    body_up, jaw_lo = mouth_split(sdf_body, sdf_jaw, box)
+    y_lip, z_c, z_f, dep, wid = MOUTH
+    parts = [("body", body_up, (-.085, -.005, -.20), (.085, .31, .235), 5800, None),
+             ("jaw", jaw_lo, (-wid - .003, y_lip - dep - .003, z_c - .003), (wid + .003, y_lip + .003, z_f + .003), 420, ["jaw"]),
              ("earL", sdf_ear(1), (.025, .19, .10), (.07, .28, .17), 330, ["earL", "head"]),
              ("earR", sdf_ear(-1), (-.07, .19, .10), (-.025, .28, .17), 330, ["earR", "head"])]
     V = []; Nn = []; UV = []; T = []; BI = []; BW = []; FL = []; LG = []; CB = []; PT = []
@@ -255,13 +261,14 @@ def main():
             allowed = [i for i, nm in enumerate(NAMES) if nm not in ("jaw", "earL", "earR")]
             bi, bw = weights(v, allowed)
         elif name == "jaw":
-            bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = IDX["jaw"]; bi[:, 1] = IDX["head"]
-            k = ss(v[:, 2], .152, .166); bw[:, 0] = k; bw[:, 1] = 1 - k
+            bi, bw = mouth_jaw_weight(v, z_c)
         else:
             e = IDX[bones[0]]
             bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = e; bi[:, 1] = IDX["head"]
             k = ss(.270 - v[:, 1], 0, .02); bw[:, 0] = k; bw[:, 1] = 1 - k
         L, lg, cb = fur_fields(v, n, "body" if bones is None else ("jaw" if name == "jaw" else "ear"))
+        if name in ("body", "jaw"): L = mouth_fur(v, n, L, y_lip, z_c, wid)
+        if name == "body": bag = mouth_fit(mouth_bag(v, n, y_lip, z_c, wid), lambda q: np.minimum(sdf_body(q), sdf_jaw(q)))
         V.append(v[src]); Nn.append(n[src]); UV.append(uv + pi * .37); T.append(t2 + off)
         BI.append(bi[src]); BW.append(bw[src]); FL.append(L[src]); LG.append(lg[src]); CB.append(cb[src]); PT.append(np.full(len(src), pi))
         off += len(src)
@@ -272,7 +279,7 @@ def main():
     meta = {"v": 1, "nv": nv, "nt": nt, "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE), "eyeR": EYE_R, "nose": list(NOSE),
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
-            "noseS": [.0098, .0078, .0072], "hipY": float(REST[IDX["HL0"]][1])}
+            "noseS": [.0098, .0078, .0072], "hipY": float(REST[IDX["HL0"]][1]), **bag}
     js = json.dumps(meta).encode()
     js += b' ' * ((4 - len(js) % 4) % 4)
     with open(os.path.join(OUT, 'dog.bin'), 'wb') as f:
@@ -285,6 +292,118 @@ def main():
     c, h = fur_texture()
     c.save(os.path.join(OUT, 'fur_c.png')); h.save(os.path.join(OUT, 'fur_h.png'))
     print('dog.bin', nv, '점', nt, '삼각형', os.path.getsize(os.path.join(OUT, 'dog.bin')) // 1024, 'KB')
+
+
+
+def smooth_leg_weights(v, t, bi, bw, iters=8, keep_paw=True):
+    """0.14.36 (형선님 12/22 '앉거나 엎드리거나 누우면 다리가 종이를 접은 것 같다'): 다리 관절 둘레 뼈 무게를 그물 이웃끼리 고르게 섞음.
+    weights() 는 점마다 '가장 가까운 뼈 선분'과의 거리 차 1.1cm 로 섞어, 굵기 1~2cm 인 털 짧은 다리에선 팔꿈치·무릎·엉덩 관절 둘레의
+    섞임 띠가 몇 mm — 크게 접으면 관절 한 줄에서 꺾여 판을 접은 듯 모서리가 섰음. 이웃 점 평균을 몇 번 되풀이해 섞임 띠를 넓혀
+    (관절이 둥글게 굽음) 다리 뼈가 걸린 점에만. 발끝(발 뼈만 걸린 점)은 그대로 — 발바닥 자리가 흔들리지 않게"""
+    N = len(v)
+    legb = [IDX[l + str(k)] for l in ("FL", "FR", "HL", "HR") for k in range(3)]
+    W = np.zeros((N, max(NJ, int(bi.max()) + 1)))          # 덧뼈(닥스훈트 등뼈 마디)까지
+    for k in range(bi.shape[1]):
+        np.add.at(W, (np.arange(N), bi[:, k]), bw[:, k])
+    legw = W[:, legb].sum(1)
+    mask = legw > 0.02
+    if keep_paw:
+        paw = W[:, [IDX[l + "2"] for l in ("FL", "FR", "HL", "HR")]].max(1) > 0.995
+        mask &= ~paw
+    # 이웃 (삼각형 변)
+    e = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]])
+    e = np.concatenate([e, e[:, ::-1]])
+    deg = np.bincount(e[:, 0], minlength=N).astype(float)
+    for _ in range(iters):
+        acc = np.zeros_like(W)
+        np.add.at(acc, e[:, 0], W[e[:, 1]])
+        avg = acc / np.maximum(deg, 1)[:, None]
+        W[mask] = .5 * W[mask] + .5 * avg[mask]
+    idx = np.argsort(-W, 1)[:, :4]
+    w = np.take_along_axis(W, idx, 1)
+    w[w < .02] = 0
+    w /= w.sum(1, keepdims=True) + 1e-12
+    return idx, w
+
+
+# ---------------- 입 가르기 (0.14.37) ----------------
+# 형선님 12/22 5번 '짖거나 물 때 입이 거의 안 벌어짐': 여섯 종 모두 아래턱이 주둥이 밑의 작은 턱끝 덩어리뿐이고, 위 주둥이 살이 그 자리까지
+# 내려와 있어, 턱 뼈를 40° 돌려도 턱끝만 처지고 위아래 입술 사이가 갈라지지 않았음(입 안이 안 보임).
+# 이제 입술 선(y_lip)에서 입꼬리(z_c)부터 주둥이 앞까지 머리를 둘로 가름: 위(머리 뼈) · 아래(턱 뼈). 다물면 두 조각이 그대로 맞붙어
+# 겉모습은 전과 같고, 벌리면 위 조각의 아랫면(입천장)과 아래 조각의 윗면(혀 자리)이 드러남. 갈린 면엔 털이 없고(mouth_fur),
+# 입천장·혀는 앱의 입 안(짙은 붉은색)·혀(분홍) 덩어리가 덮음 (mouth_bag 이 갈린 면 크기에 맞춰 자리·크기를 정함)
+def mouth_box(y_lip, z_c, z_f, depth, width):
+    c = np.array([0, y_lip - depth / 2, (z_c + z_f) / 2]); h = np.array([width, depth / 2, (z_f - z_c) / 2])
+    def f(p):
+        q = np.abs(p - c) - h
+        return np.linalg.norm(np.maximum(q, 0), axis=1) + np.minimum(q.max(1), 0)
+    return f
+
+
+def mouth_split(body_f, jaw_f, box):
+    """(위 = 몸 - 상자, 아래 = (몸 ∪ 옛 턱) ∩ 상자)"""
+    up = lambda p: np.maximum(body_f(p), -box(p))
+    lo = lambda p: np.maximum(np.minimum(body_f(p), jaw_f(p)), box(p))
+    return up, lo
+
+
+def mouth_jaw_weight(v, z_c, blend=.007):
+    """턱 조각: 입꼬리(z_c)에서 blend 만큼은 머리와 섞어 볼처럼 늘어나게, 그 앞은 모두 턱"""
+    k = ss(v[:, 2], z_c, z_c + blend)
+    bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4))
+    bi[:, 0] = IDX["jaw"]; bi[:, 1] = IDX["head"]; bw[:, 0] = k; bw[:, 1] = 1 - k
+    return bi, bw
+
+
+def mouth_fur(v, n, L, y_lip, z_c, width, tol=.0012):
+    """갈린 면(입천장·혀 자리)엔 털 없음 — 털이 입 안으로 늘어져 틈을 덮지 않게"""
+    # 갈린 면의 테두리 점(겉면과 만나는 입술 끝)도 털 없음 — 테두리에 털이 있으면 갈린 면의 큰 삼각형마다 털 길이가 이어져 면 전체를 털이 덮었음
+    near = (np.abs(v[:, 1] - y_lip) < tol) & (v[:, 2] > z_c + .001) & (np.abs(v[:, 0]) < width)
+    face = near & (np.abs(n[:, 1]) > .7)
+    rear = (np.abs(v[:, 2] - z_c) < tol) & (n[:, 2] > .5) & (v[:, 1] < y_lip)
+    L = L.copy(); L[face | rear] = 0
+    L[near & ~face] = np.minimum(L[near & ~face], .0025)        # 입술 끝: 짧은 털 (0 이면 다문 입에 털 없는 선이 톱니처럼 보였음)
+    return L
+
+
+def _ell_pts(c, r, n=14):
+    u = np.linspace(0, np.pi, n); w = np.linspace(0, 2 * np.pi, 2 * n)
+    U, W = np.meshgrid(u, w, indexing='ij')
+    d = np.stack([np.sin(U) * np.cos(W), np.cos(U), np.sin(U) * np.sin(W)], -1).reshape(-1, 3)
+    return np.asarray(c) + d * np.asarray(r)
+
+
+def mouth_fit(bag, inside_f, keep=.0006):
+    """입 안·입바닥·혀 덩어리가 다문 입(몸 ∪ 턱)의 겉 밖으로 나오지 않게 (keep 만큼 안쪽) 가로·앞뒤를 줄임 — 입술이 둥글게 말려 들어가
+    갈린 면 위아래 2mm 에서 겉이 안쪽으로 물러나, 갈린 면 크기로만 잡은 덩어리가 다문 입술 사이로 비쳤음(벵갈 아기 그림)"""
+    out = dict(bag)
+    for key in ("mouth", "mouthLow", "tongue"):
+        c = np.array(bag[key]); r0 = np.array(bag[key + "S"] if key != "mouthLow" else bag["mouthLowS"])
+        k = 1.0
+        while k > .2:
+            r = r0 * np.array([k, 1, k])
+            if (inside_f(_ell_pts(c, r)) < -keep).all(): break
+            k -= .04
+        out[key + "S" if key != "mouthLow" else "mouthLowS"] = [float(x) for x in r0 * np.array([k, 1, k])]
+    return out
+
+
+def mouth_bag(v, n, y_lip, z_c, width, margin=.0016):
+    """갈린 면(위 조각 아랫면)의 크기를 재어 입 안·혀 덩어리 자리·크기 (머리 쉬는 자세 좌표)"""
+    s = (np.abs(v[:, 1] - y_lip) < .0008) & (n[:, 1] < -.7) & (v[:, 2] > z_c) & (np.abs(v[:, 0]) < width)
+    if s.sum() < 6:
+        raise RuntimeError(f'입 가른 면이 너무 작음 ({s.sum()}점)')
+    z0, z1 = v[s, 2].min(), v[s, 2].max()
+    zc = (z0 + z1) / 2
+    mid = s & (np.abs(v[:, 2] - zc) < (z1 - z0) * .25)
+    hw = np.abs(v[mid, 0]).max() if mid.any() else np.abs(v[s, 0]).max()
+    rx = max(.002, hw * .80 - margin); rz = max(.003, (z1 - z0) / 2 - margin)
+    # 입천장(머리): 갈린 면 위로 묻혀 0.6mm 만 아래로 · 입바닥(턱): 갈린 면 아래로 묻혀 0.6mm 만 위로 · 혀(턱): 입바닥 위로 조금 더
+    # 두툼한 납작 공(높이 4mm)의 가운데를 갈린 면에서 2mm 안쪽에 둬, 면 위로 가운데가 2mm 솟고 둘레 87% 까지 면을 덮음 (다물면 맞은편 조각 속)
+    mouth = [0., float(y_lip + .0020), float(zc)]; mouthS = [float(rx), .0040, float(rz)]
+    low = [0., float(y_lip - .0020), float(zc)]
+    tongue = [0., float(y_lip - .0012), float(zc + rz * .1)]; tongueS = [float(rx * .60), .0035, float(rz * .80)]
+    return {"mouth": mouth, "mouthS": mouthS, "mouthLow": low, "mouthLowS": mouthS, "tongue": tongue, "tongueS": tongueS}
 
 
 if __name__ == '__main__':

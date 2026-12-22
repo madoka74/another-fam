@@ -373,7 +373,29 @@ final class DogAnimator {
         // 땅에 맞춤 (뛰는 동작은 그대로) — 0.14.32: 꼬리는 맞춤에서 빠지고, 바닥 밑으로 가면 바닥을 따라 눕힘 (DogData.tailRest)
         let (R, T, S) = D.fkAll(p, growth)
         if !airborne {
-            let want = -D.lowest(R, T, S)
+            // 0.14.37 (형선님 12/22 4번 '닥스가 앉기·눕기·걷기 말고 다른 걸 할 때 약간 공중에 뜸 — 근본적으로'): 선 자세에서 네 발이 몸을 받치고
+            // 있으면(발이 몸통보다 낮음) 몸 높이는 발바닥·몸통으로만 정함. 전엔 머리·턱 점도 같이 봐, 먹기·줍기·킁킁처럼 고개를 숙이는(Dog 의 dip
+            // 더하기) 동안 다리가 짧은 종(닥스·아기)의 머리·턱이 바닥 밑으로 가면 그만큼 몸 전체를 들어 올려 네 발이 떴음(줍기 1.9~2.6cm,
+            // 입을 갈라 벌린 턱이 더 내려가 더 잦아질 뻔). 이제 머리가 바닥 밑이면 몸 대신 목을 그만큼 들어 머리를 바닥 위에 둠.
+            // 누운 자세·구르기(발이 몸통보다 위)는 전처럼 몸·머리 모두로 (등·머리가 바닥에 얹힘)
+            var lp = D.lowestParts(R, T, S)
+            let standingNow = (posture == "stand" || posture == "newborn") && lp.paw <= lp.trunk + 0.01
+            var want: Float
+            if standingNow {
+                want = -min(lp.paw, lp.trunk)
+                var it = 0
+                while it < 3, lp.headV >= 0, -(lp.head + want) > 0.002 {        // 머리 점이 바닥 밑으로 들어간 깊이 (성견 단위)
+                    let deficit = -(lp.head + want)
+                    let hp = D.pos[lp.headV] - D.restAll[J.neck]
+                    let arm = max(0.03, (hp.z * hp.z + hp.y * hp.y).squareRoot())
+                    p.q[J.neck] = p.q[J.neck] * Q.rx(-min(0.6, deficit / arm * 1.15))
+                    let f = D.fkAll(p, growth)
+                    lp = D.lowestParts(f.R, f.T, f.S)
+                    it += 1
+                }
+            } else {
+                want = -min(lp.paw, min(lp.trunk, lp.head))
+            }
             lift += (want - lift) * min(1, dt * 14)
         }
         D.tailRest(&p, growth, lift: lift)

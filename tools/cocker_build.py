@@ -195,11 +195,17 @@ def fur_texture(size=512, seed=17):
     return DB.strand_texture(size, seed, n=4200, r0=.0110, r1=.0065, nc=420, spread=.018, tint=(255, 248, 236), lum0=.80, wave=.04)
 
 
+MOUTH = (0.2135, 0.158, 0.232, 0.022, 0.045)      # 입 가르기 (0.14.37, DB.mouth_box): 입술 선 y · 입꼬리 z · 앞 z · 깊이 · 반너비
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     rng = np.random.default_rng(9)
-    parts = [("body", sdf_body, (-.09, -.005, -.235), (.09, .31, .24), 5800, None),
-             ("jaw", sdf_jaw, (-.03, .188, .13), (.03, .235, .22), 260, ["jaw"]),
+    box = DB.mouth_box(*MOUTH)
+    body_up, jaw_lo = DB.mouth_split(sdf_body, sdf_jaw, box)
+    y_lip, z_c, z_f, dep, wid = MOUTH
+    parts = [("body", body_up, (-.09, -.005, -.235), (.09, .31, .24), 6000, None),
+             ("jaw", jaw_lo, (-wid - .003, y_lip - dep - .003, z_c - .003), (wid + .003, y_lip + .003, z_f + .003), 520, ["jaw"]),
              ("earL", sdf_ear(1), (.025, .125, .085), (.075, .275, .180), 360, ["earL", "head"]),
              ("earR", sdf_ear(-1), (-.075, .125, .085), (-.025, .275, .180), 360, ["earR", "head"])]
     V = []; Nn = []; UV = []; T = []; BI = []; BW = []; FL = []; LG = []; CB = []; PT = []; TZ = []
@@ -219,8 +225,7 @@ def main():
             bi[tl, 0] = IDX["tail1"]; bi[tl, 1] = IDX["root"]
             bw[tl, 0] = k; bw[tl, 1] = 1 - k
         elif name == "jaw":
-            bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = IDX["jaw"]; bi[:, 1] = IDX["head"]
-            k = ss(v[:, 2], .152, .166); bw[:, 0] = k; bw[:, 1] = 1 - k
+            bi, bw = DB.mouth_jaw_weight(v, z_c)
         else:
             e = IDX[bones[0]]
             bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = e; bi[:, 1] = IDX["head"]
@@ -229,6 +234,8 @@ def main():
             k = ss(.252 - v[:, 1], 0, .11) ** 1.3; bw[:, 0] = k; bw[:, 1] = 1 - k
         kind = "body" if bones is None else ("jaw" if name == "jaw" else "ear")
         L, lg, cb = fur_fields(v, n, kind)
+        if name in ("body", "jaw"): L = DB.mouth_fur(v, n, L, y_lip, z_c, wid)          # 0.14.37 입 가르기
+        if name == "body": bag = DB.mouth_fit(DB.mouth_bag(v, n, y_lip, z_c, wid), lambda q: np.minimum(sdf_body(q), sdf_jaw(q)))
         zt = zone(v, n, kind)
         tt = zt[t].mean(1) + rng.normal(0, .18, len(t))
         z = np.clip(np.round(tt), 0, NZ - 1).astype(int)
@@ -247,7 +254,7 @@ def main():
             "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE_S), "nose": list(NOSE_S),
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
-            "noseS": [.0092, .0071, .0064], "eyeR": .0094, "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "fur": "cocker_fur"}
+            "noseS": [.0092, .0071, .0064], "eyeR": .0094, "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "fur": "cocker_fur", **bag}
     js = json.dumps(meta).encode()
     js += b' ' * ((4 - len(js) % 4) % 4)
     with open(os.path.join(OUT, 'cocker.bin'), 'wb') as f:

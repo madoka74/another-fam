@@ -300,7 +300,7 @@ def growth_cat(age_days):
 
 # 0.14.33 아기 얼굴 길이·귀 크기 (Sim.swift BabyShape 와 같음): 얼굴 길이/머리 폭, 귀 높이/머리 폭 — 얼굴이 길거나 귀가 큰 품종도 아기 땐 기준 품종(말티즈·페르시안) 비율에서 시작
 BABY_ADULT = {"dog": (.949, .535), "cocker": (1.141, .478), "dachshund": (1.682, .605),
-              "cat": (.721, .247), "siamese": (1.174, .502), "bengal": (.868, .247)}
+              "cat": (.721, .247), "siamese": (1.174, .502), "bengal": (.861, .247)}
 
 
 def baby_shape(gr, look, cat, head0):
@@ -318,7 +318,9 @@ def baby_shape(gr, look, cat, head0):
 
 def growth(age_days):
     gr = (growth_cat if CAT else growth_dog)(age_days)
-    return baby_shape(gr, LOOK, CAT, (growth_cat if CAT else growth_dog)(0)["scale"][1][0])
+    gr = baby_shape(gr, LOOK, CAT, (growth_cat if CAT else growth_dog)(0)["scale"][1][0])
+    sc = dict(gr["scale"]); sc[2] = sc[1]          # 0.14.37 턱 = 머리 배율 (DogRig.swift Growth.at — 입을 갈라 아래 주둥이가 턱 조각)
+    return {"g": gr["g"], "scale": sc}
 
 
 def fk(rot, root_pos=(0, 0, 0), age=None, rest=None):

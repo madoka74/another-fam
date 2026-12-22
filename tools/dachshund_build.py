@@ -257,14 +257,20 @@ def fur_texture(size=512, seed=41):
     return DB.strand_texture(size, seed, n=18000, r0=.0050, r1=.0034, nc=3600, spread=.0055, tint=(255, 255, 255), lum0=.92)
 
 
+MOUTH = (0.166, 0.147, 0.225, 0.016, 0.035)      # 입 가르기 (0.14.37, DB.mouth_box): 입술 선 y · 입꼬리 z · 앞 z · 깊이 · 반너비
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     rng = np.random.default_rng(37)
     # 0.14.22: 몸 상자 위를 .220 → .250 — 0.14.18 에 머리를 2.8cm 들어 올리며 머리뼈 꼭대기(약 .235)가 상자 밖으로 나가
     # 마칭큐브가 머리 위를 평평하게 잘라 구멍이 났음 (형선님 '머리 안이 비어 보임'). 검사: ios/Spec MeshTests (모든 종 그물 닫힘)
     # 0.14.28: 상자 뒤를 −.270 → −.335 (꼬리가 몸길이의 2/3로 길어짐 — 상자가 꼬리를 자르면 그물에 구멍, MeshTests 가 잡음)
-    parts = [("body", sdf_body, (-.080, -.004, -.335), (.080, .250, .232), 8200, None),
-             ("jaw", sdf_jaw, (-.020, .148, .134), (.020, .186, .212), 220, ["jaw"]),
+    box = DB.mouth_box(*MOUTH)
+    body_up, jaw_lo = DB.mouth_split(sdf_body, sdf_jaw, box)
+    y_lip, z_c, z_f, dep, wid = MOUTH
+    parts = [("body", body_up, (-.080, -.004, -.335), (.080, .250, .232), 8400, None),
+             ("jaw", jaw_lo, (-wid - .003, y_lip - dep - .003, z_c - .003), (wid + .003, y_lip + .003, z_f + .003), 440, ["jaw"]),
              ("earL", sdf_ear(1), (.014, .124, .088), (.050, .222, .154), 340, ["earL", "head"]),
              ("earR", sdf_ear(-1), (-.050, .124, .088), (-.014, .222, .154), 340, ["earR", "head"])]
     V = []; Nn = []; UV = []; T = []; BI = []; BW = []; FL = []; LG = []; CB = []; PT = []; TZ = []
@@ -286,9 +292,9 @@ def main():
             bi[tl] = np.take_along_axis(bi_t, o, 1); w4 = np.take_along_axis(bw_t, o, 1)
             bw[tl] = w4 / (w4.sum(1, keepdims=True) + 1e-12)
             bi, bw = redistribute(bi, bw, [jidx(n) for n in SPINE], v[:, 2], [rest_of(n)[2] for n in SPINE])
+            bi, bw = DB.smooth_leg_weights(v, t, bi, bw)          # 0.14.36 다리 관절을 둥글게 (DB.smooth_leg_weights)
         elif name == "jaw":
-            bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = IDX["jaw"]; bi[:, 1] = IDX["head"]
-            k = ss(v[:, 2], .152, .164); bw[:, 0] = k; bw[:, 1] = 1 - k
+            bi, bw = DB.mouth_jaw_weight(v, z_c)
         else:
             e = IDX[bones[0]]
             bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = e; bi[:, 1] = IDX["head"]
@@ -298,6 +304,8 @@ def main():
             bi, bw = redistribute(bi, bw, [jidx(e), jidx(e + "2"), jidx(e + "3")], v[:, 1], EAR_Y)
         kind = "body" if bones is None else ("jaw" if name == "jaw" else "ear")
         L, lg, cb = fur_fields(v, n, kind)
+        if name in ("body", "jaw"): L = DB.mouth_fur(v, n, L, y_lip, z_c, wid)          # 0.14.37 입 가르기
+        if name == "body": bag = DB.mouth_fit(DB.mouth_bag(v, n, y_lip, z_c, wid), lambda q: np.minimum(sdf_body(q), sdf_jaw(q)))
         tt = np.clip(tan(v, n, kind)[t].mean(1), 0, 1) * (NLEV - 1)
         z = np.minimum(NLEV - 1, np.floor(tt + rng.random(len(t))).astype(int))
         V.append(v[src]); Nn.append(n[src]); UV.append(uv + pi * .37); T.append(t2 + off); TZ.append(z)
@@ -317,7 +325,7 @@ def main():
             "extra": [{kk: (list(map(float, vv)) if isinstance(vv, (tuple, list, np.ndarray)) else vv) for kk, vv in e.items()} for e in EXTRA], "eyeR": EYE_R, "nose": list(NOSE),
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
             "noseS": [.0072, .0056, .0054], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones,
-            "mouth": [0, .1680, .1880], "mouthS": [.0088, .0040, .0150], "tongue": [0, .1715, .1880], "tongueS": [.0056, .0022, .0125],
+            **bag,
             "fur": "dachshund_fur",
             # 빛깔 값 (0.14.16 DogPaint — 앱이 있으면 씀): 구역 빛깔(새끼도 같은 블랙 앤 탄), 털 뿌리 그늘
             "zoneRGB": [list(c) for c in ZONE_RGB], "zoneRGBYoung": [list(c) for c in ZONE_RGB], "rootK": .85,

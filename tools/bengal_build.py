@@ -44,14 +44,16 @@ LV_D = [0.0, .14, .27, .39, .50, .62, .75, .87, 1.0]
 # 0.14.24 (형선님: 무늬가 노랑에 가까움 → 고동색에 가깝게 더 진하게): 바탕은 노랑이 아닌 따뜻한 금빛·호박빛, 로제트 속은 고동색, 테는 검은 고동색
 # 0.14.28 (형선님 12/19 기준): 바탕은 따뜻한 황금빛 갈색(배 쪽으로 크림), 로제트는 두 톤 — 진한 갈색~검정 테두리 안을
 # 바탕보다 살짝 진한 적갈색으로 채움 (전엔 속이 짙은 고동색(0.40)이라 테와 섞여 검은 얼룩으로 보였음)
-LV_RGB = [(0.92, 0.85, 0.71), (0.87, 0.76, 0.57), (0.79, 0.61, 0.39), (0.75, 0.55, 0.33), (0.69, 0.48, 0.27),
-          (0.58, 0.32, 0.14), (0.30, 0.18, 0.10), (0.17, 0.105, 0.060), (0.095, 0.062, 0.042)]
+# 0.14.37 (형선님 12/22 '사진과 색이 전혀 다름' — 기기에서 바랜 겨자·황토빛): 사진(57217bef·0146·e79a)의 바탕은 또렷한 주황빛 금색 →
+# 금빛·주황 단계의 채도를 올림 (흰 크림·무늬 빛은 그대로)
+LV_RGB = [(0.93, 0.86, 0.72), (0.89, 0.74, 0.50), (0.84, 0.58, 0.30), (0.80, 0.52, 0.25), (0.74, 0.44, 0.19),
+          (0.58, 0.30, 0.12), (0.30, 0.17, 0.09), (0.17, 0.100, 0.055), (0.095, 0.060, 0.040)]
 # 새끼(퍼지 시기): 바탕이 옅은 잿빛 베이지, 무늬도 흐린 잿밤색 (자라며 또렷해짐 — 앱이 나이에 맞춰 섞음)
 # 0.14.33 (형선님: 벵갈이 고양이가 아니라 호랑이 같음): 6주 아기(은비 42일)는 섞임 3/4 이 새끼 빛깔인데, 잿빛 베이지 바탕에 짙은 줄이라
 # 흰 호랑이처럼 보였음. 사진 속 벵갈 새끼·다 자란 벵갈 모두 황금빛 바탕 → 새끼도 다 자란 빛깔과 같은 황금빛에서 바탕은 크림 쪽으로 1/4,
 # 무늬는 바탕 쪽으로 1/3 옅게 (무늬가 자라며 또렷해지는 것만 남김)
-LV_RGB_YOUNG = [(0.93, 0.86, 0.73), (0.89, 0.8, 0.63), (0.83, 0.68, 0.49), (0.8, 0.64, 0.45), (0.75, 0.58, 0.4),
-                (0.66, 0.44, 0.26), (0.47, 0.35, 0.23), (0.39, 0.3, 0.2), (0.34, 0.27, 0.19)]
+# 0.14.37: 새끼도 다 자란 빛깔에 가깝게 — 바탕 3/4·무늬 2/3 만큼 다 자란 빛깔 (전엔 바랜 베이지라 기기에서 분홍빛 도는 흐린 겨자색으로 보였음)
+LV_RGB_YOUNG = [tuple(round(a + (b - a) * (.75 if k < 5 else .67), 3) for a, b in zip((0.93, 0.87, 0.76), LV_RGB[k])) for k in range(9)]
 NZ = len(LV_D)
 G_CUTS = [.135, .385]                                              # 바탕 경계 둘: 흰 크림(사다리 0) · 금빛(2) · 짙은 주황(4) — 등고선마다 점이 늘어 셋만 씀
 G_ZONE = np.array([0, 2, 4])
@@ -595,12 +597,18 @@ def lmax_fn(p):
     return L
 
 
+MOUTH = (0.189, 0.131, 0.18, 0.019, 0.038)      # 입 가르기 (0.14.37, DB.mouth_box): 입술 선 y · 입꼬리 z · 앞 z · 깊이 · 반너비
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     ez = brighten_eye_pos()
     print('눈 앞 얼굴 면 z', round(float(ez), 4), '→ 눈 가운데 z', EYE[2], '(면에서', round(float(ez - EYE[2]) * 1000, 1), 'mm 안)')
-    parts = [("body", sdf_body, (-.085, -.004, -.285), (.085, .262, .190), 5000, None),
-             ("jaw", sdf_jaw, (-.022, .174, .118), (.022, .204, .172), 200, ["jaw"]),
+    box = DB.mouth_box(*MOUTH)
+    body_up, jaw_lo = DB.mouth_split(sdf_body, sdf_jaw, box)
+    y_lip, z_c, z_f, dep, wid = MOUTH
+    parts = [("body", body_up, (-.085, -.004, -.285), (.085, .262, .190), 5200, None),
+             ("jaw", jaw_lo, (-wid - .003, y_lip - dep - .003, z_c - .003), (wid + .003, y_lip + .003, z_f + .003), 420, ["jaw"]),
              ("earL", sdf_ear(1), (.004, .214, .088), (.070, .276, .126), 260, ["earL", "head"]),
              ("earR", sdf_ear(-1), (-.070, .214, .088), (-.004, .276, .126), 260, ["earR", "head"])]
     V = []; Nn = []; UV = []; T = []; BI = []; BW = []; FL = []; LG = []; CB = []; PT = []; TZ = []
@@ -656,14 +664,16 @@ def main():
             o = np.argsort(-bw_t, 1)[:, :4]
             bi[tl] = np.take_along_axis(bi_t, o, 1); w4 = np.take_along_axis(bw_t, o, 1)
             bw[tl] = w4 / (w4.sum(1, keepdims=True) + 1e-12)
+            bi, bw = DB.smooth_leg_weights(v, t, bi, bw)          # 0.14.36 다리 관절을 둥글게 (DB.smooth_leg_weights)
         elif name == "jaw":
-            bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = IDX["jaw"]; bi[:, 1] = IDX["head"]
-            k = ss(v[:, 2], fz(.137), fz(.147)); bw[:, 0] = k; bw[:, 1] = 1 - k
+            bi, bw = DB.mouth_jaw_weight(v, z_c)
         else:
             e = IDX[bones[0]]
             bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = e; bi[:, 1] = IDX["head"]
             k = ss(v[:, 1], .231, .245); bw[:, 0] = k; bw[:, 1] = 1 - k
         L, lg, cb = fur_fields(v, n, kind)
+        if name in ("body", "jaw"): L = DB.mouth_fur(v, n, L, y_lip, z_c, wid)          # 0.14.37 입 가르기
+        if name == "body": bag = DB.mouth_fit(DB.mouth_bag(v, n, y_lip, z_c, wid), lambda q: np.minimum(sdf_body(q), sdf_jaw(q)))
         V.append(v[src]); Nn.append(n[src]); UV.append(uv + pi * .37); T.append(t2 + off); TZ.append(z)
         BI.append(bi[src]); BW.append(bw[src]); FL.append(L[src]); LG.append(lg[src]); CB.append(cb[src]); PT.append(np.full(len(src), pi))
         off += len(src)
@@ -679,7 +689,7 @@ def main():
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE), "eyeR": EYE_R, "nose": list(NOSE),
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
             "noseS": [.0064, .0042, .0034], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones,
-            "mouth": [0, .1935, float(fz(.1480))], "mouthS": [.0072, .0026, .0072], "tongue": [0, .1950, float(fz(.1480))], "tongueS": [.0044, .0016, .0060],
+            **bag,
             "fur": "bengal_fur",
             # 빛깔·얼굴 값: 구역 빛깔(다 자란·새끼), 털 뿌리 그늘, 눈(연두·금빛 / 새끼 푸른 잿빛)·코(벽돌빛) 빛깔, 눈 꼴·기울기
             "zoneRGB": [list(c) for c in LV_RGB], "zoneRGBYoung": [list(c) for c in LV_RGB_YOUNG], "rootK": .84,

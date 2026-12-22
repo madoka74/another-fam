@@ -462,6 +462,12 @@ final class DogSkin {
         mouth.position = D.mouthP - hr
         mouth.scale = D.mouthS
         headPivot.addChild(mouth)
+        if let lo = D.mouthLow {
+            let floor = ModelEntity(mesh: .generateSphere(radius: 1), materials: [mm])
+            floor.position = lo.p - jr
+            floor.scale = lo.s
+            jawPivot.addChild(floor)
+        }
         var tm = PhysicallyBasedMaterial()
         tm.baseColor = .init(tint: DogSkin.color(SIMD3<Float>(0.92, 0.50, 0.55)))
         tm.roughness = .init(floatLiteral: 0.35)

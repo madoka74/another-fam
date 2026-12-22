@@ -233,11 +233,17 @@ def fur_texture(size=512, seed=11):
     return DB.strand_texture(size, seed, n=7000, r0=.0080, r1=.0045, nc=700, spread=.014, tint=(255, 252, 247), lum0=.86)
 
 
+MOUTH = (0.189, 0.145, 0.19, 0.017, 0.04)      # 입 가르기 (0.14.37, DB.mouth_box): 입술 선 y · 입꼬리 z · 앞 z · 깊이 · 반너비
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     rng = np.random.default_rng(5)
-    parts = [("body", sdf_body, (-.105, -.005, -.290), (.105, .275, .200), 6200, None),
-             ("jaw", sdf_jaw, (-.025, .172, .125), (.025, .205, .172), 200, ["jaw"]),
+    box = DB.mouth_box(*MOUTH)
+    body_up, jaw_lo = DB.mouth_split(sdf_body, sdf_jaw, box)
+    y_lip, z_c, z_f, dep, wid = MOUTH
+    parts = [("body", body_up, (-.105, -.005, -.290), (.105, .275, .200), 6400, None),
+             ("jaw", jaw_lo, (-wid - .003, y_lip - dep - .003, z_c - .003), (wid + .003, y_lip + .003, z_f + .003), 420, ["jaw"]),
              ("earL", sdf_ear(1), (.010, .225, .100), (.075, .290, .150), 260, ["earL", "head"]),
              ("earR", sdf_ear(-1), (-.075, .225, .100), (-.010, .290, .150), 260, ["earR", "head"])]
     V = []; Nn = []; UV = []; T = []; BI = []; BW = []; FL = []; LG = []; CB = []; PT = []; TZ = []
@@ -249,14 +255,15 @@ def main():
             allowed = [i for i, nm in enumerate(NAMES) if nm not in ("jaw", "earL", "earR")]
             bi, bw = weights(v, allowed)
         elif name == "jaw":
-            bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = IDX["jaw"]; bi[:, 1] = IDX["head"]
-            k = ss(v[:, 2], .138, .148); bw[:, 0] = k; bw[:, 1] = 1 - k
+            bi, bw = DB.mouth_jaw_weight(v, z_c)
         else:
             e = IDX[bones[0]]
             bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = e; bi[:, 1] = IDX["head"]
             k = ss(v[:, 1], .240, .252); bw[:, 0] = k; bw[:, 1] = 1 - k
         kind = "body" if bones is None else ("jaw" if name == "jaw" else "ear")
         L, lg, cb = fur_fields(v, n, kind)
+        if name in ("body", "jaw"): L = DB.mouth_fur(v, n, L, y_lip, z_c, wid)          # 0.14.37 입 가르기
+        if name == "body": bag = DB.mouth_fit(DB.mouth_bag(v, n, y_lip, z_c, wid), lambda q: np.minimum(sdf_body(q), sdf_jaw(q)))
         tip = tipping(v, n, kind)
         # 삼각형 구역: 꼭짓점 물듦 평균 + 무작위 (경계가 줄무늬로 보이지 않고 섞이게)
         tt = tip[t].mean(1) + rng.normal(0, .14, len(t))
@@ -280,7 +287,7 @@ def main():
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE), "eyeR": EYE_R, "nose": list(NOSE),
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
             "noseS": [.0068, .0045, .0036], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones,
-            "mouth": [0, .1918, .1500], "mouthS": [.0080, .0030, .0080], "tongue": [0, .1940, .1495], "tongueS": [.0048, .0018, .0070],
+            **bag,
             "fur": "cat_fur"}
     js = json.dumps(meta).encode()
     js += b' ' * ((4 - len(js) % 4) % 4)

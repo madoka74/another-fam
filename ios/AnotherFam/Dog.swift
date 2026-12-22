@@ -1999,7 +1999,27 @@ final class Dog {
     /// 물기 (0.10.13): 먼저 입이 물건 바로 위에 오도록 걸어서 자리를 맞추고(몸이 물건과 겹치지 않게) 고개를 숙여 입을 물건까지
     /// 내린 뒤 물음. 물건은 순간이동 없이 입으로 0.15초에 걸쳐 들어옴.
     /// 0.10.12 까지: 몸 가운데가 10cm 남짓 거리에 오면 고개 숙이는 동작과 함께 물건이 입으로 휙 옮겨 붙었음
+    /// 입 크기 (0.14.37): 몸 파일의 입 가른 면(입천장 덩어리 mouthP·mouthS)에서 — 턱 관절에서 입 앞끝까지 길이, 입술 선 높이 (지금 크기, m)
+    private var mouthLenW: Float { let D = anim.D; return max(0.01, (D.mouthP.z + D.mouthS.z + 0.0016) - D.rest[J.jaw].z) * skin.S[J.head].z * g }
+    private var lipYW: Float { let D = anim.D; return ((D.mouthP.y - D.mouthS.y * 0.5) - D.rest[J.jaw].y) * skin.S[J.head].y * g }
+    /// 입에 물 수 있는 크기인지 (0.14.37, 형선님 12/22 5번 '얼굴 앞에 장난감이 달려 있음'): 턱을 가장 크게(0.95 rad) 벌렸을 때 위·아래 이 사이에
+    /// 물건 뒤쪽이 들어갈 만큼. 아기 고양이·강아지(입 길이 2cm 남짓)는 테니스공(지름 5.4cm)을 물지 못해, 물면 공이 입 앞에 매달린 꼴이 됐음 —
+    /// 실제 아기·고양이도 큰 공은 물지 않고 코·앞발로 밂. 인형(늘어뜨림)·원반(가장자리를 묾)은 크기와 상관없이 묾
+    func fitsMouth(_ p: Prop) -> Bool {
+        p.base == "blanky" || p.biteOff > 0 || 0.85 * p.biteThick * 0.5 <= mouthLenW * sin(0.475) * 1.4
+    }
+
     private func pickUp(_ p: Prop) {
+        if !fitsMouth(p) {
+            // 입보다 큰 것: 물지 않고 코로 툭 밀고 그만 (부른 쪽은 문 것이 없으니 다음 일로 넘어감)
+            var d = p.pos - pos; d.y = 0
+            let dir = simd_length(d) > 1e-3 ? simd_normalize(d) : fwd
+            if anim.D.clips["nose_push"]?.mask == true { anim.overlay("nose_push") } else { anim.play("nose_push", then: "stand") }
+            p.setVelocity(dir * Float.random(in: 0.35...0.7, using: &Rng.g) + SIMD3<Float>(0, 0.05, 0))
+            pet.fun = min(1, pet.fun + 0.03)
+            pickTarget = nil
+            return
+        }
         pickTarget = p
         pickStarted = false
         pickAt = s.now + 99
@@ -2387,8 +2407,11 @@ final class Dog {
     /// 이 장난감을 얼마나 좋아하나 (대략 0~1)
     func toyInterest(_ p: Prop) -> Float {
         let b: Float
-        if cat { b = p.item == "frisbee" ? 0.15 : (p.base == "ball" ? 0.5 : 0.4) }       // 고양이: 굴러가는 작은 것엔 반응, 원반은 거의 안 봄
-        else { b = by(breed.retrieve, 0.95, p.item == "frisbee" ? 0.45 : 0.6) }           // 코카(물어 오기 1): 사냥·회수견 — 쫓아가 물어 옴 · 말티즈(0): 공은 좋아하나 코카보다 덜
+        // 0.14.37 (형선님 12/22 '가까이서 장난감을 10번은 주고 던졌는데 거의 반응을 안 함 — 한낮이라 체력도 좋을 텐데'): 전 값으로 셈하면
+        // 기운 찬 강아지가 던진 공을 쫓을 확률 약 40%, 아기 고양이 약 28%, 그냥 내려놓은 장난감은 17~25% — 실제 어린 강아지·고양이는 눈앞에 던진
+        // 공을 대부분 쫓음. 바탕 값을 올리고(고양이 공 .5 → .8, 강아지 .6 → .85), 기운이 반만 있어도 크게 줄지 않게(0.3+0.7e → 0.5+0.5e)
+        if cat { b = p.item == "frisbee" ? 0.3 : (p.base == "ball" ? 0.8 : 0.65) }       // 고양이: 굴러가는 작은 것엔 잘 반응, 원반은 덜
+        else { b = by(breed.retrieve, 1.0, p.item == "frisbee" ? 0.65 : 0.85) }           // 코카(물어 오기 1): 사냥·회수견 — 쫓아가 물어 옴 · 말티즈(0): 공은 좋아하나 코카보다 덜
         let ageK: Float
         switch stage {
         case .social: ageK = 0.9
@@ -2399,12 +2422,13 @@ final class Dog {
         case .senior: ageK = 0.4
         default: ageK = 0
         }
-        return b * ageK * (0.3 + 0.7 * pet.energy) * (1.25 - 0.5 * pet.fun) * (0.75 + 0.35 * pet.mood)
+        return b * ageK * (0.5 + 0.5 * pet.energy) * (1.25 - 0.4 * pet.fun) * (0.8 + 0.3 * pet.mood)
     }
 
     /// 지금 하던 일을 두고 장난감에 마음을 줄 수 있나 (자거나 먹거나 안겨 있거나 재주·쓰다듬기 중이면 아님)
     private var toyFree: Bool {
-        canPlay && act != .petted && act != .greet && s.explorePid != pid && !(act == .fetch && target != nil)
+        // 0.14.37: 반기는 중(greet)에도 — 사람이 가까이 오면 대부분 반기러 오는데, 전엔 그동안 던진 장난감을 아예 보지 않았음 ('가까이서 줘도 반응 없음')
+        canPlay && act != .petted && s.explorePid != pid && !(act == .fetch && target != nil)
     }
 
     /// 사람이 장난감을 집어 듦
@@ -2453,7 +2477,7 @@ final class Dog {
         let d = simd_distance(SIMD2<Float>(p.pos.x, p.pos.z), xz)
         let R: Float = (cat ? 2.5 : 3.5) * (watched ? 1.6 : 1)
         guard d < R, canReach(p) else { return }
-        let k = min(0.95, toyInterest(p) * (watched ? 1.4 : 0.9) * (thrown ? 1 : 0.6) * (1 - 0.5 * d / R))
+        let k = min(0.95, toyInterest(p) * (watched ? 1.5 : 1.15) * (thrown ? 1 : 0.7) * (1 - 0.4 * d / R))
         let r = Float.random(in: 0...1, using: &Rng.g)
         dbg("장난감 떨어짐 \(String(format: "%.1f", d))m: \(r < k ? "쫓음" : (r < k * 2.2 ? "봄" : "무시")) (\(Int(k * 100))%)")
         if r < k, s.claim(p, pid) {
@@ -3071,29 +3095,38 @@ final class Dog {
         // 0.14.36 (형선님 12/21 7번 '물 때 물건 크기만큼 입이 벌어지게, 물건이 입을 대신하거나 입에 붙어 있지 않게'): 무는 물건 두께만큼 턱을 벌림 —
         // 이 사이 거리(아래턱 무는 자리까지 길이 × 벌린 각)가 두께의 90% 가 되게, 하품만큼(0.85 rad)까지. 전엔 무엇을 물든 늘 0.24 rad(14°)라 공(지름 5.4cm)이
         // 입보다 커서 공이 입 자리를 덮었음. 물러 가는 동안(물기 동작)은 그보다 조금 더 벌림
-        let biteL = 0.04 * skin.S[J.jaw].z * g
-        func jawFor(_ p: Prop) -> Float { min(0.85, max(0.1, p.biteThick * 0.9 / max(0.01, biteL))) }
+        // 0.14.37 (형선님 12/22 5번 '물었을 때 위턱이 물건 위로 오게 · 원반은 가로로'): 입을 갈라 만든 몸 파일(위 조각 = 머리, 아래 조각 = 턱)의
+        // 입 길이(mouthLenW)·입술 선(lipYW)으로 — 물건이 위·아래 턱 사이에 끼도록 벌릴 각을 정하고, 실제로 벌어진 턱 사이 가운데 선을 따라 둠.
+        // 공처럼 둥근 것: 두 턱에 15% 눌려 닿는 자리(입 안 70% 깊이를 목표로, 입보다 크면 앞으로) · 길쭉한 것: 가로로 · 원반: 가장자리를
+        // 입 안 55% 깊이로 물고 원반 면은 두 턱 사이 가운데 면을 따라 가로로. 전엔 무엇이든 아래턱 한 점 앞 + 두께의 1/4 앞에 두어
+        // 공이 코 앞에 걸렸고, 원반은 세로로 세워 아래로 늘어뜨렸음
+        let Lm = mouthLenW
+        func gapAngle(_ thick: Float, _ dc: Float) -> Float { 2 * asin(min(0.999, 0.85 * thick * 0.5 / max(0.005, dc))) }
+        func jawFor(_ p: Prop) -> Float { min(0.95, max(0.12, gapAngle(p.biteThick, Lm * (p.biteOff > 0 ? 0.55 : 0.7)))) }
         if let c = carry { anim.jawOpen = max(0, jawFor(c) - 0.24) }
         else if let t = pickTarget, pickStarted { anim.jawOpen = max(0, jawFor(t) + 0.1 - 0.38) }
         else if act == .tug && phase >= 1, let t = target { anim.jawOpen = max(0, jawFor(t) - 0.22) }
         else { anim.jawOpen = 0 }
         if let c = carry {
             let hq = headRotWorld
-            let hf = hq.act(SIMD3<Float>(0, 0, 1))
-            // 위아래 이 사이 한가운데에 물림: 아래턱 무는 자리와, 턱을 다문 때의 같은 자리(= 윗니) 가운데. 전엔 아래턱 한 점(입 자리)에 물건 가운데를 둬
-            // 물건 반이 아래턱·주둥이 속에 들었음
-            let open = 0.24 + anim.jawOpen
-            let jR = skin.R[J.jaw] * simd_float3x3(Q.rx(-open))
-            let upL: SIMD3<Float> = skin.T[J.jaw] + jR * (skin.S[J.jaw] * SIMD3<Float>(0, 0.004, 0.04))
-            let upper = entity.convert(position: upL, to: entity.parent)
-            let mid = (mouthWorld + upper) * 0.5
-            var at = mid + hf * (c.biteThick * 0.25) - SIMD3<Float>(0, c.base == "blanky" ? 0.03 : 0, 0)
-            var ori = c.base == "blanky" ? hq * Q.rz(.pi / 2) : hq * Q.ry(.pi / 2)
+            let fwdH = hq.act(SIMD3<Float>(0, 0, 1)), upH = hq.act(SIMD3<Float>(0, 1, 0))
+            let jq = entity.orientation(relativeTo: nil) * simd_quatf(skin.R[J.jaw])
+            let low = jq.act(SIMD3<Float>(0, 0, 1))
+            let th = max(0.05, acos(min(1, max(-1, simd_dot(fwdH, low)))))          // 지금 실제로 벌어진 각
+            let bis = simd_normalize(fwdH + low)
+            let tilt = simd_quatf(from: fwdH, to: bis)
+            let apex = entity.convert(position: skin.T[J.jaw], to: entity.parent) + upH * lipYW
+            var at: SIMD3<Float>
+            var ori: simd_quatf
             if c.biteOff > 0 {
-                // 원반 (0.13.10): 가장자리를 물어 세워 듦 — 원반 면이 고개 앞뒤·위아래로 서고, 가운데는 입 앞 아래쪽에 처짐
-                let down = hq.act(SIMD3<Float>(0, -1, 0))
-                at = mouthWorld + hf * (c.biteOff * 0.62) + down * (c.biteOff * 0.78)
-                ori = hq * Q.rz(.pi / 2)
+                at = apex + bis * (Lm * 0.55 + c.biteOff)
+                ori = tilt * hq
+            } else {
+                let r = c.biteThick * 0.5
+                let tang = 0.85 * r / max(0.05, sin(th * 0.5))
+                let tip = Lm * cos(th * 0.5) + max(0, (0.85 * r) * (0.85 * r) - (Lm * sin(th * 0.5)) * (Lm * sin(th * 0.5))).squareRoot()
+                at = apex + bis * min(tang, tip) - SIMD3<Float>(0, c.base == "blanky" ? 0.03 : 0, 0)
+                ori = c.base == "blanky" ? tilt * hq * Q.rz(.pi / 2) : tilt * hq * Q.ry(.pi / 2)
             }
             if carryBlend < 1 { carryBlend = min(1, carryBlend + dt / 0.15); at = carryFrom + (at - carryFrom) * carryBlend }   // 입으로 들어오는 0.15초
             c.entity.setPosition(at, relativeTo: nil)
@@ -10508,6 +10541,10 @@ extension Dog {
                 }
                 for f in faces {
                     let d = q - f.center
+                    // 0.14.37 (기기 기록 375, 깨몽 '앞발 면 속 39cm' — 계단·가구로 뛰어오르기 전 바닥에 선 때): 오르는 면(가구 윗면)은 판일 뿐 덩어리가 아님 —
+                    // 윗면 사각형이 뛰기 전 선 자리 위까지 걸쳐(가구 앞 턱·스캔한 면이 조금 넓음) 바닥에 선 발이 '윗면 37cm 아래'로 셈됐음.
+                    // 윗면보다 6cm(몸 크기 비례) 넘게 아래인 점은 그 면 '밑'(탁자 밑과 같음)이지 속이 아님
+                    guard q.y > f.center.y - 0.06 * max(0.5, g) else { continue }
                     if abs(simd_dot(d, f.ax)) < f.half.x && abs(simd_dot(d, f.az)) < f.half.y { y = max(y, f.center.y) }
                 }
                 return y

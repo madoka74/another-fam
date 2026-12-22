@@ -258,12 +258,17 @@ def pointness(v, n, part):
     - 몸: 따뜻한 베이지~연갈색, 등·엉덩이·허벅지가 조금 더 진함. 반점·줄무늬 없음"""
     x, y, z = v[:, 0], v[:, 1], v[:, 2]
     if part == "ear":
-        return .93 + .07 * ss(y, .246, .262)
-    if part == "jaw":
-        return np.full(len(v), .97)                          # 턱도 마스크
-    # 얼굴 마스크: 얼굴 앞 둥근 영역 — 가운데(코 뒤)에서 눈 바깥·미간 위까지 꽉 짙고 가장자리 1cm 남짓에서 섞임
+        return .82 + .18 * ss(y, .246, .272)                 # 0.14.37 귀 밑은 조금 옅게, 끝으로 짙게 (새끼 귀는 끝만 잿빛)
+    # 얼굴 마스크 (0.14.37, 형선님 12/22 '사진과 색·그라데이션이 전혀 다름'): 꽉 찬 한 빛깔 가면 → 코·주둥이에서 가장 짙고(1) 눈 둘레·미간으로
+    # 갈수록 옅어지는(0.66) 그라데이션. 다 자란 빛깔 사다리에선 0.66 도 짙은 갈색이라 어른은 전처럼 또렷한 가면이고, 새끼 사다리에선 0.66 이
+    # 옅은 잿빛이라 6주 새끼(사진 3201a0c0·cb8ba4b0)처럼 코·주둥이만 짙고 얼굴은 크림빛. 전엔 가면 전체가 같은 짙음(.97)이라 새끼도 얼굴이
+    # 통째로 짙은 밤색 덩어리였음
     e = np.linalg.norm((v - np.array([0, .2170, .1420])) * np.array([.92, .98, .78]), axis=1)   # 0.14.36 주둥이와 함께 낮게
-    m = 1 - ss(e, .0205, .0325)
+    en = np.linalg.norm((v - np.array([0, .2105, .1480])) * np.array([1, 1.1, .9]), axis=1)    # 코·주둥이 가운데
+    core = 1 - ss(en, .007, .026)
+    if part == "jaw":
+        return np.clip(np.maximum(.66 + .2 * core, core), 0, 1)                     # 턱: 주둥이와 같은 그라데이션
+    m = np.maximum(.66 * (1 - ss(e, .0200, .0340)), core)
     m *= ss(z, .100, .118)                                  # 뒤(정수리·뺨 바깥)로는 사라짐
     # 다리: 앞다리 팔꿈치(약 .094) 아래, 뒷다리 뒷무릎(약 .106) 아래부터 진해지고 위로 부드럽게 번짐
     leg = (np.abs(x) > .012)
@@ -300,11 +305,17 @@ def fur_texture(size=512, seed=23):
     return DB.strand_texture(size, seed, n=22000, r0=.0040, r1=.0028, nc=5000, spread=.0045, tint=(255, 253, 249), lum0=.93)
 
 
+MOUTH = (.2075, .121, .165, .018, .035)      # 입 가르기 (0.14.37, DB.mouth_box): 입술 선 y · 입꼬리 z · 앞 z · 깊이 · 반너비
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     rng = np.random.default_rng(31)
-    parts = [("body", sdf_body, (-.085, -.004, -.272), (.085, .262, .176), 6400, None),
-             ("jaw", sdf_jaw, (-.020, .188, .110), (.020, .216, .162), 200, ["jaw"]),
+    box = DB.mouth_box(*MOUTH)
+    body_up, jaw_lo = DB.mouth_split(sdf_body, sdf_jaw, box)
+    y_lip, z_c, z_f, dep, wid = MOUTH
+    parts = [("body", body_up, (-.085, -.004, -.272), (.085, .262, .176), 6600, None),
+             ("jaw", jaw_lo, (-wid - .003, y_lip - dep - .003, z_c - .003), (wid + .003, y_lip + .003, z_f + .003), 420, ["jaw"]),
              ("earL", sdf_ear(1), (.000, .212, .074), (.068, .298, .112), 420, ["earL", "head"]),
              ("earR", sdf_ear(-1), (-.068, .212, .074), (-.000, .298, .112), 420, ["earR", "head"])]
     V = []; Nn = []; UV = []; T = []; BI = []; BW = []; FL = []; LG = []; CB = []; PT = []; TZ = []
@@ -327,15 +338,17 @@ def main():
             o = np.argsort(-bw_t, 1)[:, :4]
             bi[tl] = np.take_along_axis(bi_t, o, 1); w4 = np.take_along_axis(bw_t, o, 1)
             bw[tl] = w4 / (w4.sum(1, keepdims=True) + 1e-12)
+            bi, bw = DB.smooth_leg_weights(v, t, bi, bw)          # 0.14.36 다리 관절을 둥글게 (DB.smooth_leg_weights)
         elif name == "jaw":
-            bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = IDX["jaw"]; bi[:, 1] = IDX["head"]
-            k = ss(v[:, 2], .126, .136); bw[:, 0] = k; bw[:, 1] = 1 - k
+            bi, bw = DB.mouth_jaw_weight(v, z_c)
         else:
             e = IDX[bones[0]]
             bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = e; bi[:, 1] = IDX["head"]
             k = ear_weight(v, 1 if name == "earL" else -1); bw[:, 0] = k; bw[:, 1] = 1 - k
         kind = "body" if bones is None else ("jaw" if name == "jaw" else "ear")
         L, lg, cb = fur_fields(v, n, kind)
+        if name in ("body", "jaw"): L = DB.mouth_fur(v, n, L, y_lip, z_c, wid)          # 0.14.37 입 가르기
+        if name == "body": bag = DB.mouth_fit(DB.mouth_bag(v, n, y_lip, z_c, wid), lambda q: np.minimum(sdf_body(q), sdf_jaw(q)))
         pt = pointness(v, n, kind)
         br = brightest(v, n, kind)
         # 구역 (0.14.18): 삼각형 짙음 = 꼭짓점 평균 → 사다리 여덟 단계 사이에서 무작위로 섞어 고름(디더링) — 평균 빛깔이 짙음을 그대로 따라감.
@@ -366,7 +379,7 @@ def main():
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE), "eyeR": EYE_R, "nose": list(NOSE),
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
             "noseS": [.0062, .0042, .0034], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones,
-            "mouth": [0, .2032, .1365], "mouthS": [.0060, .0026, .0074], "tongue": [0, .2047, .1365], "tongueS": [.0040, .0016, .0068],
+            **bag,
             "fur": "siamese_fur",
             # 0.14.16 빛깔·얼굴 값 (앱이 있으면 쓰고 없으면 종류 기본값): 구역 빛깔(다 자란·새끼), 털 뿌리 그늘, 눈·코 빛깔, 눈 꼴·기울기
             "zoneRGB": [list(c) for c in ZONE_RGB], "zoneRGBYoung": [list(c) for c in ZONE_RGB_YOUNG], "rootK": .86,

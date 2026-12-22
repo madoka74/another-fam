@@ -58,10 +58,18 @@ struct Growth: Sendable {
     }
 
     /// look: 품종 모양 ("dog" 말티즈 · "cocker" 코카스패니얼 · "cat"). 코카스패니얼은 말티즈 뼈대 크기로 빚어 품종 크기(1.55배)를 곱함
+    /// 0.14.37: 턱(묶음 2)은 머리와 같은 배율 — 입을 입술 선에서 갈라 아래 주둥이 전체가 턱 조각이 되어(tools/dog_build.py mouth_split),
+    /// 턱만 짧고 작게 줄이면(아기 주둥이 muz) 다문 입에서 턱 조각이 위 주둥이보다 짧고 낮아 입천장이 드러났음
     static func at(_ age: Float, _ k: Kind = .dog, look: String = "") -> Growth {
+        var r = atRaw(age, k, look: look)
+        r.scale[2] = r.scale[1]
+        return r
+    }
+
+    private static func atRaw(_ age: Float, _ k: Kind = .dog, look: String = "") -> Growth {
         if k == .cat { var c = cat(age); c.baby(look, cat: true, head0: cat(0).scale[1].x); return c }
         if look == "cocker" { return cocker(age) }
-        if look == "dachshund" { var d = at(age, .dog); d.g *= dachshundSize; d.baby(look, cat: false, head0: at(0, .dog).scale[1].x); return d }
+        if look == "dachshund" { var d = atRaw(age, .dog); d.g *= dachshundSize; d.baby(look, cat: false, head0: atRaw(0, .dog).scale[1].x); return d }
         let a = max(0, age)
         let g = Q.interp(a, [0, 14, 28, 56, 90, 180, 300, 365], [0.30, 0.36, 0.42, 0.52, 0.64, 0.86, 0.97, 1.0])
         let head = Q.interp(a, [0, 28, 56, 120, 240, 365], [1.42, 1.36, 1.28, 1.17, 1.06, 1.0])
@@ -204,6 +212,8 @@ final class DogData: @unchecked Sendable {
     let zones: [Int]
     /// 입 안·혀 자리와 크기 (머리·턱 뼈 기준이 아닌 쉬는 자세 자리)
     let mouthP: SIMD3<Float>, mouthS: SIMD3<Float>, tongueP: SIMD3<Float>, tongueS: SIMD3<Float>
+    /// 입바닥 (0.14.37, 턱 뼈): 입을 가른 몸 파일에만 — 벌리면 턱 조각 윗면을 짙은 붉은색으로 덮음
+    var mouthLow: (p: SIMD3<Float>, s: SIMD3<Float>)? = nil
     /// 털 무늬 그림 이름 앞부분 (fur → fur_c.png·fur_h.png)
     let furTex: String
     let nv: Int, nt: Int
@@ -250,6 +260,7 @@ final class DogData: @unchecked Sendable {
         // 엎드릴 때 접힌 앞다리 팔꿈치나 바닥까지 늘어진 긴 귀가 바닥 밑으로 조금 내려가는 것은 털 껍질이 바닥에 눌려 납작해지게 둠.
         // 전엔 접힌 앞다리(코카는 가슴이 깊어 5cm)·가슴을 바닥 위로 올리려고 몸 전체를 들어 올려 반대쪽 발이 공중에 떴음
         var g: [Int] = []
+        var gh: [Bool] = []
         let step = max(1, nv / 400)
         var v = 0
         while v < nv {
@@ -260,10 +271,14 @@ final class DogData: @unchecked Sendable {
             // 뒤로 곧게 뻗은 종이 앉으면(말티즈 동작: 몸을 35° 세움) 꼬리 끝이 바닥 밑 9cm 로 가서, 그만큼 몸 전체를 들어 올려 네 발이 7cm 떴음(공중부양).
             // 말티즈는 꼬리가 등 위로 말려 있어 드러나지 않았음
             let tailX = best < J.count ? group[best] == 4 : (best - J.count < extras.count && extras[best - J.count].group == 4)
-            if !(best >= J.FL0 && best <= J.HR2) && best != J.earL && best != J.earR && !earX && !tailX { g.append(v) }
+            if !(best >= J.FL0 && best <= J.HR2) && best != J.earL && best != J.earR && !earX && !tailX {
+                g.append(v)
+                gh.append(best < J.count && (group[best] == 1 || group[best] == 2))
+            }
             v += step
         }
         self.ground = g
+        self.groundHead = gh
         // 0.14.36 (형선님 12/21 '뒷다리가 너무 자주 묻혀', 쿠션·바닥에 몸이 묻힘): 바닥에 눌려도 되는 깊이를 그 종의 털 길이로 —
         // 전엔 모든 종 2.5cm(말티즈·코카·페르시안의 긴 털 기준)라, 털이 2~4mm 인 샴·벵갈·닥스훈트는 엎드리면 몸통이 바닥 속 2.5cm,
         // 접힌 다리는 4~5cm 까지 들어가 묻혀 보였음 (tools/pose_audit.py '바닥 밑'). 땅 맞춤 점들의 털 길이 가운데값 + 살 눌림 3mm, 2.5cm 넘지 않게
@@ -333,6 +348,8 @@ final class DogData: @unchecked Sendable {
 
     /// 땅에 닿는지 볼 겉면 점들 (다리·귀·꼬리 점은 뺌)
     let ground: [Int]
+    /// 땅 맞춤 점 가운데 머리·턱 점 (0.14.37 — 선 자세에선 머리가 몸을 들어 올리지 않고 고개를 듦: DogAnimator)
+    let groundHead: [Bool]
     /// 0.14.36 몸 겉면이 바닥에 눌려도 되는 깊이 (털 길이로, 성견 몸 단위)
     let groundSquash: Float
     /// 0.14.32 꼬리 끝 (쉬는 자세, 꼬리 마지막 마디 뼈 점 가운데 가장 먼 점) · 꼬리 굵기 반지름 (성견 단위)
@@ -478,6 +495,7 @@ final class DogData: @unchecked Sendable {
                        nose: v3(m["nose"]), noseS: v3(m["noseS"]), pawFront: v3(m["pawFront"]), pawHind: v3(m["pawHind"]),
                        hipY: Float((m["hipY"] as? NSNumber)?.doubleValue ?? 0.137), stride: stride, frames: frames, clips: clips, extras: ex)
         data.paint = paint
+        if m["mouthLow"] != nil, m["mouthLowS"] != nil { data.mouthLow = (v3(m["mouthLow"]), v3(m["mouthLowS"])) }
         return data
     }
 
@@ -556,6 +574,28 @@ final class DogData: @unchecked Sendable {
     }
 
     /// 가장 낮은 곳 (발바닥 넷 + 몸통 아랫면 셋) — 땅에 맞출 때. R·T·S 는 fkAll 로 (덧뼈 포함)
+    /// 발바닥·몸통 점·머리(머리·턱) 점 따로 가장 낮은 곳 (몸통·머리 점은 털 눌림 더함)
+    func lowestParts(_ R: [simd_float3x3], _ T: [SIMD3<Float>], _ S: [SIMD3<Float>]) -> (paw: Float, trunk: Float, head: Float, headV: Int) {
+        var pl: Float = 9, tl: Float = 9, hl: Float = 9, hv = -1
+        for (k, i) in J.paws.enumerated() {
+            let pw: SIMD3<Float> = (k < 2 ? pawFront : pawHind) * S[i]
+            pl = min(pl, (T[i] + R[i] * pw).y)
+        }
+        for (n, v) in ground.enumerated() {
+            var y: Float = 0
+            for k in 0..<4 {
+                let w = bw[v * 4 + k]
+                if w <= 0 { continue }
+                let b = Int(bi[v * 4 + k])
+                if b >= T.count { continue }
+                y += w * (T[b] + R[b] * ((pos[v] - restAll[b]) * S[b])).y
+            }
+            y += groundSquash
+            if groundHead[n] { if y < hl { hl = y; hv = v } } else { tl = min(tl, y) }
+        }
+        return (pl, tl, hl, hv)
+    }
+
     func lowest(_ R: [simd_float3x3], _ T: [SIMD3<Float>], _ S: [SIMD3<Float>]) -> Float {
         var lo: Float = 9
         for (k, i) in J.paws.enumerated() {
