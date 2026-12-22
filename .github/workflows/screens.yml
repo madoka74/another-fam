@@ -1,0 +1,79 @@
+# 화면 찍기 (0.14.38): 비전프로 시뮬레이터에서 앱을 본보기 팸·공간으로 켜(ScreenDemo — 실행 인자 -afScreens <이름>)
+# 설정·공간·편집 창을 실제 화면으로 찍어 올림. 검사 숫자가 아니라 눈으로 확인하려고 (형선님 12/22 규칙). TestFlight 와 따로 돎
+name: Screens
+on:
+  workflow_dispatch:
+    inputs:
+      shots: { description: '찍을 화면 (빈칸이면 전부): settings pet spaces space edit floor', default: '' }
+  push:
+    branches: [main]
+    paths: ['ios/AnotherFam/SettingsViews.swift', 'ios/AnotherFam/SpaceEditView.swift', 'ios/AnotherFam/ScreenDemo.swift', '.github/workflows/screens.yml']
+concurrency: { group: screens, cancel-in-progress: true }
+jobs:
+  screens:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with: { xcode-version: latest-stable }
+      - name: 공간 편집 계산 검사 (FamCore SpaceEditTests)
+        run: |
+          mkdir -p ios/Spec/Sources/FamCore/_app
+          cp ios/AnotherFam/Sim.swift ios/Spec/Stubs/*.swift ios/Spec/Sources/FamCore/_app/
+          swift test --package-path ios/Spec --filter SpaceEditTests 2>&1 | tail -n 40; test ${PIPESTATUS[0]} -eq 0
+          rm -rf ios/Spec/Sources/FamCore/_app
+      - name: 비전프로 시뮬레이터 준비
+        run: |
+          if ! xcrun simctl list runtimes | grep -q -i -E "visionOS|xrOS"; then xcodebuild -downloadPlatform visionOS; fi
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json,sys
+          d=json.load(sys.stdin)["devices"]
+          for rt,devs in d.items():
+              if "xrOS" in rt or "visionOS" in rt:
+                  for x in devs:
+                      print(x["udid"]); sys.exit()
+          ')
+          if [ -z "$UDID" ]; then
+            RT=$(xcrun simctl list runtimes -j | python3 -c 'import json,sys;print([r["identifier"] for r in json.load(sys.stdin)["runtimes"] if "xrOS" in r["identifier"] or "visionOS" in r["identifier"]][-1])')
+            UDID=$(xcrun simctl create FamScreens "Apple Vision Pro" "$RT")
+          fi
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+      - name: 프로젝트 만들기
+        run: |
+          brew install xcodegen
+          mkdir -p ios/AnotherFam/WalkAssets
+          cd ios && xcodegen generate
+      - name: 시뮬레이터용 빌드
+        run: |
+          set -o pipefail
+          xcodebuild build -project ios/AnotherFam.xcodeproj -scheme AnotherFam -configuration Debug \
+            -destination "id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$RUNNER_TEMP/build.log" | tail -n 30
+      - name: 실패하면 오류 줄만 모아 보기
+        if: failure()
+        run: grep -n -E "error:|BUILD FAILED" "$RUNNER_TEMP/build.log" | head -60 || true
+      - name: 화면 찍기
+        env:
+          SHOTS: ${{ github.event.inputs.shots || '' }}
+        run: |
+          APP=$(find "$RUNNER_TEMP/dd/Build/Products" -maxdepth 2 -name AnotherFam.app | head -1)
+          echo "앱 $APP"
+          xcrun simctl install "$UDID" "$APP"
+          OUT="$RUNNER_TEMP/shots"; mkdir -p "$OUT"
+          LIST="${SHOTS:-settings pet spaces space edit floor}"
+          for n in $LIST; do
+            xcrun simctl terminate "$UDID" com.blankishworks.another-fam 2>/dev/null || true
+            sleep 2
+            xcrun simctl launch "$UDID" com.blankishworks.another-fam -afScreens "$n"
+            sleep 25
+            xcrun simctl io "$UDID" screenshot "$OUT/$n.png" && echo "찍음 $n"
+          done
+          ls -la "$OUT"
+      - name: 결과 올리기
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fam-screens
+          path: ${{ runner.temp }}/shots
