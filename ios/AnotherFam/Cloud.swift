@@ -11,6 +11,8 @@ enum CloudSync {
     static let zoneID = CKRecordZone.ID(zoneName: "Pet", ownerName: CKCurrentUserDefaultName)
     static let recordID = CKRecord.ID(recordName: "pet", zoneID: zoneID)
     static let subID = "pet-changes"
+    /// 0.14.38 화면 찍기(시뮬레이터, 서명 없는 빌드 — 아이클라우드 권한이 없어 클라우드킷을 부르면 앱이 멈춤)일 때는 올리지 않음
+    static let screens = ProcessInfo.processInfo.arguments.contains("-afScreens")
 
     private static var db: CKDatabase { CKContainer(identifier: containerID).privateCloudDatabase }
     nonisolated(unsafe) private static var zoneReady = false
@@ -29,6 +31,7 @@ enum CloudSync {
     /// 비전 앱: 알림에 영향을 주는 값이 바뀌었거나(10초 간격) 5분이 지났거나 force(공간을 닫을 때)면 올림
     /// 0.10.15: 가족(여러 팸) 전체를 올림 — 어느 팸이든 알림에 영향을 주는 값이 바뀌면
     static func push(_ f: Family, data: Foundation.Data, force: Bool = false) {
+        if screens { return }
         let r = { (x: Float) in Int((x * 10).rounded()) }
         let sig = f.pets.map { p in
             "\(p.id.prefix(4))\(r(p.food))\(r(p.water))\(r(p.fun))\(r(p.love))\(r(p.potty))\(p.poops)\(p.asleep)\(r(p.bottle))\(p.together)\(r(p.foodBowl))\(r(p.waterBowl))"

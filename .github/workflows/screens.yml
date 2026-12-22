@@ -73,7 +73,23 @@ jobs:
             echo "--- $n 출력:"; tail -n 30 "$RUNNER_TEMP/$n.out" 2>/dev/null; tail -n 30 "$RUNNER_TEMP/$n.err" 2>/dev/null
           done
           echo "--- 앱 오류 기록:"
-          for f in $(ls -t ~/Library/Logs/DiagnosticReports/AnotherFam* 2>/dev/null | head -2); do echo "== $f"; head -c 6000 "$f"; echo; done
+          for f in $(ls -t ~/Library/Logs/DiagnosticReports/AnotherFam* 2>/dev/null | head -2); do
+            echo "== $f"
+            python3 - "$f" <<'PY'
+          import json, sys
+          t = open(sys.argv[1]).read()
+          head, body = t.split("\n", 1)
+          b = json.loads(body)
+          imgs = b.get("usedImages", [])
+          print("exception", b.get("exception"), b.get("termination", {}).get("indicator"))
+          for k in ("asi", "lastExceptionBacktrace"):
+              if k in b: print(k, str(b[k])[:1500])
+          th = b["threads"][b["faultingThread"]]
+          for fr in th.get("frames", [])[:25]:
+              im = imgs[fr["imageIndex"]].get("name", "?") if fr.get("imageIndex", -1) < len(imgs) else "?"
+              print("  ", im, fr.get("symbol", hex(fr.get("imageOffset", 0))), fr.get("sourceFile", ""), fr.get("sourceLine", ""))
+          PY
+          done
           xcrun simctl spawn "$UDID" log show --last 6m --style compact --predicate 'process == "AnotherFam" AND (messageType == fault OR messageType == error)' 2>/dev/null | tail -n 40 || true
           ls -la "$OUT"
           # 결과물 내려받기가 막힌 곳에서도 볼 수 있게: 줄인 JPEG 를 기록에 base64 로 (SHOT-BEGIN/END 사이)
