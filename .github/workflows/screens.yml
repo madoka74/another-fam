@@ -71,6 +71,12 @@ jobs:
             xcrun simctl io "$UDID" screenshot "$OUT/$n.png" && echo "찍음 $n"
           done
           ls -la "$OUT"
+          # 결과물 내려받기가 막힌 곳에서도 볼 수 있게: 줄인 JPEG 를 기록에 base64 로 (SHOT-BEGIN/END 사이)
+          for f in "$OUT"/*.png; do
+            n=$(basename "$f" .png)
+            sips -s format jpeg -s formatOptions 70 -Z 1400 "$f" --out "$RUNNER_TEMP/$n.jpg" >/dev/null
+            echo "SHOT-BEGIN $n"; base64 -i "$RUNNER_TEMP/$n.jpg" | fold -w 4000; echo "SHOT-END $n"
+          done
       - name: 결과 올리기
         if: always()
         uses: actions/upload-artifact@v4
