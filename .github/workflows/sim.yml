@@ -12,7 +12,9 @@ on:
   push:
     branches: [main]
     paths: ['ios/**', 'version.json', '.github/workflows/sim.yml', 'tools/sim_compare.py']
-concurrency: { group: 'sim-${{ github.ref }}', cancel-in-progress: true }
+# 0.14.39: 돌고 있는 판은 새 커밋이 와도 끝까지 돎 (전엔 cancel-in-progress 라 main 에 커밋이 올 때마다 1시간 넘게 돈 판이 멈춰, 12/22 하루 379 판이 세 번 결과 없이 끝남).
+# 기다리는 판은 하나만 — 더 새 커밋의 판이 오면 기다리던 판 자리를 차지함 (GitHub concurrency 규칙)
+concurrency: { group: 'sim-${{ github.ref }}', cancel-in-progress: false }
 jobs:
   sim:
     runs-on: macos-26
