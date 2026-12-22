@@ -9,7 +9,7 @@
  말티즈    지금 소리 그대로 (기본)
  코카      중간 높이, 가슴 울림이 있는 짖음 — 낮은 소리 울림 +3dB
  닥스훈트  몸에 비해 낮고 크고 굵은 짖음(사냥개), 끝이 조금 길게 울림 — 낮은 울림 +6dB, 거친 떨림, 끝 울림 길게
- 페르시안  조용하고 짧고 부드러운 야옹 — 길이 60%, 높은 소리 줄임, 작게
+ 페르시안  지금 소리 그대로 (형선님 12/22 '말티즈와 페르시안은 그대로')
  샴        크고 낮고 거칠게 길게 우는 야옹('아기 울음' 같은) — 높이 그대로 1.5배 길게, 거친 떨림, 콧소리 울림 +5dB
  벵갈      짧고 밝게 끊어 우는 소리, 짹짹·트릴이 많음 — 야옹 길이 55%·밝게, 야옹 자리 절반을 짹짹·트릴로
 사용: python3 tools/breed_voices.py"""
@@ -127,38 +127,43 @@ def files(sub, base):
     return out
 
 
-def make(breed, sub, base, fn, louder=1., src_base=None, start=1):
-    """지금 소리(sub/src_base*)를 fn 으로 다듬어 voice/breed/base{n}.wav 로. 크기는 원래 소리의 봉우리 × louder"""
+def make(breed, sub, base, fn, louder=1., src_base=None, start=1, vary=2):
+    """지금 소리(sub/src_base*)를 fn(x, j) 으로 다듬어 voice/breed/base{n}.wav 로 — 녹음 하나마다 vary 가지(j: 0 은 기본, 그다음은
+    같은 특징 안에서 조금씩 다른 값 — 형선님 12/22 '다양하게'). 크기는 원래 소리의 봉우리 × louder"""
     n = start
     for p in files(sub, src_base or base):
         x = load(p)
         pk = min(.95, peak_of(x) * louder)
-        save(os.path.join(OUT, breed, f'{base}{n}.wav'), fn(x), pk)
-        n += 1
+        for j in range(vary):
+            save(os.path.join(OUT, breed, f'{base}{n}.wav'), fn(x, j), pk)
+            n += 1
     return n
 
 
+def jit(j, a, b):
+    """j 번째 가지의 값: 0 은 a, 그다음은 a~b 사이 (정해진 씨앗)"""
+    return a if j == 0 else float(a + (b - a) * rng.random())
+
+
 def main():
-    # 강아지 — 짖음 무리 (bark·bark_double·woof·growl)
+    # 강아지 — 짖음 무리·다른 상황 (가지마다 울림·떨림·끝 울림을 조금씩 달리)
     for base in ('bark', 'bark_double', 'woof'):
-        make('cocker', '', base, lambda x: shelf(x, 300, 3))
-        make('dachshund', '', base, lambda x: tail(rasp(shelf(peak_eq(x, 450, 3, 1.2), 250, 6), 42, .18, 1.4), .14, .05), louder=1.1)
-    make('dachshund', '', 'growl', lambda x: rasp(shelf(x, 220, 5), 30, .2, 1.3))
-    # 다 큰 강아지의 다른 상황 소리 (낑낑·끙끙·장난 으르렁) — 같은 울림만 (닥스훈트는 굵게, 거친 떨림은 짖음보다 약하게)
+        make('cocker', '', base, lambda x, j: shelf(peak_eq(x, jit(j, 600, 900), jit(j, 0, 3), 1.2), 300, jit(j, 3, 5)))
+        make('dachshund', '', base, lambda x, j: tail(rasp(shelf(peak_eq(x, jit(j, 450, 380), 3, 1.2), 250, jit(j, 6, 8)), jit(j, 42, 55), jit(j, .18, .28), 1.4),
+                                                  jit(j, .14, .22), jit(j, .05, .08)), louder=1.1)
+    make('dachshund', '', 'growl', lambda x, j: rasp(shelf(x, 220, jit(j, 5, 7)), jit(j, 30, 24), .2, 1.3))
     for base in ('whine', 'whimper', 'growl_play'):
-        make('cocker', '', base, lambda x: shelf(x, 300, 3))
-        make('dachshund', '', base, lambda x: rasp(shelf(x, 250, 5), 36, .1, 1.2))
-    # 고양이
-    make('persian_chinchilla', 'cat', 'meow', lambda x: lowpass(shorten(x, .6), 3000), louder=.6)
-    make('persian_chinchilla', 'cat', 'trill', lambda x: lowpass(x, 3200), louder=.6)
-    make('siamese', 'cat', 'meow', lambda x: rasp(peak_eq(stretch(x, 1.5), 2200, 5, 1.1), 34, .22, 1.8), louder=1.15)
-    make('siamese', 'cat', 'trill', lambda x: rasp(peak_eq(x, 2200, 4, 1.1), 34, .12, 1.4), louder=1.1)
-    make('siamese', 'cat', 'growl', lambda x: rasp(peak_eq(x, 2200, 3, 1.1), 30, .15, 1.4))
-    make('persian_chinchilla', 'cat', 'chirp', lambda x: lowpass(x, 3200), louder=.6)
-    nb = make('bengal', 'cat', 'meow', lambda x: shelf(shorten(x, .55), 2500, 3, low=False), louder=.9, src_base='meow')
-    # 벵갈: 야옹 자리 절반을 짹짹·트릴로 (같은 이름 무리에 넣어 고를 때 섞이게)
-    nb = make('bengal', 'cat', 'meow', lambda x: x, src_base='chirp', start=nb)
-    make('bengal', 'cat', 'meow', lambda x: x, src_base='trill', start=nb)
+        make('cocker', '', base, lambda x, j: shelf(x, 300, jit(j, 3, 5)))
+        make('dachshund', '', base, lambda x, j: rasp(shelf(x, 250, jit(j, 5, 7)), 36, jit(j, .1, .16), 1.2))
+    # 고양이 (페르시안은 그대로)
+    make('siamese', 'cat', 'meow', lambda x, j: rasp(peak_eq(stretch(x, jit(j, 1.5, 1.9)), jit(j, 2200, 1900), 5, 1.1), jit(j, 34, 28), jit(j, .22, .3), 1.8), louder=1.15)
+    make('siamese', 'cat', 'trill', lambda x, j: rasp(peak_eq(x, 2200, 4, 1.1), 34, jit(j, .12, .18), 1.4), louder=1.1)
+    make('siamese', 'cat', 'growl', lambda x, j: rasp(peak_eq(x, 2200, 3, 1.1), 30, jit(j, .15, .22), 1.4))
+    nb = make('bengal', 'cat', 'meow', lambda x, j: shelf(shorten(x, jit(j, .55, .4)), 2500, jit(j, 3, 5), low=False), louder=.9)
+    # 벵갈: 야옹 자리 절반 남짓을 짹짹·트릴로 (같은 이름 무리에 넣어 고를 때 섞이게) — 짧게 끊은 트릴도
+    nb = make('bengal', 'cat', 'meow', lambda x, j: x if j == 0 else shorten(x, .6), src_base='chirp', start=nb)
+    make('bengal', 'cat', 'meow', lambda x, j: x if j == 0 else shorten(x, .5), src_base='trill', start=nb)
+    make('bengal', 'cat', 'trill', lambda x, j: shelf(x, 2500, jit(j, 2, 4), low=False))
     tot = 0
     for b in sorted(os.listdir(OUT)):
         fs = sorted(os.listdir(os.path.join(OUT, b)))
