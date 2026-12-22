@@ -170,6 +170,29 @@ struct WalkMap: Codable, Sendable {
         while i + 2 < furn.count { m[SIMD2<Int32>(furn[i], furn[i + 1])] = Float(furn[i + 2]) * furnCell; i += 3 }
         return m
     }
+    /// 0.14.38 공간·가구 편집에 쓰는 칸 (FamCore SpaceEdit)
+    var editGrid: SpaceEdit.Grid {
+        SpaceEdit.Grid(W: W, H: H, res: res, u0: u0, v0: v0, walk: walk.count == W * H ? [UInt8](walk) : [UInt8](repeating: 0, count: W * H),
+                       furnCell: furnCell, furn: furnMap, walls: walls.map { SpaceEdit.Wall(a: $0.a, b: $0.b, n: $0.n) })
+    }
+    /// 0.14.38 손으로 고친 것(편집)을 얹은 공간 — 걸을 칸·가구 기둥·벽 줄만 바뀜 (평면 틀·문·벽 맞추기 지도·고정점은 그대로)
+    func applying(_ e: SpaceEdits) -> WalkMap {
+        guard !e.isEmpty else { return self }
+        let g = SpaceEdit.apply(e, to: editGrid)
+        var m = self
+        m.W = g.W; m.H = g.H; m.u0 = g.u0; m.v0 = g.v0
+        m.walk = Data(g.walk)
+        var f: [Int32] = []
+        f.reserveCapacity(g.furn.count * 3)
+        for k in g.furn.keys.sorted(by: { $0.y != $1.y ? $0.y < $1.y : $0.x < $1.x }) {
+            guard let h = g.furn[k], h >= SpaceEdit.minFurn else { continue }
+            f += [k.x, k.y, Int32(min(30, max(1, (h / furnCell).rounded())))]
+        }
+        m.furn = f
+        m.walls = g.walls.map { Seg(a: $0.a, b: $0.b, n: $0.n) }
+        return m
+    }
+
     /// 벽 맞추기에 쓰는 어나더 스페이스 모양의 공간 (ASAlign.map 이 받는 꼴)
     var asSpace: ASShare.Space {
         ASShare.Space(v: 1, id: id, name: name, at: at, cell: kindCell, angle: angle, ox: ox, oz: oz, w: kindW, h: kindH,
@@ -216,8 +239,14 @@ final class WalkStore {
         if let d = try? JSONEncoder().encode(list) { try? d.write(to: Self.dir.appendingPathComponent("index.json"), options: .atomic) }
     }
 
-    /// 공간 하나 읽기 (메인 밖에서 부름)
+    /// 공간 하나 읽기 (메인 밖에서 부름) — 손으로 고친 것(edits.json, 0.14.38)을 얹은 모습. 산책·탐험·팸 길찾기는 모두 이것을 씀
     nonisolated static func load(_ id: String) -> (WalkMap, [UInt8])? {
+        guard let r = loadRaw(id) else { return nil }
+        return (r.0.applying(edits(id)), r.1)
+    }
+
+    /// 원본 공간 (스캔·가져온 그대로 — 편집 화면의 바탕, 이름 바꾸기 저장)
+    nonisolated static func loadRaw(_ id: String) -> (WalkMap, [UInt8])? {
         let f = dir.appendingPathComponent(id, isDirectory: true)
         guard let d = try? Data(contentsOf: f.appendingPathComponent("map.json")),
               var m = try? JSONDecoder().decode(WalkMap.self, from: d), m.v <= 1 else { return nil }
@@ -244,7 +273,8 @@ final class WalkStore {
     func add(_ m: WalkMap, kind: [UInt8]) async -> Bool {
         let ok = await Task.detached(priority: .utility) { WalkStore.write(m, kind: kind) }.value
         guard ok else { return false }
-        let e = Entry(id: m.id, name: m.name, source: m.source, at: m.at, area: m.area, furniture: !m.furn.isEmpty, pins: m.pins.map(\.id))
+        let shown = m.applying(Self.edits(m.id))
+        let e = Entry(id: m.id, name: m.name, source: m.source, at: m.at, area: shown.area, furniture: !shown.furn.isEmpty, pins: m.pins.map(\.id))
         list.removeAll { $0.id == m.id }
         list.insert(e, at: 0)
         if selected == nil || m.source == "scan" { selected = m.id }
@@ -257,13 +287,36 @@ final class WalkStore {
         guard !n.isEmpty, let i = list.firstIndex(where: { $0.id == id }) else { return }
         list[i].name = n
         saveIndex()
-        if let r = Self.load(id) { var m = r.0; m.name = n; _ = Self.write(m, kind: r.1) }
+        if let r = Self.loadRaw(id) { var m = r.0; m.name = n; _ = Self.write(m, kind: r.1) }
     }
 
     func delete(_ id: String) {
         try? FileManager.default.removeItem(at: Self.dir.appendingPathComponent(id, isDirectory: true))
         list.removeAll { $0.id == id }
         if selected == id { selected = list.first?.id }
+        saveIndex()
+    }
+
+    // MARK: 손으로 고친 것 (0.14.38)
+
+    nonisolated static func editsURL(_ id: String) -> URL { dir.appendingPathComponent(id, isDirectory: true).appendingPathComponent("edits.json") }
+    /// 이 공간에 손으로 고친 것 (없으면 빈 것)
+    nonisolated static func edits(_ id: String) -> SpaceEdits {
+        guard let d = try? Data(contentsOf: editsURL(id)), let e = try? JSONDecoder().decode(SpaceEdits.self, from: d), e.v <= 1 else { return SpaceEdits() }
+        return e
+    }
+    nonisolated static func saveEdits(_ id: String, _ e: SpaceEdits) {
+        let u = editsURL(id)
+        if e.isEmpty { try? FileManager.default.removeItem(at: u); return }
+        try? FileManager.default.createDirectory(at: u.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if let d = try? JSONEncoder().encode(e) { try? d.write(to: u, options: .atomic) }
+    }
+    /// 고친 뒤 목록의 넓이·가구 있음 표시를 새로 (편집 화면이 저장할 때)
+    func refresh(_ id: String, area: Float, furniture: Bool) {
+        guard let i = list.firstIndex(where: { $0.id == id }) else { return }
+        guard list[i].area != area || list[i].furniture != furniture else { return }
+        list[i].area = area
+        list[i].furniture = furniture
         saveIndex()
     }
 
@@ -282,14 +335,16 @@ final class WalkStore {
         defer { busy = nil }
         let r = await Task.detached(priority: .utility) { () -> (WalkMap, [UInt8])? in WalkStore.convertAS(e) }.value
         guard let r else { return "'\(e.name)'을 읽지 못했어요 — 어나더 스페이스에서 그 공간을 다시 열어 주세요" }
-        // 같은 공간을 다시 가져오면 바꿔 넣음
-        if let old = list.first(where: { $0.source == "as" && WalkStore.srcOf($0.id) == e.id }) { delete(old.id) }
+        // 같은 공간을 다시 가져오면 바꿔 넣음 — 0.14.38: 팸에서 손으로 고친 것(가구·바닥)은 새로 가져온 공간에 그대로 옮김 (같은 평면 좌표)
+        var keep = SpaceEdits()
+        if let old = list.first(where: { $0.source == "as" && WalkStore.srcOf($0.id) == e.id }) { keep = Self.edits(old.id); delete(old.id) }
+        if !keep.isEmpty { Self.saveEdits(r.0.id, keep) }
         guard await add(r.0, kind: r.1) else { return "저장하지 못했어요" }
         selected = r.0.id
         return e.furniture ? "'\(e.name)'을 가져왔어요" : "'\(e.name)'을 가져왔어요. 가구는 어나더 스페이스에서 한 번 탐험해야 생겨요"
     }
 
-    nonisolated static func srcOf(_ id: String) -> String? { load(id)?.0.srcId }
+    nonisolated static func srcOf(_ id: String) -> String? { loadRaw(id)?.0.srcId }
 
     nonisolated static func convertAS(_ e: ASShare.Entry) -> (WalkMap, [UInt8])? {
         guard let sp = ASShare.loadSpace(e.id), let lay = ASShare.loadLayout(e.id) else { return nil }

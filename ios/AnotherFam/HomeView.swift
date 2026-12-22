@@ -56,6 +56,7 @@ struct HomeView: View {
             if model.family.pets.isEmpty { model.tab = MenuTab.adopt.rawValue }
             model.session?.closeCard()
             model.wake()
+            if ScreenDemo.opensEditor { ow(id: "spaceEdit", value: ScreenDemo.spaceId); dw(id: "main") }       // 0.14.38 화면 찍기만
         }
         .onDisappear { model.mainOpen = false }
         .task {
@@ -241,6 +242,7 @@ struct AdultPortrait: View {
 struct HomeTab: View {
     private var model: AppModel { AppModel.shared }
     @State private var info: (pid: String, key: String, text: String)?
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         let fam = model.family
@@ -255,6 +257,13 @@ struct HomeTab: View {
                         .padding(.leading, 8)
                 }
                 Spacer()
+                // 0.14.38 가상 산책·탐험 중: 그 공간의 가구 맞추기 (편집 창 — 현실 위에 가구 상자, 손으로 집어 옮김)
+                if let s = model.session, (s.walkPid != nil && s.walkPlace != .real) || s.explorePid != nil, let sid = WalkStore.shared.selected {
+                    Button { openWindow(id: "spaceEdit", value: s.walkWorld?.spaceId ?? sid) } label: {
+                        Label("가구 맞추기", systemImage: "cube.transparent").frame(minHeight: 44)
+                    }
+                    .padding(.trailing, 8)
+                }
                 Label("\(fam.home.points)", systemImage: "p.circle.fill").font(.title2.weight(.semibold))
             }
             .padding(.horizontal, 28).padding(.top, 22).padding(.bottom, 12)
@@ -705,188 +714,7 @@ struct TrickChips: View {
     }
 }
 
-struct SettingsTab: View {
-    @State private var volume: Double = UserDefaults.standard.object(forKey: "af.volume") as? Double ?? 0
-    @State private var askRemove: PetState?
-    @State private var voice = VoiceEar.enabled
-    private var model: AppModel { AppModel.shared }
-
-    var body: some View {
-        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
-        let b = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
-        let fam = model.family
-        Form {
-            Section("소리") {
-                HStack {
-                    Image(systemName: "speaker.fill")
-                    Slider(value: $volume, in: -24...6)
-                    Image(systemName: "speaker.wave.3.fill")
-                }
-                .onChange(of: volume) { _, x in
-                    SoundBank.shared.master = x
-                    UserDefaults.standard.set(x, forKey: "af.volume")
-                }
-            }
-            // 말로 부르기·시키기: 간식으로 재주를 가르치며 말하면 그 말을 배움 (팸마다·사람마다 다른 말도 각각).
-            // 이름을 부르고 말하면 그 팸만, 이름 없이 말하면 모두가 들음 (0.11.0)
-            Section("목소리") {
-                Toggle("말 알아듣기", isOn: Binding(get: { voice }, set: { voice = $0; VoiceEar.enabled = $0; model.session?.setVoice($0) }))
-                // 마이크 상태와 들은 말을 1초마다 새로 (0.12.2: 듣고 있는지·안 들으면 왜인지 보이게)
-                TimelineView(.periodic(from: .now, by: 1)) { _ in
-                    VStack(spacing: 10) {
-                        LabeledContent("마이크", value: model.session == nil ? "함께하는 동안 켜져요" : VoiceEar.status)
-                        LabeledContent("최근 들은 말", value: VoiceEar.recent.isEmpty ? "없음" : VoiceEar.recent.prefix(5).joined(separator: " · "))
-                    }
-                }
-                Text("이름을 부르면 그 팸만 해요. 이름이 없으면 바라보는 팸이 해요.").font(.footnote).foregroundStyle(.secondary)
-            }
-            // 팸마다 재주·배운 말 (한 화면에 모두)
-            ForEach(fam.pets, id: \.id) { p in
-                Section("\(p.name) · 재주와 배운 말") {
-                    TrickChips(pet: p)
-                    let list = p.words.compactMap { w, m -> (String, String, Float)? in
-                        guard let b = m.max(by: { $0.value < $1.value }), b.value >= 0.2 else { return nil }
-                        return (w, Dog.trickTitle(b.key, cat: p.breed.kind == .cat), b.value)
-                    }.sorted { $0.2 > $1.2 }
-                    if list.isEmpty { LabeledContent("배운 말", value: "아직 없음") }
-                    ForEach(list.prefix(20), id: \.0) { it in
-                        // 잘못 배운 말은 지울 수 있게 (0.10.10) — 한 줄에 단추가 있으니 .borderless (줄 전체가 눌리지 않게)
-                        HStack {
-                            LabeledContent("'\(it.0)' → \(it.1)", value: "\(Int(it.2 * 100))%")
-                            Button(role: .destructive) { model.forgetWord(it.0, pet: p.id) } label: { Label("지우기", systemImage: "trash").labelStyle(.iconOnly) }
-                                .buttonStyle(.borderless)
-                                .padding(.leading, 12)
-                        }
-                    }
-                }
-            }
-            WalkSpaceSection()
-            Section("시험") {
-                // 0.14.13: 테스트 모드(머리 위 글) 옵션 없앰 — 이제 이상 동작 기록으로 봄
-                // 0.14.11 이상 동작 기록: 함께하는 동안 앱이 스스로 잰 것 (AnomalyLog) — 영상 대신 이 글을 보내면 됨
-                TimelineView(.periodic(from: .now, by: 2)) { _ in
-                    if AnomalyLog.exists {
-                        ShareLink(item: AnomalyLog.url) { Label("이상 동작 기록 보내기", systemImage: "square.and.arrow.up") }
-                    } else {
-                        LabeledContent("이상 동작 기록", value: "함께하면 적기 시작해요")
-                    }
-                }
-                Text("함께하는 동안 팸끼리 겹침·물건에 묻힘·뜸·발 없이 미끄러짐·짧은 동작 되풀이·멈춤을 앱이 스스로 재어 시각과 함께 적어 둬요. 이상한 걸 보셨다면 영상 대신 이 기록을 보내 주세요.").font(.footnote).foregroundStyle(.secondary)
-            }
-            Section("가족") {
-                ForEach(fam.pets, id: \.id) { p in
-                    // 팸마다 따로 헤어질 수 있음 (그 팸 이름이 붙은 물건도 함께 정리). 함께하는 동안은 안 됨
-                    Button("\(p.name)\(Josa.wa(p.name)) 헤어지기", role: .destructive) { askRemove = p }
-                        .disabled(model.playOpen)
-                }
-                if fam.pets.isEmpty { Text("아직 가족이 없어요").foregroundStyle(.secondary) }
-            }
-            Section("정보") {
-                LabeledContent("버전", value: "\(v) (\(b))")
-                LabeledContent("만든 곳", value: "Blankish works")
-            }
-        }
-        .onAppear { SoundBank.shared.master = volume }
-        .confirmationDialog(askRemove.map { "\($0.name)\(Josa.wa($0.name)) 헤어질까요? 입양 선물(\(Sim.startPoints)P·물그릇·담요)은 사라져요. 따로 산 물건은 보관함에 남아, 다음 \($0.breed.name)\(Josa.batchim($0.breed.name) ? "이" : "가") 물려받아요." } ?? "",
-                            isPresented: Binding(get: { askRemove != nil }, set: { if !$0 { askRemove = nil } }), titleVisibility: .visible) {
-            Button("헤어지기", role: .destructive) { if let p = askRemove { model.remove(p.id) }; askRemove = nil }
-            Button("취소", role: .cancel) { askRemove = nil }
-        }
-        .padding(24)
-    }
-}
-
-/// 설정 > 산책 및 탐험 공간 (0.13.0, 0.14.13 이름): 공간 스캔하기 · 어나더 스페이스에서 가져오기 · 저장된 공간 (산책에 쓸 공간 고르기·이름 바꾸기·지우기)
-struct WalkSpaceSection: View {
-    @State private var store = WalkStore.shared
-    @State private var asList: [ASShare.Entry] = []
-    @State private var asNote: String?
-    @State private var showAS = false
-    @State private var renameId: String?
-    @State private var renameText = ""
-    @State private var askDelete: WalkStore.Entry?
-    @State private var scanName = "우리 집"
-    private var model: AppModel { AppModel.shared }
-
-    var body: some View {
-        Section {
-            if let s = model.session {
-                if let sc = s.scan {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("스캔 중 · 천천히 걸으며 바닥과 벽을 둘러봐 주세요. 본 바닥은 초록 칸으로 보여요.").font(.callout)
-                        LabeledContent("본 바닥", value: String(format: "%.1f m²", sc.area))
-                        LabeledContent("본 벽", value: String(format: "%.0f m", sc.walls))
-                        TextField("공간 이름", text: $scanName)
-                        if let r = sc.result { Text(r).font(.footnote).foregroundStyle(.orange) }
-                        HStack {
-                            Button(sc.building ? "만드는 중…" : "완료") { s.finishScan(scanName.isEmpty ? "우리 집" : scanName) }
-                                .buttonStyle(.borderedProminent).disabled(sc.building)
-                            Button("취소", role: .cancel) { s.cancelScan() }.disabled(sc.building)
-                        }
-                    }
-                } else {
-                    Button { s.startScan() } label: { Label("공간 스캔하기", systemImage: "viewfinder") }
-                }
-            } else {
-                Text("'팸들과 함께하기'를 켠 뒤에 스캔할 수 있어요").font(.footnote).foregroundStyle(.secondary)
-            }
-            Button {
-                let r = WalkStore.sharedSpaces()
-                asList = r.list; asNote = r.note; showAS = true
-            } label: { Label("어나더 스페이스에서 가져오기", systemImage: "square.and.arrow.down") }
-            if showAS {
-                if let n = asNote { Text(n).font(.footnote).foregroundStyle(.secondary) }
-                ForEach(asList, id: \.id) { e in
-                    HStack {
-                        VStack(alignment: .leading) {
-                            Text(e.name)
-                            Text("방 \(e.rooms)개 · " + (e.furniture ? "가구 있음" : "가구 없음 (어나더 스페이스에서 한 번 탐험하면 생김)")).font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button("가져오기") { Task { model.notice = await store.importAS(e); showAS = false } }
-                            .buttonStyle(.bordered)
-                    }
-                }
-            }
-            if let b = store.busy { Text(b).font(.footnote) }
-            ForEach(store.list) { e in
-                HStack(spacing: 12) {
-                    Button { store.selected = e.id } label: {
-                        Image(systemName: store.selected == e.id ? "checkmark.circle.fill" : "circle").font(.title3)
-                    }.buttonStyle(.borderless)
-                    VStack(alignment: .leading, spacing: 2) {
-                        if renameId == e.id {
-                            TextField("이름", text: $renameText).onSubmit { store.rename(e.id, renameText); renameId = nil }
-                        } else {
-                            Text(e.name).font(.headline)
-                        }
-                        Text((e.source == "scan" ? "직접 스캔" : "어나더 스페이스") + String(format: " · %.1fm²", e.area) + (e.furniture ? " · 가구" : "") + " · " + Date(timeIntervalSince1970: e.at).formatted(date: .numeric, time: .omitted))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button { if renameId == e.id { store.rename(e.id, renameText); renameId = nil } else { renameId = e.id; renameText = e.name } } label: {
-                        Image(systemName: renameId == e.id ? "checkmark" : "pencil")
-                    }.buttonStyle(.borderless)
-                    Button(role: .destructive) { askDelete = e } label: { Image(systemName: "trash") }
-                        .buttonStyle(.borderless).padding(.leading, 18)
-                        .disabled((model.session?.walkPid != nil || model.session?.explorePid != nil) && store.selected == e.id)
-                }
-            }
-            if store.list.isEmpty { Text("저장된 산책 공간이 없어요").foregroundStyle(.secondary) }
-        } header: {
-            Text("산책 및 탐험 공간")
-        } footer: {
-            Text("가상 산책과 고양이 탐험은 체크한 공간의 바닥·벽·가구에 맞춰 만들어요. 가구를 옮겼으면 다시 스캔해 주세요.")
-        }
-        .confirmationDialog(askDelete.map { "'\($0.name)' 공간을 지울까요?" } ?? "", isPresented: Binding(get: { askDelete != nil }, set: { if !$0 { askDelete = nil } }), titleVisibility: .visible) {
-            Button("지우기", role: .destructive) {
-                if let e = askDelete { if let s = model.session { s.deleteWalkSpace(e.id) } else { store.delete(e.id) } }
-                askDelete = nil
-            }
-            Button("취소", role: .cancel) { askDelete = nil }
-        }
-    }
-}
+// 0.14.38: 설정(SettingsTab)·산책 및 탐험 공간은 SettingsViews.swift 로 옮겨 단계별로 정리
 
 /// 팸 카드의 산책·탐험·장소 바꾸기 버튼 크기 (0.13.72): 글(산책/산책 끝/장소 바꾸기)에 따라 버튼 크기가 달라져 줄이 흔들렸음 → 모두 같은 크기
 enum PetCardBtn { static let w: CGFloat = 150, h: CGFloat = 40 }

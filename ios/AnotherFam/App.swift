@@ -8,6 +8,8 @@ struct AnotherFamApp: App {
         PropTag.registerComponent()
         DogTag.registerComponent()
         WalkTapTag.registerComponent()
+        EditBoxTag.registerComponent()
+        ScreenDemo.setUp()                  // 0.14.38 화면 찍기(시뮬레이터 실행 인자)일 때만 — 아니면 아무것도 안 함
     }
 
     @Environment(\.scenePhase) private var phase
@@ -24,6 +26,12 @@ struct AnotherFamApp: App {
         .onChange(of: phase) { _, p in
             if p == .active { AppModel.shared.wake() } else { AppModel.shared.sleep() }
         }
+
+        // 0.14.38 공간·가구 편집 창 (설정 › 산책 및 탐험 공간 › 공간 · 산책·탐험 중 '가구 맞추기')
+        WindowGroup(id: "spaceEdit", for: String.self) { $sid in
+            SpaceEditView(spaceId: sid ?? "")
+        }
+        .defaultSize(width: 1180, height: 740)
 
         // 현실이 그대로 보이는 섞인 공간 — 강아지가 현실 바닥·가구 사이를 다님
         ImmersiveSpace(id: "play") {

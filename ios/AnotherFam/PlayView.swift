@@ -24,6 +24,12 @@ struct PlayView: View {
         .simultaneousGesture(SpatialTapGesture().targetedToEntity(where: .has(PropTag.self)).onEnded { v in s.tapProp(v.entity, at: v.convert(v.location3D, from: .local, to: .scene)) })
         // 가상 산책: 어디든 더블탭하면 눈앞에 작은 현실 원 (어나더 스페이스와 같음)
         .simultaneousGesture(SpatialTapGesture().targetedToEntity(where: .has(WalkTapTag.self)).onEnded { _ in s.walkTap() })
+        // 0.14.38 공간·가구 편집 창이 열린 동안: 공간 안 가구 상자를 손으로 집어 끌면 옮겨짐 (어나더 스페이스 가구 맞추기처럼)
+        .simultaneousGesture(DragGesture(minimumDistance: 0.01).targetedToEntity(where: .has(EditBoxTag.self)).onChanged { v in
+            s.walkWorld?.dragEditBox(v.entity, to: v.convert(v.location3D, from: .local, to: .scene))
+        }.onEnded { _ in
+            s.walkWorld?.dropEditBox()
+        })
         // 안고 있는 동안은 진짜 손이 강아지 위에 겹쳐 그려지지 않게 (손에 가려 강아지가 흐릿했음)
         .upperLimbVisibility(s.holding ? .hidden : .automatic)
         .task {

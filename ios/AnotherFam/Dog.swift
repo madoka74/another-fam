@@ -10477,6 +10477,38 @@ extension Dog {
         }
         if act == .prey || act == .gate || act == .watch { stalking = false; anim.stop(); begin(.idle, for: 1) }
     }
+
+    /// 0.14.38 산책·탐험 중 공간·가구를 고침 (편집 창 '완료'): 가구 위(내 무릎·몸·방에 놓은 물건 말고)에 있으면 먼저 내려오고,
+    /// 서 있는 자리가 새 가구 속·막은 바닥이면 가장 가까운 갈 수 있는 곳(1.2m 안)으로 걸어 나옴 — 미끄러지거나 순간 이동하지 않게 걸어서
+    func spaceChanged(_ ok: (SIMD2<Float>) -> Bool) {
+        if let pc = onPerch, !pc.lap, !pc.body, !pc.prop {
+            let u = SIMD2<Float>(s.userPos.x, s.userPos.z)
+            jumpDown(toward: u)
+            return
+        }
+        if act == .perch, onPerch == nil, let pc = perchGoal, !pc.lap, !pc.body, !pc.prop {
+            vy = 0
+            begin(.fall)
+            anim.setPosture(standName)
+            return
+        }
+        guard act != .held, act != .fall, !ok(xz) else { return }
+        var r: Float = 0.1
+        while r <= 1.2 {
+            for k in 0..<16 {
+                let a = Float(k) * .pi / 8
+                let q = xz + SIMD2<Float>(sin(a), cos(a)) * r
+                if ok(q) {
+                    dbg("공간을 고침 — 가구 속이라 \(String(format: "%.2f", r))m 걸어 나옴")
+                    if anim.posture != standName { anim.setPosture(standName) }
+                    begin(.wander)
+                    escapeGoal = q
+                    return
+                }
+            }
+            r += 0.05
+        }
+    }
 }
 
 // MARK: - 이상 동작 감시 (0.14.11 — FamCore/Anomaly.swift)

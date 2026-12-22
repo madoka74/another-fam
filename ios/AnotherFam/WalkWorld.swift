@@ -271,6 +271,15 @@ final class WalkWorld {
     }
     private var oldEnv: WalkEnv?
     private var morphT: Float = 0
+    // 0.14.38 공간·가구 편집 (아래 extension — 편집 창이 열린 동안)
+    private(set) var editing = false
+    private let editRoot = Entity()
+    private var editScanFurn: [SIMD2<Int32>: Float]?
+    private var editScanEnt: Entity?
+    private var editBoxEnts: [ModelEntity] = []
+    private var editBoxShown: [SpaceEdits.Box] = []
+    private var editStyle: [Int] = []
+    private var editDrag: (i: Int, b: SpaceEdits.Box, p: SIMD2<Float>, moved: Bool)?
 
     func remove() {
         s?.room.setShelves([])
@@ -309,6 +318,7 @@ final class WalkWorld {
             }
             if t > ScanFX.reveal && amb.isEmpty { startAmbience() }
         case .on:
+            editTick(dt)
             if now > refineAt { refineAt = now + 10; refine() }
             if let o = oldEnv {
                 morphT += dt
@@ -1247,5 +1257,158 @@ final class ScanFX {
             if e.isEnabled != on { e.isEnabled = on }
             if on { e.components.set(OpacityComponent(opacity: o)) }
         }
+    }
+}
+
+
+// MARK: - 공간·가구 편집 (0.14.38)
+
+/// 편집 중 공간 안 가구 상자 (손으로 집어 끌면 옮겨짐 — PlayView)
+struct EditBoxTag: Component { var index: Int = 0 }
+
+extension WalkWorld {
+    /// 편집 창에서 고친 것을 공간 안에 보임 (어나더 스페이스 '가구 맞추기'처럼): 가상 세계를 잠시 걷어 현실이 보이게 하고,
+    /// 스캔 가구(비운 곳 뺀)는 옅은 회색, 손으로 놓은 가구는 노란 반투명 상자 (고른 것 주황, 겹치면 빨강). 상자는 손으로 집어 끌 수 있음
+    func showEdit(_ e: SpaceEdits, scan g: SpaceEdit.Grid, sel: Int?, overlap: Bool) {
+        guard phase == .on, let m = map else { return }
+        if !editing {
+            editing = true
+            EditBoxTag.registerComponent()
+            root.addChild(editRoot)
+        }
+        let ex3 = SIMD3<Float>(m.ex.x, 0, m.ex.y), ez3 = SIMD3<Float>(m.ez.x, 0, m.ez.y)
+        // 스캔 가구 (바뀔 때만 다시 — 윗면 + 낮은 이웃 쪽 옆면만)
+        if editScanFurn != g.furn {
+            editScanFurn = g.furn
+            editScanEnt?.removeFromParent()
+            var w = WMesh()
+            let fc = g.furnCell, hc = fc / 2
+            for (k, top) in g.furn where top >= SpaceEdit.minFurn {
+                let c2 = m.flat(g.keyCenter(k))
+                let c = SIMD3<Float>(c2.x, m.floorY, c2.y)
+                func P(_ a: Float, _ y: Float, _ b: Float) -> SIMD3<Float> { c + ex3 * a + ez3 * b + SIMD3<Float>(0, y, 0) }
+                w.quad(P(-hc, top, -hc), P(hc, top, -hc), P(hc, top, hc), P(-hc, top, hc), normal: SIMD3<Float>(0, 1, 0))
+                for (d, a0, b0, a1, b1) in [(SIMD2<Int32>(1, 0), hc, -hc, hc, hc), (SIMD2<Int32>(-1, 0), -hc, hc, -hc, -hc),
+                                            (SIMD2<Int32>(0, 1), hc, hc, -hc, hc), (SIMD2<Int32>(0, -1), -hc, -hc, hc, -hc)] {
+                    let nb = g.furn[k &+ d] ?? 0
+                    guard nb < top - 0.01 else { continue }
+                    w.quad(P(a0, nb, b0), P(a1, nb, b1), P(a1, top, b1), P(a0, top, b0))
+                }
+            }
+            var mat = UnlitMaterial(color: UIColor(white: 0.88, alpha: 1))
+            mat.blending = .transparent(opacity: .init(floatLiteral: 0.32))
+            mat.writesDepth = false
+            mat.faceCulling = .none
+            if let ent = w.entity(mat, "editScan") { editRoot.addChild(ent); editScanEnt = ent } else { editScanEnt = nil }
+        }
+        // 손으로 놓은 상자 (수가 같으면 엔티티를 그대로 두고 모양·자리만 — 끄는 동안 손이 잡은 상자가 사라지지 않게)
+        if editBoxEnts.count != e.adds.count {
+            for b in editBoxEnts { b.removeFromParent() }
+            editBoxEnts = e.adds.indices.map { _ in ModelEntity() }
+            editBoxShown = []
+            editStyle = []
+            for b in editBoxEnts { editRoot.addChild(b) }
+        }
+        for (i, b) in e.adds.enumerated() {
+            let ent = editBoxEnts[i]
+            ent.components.set(EditBoxTag(index: i))
+            if i >= editBoxShown.count || editBoxShown[i].w != b.w || editBoxShown[i].d != b.d || editBoxShown[i].h != b.h {
+                ent.model = ModelComponent(mesh: .generateBox(width: b.w, height: b.h, depth: b.d), materials: [])
+                ent.components.set(CollisionComponent(shapes: [.generateBox(width: b.w, height: b.h, depth: b.d)]))
+                ent.components.set(InputTargetComponent())
+                ent.components.set(HoverEffectComponent())
+            }
+            let c2 = m.flat(SIMD2<Float>(b.cx, b.cz))
+            ent.transform = Transform(scale: .one, rotation: simd_quatf(from: SIMD3<Float>(1, 0, 0), to: simd_normalize(ex3)),
+                                      translation: SIMD3<Float>(c2.x, m.floorY + b.y + b.h / 2, c2.y))
+            let style = sel == i ? (overlap ? 2 : 1) : 0
+            if i >= editStyle.count || editStyle[i] != style || i >= editBoxShown.count || editBoxShown[i].w != b.w || editBoxShown[i].d != b.d || editBoxShown[i].h != b.h {
+                let col: UIColor = style == 2 ? UIColor(red: 1, green: 0.3, blue: 0.25, alpha: 1) : (style == 1 ? UIColor(red: 1, green: 0.6, blue: 0.2, alpha: 1) : UIColor(red: 1, green: 0.85, blue: 0.3, alpha: 1))
+                var mat = UnlitMaterial(color: col)
+                mat.blending = .transparent(opacity: .init(floatLiteral: style == 0 ? 0.45 : 0.6))
+                mat.writesDepth = false
+                ent.model?.materials = [mat]
+            }
+        }
+        editBoxShown = e.adds
+        editStyle = e.adds.indices.map { sel == $0 ? (overlap ? 2 : 1) : 0 }
+    }
+
+    /// 편집 중엔 가상 세계를 걷고(현실 + 가구 상자), 끝나면 다시 나타남 (0.6초)
+    fileprivate func editTick(_ dt: Float) {
+        let goal: Float = editing ? 0 : 1
+        guard abs(envOpacity - goal) > 0.001 else { return }
+        envOpacity = goal > envOpacity ? min(goal, envOpacity + dt / 0.6) : max(goal, envOpacity - dt / 0.6)
+        applyOpacity()
+    }
+
+    /// 편집 창을 닫음: 상자를 걷고, 고친 공간(nm)이 있으면 그 모습으로 가상 세계를 새로 만들어 다시 보임.
+    /// 팸 길찾기·몸 둘레 여유·오를 면이 새 공간을 쓰고, 가구 위에 있던 팸은 먼저 내려오고 새 가구 속에 선 팸은 트인 쪽으로 걸어 나옴
+    func endEdit(_ nm: WalkMap?) {
+        let was = editing
+        editing = false
+        editDrag = nil
+        editRoot.removeFromParent()
+        editRoot.children.removeAll()
+        editBoxEnts = []; editBoxShown = []; editStyle = []
+        editScanFurn = nil; editScanEnt = nil
+        guard let nm, phase == .on, let old = env else { return }
+        // 바뀐 것이 없으면 세계를 그대로 (걷었던 것만 다시 나타남)
+        if let cur = map, cur.walk == nm.walk, cur.furn == nm.furn, cur.W == nm.W, cur.H == nm.H, cur.walls.count == nm.walls.count { return }
+        map = nm
+        furnCache = nm.furnMap
+        clearCache = WalkNavMask.clearGrid(nm, furn: furnCache, r: 0.2)
+        oldEnv?.root.removeFromParent(); oldEnv = nil
+        old.root.removeFromParent()
+        let e = WalkEnv(map: nm, place: place, seed: seed, time: WalkTime.at(s?.hour ?? 14, sun: WalkWeather.shared.sun), wx: wx)
+        env = e
+        makeBlankys(e, nm)
+        root.addChild(e.root)
+        if place == .greenhouse { life?.remove(); life = ExploreLife(env: e) }
+        shelfFit = nil
+        if !was { envOpacity = 0 }
+        applyOpacity()
+        if let s, let nav = navMask {
+            for d in s.dogs where d.pid == s.walkPid || d.pid == s.explorePid { d.spaceChanged { nav.ok($0.x, $0.y) } }
+        }
+    }
+
+    /// 지도에 그릴 나와 팸 자리 (평면 좌표) — 편집 창
+    func editMarks() -> (me: (SIMD2<Float>, SIMD2<Float>)?, pets: [SIMD2<Float>]) {
+        guard let s, let f = fit, let m = map else { return (nil, []) }
+        func pl(_ p: SIMD3<Float>) -> SIMD2<Float> { let q = f.toSaved(p); return m.plane(SIMD2<Float>(q.x, q.z)) }
+        var me: (SIMD2<Float>, SIMD2<Float>)?
+        if let h = s.room.head() {
+            let p = simd_make_float3(h.columns.3), fw = -simd_make_float3(h.columns.2)
+            let a = pl(p), d = pl(p + SIMD3<Float>(fw.x, 0, fw.z)) - a
+            if simd_length(d) > 1e-3 { me = (a, simd_normalize(d)) }
+        }
+        let pets = s.dogs.filter { $0.pid == s.walkPid || $0.pid == s.explorePid }.map { pl($0.pos) }
+        return (me, pets)
+    }
+
+    /// 공간 안에서 상자를 손으로 집어 끎 (지금 좌표 → 평면, 5cm 단위)
+    func dragEditBox(_ ent: Entity, to p: SIMD3<Float>) {
+        guard editing, let tag = ent.components[EditBoxTag.self], let f = fit, let m = map, let model = SpaceEditLive.model else { return }
+        let q = f.toSaved(p)
+        let pl = m.plane(SIMD2<Float>(q.x, q.z))
+        if editDrag == nil {
+            guard tag.index < model.boxes.count else { return }
+            model.sel = tag.index
+            model.beginDrag()
+            editDrag = (tag.index, model.boxes[tag.index], pl, false)
+        }
+        guard var d = editDrag else { return }
+        var b = d.b
+        b.cx = SpaceEditModel.snap(d.b.cx - d.b.w / 2 + (pl.x - d.p.x)) + d.b.w / 2
+        b.cz = SpaceEditModel.snap(d.b.cz - d.b.d / 2 + (pl.y - d.p.y)) + d.b.d / 2
+        if simd_distance(pl, d.p) > 0.02 { d.moved = true; editDrag = d }
+        model.setBox(d.i, b)
+    }
+
+    func dropEditBox() {
+        guard let d = editDrag else { return }
+        editDrag = nil
+        SpaceEditLive.model?.endDrag(moved: d.moved)
     }
 }
