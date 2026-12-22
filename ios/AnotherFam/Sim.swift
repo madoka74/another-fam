@@ -217,6 +217,8 @@ struct Breed: Identifiable {
     var pace: Float = 1
     /// 느긋함 — 한 가지 일·자리·잠에 머무는 시간에 곱함. 페르시안 1.3 · 벵갈 0.8
     var linger: Double = 1
+    /// 고양이가 다 자라 한 번에 뛰어오르는 높이 m (0.14.38, Dog.catLeap — 나이·늙음·기운을 곱함). 0 이면 1m
+    var leap: Float = 0
     /// 늘어진 귀 (0.14.22) — 귀를 자주 닦아야 하고(7일) 안 닦으면 외이염이 잘 생김. 코카·닥스훈트
     var dropEars: Bool = false
     func sizeMul(male: Bool) -> Float { male || kgMale <= 0 ? 1 : Float(pow(kgFemale / kgMale, 1.0 / 3.0)) }
@@ -238,11 +240,11 @@ enum Breeds {
         // 0.14.20 페르시안: 조용하고(혼잣소리 반) 덜 뛰어다니며(활발함 0.6) 움직임이 느릿하고(0.86) 한 자리에 오래 머묾(1.3)
         Breed(id: "persian_chinchilla", name: "페르시안 친칠라", kind: .cat, icon: "cat.fill", note: "은빛 끝털", kgMale: 5, kgFemale: 4,
               about: "은빛 끝털의 긴 털 고양이 · 느긋하고 조용히 곁에 머물기를 좋아해요 · 14살까지",
-              lifeYears: 14, vocal: 0.5, active: 0.6, pace: 0.86, linger: 1.3),
+              lifeYears: 14, vocal: 0.5, active: 0.6, pace: 0.86, linger: 1.3, leap: 0.8),
         // 0.14.16 샴: 크림빛 몸에 짙은 밤색 얼굴·귀·발·꼬리, 파란 아몬드 눈, 아주 짧은 털. 말이 많고 사람을 따르며 활발함
         Breed(id: "siamese", name: "샴", kind: .cat, icon: "cat.fill", note: "짙은 포인트 무늬", kgMale: 5, kgFemale: 3.5,
               about: "파란 눈에 얼굴·귀·발이 짙은 짧은 털 고양이 · 수다스럽고 사람을 졸졸 따라요 · 15살까지",
-              lifeYears: 15, modelFile: "siamese", vocal: 2, people: 1.5, active: 1.4, voice: 0.9),
+              lifeYears: 15, modelFile: "siamese", vocal: 2, people: 1.5, active: 1.4, voice: 0.9, leap: 1.2),
         // 0.14.18 닥스훈트 (미니어처, 블랙 앤 탄): 짧은 다리에 긴 허리, 길고 곧은 주둥이, 높게 붙어 늘어진 둥근 귀 · 몸집에 비해 굵은 목소리.
         // 0.14.20: 냄새 사냥개라 코카만큼 킁킁·땅 파기·짖음, 물어 오기는 덜(0.25), 들뜸은 중간(0.4), 짧은 다리로 종종 빠르게(1.08)
         Breed(id: "dachshund", name: "닥스훈트", kind: .dog, icon: "dog.fill", note: "블랙 앤 탄 긴 허리", kgMale: 5, kgFemale: 4.5,
@@ -252,7 +254,7 @@ enum Breeds {
         // 사람과 잘 놀고(1.2) 샴보다는 덜 수다스러움(1.3)
         Breed(id: "bengal", name: "벵갈", kind: .cat, icon: "cat.fill", note: "로제트 무늬", kgMale: 6, kgFemale: 4.5,
               about: "금빛 털에 표범 같은 로제트 무늬가 있는 날렵한 고양이 · 아주 활발하고 높은 곳·사냥 놀이를 좋아해요 · 15살까지",
-              lifeYears: 15, modelFile: "bengal", vocal: 1.3, people: 1.2, active: 1.8, voice: 0.97, pace: 1.12, linger: 0.8),
+              lifeYears: 15, modelFile: "bengal", vocal: 1.3, people: 1.2, active: 1.8, voice: 0.97, pace: 1.12, linger: 0.8, leap: 1.4),
     ]
     static func of(_ id: String) -> Breed { all.first { $0.id == id } ?? all[0] }
     /// 보금자리 카드 줄 (0.14.22): 종류(강아지·고양이 …)마다 perRow 칸씩 끊어 줄을 만듦 — 한 종류가 perRow 보다 많으면 그 종류 줄이 하나 더 생김

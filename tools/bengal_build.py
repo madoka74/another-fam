@@ -672,7 +672,7 @@ def main():
             bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = e; bi[:, 1] = IDX["head"]
             k = ss(v[:, 1], .231, .245); bw[:, 0] = k; bw[:, 1] = 1 - k
         L, lg, cb = fur_fields(v, n, kind)
-        if name in ("body", "jaw"): L = DB.mouth_fur(v, n, L, y_lip, z_c, wid)          # 0.14.37 입 가르기
+        if name in ("body", "jaw"): L = DB.mouth_fur(v, n, L, y_lip, z_c, wid, inside=lambda q: np.minimum(sdf_body(q), sdf_jaw(q)))          # 0.14.37 입 가르기
         if name == "body": bag = DB.mouth_fit(DB.mouth_bag(v, n, y_lip, z_c, wid), lambda q: np.minimum(sdf_body(q), sdf_jaw(q)))
         V.append(v[src]); Nn.append(n[src]); UV.append(uv + pi * .37); T.append(t2 + off); TZ.append(z)
         BI.append(bi[src]); BW.append(bw[src]); FL.append(L[src]); LG.append(lg[src]); CB.append(cb[src]); PT.append(np.full(len(src), pi))

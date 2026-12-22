@@ -267,7 +267,7 @@ def main():
             bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = e; bi[:, 1] = IDX["head"]
             k = ss(.270 - v[:, 1], 0, .02); bw[:, 0] = k; bw[:, 1] = 1 - k
         L, lg, cb = fur_fields(v, n, "body" if bones is None else ("jaw" if name == "jaw" else "ear"))
-        if name in ("body", "jaw"): L = mouth_fur(v, n, L, y_lip, z_c, wid)
+        if name in ("body", "jaw"): L = mouth_fur(v, n, L, y_lip, z_c, wid, inside=lambda q: np.minimum(sdf_body(q), sdf_jaw(q)))
         if name == "body": bag = mouth_fit(mouth_bag(v, n, y_lip, z_c, wid), lambda q: np.minimum(sdf_body(q), sdf_jaw(q)))
         V.append(v[src]); Nn.append(n[src]); UV.append(uv + pi * .37); T.append(t2 + off)
         BI.append(bi[src]); BW.append(bw[src]); FL.append(L[src]); LG.append(lg[src]); CB.append(cb[src]); PT.append(np.full(len(src), pi))
@@ -333,10 +333,16 @@ def smooth_leg_weights(v, t, bi, bw, iters=8, keep_paw=True):
 # 겉모습은 전과 같고, 벌리면 위 조각의 아랫면(입천장)과 아래 조각의 윗면(혀 자리)이 드러남. 갈린 면엔 털이 없고(mouth_fur),
 # 입천장·혀는 앱의 입 안(짙은 붉은색)·혀(분홍) 덩어리가 덮음 (mouth_bag 이 갈린 면 크기에 맞춰 자리·크기를 정함)
 def mouth_box(y_lip, z_c, z_f, depth, width):
-    c = np.array([0, y_lip - depth / 2, (z_c + z_f) / 2]); h = np.array([width, depth / 2, (z_f - z_c) / 2])
+    """아래턱 조각 모양 (0.14.38): 윗면은 입술 선(y_lip)에서 평평, 아래·뒤는 둥글게 — 앞끝(z_f) 아래로 depth 만큼 내려가 턱끝을 덮고,
+    뒤로 갈수록 얕아져 입꼬리(z_c)에서 입술 선과 만남 (가운데가 앞끝에 있는 납작 공의 아래 뒤 4분의 1).
+    0.14.37 은 네모 상자라 입꼬리 뒤까지 목·턱 밑 살을 depth 깊이로 통째로 잘라 턱 조각에 붙여, 턱 밑에 네모난 덩어리가 따로 붙은 것처럼
+    보이고(앞면이 평평하게 잘림) 입을 벌리면 그 덩어리가 얼굴 밑으로 늘어졌음 (형선님 12/22 20:36 1번 '샴 얼굴 아래 턱 같은 게 추가로 붙어 있음')"""
+    c = np.array([0, y_lip, z_f + .004]); r = np.array([width, depth, z_f + .004 - z_c])
     def f(p):
-        q = np.abs(p - c) - h
-        return np.linalg.norm(np.maximum(q, 0), axis=1) + np.minimum(q.max(1), 0)
+        q = (p - c) / r
+        k0 = np.linalg.norm(q, axis=1); k1 = np.linalg.norm(q / r, axis=1)
+        e = k0 * (k0 - 1) / np.maximum(k1, 1e-9)                       # 납작 공 거리 (어림)
+        return np.maximum(e, p[:, 1] - y_lip)
     return f
 
 
@@ -355,8 +361,17 @@ def mouth_jaw_weight(v, z_c, blend=.007):
     return bi, bw
 
 
-def mouth_fur(v, n, L, y_lip, z_c, width, tol=.0012):
-    """갈린 면(입천장·혀 자리)엔 털 없음 — 털이 입 안으로 늘어져 틈을 덮지 않게"""
+def mouth_fur(v, n, L, y_lip, z_c, width, tol=.0012, inside=None):
+    """갈린 면(입천장·혀 자리)엔 털 없음 — 털이 입 안으로 늘어져 틈을 덮지 않게.
+    0.14.38: 턱 조각이 둥근 모양(mouth_box)이라 뒤쪽 갈린 면이 비스듬한 곡면 — 다문 몸(inside)의 겉에서 tol 넘게 안쪽에 있는 점(갈린 면)은 모두
+    털 없음, 겉과 만나는 테두리는 짧은 털"""
+    if inside is not None:
+        d = inside(v)
+        L = L.copy()
+        L[d < -tol] = 0
+        rim = (d >= -tol) & (np.abs(v[:, 1] - y_lip) < tol * 1.5) & (v[:, 2] > z_c - .001) & (np.abs(v[:, 0]) < width + .002)
+        L[rim] = np.minimum(L[rim], .0025)                        # 입술 끝: 짧은 털 (밑의 둥근 이음매는 겉 털이 덮음)
+        return L
     # 갈린 면의 테두리 점(겉면과 만나는 입술 끝)도 털 없음 — 테두리에 털이 있으면 갈린 면의 큰 삼각형마다 털 길이가 이어져 면 전체를 털이 덮었음
     near = (np.abs(v[:, 1] - y_lip) < tol) & (v[:, 2] > z_c + .001) & (np.abs(v[:, 0]) < width)
     face = near & (np.abs(n[:, 1]) > .7)
@@ -402,7 +417,7 @@ def mouth_bag(v, n, y_lip, z_c, width, margin=.0016):
     # 두툼한 납작 공(높이 4mm)의 가운데를 갈린 면에서 2mm 안쪽에 둬, 면 위로 가운데가 2mm 솟고 둘레 87% 까지 면을 덮음 (다물면 맞은편 조각 속)
     mouth = [0., float(y_lip + .0020), float(zc)]; mouthS = [float(rx), .0040, float(rz)]
     low = [0., float(y_lip - .0020), float(zc)]
-    tongue = [0., float(y_lip - .0012), float(zc + rz * .1)]; tongueS = [float(rx * .60), .0035, float(rz * .80)]
+    tongue = [0., float(y_lip - .0012), float(zc + rz * .1)]; tongueS = [float(rx * .60), float(min(.0035, rz * .80 * .45)), float(rz * .80)]   # 0.14.38: 작은 입은 혀를 얇게 (샴 혀가 둥근 알처럼 보였음)
     return {"mouth": mouth, "mouthS": mouthS, "mouthLow": low, "mouthLowS": mouthS, "tongue": tongue, "tongueS": tongueS}
 
 

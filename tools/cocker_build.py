@@ -234,7 +234,7 @@ def main():
             k = ss(.252 - v[:, 1], 0, .11) ** 1.3; bw[:, 0] = k; bw[:, 1] = 1 - k
         kind = "body" if bones is None else ("jaw" if name == "jaw" else "ear")
         L, lg, cb = fur_fields(v, n, kind)
-        if name in ("body", "jaw"): L = DB.mouth_fur(v, n, L, y_lip, z_c, wid)          # 0.14.37 입 가르기
+        if name in ("body", "jaw"): L = DB.mouth_fur(v, n, L, y_lip, z_c, wid, inside=lambda q: np.minimum(sdf_body(q), sdf_jaw(q)))          # 0.14.37 입 가르기
         if name == "body": bag = DB.mouth_fit(DB.mouth_bag(v, n, y_lip, z_c, wid), lambda q: np.minimum(sdf_body(q), sdf_jaw(q)))
         zt = zone(v, n, kind)
         tt = zt[t].mean(1) + rng.normal(0, .18, len(t))

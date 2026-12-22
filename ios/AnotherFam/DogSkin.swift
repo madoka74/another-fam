@@ -82,6 +82,7 @@ final class DogSkin {
     private var eyeHolders: [Entity] = []
     private var eyeInner: [[ModelEntity]] = []           // 고양이: 감을 때 더 납작해지는 홍채·동공
     private var tongue: ModelEntity?
+    private var mouthWall: ModelEntity?
     private var busy = false
     private var pending: SkinJob?
     private let buf = SkinBuf()
@@ -455,15 +456,37 @@ final class DogSkin {
             ph.scale = SIMD3<Float>(ns.x * 0.08, ns.y * 0.57, ns.z * 0.24)
             headPivot.addChild(ph)
         }
+        // 입 안 색 (0.14.38, 형선님 12/22 20:36 4번 '하품할 때 위쪽 검정 구멍은 뭐야'): 입천장·입바닥을 거의 검정(0.16, 0.05, 0.06)으로 칠해
+        // 벌린 입 위쪽이 뚫린 구멍처럼 보였음. 실제 개·고양이 입천장은 분홍빛 살색(주름진 점막), 목구멍 쪽만 어두움 —
+        // 입천장은 분홍 살색, 입바닥은 조금 어둡게, 목구멍 쪽(입천장 뒤 끝)에만 작은 어두운 덩어리
         var mm = PhysicallyBasedMaterial()
-        mm.baseColor = .init(tint: DogSkin.color(SIMD3<Float>(0.16, 0.05, 0.06)))
-        mm.roughness = .init(floatLiteral: 0.6)
+        mm.baseColor = .init(tint: DogSkin.color(SIMD3<Float>(0.62, 0.32, 0.34)))
+        mm.roughness = .init(floatLiteral: 0.55)
+        var fm = PhysicallyBasedMaterial()
+        fm.baseColor = .init(tint: DogSkin.color(SIMD3<Float>(0.48, 0.21, 0.23)))
+        fm.roughness = .init(floatLiteral: 0.55)
+        var thm = PhysicallyBasedMaterial()
+        thm.baseColor = .init(tint: DogSkin.color(SIMD3<Float>(0.20, 0.06, 0.07)))
+        thm.roughness = .init(floatLiteral: 0.7)
         let mouth = ModelEntity(mesh: .generateSphere(radius: 1), materials: [mm])
         mouth.position = D.mouthP - hr
         mouth.scale = D.mouthS
         headPivot.addChild(mouth)
+        let throat = ModelEntity(mesh: .generateSphere(radius: 1), materials: [thm])
+        throat.position = D.mouthP - hr - SIMD3<Float>(0, 0, D.mouthS.z * 0.62)
+        throat.scale = SIMD3<Float>(D.mouthS.x * 0.6, D.mouthS.y * 1.08, D.mouthS.z * 0.36)
+        headPivot.addChild(throat)
+        // 벌린 입 안 벽 (0.14.38): 위턱·아래턱 사이 틈을 입꼬리 쪽부터 메우는 납작 공 — 턱을 벌린 만큼 키우고 두 턱 가운데 각으로 기울임 (update).
+        // 없으면 크게 벌린 입(하품) 옆·뒤로 목과 바깥이 들여다보여, 아래턱이 얼굴에서 떨어져 매달린 조각처럼 보였음 (형선님 12/22 20:36 1번)
+        var wm = PhysicallyBasedMaterial()
+        wm.baseColor = .init(tint: DogSkin.color(SIMD3<Float>(0.50, 0.20, 0.22)))
+        wm.roughness = .init(floatLiteral: 0.6)
+        let wall = ModelEntity(mesh: .generateSphere(radius: 1), materials: [wm])
+        wall.isEnabled = false
+        headPivot.addChild(wall)
+        mouthWall = wall
         if let lo = D.mouthLow {
-            let floor = ModelEntity(mesh: .generateSphere(radius: 1), materials: [mm])
+            let floor = ModelEntity(mesh: .generateSphere(radius: 1), materials: [fm])
             floor.position = lo.p - jr
             floor.scale = lo.s
             jawPivot.addChild(floor)
@@ -536,6 +559,26 @@ final class DogSkin {
         }
         headPivot.transform = DogSkin.xform(r.R[J.head], r.S[J.head], r.T[J.head])
         jawPivot.transform = DogSkin.xform(r.R[J.jaw], r.S[J.jaw], r.T[J.jaw])
+        if let wall = mouthWall {
+            // 머리 기준 턱 돌림 (턱 크기 = 머리 크기라 머리 쉬는 자세 좌표에서 바로 셈)
+            let Rrel = simd_transpose(r.R[J.head]) * r.R[J.jaw]
+            let a = atan2(Rrel[1][2], Rrel[1][1])
+            if abs(a) < 0.06 { if wall.isEnabled { wall.isEnabled = false } }
+            else {
+                let jr = D.rest[J.jaw], hr = D.rest[J.head]
+                let lipY = D.mouthP.y - D.mouthS.y * 0.5
+                let Lm = max(0.005, D.mouthP.z + D.mouthS.z + 0.0016 - jr.z)
+                let d = Lm * 0.38
+                let U = SIMD3<Float>(0, lipY, jr.z + d)
+                let Lw = jr + Rrel * (U - jr)
+                let gap = simd_length(U - Lw)
+                let w = max(D.mouthS.x, D.mouthLow?.s.x ?? 0)
+                wall.position = (U + Lw) * 0.5 - hr
+                wall.orientation = simd_slerp(simd_quatf(angle: 0, axis: SIMD3<Float>(1, 0, 0)), simd_quatf(Rrel), 0.5)
+                wall.scale = SIMD3<Float>(w * 0.92, max(0.0006, gap * 0.62), d * 0.95)
+                if !wall.isEnabled { wall.isEnabled = true }
+            }
+        }
         // 눈 감기: 검은 눈을 위아래로 눌러 가는 선으로 (말티즈 눈가는 검은 테라 감으면 검은 선으로 보임)
         // 0.4.0 까지는 밝은 살색 눈꺼풀 뚜껑(눈보다 큼)이 덮어, 감거나 반쯤 감으면 흰 눈알처럼 보여 무서웠음
         let lidv = min(1, max(r.job.pose.lid, 1 - r.job.eyeOpen))
@@ -552,9 +595,21 @@ final class DogSkin {
             let tv = min(1, max(0, r.job.pose.tongue))
             let jr = D.rest[J.jaw]
             let tl = D.tongueS.z
-            tg.position = D.tongueP + SIMD3<Float>(0, 0, tl * 0.93 * tv) - jr
-            tg.scale = SIMD3<Float>(D.tongueS.x, D.tongueS.y, tl * (1 + 0.85 * tv))
-            tg.orientation = Q.rx(0.4 * tv)
+            // 0.14.38 (형선님 12/22 20:36 4번 '하품할 때 혀가 아래턱을 뚫고 보임'): 전엔 혀를 앞으로 길게 늘이며 0.4 rad 숙여, 늘어난 앞끝이
+            // 입바닥(아래턱) 밑으로 내려가 턱 밑으로 삐져나왔음. 이제 혀는 입바닥을 따라 눕힌 채(턱과 같이 돌아감) 앞으로만 나와
+            // 끝이 아랫입술 앞으로 제 길이의 3분의 1 남짓만 넘고, 나올수록 입술을 넘게 조금 들림
+            let lipFront = (D.mouthP.z + D.mouthS.z + 0.0016)
+            let tipNow = D.tongueP.z + tl
+            // 내밀기는 혀 값 0.4 넘어서부터 (하품 0.5 는 입 안에 누운 채 끝만 살짝, 핥기·헐떡임 0.8~1 은 입술 밖으로) — 끝이 입술 앞 tl*0.7 까지
+            let out = max(0, tv - 0.4) / 0.6
+            let ext = max(0, lipFront + tl * 0.7 - tipNow) * out
+            let len = tl * (1 + 0.35 * out)
+            // 혀가 입바닥 덩어리 속에 묻혀 내밀 때만 갑자기 보였음 — 내밀수록 입바닥 위로 올라와 눕게 (입바닥 윗면 + 혀 두께 30%)
+            let floorTop = D.mouthLow.map { $0.p.y + $0.s.y } ?? D.tongueP.y
+            let lift = max(0, floorTop + D.tongueS.y * 0.3 - D.tongueP.y) * min(1, tv * 2)
+            tg.position = D.tongueP + SIMD3<Float>(0, lift, ext - (len - tl)) - jr
+            tg.scale = SIMD3<Float>(D.tongueS.x, D.tongueS.y, len)
+            tg.orientation = simd_quatf(angle: 0, axis: SIMD3<Float>(1, 0, 0))
         }
     }
 

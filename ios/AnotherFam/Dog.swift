@@ -2006,17 +2006,23 @@ final class Dog {
     /// 물건 뒤쪽이 들어갈 만큼. 아기 고양이·강아지(입 길이 2cm 남짓)는 테니스공(지름 5.4cm)을 물지 못해, 물면 공이 입 앞에 매달린 꼴이 됐음 —
     /// 실제 아기·고양이도 큰 공은 물지 않고 코·앞발로 밂. 인형(늘어뜨림)·원반(가장자리를 묾)은 크기와 상관없이 묾
     func fitsMouth(_ p: Prop) -> Bool {
+        // 0.14.38 (형선님 12/22 2번 '아주 어린 샴이 큰 공을 물었는데 코에 붙어 있음'): 고양이는 공처럼 둥근 것은 물지 않음 (앞발·몸으로 침) —
+        // 장난감 바구니에서 꺼낼 때 이 검사를 거치지 않아 어린 고양이가 공을 물고 나왔음
+        if cat && Self.catRound.contains(p.base) { return false }
         let lim: Float = mouthLenW * 0.4573 * 1.4                    // sin(0.475) = 0.4573
         let need: Float = 0.85 * p.biteThick * 0.5
         return p.base == "blanky" || p.biteOff > 0 || need <= lim
     }
+    /// 고양이가 물지 않고 앞발로만 치는 둥근 장난감 (toyCatStep 과 같은 목록)
+    static let catRound: Set<String> = ["ball", "ball_mini", "squeak_ball", "rope_ring", "treatball", "frisbee", "antler", "chewbone"]
 
     private func pickUp(_ p: Prop) {
         if !fitsMouth(p) {
-            // 입보다 큰 것: 물지 않고 코로 툭 밀고 그만 (부른 쪽은 문 것이 없으니 다음 일로 넘어감)
+            // 입보다 큰 것: 물지 않고 코로 툭 밀고 그만 (부른 쪽은 문 것이 없으니 다음 일로 넘어감) — 고양이는 앞발로 툭 (0.14.38)
             var d = p.pos - pos; d.y = 0
             let dir = simd_length(d) > 1e-3 ? simd_normalize(d) : fwd
-            if anim.D.clips["nose_push"]?.mask == true { anim.overlay("nose_push") } else { anim.play("nose_push", then: "stand") }
+            if cat && anim.D.clips["paw_at"] != nil { anim.play("paw_at", then: standName) }
+            else if anim.D.clips["nose_push"]?.mask == true { anim.overlay("nose_push") } else { anim.play("nose_push", then: "stand") }
             p.setVelocity(dir * Float.random(in: 0.35...0.7, using: &Rng.g) + SIMD3<Float>(0, 0.05, 0))
             pet.fun = min(1, pet.fun + 0.03)
             pickTarget = nil
@@ -5129,7 +5135,7 @@ final class Dog {
             // '자석처럼' 붙었음. 던졌으면 날아가게 두고, 이 팸은 그대로 쫓아감(물어 오기)
             if phase == 1, let t = target, t.heldBy == nil, !t.inMouth {
                 let thrown = s.now - t.thrownAt < 0.6 && t.throwSpeed > 1.1
-                if !thrown && simd_distance(t.bitePoint(from: pos), mouthWorld) < 0.05 + 0.04 * g {
+                if !thrown && fitsMouth(t) && simd_distance(t.bitePoint(from: pos), mouthWorld) < 0.05 + 0.04 * g {
                     carryFrom = t.pos; carryBlend = 0
                     grab(t); target = t; act = .toy; phase = 2; until = s.now + 3; anim.hold("shake_toy"); return
                 }
@@ -7162,7 +7168,21 @@ final class Dog {
     /// 고양이는 몸 크기의 거의 두 배까지. 계단이 있으면 20cm 더
     /// 한 번에 뛰어오를 수 있는 높이 (0.13.55): 고양이는 몸길이의 몇 배(다 자라면 1.3m 남짓 — 탁자·선반·창턱), 강아지는 소파 높이까지
     /// (말티즈 0.5m · 코카 0.55m × 크기). 전엔 고양이 0.95m 라 셋 다 소파·낮은 탁자에만 올라 겉모습 말고는 구분이 안 갔음
-    private func jumpUpMax() -> Float { (cat ? 1.45 : (cocker ? 0.55 : 0.5)) * g }     // 0.13.83: 계단은 놓인 자리에서 실제로 밟고 오름 (가진 것만으로 더 뛰지 않음)
+    private func jumpUpMax() -> Float {     // 0.13.83: 계단은 놓인 자리에서 실제로 밟고 오름 (가진 것만으로 더 뛰지 않음)
+        guard cat else { return (cocker ? 0.55 : 0.5) * g }
+        return catLeap(breed: breed, ageDays: Float(age), energy: pet.energy)
+    }
+    /// 고양이가 한 번에 뛰어오르는 높이 (m, 0.14.38 — 형선님 12/22 3번 '어린 샴이 캣타워 2단을 뛰어오름 · 타샤도 한 번에 너무 높이 뜀 —
+    /// 나이·종·체력에 맞게, 뛰기 어려운 나이부터 뛰지도 않게'): 전엔 모든 고양이가 몸 크기 × 1.45m (6주 아기 0.8m, 다 큰 페르시안 1.45m).
+    /// 다 자란 높이는 품종 값(Breed.leap: 페르시안 0.8 · 샴 1.2 · 벵갈 1.4 — 무겁고 다리가 짧은 페르시안은 낮게, 날렵한 벵갈은 높게) ×
+    /// 나이(4주까지 못 뜀 → 5주 8% · 7주 15% · 9주 25% · 12주 40% · 4달 60% · 6달 85% · 9달 다 자람) × 늙음(10살부터 줄어 14살 55%) ×
+    /// 기운(지쳐 있으면 75%까지). 6주 샴 약 15cm(방석·낮은 턱), 3달 약 50cm(소파), 9달 페르시안 약 70~80cm
+    private func catLeap(breed: Breed, ageDays a: Float, energy e: Float) -> Float {
+        let adult = breed.leap > 0 ? breed.leap : 1.0
+        let grow = Q.interp(a, [0, 28, 35, 49, 63, 84, 120, 180, 270], [0, 0, 0.08, 0.15, 0.25, 0.40, 0.60, 0.85, 1])
+        let old = Q.interp(a, [3650, 4380, 5110], [1, 0.8, 0.55])
+        return adult * grow * old * (0.75 + 0.25 * max(0, min(1, e)))
+    }
     /// 높은 곳을 더 좋아하게 고름: 높이에 비례한 무게로
     private func pickHigh(_ list: [Perch], _ fy: Float) -> Perch? {
         guard !list.isEmpty else { return nil }
@@ -8735,7 +8755,7 @@ extension Dog {
         func mine() -> [Prop] { s.props.filter { inBox($0, bx) && Catalog.forKind($0.item, kind) && $0.heldBy == nil && !$0.inMouth } }
         func choose() {
             boxToy = nil
-            let list = mine().filter { !boxMiss.contains($0.uid) }
+            let list = mine().filter { !boxMiss.contains($0.uid) && fitsMouth($0) }     // 0.14.38: 입에 들어가는 것만 물어 꺼냄 (고양이 공·아기에게 큰 것 X)
             var opts: [(Prop, (at: SIMD2<Float>, yaw: Float, err: Float, far: Bool), Float)] = []
             for t in list {
                 guard let r = Fit.boxReach(petBody, box: pl, toy: t.bitePoint(from: pos), footY: pos.y), roomStandOK(r.at) else { continue }
@@ -9575,7 +9595,7 @@ extension Dog {
         // 공처럼 둥근 것은 거의 늘 앞발로만, 쥐·로프처럼 물 만한 것만 가끔 물어 옆으로 누워 뒷발 차기. 사람에게 물어 오지는 않음.
         // 전엔 강아지처럼 다가가 25% 는 바로 물었고, 앞발로 친다면서 앞발이 닿기 전에 공이 먼저 굴러갔음(닿지 않은 반응)
         let tp = SIMD2<Float>(t.pos.x, t.pos.z)
-        let round = ["ball", "ball_mini", "squeak_ball", "rope_ring", "treatball", "frisbee", "antler", "chewbone"].contains(t.base)
+        let round = Self.catRound.contains(t.base)
         let tr = min(0.06, t.radius * 0.7)
         let pawReach: Float = 0.17 * g                                   // 몸 가운데 → bat 앞발 끝 (뼈로 잰 값, 0.13.98)
         switch phase {
@@ -10019,7 +10039,11 @@ extension Dog {
         return (up, down)
     }
     /// 뛰어내릴 수 있는 높이 (바닥이든 아래 면이든 같은 기준)
-    private func jumpDownMax() -> Float { (cat ? 1.1 : 0.62) * g + 0.25 }
+    private func jumpDownMax() -> Float {
+        // 0.14.38: 고양이는 뛰어오르는 높이(catLeap)에 맞춰 — 내려오기는 오르기보다 쉬워 1.5배 + 12cm, 전 한도(크기 × 1.1 + 25cm)는 넘지 않음
+        if cat { return min(1.1 * g + 0.25, 0.12 + 1.5 * jumpUpMax()) }
+        return 0.62 * g + 0.25
+    }
     /// 면 위에서 내 자리에 가장 가까운 점
     private func nearestOn(_ p: Perch) -> SIMD3<Float> {
         let d = pos - p.center
