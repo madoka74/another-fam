@@ -2006,7 +2006,9 @@ final class Dog {
     /// 물건 뒤쪽이 들어갈 만큼. 아기 고양이·강아지(입 길이 2cm 남짓)는 테니스공(지름 5.4cm)을 물지 못해, 물면 공이 입 앞에 매달린 꼴이 됐음 —
     /// 실제 아기·고양이도 큰 공은 물지 않고 코·앞발로 밂. 인형(늘어뜨림)·원반(가장자리를 묾)은 크기와 상관없이 묾
     func fitsMouth(_ p: Prop) -> Bool {
-        p.base == "blanky" || p.biteOff > 0 || 0.85 * p.biteThick * 0.5 <= mouthLenW * sin(0.475) * 1.4
+        let lim: Float = mouthLenW * 0.4573 * 1.4                    // sin(0.475) = 0.4573
+        let need: Float = 0.85 * p.biteThick * 0.5
+        return p.base == "blanky" || p.biteOff > 0 || need <= lim
     }
 
     private func pickUp(_ p: Prop) {
@@ -3123,9 +3125,13 @@ final class Dog {
                 ori = tilt * hq
             } else {
                 let r = c.biteThick * 0.5
-                let tang = 0.85 * r / max(0.05, sin(th * 0.5))
-                let tip = Lm * cos(th * 0.5) + max(0, (0.85 * r) * (0.85 * r) - (Lm * sin(th * 0.5)) * (Lm * sin(th * 0.5))).squareRoot()
-                at = apex + bis * min(tang, tip) - SIMD3<Float>(0, c.base == "blanky" ? 0.03 : 0, 0)
+                let sh: Float = sin(th * 0.5), ch: Float = cos(th * 0.5)
+                let rr: Float = 0.85 * r
+                let tang: Float = rr / max(0.05, sh)                                     // 두 턱에 닿는 깊이
+                let half: Float = Lm * sh                                                // 두 턱 끝 사이 반
+                let tip: Float = Lm * ch + max(0, rr * rr - half * half).squareRoot()      // 입보다 크면: 두 턱 끝이 뒤쪽을 뭄
+                let drop: Float = c.base == "blanky" ? 0.03 : 0
+                at = apex + bis * min(tang, tip) - SIMD3<Float>(0, drop, 0)
                 ori = c.base == "blanky" ? tilt * hq * Q.rz(.pi / 2) : tilt * hq * Q.ry(.pi / 2)
             }
             if carryBlend < 1 { carryBlend = min(1, carryBlend + dt / 0.15); at = carryFrom + (at - carryFrom) * carryBlend }   // 입으로 들어오는 0.15초
