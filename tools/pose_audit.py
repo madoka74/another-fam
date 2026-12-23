@@ -269,7 +269,11 @@ def audit_look(look, ages=AGES, clip_filter=None, step=2):
                 pf = [T[I[l + "2"]] + R[I[l + "2"]] @ rig.PAW_FRONT for l in ("FL", "FR")]
                 if c['tag'] == 'pose' and name not in AIRBORNE and min(p[1] for p in pf) > .03 * g:
                     Pall, _ = skin(rig, M, rot, root, age)
-                    com = Pall.mean(0)
+                    # 0.14.40c 무게 중심은 겉면 넓이로 무게를 줌 — 점 평균은 그물을 잘게 나눈 곳(입술·눈꺼풀)으로 쏠렸음 (눈꺼풀을 잘게 나누니 머리 쪽으로 2cm 옮겨 감)
+                    if '_VA' not in M:
+                        Tm = M['T']; V0 = M['V']; fa = np.linalg.norm(np.cross(V0[Tm[:, 1]] - V0[Tm[:, 0]], V0[Tm[:, 2]] - V0[Tm[:, 0]]), axis=1) / 6
+                        va = np.zeros(len(V0)); np.add.at(va, Tm.ravel(), np.repeat(fa, 3)); M['_VA'] = va
+                    com = (Pall * M['_VA'][:, None]).sum(0) / M['_VA'].sum()
                     sup = Pall[Pall[:, 1] < .008 * g]
                     if len(sup):
                         lo, hi = sup[:, 2].min(), sup[:, 2].max()

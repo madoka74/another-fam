@@ -190,10 +190,27 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
         parts = []
         cat = bool(J.get('cat'))
         eyecol = J.get("eyecol") or ([.42, .60, .74] if cat else ([.11, .06, .03] if J.get('cocker') else [.04, .03, .02]))
-        for ep in J['eyes']:
+        for ei, ep in enumerate(J['eyes']):
             ep = np.array(ep) * g
+            if cat:
+                # 0.14.40c 앱 DogSkin.buildFace 와 같은 고양이 눈: 1.2mm 안, 받침 크기 (.92,.9,.92)×eyeShape, 받침 돌림 ry(s·.10)·rz(s·eyeTilt),
+                # 홍채 = 반지름 R 의 공을 z 로 0.6, 동공 = z R·.52 에 (.30,.44,.16)R, 테 = z −.32R 에 1.13R 공 z 0.6
+                sgn = 1 if ep[0] > 0 else -1
+                R0 = J['eyeR'] * g; es3 = np.array([.92, .9, .92]) * np.array(J.get('eyeShape') or [1, 1, 1])
+                a1, a2 = sgn * .10, sgn * J.get('eyeTilt', 0)
+                Ry = np.array([[np.cos(a1), 0, np.sin(a1)], [0, 1, 0], [-np.sin(a1), 0, np.cos(a1)]])
+                Rz = np.array([[np.cos(a2), -np.sin(a2), 0], [np.sin(a2), np.cos(a2), 0], [0, 0, 1]])
+                Mx = Ry @ Rz @ np.diag(es3)
+                c0 = ep + [0, 0, -.0012 * g]
+                for off, rad, scl, col in (((0, 0, -R0 * .32), R0 * 1.13, (1, 1, .6), [.08, .07, .07]), ((0, 0, 0), R0, (1, 1, .6), eyecol),
+                                           ((0, 0, R0 * .52), 1., (R0 * .30, R0 * .44, R0 * .16), [.02, .02, .02])):
+                    p0, n0, tr0 = _sphere([0, 0, 0], rad, scl)
+                    pw = c0 + (p0 + np.array(off)) @ Mx.T
+                    nw = n0 @ np.linalg.inv(Mx); nw /= np.linalg.norm(nw, axis=1, keepdims=True)
+                    parts.append((pw, nw, tr0, col))
+                continue
             op = J.get('open', 1); op = max(.12, op if op is not None else 1)
-            es = .92 if cat else (1 if J.get('cocker') else .86)
+            es = .92 if cat else (.74 if J.get('cocker') else .86)      # 0.14.40c 앱(DogSkin eyeS)과 같게 — 코카 .74 (전 1 이라 렌더 눈이 앱보다 컸음)
             r = J['eyeR'] * g * es
             parts.append((*_sphere(ep + [0, 0, -r * .3], r * 1.14, (1, op, .62)), [.08, .07, .07]))
             parts.append((*_sphere(ep, r, (1, op, .6)), eyecol))

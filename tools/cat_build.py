@@ -30,7 +30,7 @@ def sdf_body(p):
         d = smin(d, sd_ell(p, (s * .024, .196, .140), (.032, .027, .028)), .012)  # 볼살 (넓은 볼)
         # 0.12.8: 얼굴 입체 — 0.12.7 까지는 눈·코·수염 볼이 모두 같은 깊이(z≈.17)라 얼굴이 평면에 눈을 붙인 것처럼 보였음.
         # 눈두덩(눈 위 이마)이 앞으로 나와 눈이 살짝 들어가 보이고, 수염 볼은 더 크고 둥글게 앞으로 부풂
-        d = smin(d, sd_ell(p, (s * .0235, .2375, .1505), (.0200, .0100, .0145)), .008)   # 눈두덩 (눈 위를 둥글게 감쌈 — 눈을 덮어 찡그려 보이지 않게)
+        d = smin(d, sd_ell(p, (s * .0200, .2380, .1505), (.0185, .0100, .0145)), .008)   # 눈두덩 (0.14.40c 눈을 모은 만큼 안쪽으로 — 전 x .0235) (눈 위를 둥글게 감쌈 — 눈을 덮어 찡그려 보이지 않게)
         # 0.13.65 사진 6장(옆·앞): 옆에서 얼굴 앞이 수직 평면처럼 납작했음(코·수염 볼·턱이 눈과 같은 깊이) — 실제 페르시안(친칠라)은
         # 짧지만 코가 눈보다 1cm 남짓 앞으로 나오고, 수염 볼이 둥글게 앞으로 부풀고, 작은 턱이 그 아래 받침
         # 0.13.66: 0.13.65 는 수염 볼 둘을 따로(좁게 이어 붙여) 코보다 앞(볼 앞 .181 > 코 .175)으로 내밀어, 앞에서 보면 코 아래에 둥근 혹 둘이
@@ -56,7 +56,13 @@ def sdf_body(p):
     d = smin(d, sd_cone(p, (0, .152, -.126), tp[0], .026, tr[0]), .014)
     for i in range(4):
         d = smin(d, sd_cone(p, tp[i], tp[i + 1], tr[i], tr[i + 1]), .004)
+    if CARVE: d = DB.eye_carve(p, d, EYE, EYE_R, EYE_SHAPE, 0., k=EYE_K)            # 0.14.40c 눈꺼풀 사이로 홍채가 통째로
     return d
+
+
+CARVE = False
+EYE_SHAPE = (1.0, .96, .92)                    # 0.14.40c 앱 눈 꼴 — 크고 둥근 눈 (사진 IMG_4216)
+EYE_K = .80
 
 
 def sdf_jaw(p):
@@ -234,12 +240,16 @@ def fur_texture(size=512, seed=11):
 
 
 MOUTH = (0.189, 0.145, 0.19, 0.017, 0.04)      # 입 가르기 (0.14.37, DB.mouth_box): 입술 선 y · 입꼬리 z · 앞 z · 깊이 · 반너비
-LIP = (.0006, .0008, .0006, .0018, .0040, .0065, .0135)          # 0.14.40 입술 선 굴곡 (DB.Mouth): 입꼬리 올림 · 수염 패드 밑 처짐 · 가운데 올림 · 둥글기 · 옆 위 입술 내려옴 · 아래턱 반너비 · 입꼬리 반너비
+LIP = (.0000, .0004, .0030, .0018, .0000, .0050, .0110, .50)    # 0.14.40c 강한 八 자 (형선님 12/23 '실제는 아주 강한 팔자'): 인중 밑 가운데가 뾰족이 높고(3mm) 옆으로 곧게 내려감, 입 폭 2.7 → 2.2cm. 전 (.0006, .0008, .0006, .0018, .0040, .0065, .0135)          # 0.14.40 입술 선 굴곡 (DB.Mouth): 입꼬리 올림 · 수염 패드 밑 처짐 · 가운데 올림 · 둥글기 · 옆 위 입술 내려옴 · 아래턱 반너비 · 입꼬리 반너비
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
     rng = np.random.default_rng(5)
+    global EYE, CARVE
+    EYE = (EYE[0], EYE[1], DB.eye_z_at(sdf_body, EYE[0], EYE[1], EYE_R, EYE_SHAPE[2]))      # 0.14.40c 눈 앞면을 얼굴 겉에
+    CARVE = True
+    print('눈 가운데', np.round(EYE, 4))
     M = DB.Mouth(sdf_body, sdf_jaw, MOUTH, LIP, REST[IDX["jaw"]])      # 0.14.40 한 그물 입 (볼이 늘어나고 입술이 둥근)
     y_lip, z_c, z_f, dep, wid = MOUTH
     parts = [("body", M.f_open, (-.105, -.005, -.290), (.105, .275, .200), 6400, None),
@@ -251,7 +261,7 @@ def main():
         v, n, t = mesh_of(f, lo, hi, target)
         jk = None
         if name == "body":
-            v, n, t = DB.refine(f, v, t, M.lmax)                       # 입술 둘레만 잘게 (둥근 입술이 보이게)
+            v, n, t = DB.refine(f, v, t, lambda q: np.minimum(M.lmax(q), DB.eye_lmax(q, EYE, EYE_R, .0020)))   # 입술 둘레·눈꺼풀만 잘게
             v, n, w_jaw, low = M.close(v, t)                           # 벌린 모습 → 다문 자리
             jk = M.jaw_kind(v, w_jaw, low)
         src, uv, t2 = box_uv(v, n, t)
@@ -289,9 +299,9 @@ def main():
     nv, nt = len(V), len(T)
     meta = {"v": 1, "kind": "cat", "nv": nv, "nt": nt,
             "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
-            "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE), "eyeR": EYE_R, "nose": list(NOSE),
+            "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE), "eyeR": EYE_R, "nose": list(NOSE), "eyeShape": list(EYE_SHAPE), "eyeTilt": 0.,
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
-            "noseS": [.0068, .0045, .0036], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "mouthZone": NZ,
+            "noseS": [.0058, .0039, .0031], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "mouthZone": NZ,
             **bag,
             "fur": "cat_fur"}
     js = json.dumps(meta).encode()
@@ -301,7 +311,7 @@ def main():
         rec = np.concatenate([V, Nn, UV, CB, FL[:, None], LG[:, None], BI.astype(float), BW], 1).astype('<f4')
         f.write(rec.tobytes())
         f.write(T.astype('<u4').tobytes())
-    np.savez(os.path.join(os.path.dirname(os.path.abspath(__file__)), '_cat_cache.npz'), V=V, N=Nn, UV=UV, T=T, BI=BI, BW=BW, FL=FL, LG=LG, CB=CB, PT=PT, TZ=TZ)
+    np.savez(os.path.join(os.path.dirname(os.path.abspath(__file__)), '_cat_cache.npz'), V=V, N=Nn, UV=UV, T=T, BI=BI, BW=BW, FL=FL, LG=LG, CB=CB, PT=PT, TZ=TZ, EYE=np.array(EYE), EYER=EYE_R)
     c, h = fur_texture()
     c.save(os.path.join(OUT, 'cat_fur_c.png')); h.save(os.path.join(OUT, 'cat_fur_h.png'))
     print('cat.bin', nv, '점', nt, '삼각형', os.path.getsize(os.path.join(OUT, 'cat.bin')) // 1024, 'KB', '구역', zones)

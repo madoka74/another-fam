@@ -19,7 +19,8 @@ from dog_build import sd_cone, sd_ell, smin, mesh_of, box_uv, ss
 
 OUT = DB.OUT
 NZ = 3
-EYE_C = (0.0215, .2375, .1772)          # 둥근 머리에 반쯤 묻힌 크고 둥근 눈 (말티즈 눈 자리보다 조금 안쪽) — 아래 머리 줄이기 전 자리
+EYE_C = (0.0195, .2375, .1772)          # 0.14.40c 눈을 조금 안쪽으로 (형선님 12/23) — z 는 얼굴 겉에 맞춰 다시 셈. 전 x .0215
+_EYE_C0 = (0.0215, .2375, .1772)          # 둥근 머리에 반쯤 묻힌 크고 둥근 눈 (말티즈 눈 자리보다 조금 안쪽) — 아래 머리 줄이기 전 자리
 # 0.13.65 사진 8장(성견·강아지, 옆·앞): 머리가 몸에 비해 너무 컸음 — 머리 너비가 가슴 너비와 거의 같았고(0.086 : 0.098, 사진은 약 2/3),
 # 옆에서 머리 높이가 어깨 높이의 40% 남짓(사진 약 30%). 머리(두개·이마 턱·주둥이·입술·아래턱·귀 뿌리)를 머리 관절을 중심으로
 # 가로·세로 86%, 앞뒤 90% 로 줄임 (뼈는 그대로 — 동작·발 디딤은 같음). 귀는 길이 그대로(사진처럼 가슴께까지), 붙는 자리만 머리를 따라 안쪽으로
@@ -29,6 +30,8 @@ def hmap(p): return HP + (np.asarray(p) - HP) / HK          # 줄인 머리 자�
 def hpt(q): return tuple(map(float, HP + (np.asarray(q, float) - HP) * HK))   # 원래 자리 → 줄인 자리
 def hsdf(f): return lambda p: f(hmap(p)) * HK.min()
 EYE_S = hpt(EYE_C)
+EYE_RA = .0104                          # 0.14.40c 앱 눈 반지름 (전 .0094 — 눈을 조금 크게). 앱이 .74 배로 그림
+CARVE = False
 NOSE_S = hpt(NOSE)
 def unhead(v):
     """털·빛깔 구역을 고를 땐 머리를 원래 크기 자리로 되돌려 같은 기준을 씀"""
@@ -43,6 +46,7 @@ def sdf_core(p):
     d = smin(d, sd_ell(p, (0, .160, -.040), (.044, .030, .056)), .02)             # 배 — 0.13.65 사진: 배가 가슴보다 올라붙어(턱업) 다리가 길어 보임
     d = smin(d, sd_cone(p, (0, .176, .074), (0, .222, .122), .041, .034), .022)   # 목
     d = smin(d, head_sdf(p), .012)
+    if CARVE: d = DB.eye_carve(p, d, EYE_S, EYE_RA, (1, 1, 1), 0., k=.86, yaw=0., base=(.74, .74, .74), zshift=0.)   # 0.14.40c 눈꺼풀 사이로 눈알이 다 보이게
     for s in (1, -1):
         d = smin(d, sd_cone(p, (s*.036, .146, .066), (s*.040, .085, .058), .028, .0185), .018)
         d = smin(d, sd_cone(p, (s*.040, .085, .058), (s*.040, .034, .066), .0185, .0145), .006)
@@ -68,7 +72,7 @@ def _head(p):
     d = smin(d, sd_cone(p, (0, .2225, .170), (0, .2185, .205), .0265, .0225), .010)  # 넓고 네모난 주둥이
     d = smin(d, sd_ell(p, (0, .2190, .190), (.0300, .0240, .0210)), .008)              # 0.13.8 사진: 옆으로 넓고 깊은 주둥이 (앞은 그대로 — 코 자리)
     for s in (1, -1):
-        d = smin(d, sd_ell(p, (s * .0150, .2060, .192), (.0160, .0180, .0190)), .008)  # 늘어진 윗입술 (사진처럼 두툼하게 아래로)
+        d = smin(d, sd_ell(p, (s * .0140, .2075, .192), (.0150, .0165, .0185)), .008)  # 늘어진 윗입술 (0.14.40c 아래로 갈수록 좁게 — 전 x .0150 · 반지름 .0160·.0180) (사진처럼 두툼하게 아래로)
     return d
 
 
@@ -77,7 +81,7 @@ head_sdf = hsdf(_head)
 
 def _jaw(p):
     q = p.copy(); q[:, 1] = (q[:, 1] - .211) * 1.5 + .211
-    return sd_cone(q, (0, .211, .158), (0, .2095, .197), .0185, .0135)
+    return sd_cone(q, (0, .211, .158), (0, .2095, .197), .0165, .0110)     # 0.14.40c 아래턱이 앞으로 좁아지게 (형선님 12/23 '똑같이 넙적하게 내려옴'). 전 .0185 → .0135
 
 
 sdf_jaw = hsdf(_jaw)
@@ -196,12 +200,16 @@ def fur_texture(size=512, seed=17):
 
 
 MOUTH = (0.2135, 0.158, 0.232, 0.022, 0.045)      # 입 가르기 (0.14.37, DB.mouth_box): 입술 선 y · 입꼬리 z · 앞 z · 깊이 · 반너비
-LIP = (-.0020, .0012, .0006, .0020, .0060, .0160, .0290)          # 0.14.40 입술 선 굴곡 (DB.Mouth): 입꼬리 올림 · 수염 패드 밑 처짐 · 가운데 올림 · 둥글기 · 옆 위 입술 내려옴 · 아래턱 반너비 · 입꼬리 반너비
+LIP = (-.0010, .0010, .0018, .0020, .0030, .0160, .0280, .16)    # 0.14.40c 八 자와 원호 중간 (형선님 12/23 '강아지는 입이 커서 팔자와 원호 중간쯤'): 인중 밑 가운데를 올리고 옆으로 곧게 내려감. 전 (-.0020, .0012, .0006, .0020, .0060, .0160, .0290)          # 0.14.40 입술 선 굴곡 (DB.Mouth): 입꼬리 올림 · 수염 패드 밑 처짐 · 가운데 올림 · 둥글기 · 옆 위 입술 내려옴 · 아래턱 반너비 · 입꼬리 반너비
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
     rng = np.random.default_rng(9)
+    global EYE_S, CARVE
+    EYE_S = (EYE_S[0], EYE_S[1], DB.eye_z_at(sdf_body, EYE_S[0], EYE_S[1], EYE_RA, 1., base_z=.74 / .6, gap=.0012, zshift=0.))   # 0.14.40c 눈알 앞이 얼굴 겉 1.2mm 안
+    CARVE = True
+    print('눈 가운데', np.round(EYE_S, 4))
     M = DB.Mouth(sdf_body, sdf_jaw, MOUTH, LIP, REST[IDX["jaw"]])      # 0.14.40 한 그물 입 (볼이 늘어나고 입술이 둥근)
     y_lip, z_c, z_f, dep, wid = MOUTH
     parts = [("body", M.f_open, (-.09, -.005, -.235), (.09, .31, .24), 6000, None),
@@ -213,7 +221,7 @@ def main():
         v, n, t = mesh_of(f, lo, hi, target)
         jk = None
         if name == "body":
-            v, n, t = DB.refine(f, v, t, M.lmax)                       # 입술 둘레만 잘게 (둥근 입술이 보이게)
+            v, n, t = DB.refine(f, v, t, lambda q: np.minimum(M.lmax(q), DB.eye_lmax(q, EYE_S, EYE_RA, .0022)))   # 입술 둘레·눈꺼풀만 잘게
             v, n, w_jaw, low = M.close(v, t)                           # 벌린 모습 → 다문 자리
             jk = M.jaw_kind(v, w_jaw, low)
         src, uv, t2 = box_uv(v, n, t)
@@ -259,7 +267,7 @@ def main():
             "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE_S), "nose": list(NOSE_S),
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
-            "noseS": [.0092, .0071, .0064], "eyeR": .0094, "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "mouthZone": NZ, "fur": "cocker_fur", **bag}
+            "noseS": [.0102, .0079, .0071], "eyeR": EYE_RA, "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "mouthZone": NZ, "fur": "cocker_fur", **bag}
     js = json.dumps(meta).encode()
     js += b' ' * ((4 - len(js) % 4) % 4)
     with open(os.path.join(OUT, 'cocker.bin'), 'wb') as f:
@@ -267,7 +275,7 @@ def main():
         rec = np.concatenate([V, Nn, UV, CB, FL[:, None], LG[:, None], BI.astype(float), BW], 1).astype('<f4')
         f.write(rec.tobytes())
         f.write(T.astype('<u4').tobytes())
-    np.savez(os.path.join(os.path.dirname(os.path.abspath(__file__)), '_cocker_cache.npz'), V=V, N=Nn, UV=UV, T=T, BI=BI, BW=BW, FL=FL, LG=LG, CB=CB, PT=PT, TZ=TZ, EYE=np.array(EYE_S), NOSE=np.array(NOSE_S), EYER=.0094)
+    np.savez(os.path.join(os.path.dirname(os.path.abspath(__file__)), '_cocker_cache.npz'), V=V, N=Nn, UV=UV, T=T, BI=BI, BW=BW, FL=FL, LG=LG, CB=CB, PT=PT, TZ=TZ, EYE=np.array(EYE_S), NOSE=np.array(NOSE_S), EYER=EYE_RA)
     c, h = fur_texture()
     c.save(os.path.join(OUT, 'cocker_fur_c.png')); h.save(os.path.join(OUT, 'cocker_fur_h.png'))
     print('cocker.bin', nv, '점', nt, '삼각형', os.path.getsize(os.path.join(OUT, 'cocker.bin')) // 1024, 'KB', '구역', zones)

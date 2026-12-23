@@ -139,7 +139,7 @@ def export(name, rot, root_pos=(0, 0, 0), age=None, extra=None):
         raw = open(os.path.join(md, LOOK + '.bin'), 'rb').read(); m = json.loads(raw[8:8 + int.from_bytes(raw[4:8], 'little')])
         dk = d.get("dark", 0); rk = m.get("rootK", .85)
         zc = [[[(a * (1 - dk) + b * dk) * (rk + (1 - rk) * k / (NSH - 1)) for a, b in zip(m["zoneRGB"][z], m["zoneRGBYoung"][z])] for k in range(NSH)] for z in range(len(m["zoneRGB"]))]
-        d.update({"fur": m["fur"], "zcol": zc, "zones": m["zones"], "open": m.get("eyeShape", [1, 1])[1]})
+        d.update({"fur": m["fur"], "zcol": zc, "zones": m["zones"], "open": m.get("eyeShape", [1, 1])[1], "eyeShape": m.get("eyeShape"), "eyeTilt": m.get("eyeTilt", 0)})
         # 0.14.18: 눈·코 빛깔이 없는 몸 파일(닥스훈트 — 개 기본 빛깔)도 그릴 수 있게, 개 코 크기는 몸 파일의 noseS 로
         if "eyeRGB" in m: d["eyecol"] = [a * (1 - dk) + b * dk for a, b in zip(m["eyeRGB"], m.get("eyeRGBYoung", m["eyeRGB"]))]
         if "noseRGB" in m: d["nosecol"] = m["noseRGB"]

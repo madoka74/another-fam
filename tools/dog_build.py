@@ -56,17 +56,24 @@ def sdf_body(p):
     d = smin(d, sd_cone(p, (0, .175, -.130), tp[0], .02, tr[0]), .012)
     for i in range(4):
         d = smin(d, sd_cone(p, tp[i], tp[i+1], tr[i], tr[i+1]), .004)
+    if M_CARVE: d = eye_carve(p, d, M_EYE, M_EYER, (1, 1, 1), 0., k=.86, yaw=0., base=(.86, .86, .86), zshift=0.)   # 0.14.40c 눈꺼풀 사이로 눈알이 다 보이게
     return d
+
+
+# 0.14.40c 말티즈 눈 (형선님 12/23 사진 IMG_4217: 크고 둥근 눈이 코 가까이) — 조금 크게·안쪽으로, z 는 얼굴 겉에 맞춰 다시 셈
+M_EYE = (0.0185, .2385, .1805)
+M_EYER = .0118
+M_CARVE = False
 
 
 def sdf_jaw(p):
     q = p.copy(); q[:, 1] = (q[:, 1] - .212) * 1.5 + .212
-    return sd_cone(q, (0, .212, .158), (0, .2105, .1955), .0170, .0120)
+    return sd_cone(q, (0, .212, .158), (0, .2100, .1955), .0145, .0095)          # 0.14.40c 아래턱을 앞으로 좁게 (형선님 12/23 '넓게 되어 있음'). 전 .0170 → .0120
 
 
 def sdf_ear(s):
     def f(p):
-        d = sd_ell(p, (s*.050, .234, .136), (.0075, .034, .024))
+        d = sd_ell(p, (s*.050, .240, .136), (.0075, .026, .022))                 # 0.14.40c 귀를 짧게 (형선님 12/23 '귀가 너무 긴 감' — 사진: 털 포함 귀 끝이 볼 높이). 전 높이 반 .034
         return smin(d, sd_ell(p, (s*.045, .260, .138), (.008, .012, .018)), .008)
     return f
 
@@ -175,7 +182,7 @@ def fur_fields(v, n, part):
         belly = (y < .135) & ~leg & (z < .1)
         comb[belly] = (0, -.7, -.1)
         for s in (1, -1):                                # 눈·코·입 둘레는 짧게 (얼굴이 보이게)
-            de = np.linalg.norm(v - np.array([s*EYE[0], EYE[1], EYE[2]]), axis=1)
+            de = np.linalg.norm(v - np.array([s*M_EYE[0], M_EYE[1], M_EYE[2]]), axis=1)
             L *= .08 + .92 * ss(de, .011, .034)
         dn = np.linalg.norm((v - np.array(NOSE)) * np.array([1, 1.3, 1]), axis=1)
         L *= .04 + .96 * ss(dn, .011, .038)
@@ -246,11 +253,15 @@ def fur_texture(size=512, seed=7):
 
 
 MOUTH = (.2120, .160, .236, .032, .040)      # 입 가르기 (0.14.37): 입술 선 y · 입꼬리 z · 앞 z · 깊이 · 반너비
-LIP = (-.0014, .0010, .0006, .0020, .0045, .0160, .0300)          # 0.14.40 입술 선 굴곡 (Mouth): 입꼬리 올림 · 수염 패드 밑 처짐 · 가운데 올림 · 둥글기 · 옆 위 입술 내려옴 · 아래턱 반너비 · 입꼬리 반너비
+LIP = (-.0008, .0008, .0018, .0020, .0025, .0130, .0215, .16)    # 0.14.40c 작은 입, 八 자와 원호 중간 (형선님 12/23 '말티즈는 작은 만큼 입도 작은데 너무 큼'): 입 폭 6.0 → 4.3cm, 인중 밑을 올리고 옆으로 곧게 내려감. 전 (-.0014, .0010, .0006, .0020, .0045, .0160, .0300)          # 0.14.40 입술 선 굴곡 (Mouth): 입꼬리 올림 · 수염 패드 밑 처짐 · 가운데 올림 · 둥글기 · 옆 위 입술 내려옴 · 아래턱 반너비 · 입꼬리 반너비
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
+    global M_EYE, M_CARVE
+    M_EYE = (M_EYE[0], M_EYE[1], eye_z_at(sdf_body, M_EYE[0], M_EYE[1], M_EYER, 1., base_z=.86 / .6, gap=.0015, zshift=0.))
+    M_CARVE = True
+    print('눈 가운데', np.round(M_EYE, 4))
     M = Mouth(sdf_body, sdf_jaw, MOUTH, LIP, REST[IDX["jaw"]])      # 0.14.40 한 그물 입 (볼이 늘어나고 입술이 둥근)
     y_lip, z_c, z_f, dep, wid = MOUTH
     parts = [("body", M.f_open, (-.085, -.005, -.20), (.085, .31, .235), 5800, None),
@@ -262,7 +273,7 @@ def main():
         v, n, t = mesh_of(f, lo, hi, target)
         jk = None
         if name == "body":
-            v, n, t = refine(f, v, t, M.lmax)                       # 입술 둘레만 잘게 (둥근 입술이 보이게)
+            v, n, t = refine(f, v, t, lambda q: np.minimum(M.lmax(q), eye_lmax(q, M_EYE, M_EYER, .0024)))   # 입술 둘레·눈꺼풀만 잘게
             v, n, w_jaw, low = M.close(v, t)                           # 벌린 모습 → 다문 자리
             jk = M.jaw_kind(v, w_jaw, low)
         src, uv, t2 = box_uv(v, n, t)
@@ -292,9 +303,9 @@ def main():
     BI = np.concatenate(BI); BW = np.concatenate(BW); FL = np.concatenate(FL); LG = np.concatenate(LG); CB = np.concatenate(CB); PT = np.concatenate(PT)
     nv, nt = len(V), len(T)
     meta = {"v": 1, "nv": nv, "nt": nt, "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
-            "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE), "eyeR": EYE_R, "nose": list(NOSE),
+            "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(M_EYE), "eyeR": M_EYER, "nose": list(NOSE),
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
-            "noseS": [.0098, .0078, .0072], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "mouthZone": 1, **bag}
+            "noseS": [.0084, .0067, .0062], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "mouthZone": 1, **bag}
     js = json.dumps(meta).encode()
     js += b' ' * ((4 - len(js) % 4) % 4)
     with open(os.path.join(OUT, 'dog.bin'), 'wb') as f:
@@ -303,7 +314,7 @@ def main():
         rec = np.concatenate([V, Nn, UV, CB, FL[:, None], LG[:, None], BI.astype(float), BW], 1).astype('<f4')
         f.write(rec.tobytes())
         f.write(T.astype('<u4').tobytes())
-    np.savez(os.path.join(os.path.dirname(__file__), '_dog_cache.npz'), V=V, N=Nn, UV=UV, T=T, BI=BI, BW=BW, FL=FL, LG=LG, CB=CB, PT=PT, TZ=TZ)
+    np.savez(os.path.join(os.path.dirname(__file__), '_dog_cache.npz'), V=V, N=Nn, UV=UV, T=T, BI=BI, BW=BW, FL=FL, LG=LG, CB=CB, PT=PT, TZ=TZ, EYE=np.array(M_EYE), EYER=M_EYER)
     c, h = fur_texture()
     c.save(os.path.join(OUT, 'fur_c.png')); h.save(os.path.join(OUT, 'fur_h.png'))
     print('dog.bin', nv, '점', nt, '삼각형', os.path.getsize(os.path.join(OUT, 'dog.bin')) // 1024, 'KB')
@@ -477,6 +488,7 @@ class Mouth:
         self.corner, self.sag, self.notch, self.r = shape[:4]
         self.side, self.x0 = (shape[4], shape[5]) if len(shape) > 5 else (0., .01)
         self.xm = shape[6] if len(shape) > 6 else self.x0 + .007          # 입꼬리 반너비 (입 테두리 타원의 옆 반지름)
+        self.slope = shape[7] if len(shape) > 7 else 0.                    # 0.14.40c 八 자 입: 코 밑 가운데에서 옆으로 갈수록 곧게 내려감 (|x| 당 m)
         self.J = np.asarray(pivot, float)
         self.th0 = th0
         self.len = self.z_f - self.z_c
@@ -510,6 +522,10 @@ class Mouth:
         y = y + self.notch * np.exp(-(x / .0035) ** 2) * ss(u, .70, 1.0)
         # 옆: 위 입술(수염 패드 밑 살)이 아래턱 옆을 덮어 내려옴 — 아래턱은 위 주둥이보다 좁음 (정면에서 벌린 입이 넓은 삽이 아니라 둥근 꼴)
         y = y - self.side * ss(np.abs(x), self.x0, self.x0 + .006)
+        # 0.14.40c (형선님 12/23 '입이 완만한 원의 일부 — 실제는 한문 八 자'): 인중 밑 가운데가 가장 높고 옆으로 곧게 내려가는 선.
+        # 전엔 가운데가 평평하고 옆에서 계단(side)으로 내려가 정면에서 반원처럼 보였음
+        if self.slope:
+            y = y - self.slope * (np.sqrt(x * x + .0010 ** 2) - .0010)
         return y
 
     def out(self, q):
@@ -682,6 +698,10 @@ def mouth_fur2(M, q, L, low):
     L[(d < -.0012) & (o < .002)] = 0
     e = np.abs(q[:, 1] - M.ylip(q[:, 0], q[:, 2]))
     k = .12 + .88 * ss(e, M.r * .5, M.r * .5 + .0065)       # 입술 선에서 6~7mm 안 털 짧게
+    # 0.14.40c (형선님 12/23 '고양이는 코 아래 입 옆으로 털이 있어야'): 위 입술(수염 패드)은 입술 선 2.5mm 위부터 원래 털 — 벌릴 때 움직이는 건 아래턱이라
+    # 위 입술 털은 튀어나오지 않음. 아래 입술은 전처럼 6~7mm
+    up = (q[:, 1] - M.ylip(q[:, 0], q[:, 2])) > 0
+    k = np.where(up, .12 + .88 * ss(e, M.r * .5, M.r * .5 + .0025), k)
     k = 1 - (1 - k) * (1 - ss(o, .001, .010))                # 입꼬리 뒤 볼로 가며 원래 길이
     sel = d >= -.0012
     L[sel] = L[sel] * k[sel]
@@ -854,5 +874,72 @@ def write_uv1(f, uv1):
     f.write(uv1.astype('<f4').tobytes())
 
 
-if __name__ == '__main__':
+
+
+def eye_carve(p, d, eye, R, shape, tilt, k=.78, blend=.0012, yaw=.10, base=(.92, .9, .92), zshift=.0012):
+    """0.14.40c 고양이 눈 자리 (형선님 12/23 '눈이 훨씬 커야, 눈동자가 가운데'): 앱 눈(DogSkin.buildFace)은 앞뒤로 납작한(0.6) 공이라,
+    눈 가운데를 얼굴 겉보다 5mm 안에 두면 앞면이 얼굴 속 1~2mm 에 묻혀 — 얼굴이 옆으로 비탈진 바깥쪽 끝만 조금 드러났음 (작은 눈이 바깥에 몰리고
+    동공은 묻힘). 앱 눈과 같은 받침(1.2mm 안 · ry(s·yaw) · rz(s·tilt) · (.92,.9,.92)×shape) 앞에 아몬드 구멍(홍채 반지름의 k 배)을 파서
+    눈꺼풀 사이로 홍채가 통째로 보이게. 구멍 가장자리는 blend 로 둥글게 (눈꺼풀)"""
+    p = np.asarray(p, float)
+    es3 = np.array(base, float) * np.asarray(shape, float)     # 개: base = 앱 eyeS (말티즈 .86 · 코카 .74), shape 1, yaw·tilt·zshift 0
+    out = d
+    for s in (1, -1):
+        c = np.array([s * eye[0], eye[1], eye[2] - zshift])
+        a1, a2 = s * yaw, s * tilt
+        Ry = np.array([[np.cos(a1), 0, np.sin(a1)], [0, 1, 0], [-np.sin(a1), 0, np.cos(a1)]])
+        Rz = np.array([[np.cos(a2), -np.sin(a2), 0], [np.sin(a2), np.cos(a2), 0], [0, 0, 1]])
+        loc = (p - c) @ (Ry @ Rz)                     # 받침 좌표 (돌림만)
+        lx, ly, lz = loc[:, 0] / es3[0], loc[:, 1] / es3[1], loc[:, 2]
+        r2 = np.sqrt(lx ** 2 + ly ** 2)
+        hole = np.maximum((r2 - k * R) * min(es3[0], es3[1]), -lz - R * .05)
+        out = smax(out, -hole, blend)
+    return out
+
+
+def eye_z_at(f, x, y, R, shape_z, base_z=.92, gap=.0010, zshift=.0012, z0=.30, z1=.0):
+    """0.14.40c 눈 가운데 z: 얼굴 겉(f = 0, x·y 에서 앞에서 뒤로 찾음)에서 앱 눈(앞뒤 0.6 납작) 앞면이 gap 만큼 안에 오게. 앱이 고양이 눈을 zshift 안으로 옮기는 것까지 셈"""
+    lo, hi = z1, z0
+    p = lambda z: np.array([[x, y, z]])
+    # 앞(z 큼)에서 처음 몸 속으로 들어가는 자리
+    zs = np.linspace(z0, z1, 600)
+    vals = f(np.stack([np.full(len(zs), x), np.full(len(zs), y), zs], 1))
+    k = int(np.argmax(vals < 0))
+    hi, lo = zs[k - 1], zs[k]
+    for _ in range(40):
+        m = (hi + lo) / 2
+        if f(p(m))[0] < 0: lo = m
+        else: hi = m
+    return float(lo) - gap - .6 * R * base_z * shape_z + zshift
+
+
+def eye_hole(p, eye, R, shape, tilt, k=.78, yaw=.10, base=(.92, .9, .92), zshift=.0012):
+    """eye_carve 의 구멍 값 (두 눈 중 작은 것) — 그림에서 눈꺼풀 테(아이라인)를 구멍 가장자리를 따라 칠할 때"""
+    p = np.asarray(p, float)
+    es3 = np.array(base, float) * np.asarray(shape, float)
+    out = np.full(len(p), 9.)
+    for s in (1, -1):
+        c = np.array([s * eye[0], eye[1], eye[2] - zshift])
+        a1, a2 = s * yaw, s * tilt
+        Ry = np.array([[np.cos(a1), 0, np.sin(a1)], [0, 1, 0], [-np.sin(a1), 0, np.cos(a1)]])
+        Rz = np.array([[np.cos(a2), -np.sin(a2), 0], [np.sin(a2), np.cos(a2), 0], [0, 0, 1]])
+        loc = (p - c) @ (Ry @ Rz)
+        r2 = np.sqrt((loc[:, 0] / es3[0]) ** 2 + (loc[:, 1] / es3[1]) ** 2)
+        out = np.minimum(out, (r2 - k * R) * min(es3[0], es3[1]))
+    return out
+
+
+def lip_line(M, P, w=.0011):
+    """0.14.40c 다문 입술 선 (고양이 입술 가장자리의 짙은 살): 입술 선(ylip) 둘레 ±w, 입 테두리 안. 다문 입 틈으로 보이던 입 안 분홍을 가림"""
+    e = np.abs(P[:, 1] - M.ylip(P[:, 0], P[:, 2]))
+    return (1 - ss(e, w * .55, w)) * (1 - ss(M.out(P), .0015, .0035))
+
+
+def eye_lmax(q, eye, R, fine=.0016, rad=1.2):
+    """눈꺼풀 둘레만 잘게 나눌 변 길이 (구멍 가장자리가 톱니 없이 둥글게)"""
+    de = np.minimum(np.linalg.norm(q - np.array([eye[0], eye[1], eye[2]]), axis=1), np.linalg.norm(q - np.array([-eye[0], eye[1], eye[2]]), axis=1))
+    return np.where(de < R * rad, fine, 1.0)
+
+
+if __name__ == "__main__":
     main()
