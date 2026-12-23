@@ -370,6 +370,7 @@ final class DogAnimator {
         }
         jawNow += (jawOpen - jawNow) * min(1, dt * 12)
         if jawNow > 1e-3 { p.q[J.jaw] = p.q[J.jaw] * Q.rx(jawNow) }
+        sitLean(&p, dt)
         // 땅에 맞춤 (뛰는 동작은 그대로) — 0.14.32: 꼬리는 맞춤에서 빠지고, 바닥 밑으로 가면 바닥을 따라 눕힘 (DogData.tailRest)
         let (R, T, S) = D.fkAll(p, growth)
         if !airborne {
@@ -413,9 +414,44 @@ final class DogAnimator {
     /// 접은 발끝을 바닥 근처에 두는데, 어린 몸은 몸통이 다리보다 크게 자라 있어(아기 비율) 몸통을 바닥에 얹으면 접은 발이 바닥 위 1~2cm 에 떴음
     /// (닥스 45일 앞발 1.7cm — 털이 짧아 그대로 보임). 엎드려 가만있을 때 바닥 위 4cm 안에 뜬 발은 다리를 펴 바닥에 닿게 (FootLock 두 마디 IK)
     private var pawDrop = [Float](repeating: 0, count: 4)
-    private static let lyingPostures: Set<String> = ["down", "rest", "sploot"]
+    private static let lyingPostures: Set<String> = ["down", "rest", "sploot", "sit"]
+
+    /// 0.14.40c 어린 몸 앉기 (형선님 12/23 387 폰 카드 스크린샷 — 닥스가 앞발을 든 채 앉아 있고 비전도 같음): 앉기 동작은 다 큰 몸 비율로 몸을
+    /// 세우는데(닥스 24°), 어린 몸은 몸통에 비해 다리가 짧아 엉덩이를 바닥에 두면 곧게 편 앞발이 닿지 못하고 바닥 위에 떴음
+    /// (닥스 21일 4.2cm·30일 3.7cm·60일 2.2cm·90일 1.4cm, 샴·벵갈 21일 2.4~2.8cm·45일 0.6~1.0cm, 페르시안 21일 1.5cm). 다리를 이미 다 펴
+    /// 발을 끌어내릴 수 없으니, 앉은 채 앞발이 뜨면 몸을 엉덩이 둘레로 앞으로 숙여(가슴을 낮춰) 앞발이 바닥에 닿게 — 실제 다리 짧은 강아지가 앉는 모습.
+    /// 다 큰 몸은 원래 닿아 있어 0°. 종마다 따로 적은 값 없음 (tools/sitlean 셈과 같음: 닥스 30일 11.6°, 90일 4.6°)
+    private var sitTilt: Float = 0, sitWant: Float = 0, sitAcc: Float = 1
+    private func sitLean(_ p: inout Pose, _ dt: Float) {
+        let on = !airborne && !inTransition && !oneShot && posture == "sit" && cur.name == "sit"
+        sitAcc += dt
+        if on && sitAcc > 0.5 {
+            sitAcc = 0
+            var q = p, tot: Float = 0
+            for _ in 0..<4 {
+                let (R, T, S) = D.fkAll(q, growth)
+                let lp = D.lowestParts(R, T, S)
+                let fit = -min(lp.paw, min(lp.trunk, lp.head))
+                var h: Float = 9, pz: Float = 0
+                for k in 0..<2 {
+                    let j = J.paws[k]
+                    let pw = T[j] + R[j] * (D.pawFront * S[j])
+                    if pw.y + fit < h { h = pw.y + fit; pz = pw.z }
+                }
+                if h < 0.002 { break }
+                let dist = max(0.03, abs(pz - T[J.HL0].z))
+                let d = atan2(h, dist) * 1.05
+                tot += d
+                q.q[J.root] = q.q[J.root] * Q.rx(d)
+            }
+            sitWant = min(0.35, tot)
+        } else if !on { sitWant = 0; sitAcc = 1 }
+        sitTilt += (sitWant - sitTilt) * min(1, dt * 5)
+        if sitTilt > 1e-4 { p.q[J.root] = p.q[J.root] * Q.rx(sitTilt) }
+    }
     private func restPaws(_ p: inout Pose, _ dt: Float) {
-        let on = !airborne && !inTransition && DogAnimator.lyingPostures.contains(posture)
+        // 0.14.40c 앉기도 (닥스 앉기 뒷발이 바닥 위 1~2cm). 자세 동작 그 자체일 때만 — 앉은 채 발을 드는 동작(세수·긁기·손)은 건드리지 않음
+        let on = !airborne && !inTransition && !oneShot && cur.name == posture && DogAnimator.lyingPostures.contains(posture)
         if !on && pawDrop.allSatisfy({ abs($0) < 1e-4 }) { return }
         let (R, T, S) = D.fkAll(p, growth)
         var offs = [SIMD3<Float>](repeating: .zero, count: 4), tips = offs
