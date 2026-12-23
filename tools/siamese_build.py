@@ -20,6 +20,10 @@ from PIL import Image
 import dog_build as DB
 from dogrig import *
 from dog_build import sd_cone, sd_ell, smin, mesh_of, box_uv, ss, seg_dist
+import dogrig as RG
+# 0.14.43 몸은 옛 자리(REST0 …)로 빚고 적을 때 RG.warp_p 로 옮김 (dogrig BODY_WARP — 몸 펴기·다리 줄이기)
+REST = RG.REST0.copy(); TIPS = dict(RG.TIPS0); EYE = RG.EYE0; NOSE = RG.NOSE0; PAW_FRONT = RG.PAW_FRONT0.copy(); PAW_HIND = RG.PAW_HIND0.copy()
+DB.REST, DB.TIPS, DB.EYE, DB.NOSE, DB.PAW_FRONT, DB.PAW_HIND = REST, TIPS, EYE, NOSE, PAW_FRONT, PAW_HIND
 
 assert CAT and LOOK == "siamese"
 OUT = DB.OUT
@@ -59,10 +63,15 @@ ZONE_RGB_YOUNG = [BRIGHT_YOUNG] + ramp(KEY_RGB_YOUNG)
 
 def sdf_core(p):
     """몸통·가슴·엉덩이 (꼬리·다리·머리 빼고) — 0.14.28: 짧고 탄탄한 몸통(옆에서 거의 정사각형), 배가 살짝 올라붙음"""
-    d = sd_cone(p, (0, .176, -.086), (0, .178, .046), .0360, .0370)                # 몸통 (날씬하고 탄탄)
-    d = smin(d, sd_ell(p, (0, .168, .046), (.0310, .0420, .0380)), .02)           # 좁고 깊은 가슴
-    d = smin(d, sd_ell(p, (0, .176, -.020), (.0330, .0300, .0640)), .02)          # 배 (뒤로 갈수록 살짝 올라붙음)
-    d = smin(d, sd_ell(p, (0, .178, -.084), (.0355, .0370, .0390)), .02)          # 엉덩이 (어깨보다 조금 높음)
+    # 0.14.43 (형선님 12/23 측면 사진 70148fac '몸통도 뒷다리 허벅지 부분이 두툼해서 앞보다 커 보여 — 옆으로 넓은 게 아니라 아래로'):
+    # 네모 상자 같던 몸통 → 깊은 가슴(앞이 가장 깊음) · 허리로 올라붙는 배 · 아래로 두툼한 엉덩이·허벅지. 폭은 그대로(옆으로 넓히지 않음).
+    # 몸길이·다리 길이는 dogrig BODY_WARP 가 펴고 줄임
+    d = sd_cone(p, (0, .180, -.086), (0, .180, .040), .0330, .0335)                # 등 (곧은 윗선)
+    d = smin(d, sd_ell(p, (0, .163, .040), (.0300, .0470, .0420)), .02)           # 깊은 가슴 (가장 깊은 곳이 앞다리 뒤)
+    d = smin(d, sd_ell(p, (0, .172, -.018), (.0310, .0320, .0600)), .02)          # 배 (뒤로 갈수록 올라붙음)
+    d = smin(d, sd_ell(p, (0, .174, -.086), (.0340, .0420, .0400)), .02)          # 엉덩이 (둥글고 높음)
+    for s in (1, -1):
+        d = smin(d, sd_ell(p, (s * .0255, .150, -.078), (.0165, .0360, .0300)), .016)   # 넓적다리 근육 (아래로 두툼 — 무릎 위까지)
     return d
 
 
@@ -90,25 +99,26 @@ def sdf_head(p):
 
 def sdf_body(p):
     d = sdf_core(p)
-    d = smin(d, sd_cone(p, (0, .186, .054), (0, .216, .090), .025, .0185), .016)  # 목
+    d = smin(d, sd_cone(p, (0, .186, .052), (0, .216, .090), .0225, .0170), .016)  # 목 (0.14.43 조금 가늘게 — 고개를 들면 목이 보임)
     d = smin(d, sdf_head(p), .012)
     d = DB.eye_carve(p, d, EYE, EYE_R, EYE_SHAPE, EYE_TILT, k=.76)                         # 0.14.40c 눈꺼풀 사이로 홍채가 통째로 보이게
     for s in (1, -1):
         # 앞다리: 가늘고 곧게 긴 다리 → 작고 둥근 타원 발
-        d = smin(d, sd_cone(p, (s * .030, .156, .058), (s * .034, .094, .050), .0195, .0125), .016)
-        d = smin(d, sd_cone(p, (s * .034, .094, .050), (s * .034, .036, .060), .0108, .0084), .005)
-        d = smin(d, sd_cone(p, (s * .034, .036, .060), (s * .034, .015, .066), .0084, .0080), .004)
-        d = smin(d, sd_ell(p, (s * .034, .0100, .069), (.0102, .0100, .0145)), .008)
+        # 0.14.43 다리를 가늘게·발을 작게 (사진: 다리 굵기가 몸통 깊이의 1/4 남짓, 작고 둥근 발 — 다리를 줄이니 굵은 기둥처럼 보였음)
+        d = smin(d, sd_cone(p, (s * .030, .156, .058), (s * .034, .094, .050), .0185, .0110), .016)
+        d = smin(d, sd_cone(p, (s * .034, .094, .050), (s * .034, .036, .060), .0090, .0070), .005)
+        d = smin(d, sd_cone(p, (s * .034, .036, .060), (s * .034, .015, .066), .0070, .0067), .004)
+        d = smin(d, sd_ell(p, (s * .034, .0100, .068), (.0088, .0092, .0128)), .007)
         # 뒷다리: 조금 더 긴 넓적다리 → 무릎 → 정강이 → 높은 비절 → 발
         # 0.14.36: 무릎·비절 자리는 뼈대(dogrig, 사진의 선 자세 각)를 따름. 넓적다리를 가늘게(.0270 → .0215) — 엉덩이 폭이 가슴의 1.19배로
         # 사진(1.05배 남짓)보다 넓어 엉덩이만 커 보였음 (형선님 12/21 8번)
         kn, hk, me, ft = DB.hind_pts(s, .016)
-        d = smin(d, sd_cone(p, (s * .032, .170, -.084), kn, .0215, .0130), .016)
-        d = smin(d, sd_cone(p, kn, hk, .0118, .0084), .005)
-        d = smin(d, sd_cone(p, hk, me, .0084, .0080), .004)
-        d = smin(d, sd_ell(p, ft + np.array([0, .0100, .005]), (.0100, .0100, .0150)), .008)
+        d = smin(d, sd_cone(p, (s * .032, .165, -.084), kn, .0200, .0125), .014)
+        d = smin(d, sd_cone(p, kn, hk, .0102, .0072), .005)
+        d = smin(d, sd_cone(p, hk, me, .0072, .0068), .004)
+        d = smin(d, sd_ell(p, ft + np.array([0, .0095, .005]), (.0088, .0092, .0132)), .007)
     tp = [REST[IDX[n]] for n in ("tail1", "tail2", "tail3", "tail4")] + [np.array(TIPS["tail4"])]
-    tr = [.0092, .0076, .0062, .0047, .0028]                                       # 가늘고 긴 꼬리 (몸통 길이만큼, 끝으로 갈수록 가늘게)
+    tr = [.0102, .0086, .0070, .0054, .0034]                                       # 0.14.43 길고 뿌리가 조금 굵은 꼬리 (사진: 몸통 길이만큼, 끝으로 갈수록 가늘게)
     d = smin(d, sd_cone(p, (0, .178, -.114), tp[0], .015, tr[0]), .010)
     for i in range(4):
         d = smin(d, sd_cone(p, tp[i], tp[i + 1], tr[i], tr[i + 1]), .003)
@@ -232,7 +242,7 @@ def fur_fields(v, n, part):
     comb = np.tile(np.array([0, -.30, -.85]), (N, 1)) + n * np.array([.05, 0, 0])        # 앞에서 뒤로 눕힌 결
     if part == "body":
         leg = (y < .128) & (np.abs(x) > .014)
-        L = np.where(leg, .0015 + .0008 * ss(y, .03, .11), L)
+        L = np.where(leg, .0010 + .0006 * ss(y, .03, .11), L)              # 0.14.43 다리 털을 더 짧게 (털 겹이 가는 다리를 굵은 기둥처럼 보이게 했음)
         comb[leg] = (0, -.9, -.1)
         belly = (y < .146) & (np.abs(x) < .03)
         L = np.where(belly, .0030, L)
@@ -375,7 +385,7 @@ def main():
     rng = np.random.default_rng(31)
     M = DB.Mouth(sdf_body, sdf_jaw, MOUTH, LIP, REST[IDX["jaw"]])      # 0.14.40 한 그물 입
     y_lip, z_c, z_f, dep, wid = MOUTH
-    parts = [("body", M.f_open, (-.085, -.004, -.272), (.085, .262, .176), 6600, None),
+    parts = [("body", M.f_open, (-.085, -.004, -.300), (.085, .262, .176), 6800, None),
              ("earL", sdf_ear(1), (.000, .212, .074), (.068, .298, .112), 420, ["earL", "head"]),
              ("earR", sdf_ear(-1), (-.068, .212, .074), (-.000, .298, .112), 420, ["earR", "head"])]
     V = []; Nn = []; UV = []; T = []; BI = []; BW = []; FL = []; LG = []; CB = []; PT = []; TZ = []; JK = []
@@ -447,6 +457,11 @@ def main():
     V, Nn, T, UV1, pv = DB.paint_step(V, Nn, T, dict(UV=UV, BI=BI, BW=BW, FL=FL, LG=LG, CB=CB, PT=PT, JK=JK),
                                       lambda P, N_, tri, young: paint_rgb(P, N_, tri, young, M, pv_part(T, PT, JK, tri)), "siamese")
     UV, BI, BW, FL, LG, CB, PT, JK = (pv[k] for k in ("UV", "BI", "BW", "FL", "LG", "CB", "PT", "JK"))
+    # 0.14.43 몸 펴기·다리 줄이기 (dogrig BODY_WARP): 빚고 칠한 몸(옛 자리)을 새 자리로 — 법선·결도 같이
+    V0 = V
+    V = RG.warp_p(V0); Nn = RG.warp_dir(Nn, V0, True); CB = RG.warp_dir(CB, V0, False)
+    ear = PT > 0                                                            # 귀 조각은 머리와 통째로 (고개 들 때 귀 아래끝만 남아 늘어나지 않게)
+    V[ear] = RG.warp_p(V0[ear], rigid_head=True); Nn[ear] = RG.warp_dir(Nn[ear], V0[ear], True, rigid_head=True); CB[ear] = RG.warp_dir(CB[ear], V0[ear], False, rigid_head=True)
     nv, nt = len(V), len(T)
     meta = {"v": 1, "kind": "cat", "look": "siamese", "nv": nv, "nt": nt,
             "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
@@ -461,6 +476,7 @@ def main():
             "eyeRGB": [.40, .58, .78], "eyeRGBYoung": [.36, .52, .72], "noseRGB": [.24, .17, .15],
             "eyeShape": list(EYE_SHAPE), "eyeTilt": EYE_TILT,
             "whiskers": DB.whisker_pad(M.closed, (.0052, .2075, .1415), ln=.060)}      # 0.14.42 흰 수염 (사진 IMG_4198·측면: 얼굴 폭만큼 김)
+    meta = RG.warp_meta(meta)
     js = json.dumps(meta).encode()
     js += b' ' * ((4 - len(js) % 4) % 4)
     with open(os.path.join(OUT, 'siamese.bin'), 'wb') as f:

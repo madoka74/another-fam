@@ -15,11 +15,14 @@ struct PetBody: Sendable, Equatable, CustomStringConvertible {
     /// 앱은 그 팸의 모델을 지금 나이 비율로 재서 다 큰 몸 대비 배수를 넣음 (DogData.babyShape) — 다 크면 모두 1 이라 전과 같음
     struct Shape: Sendable, Equatable {
         var nose: Float = 1, halfW: Float = 1, height: Float = 1
+        /// 0.14.43 엉덩이 끝 배수 — 아기 비율 × (다 큰 몸이 기본 값보다 길면 그만큼, 1 ~ 1.3). 몸을 사진대로 늘린 닥스훈트(.171)·벵갈(.154)·샴(.148)은
+        /// 엉덩이 끝이 기본 값(개 .157·고양이 .146)보다 뒤라 뒤로 물러설 때 엉덩이가 물건에 들어갔음. 모델을 재서 넣으므로 종마다 적은 값 없음
+        var rear: Float = 1
     }
     var k = Shape()
 
     /// 몸 가운데 → 엉덩이 끝
-    var rear: Float { (cat ? 0.146 : 0.157) * g }
+    var rear: Float { (cat ? 0.146 : 0.157) * g * k.rear }
     /// 몸 가운데 → 코끝 (서서 앞을 볼 때)
     var nose: Float { (cat ? 0.178 : 0.222) * g * k.nose }
     /// 몸 가운데 → 가슴·앞발 앞 (머리가 위로 넘어가는 낮은 물건에 닿는 앞 끝)

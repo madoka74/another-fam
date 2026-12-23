@@ -10762,11 +10762,11 @@ extension DogData {
     /// 선 자세를 지금 나이 비율(Growth)로 앱과 같은 셈(fkAll + 점 무게)으로 옮겨, 다 큰 몸(800일)과 견준 배수 — 코끝(머리·주둥이 점 가장 앞),
     /// 몸통 폭(몸통 점), 키(꼬리 빼고 가장 높은 곳 − 가장 낮은 곳). 크기(g)는 fk 밖에서 곱하므로 여기 값은 비율만. 종·모델마다 따로 적은 값 없음
     func babyShape(age: Float) -> PetBody.Shape {
-        guard age < 700, let c = clips["stand"] else { return PetBody.Shape() }
+        guard let c = clips["stand"] else { return PetBody.Shape() }
         let p = sample(c, 0)
-        func m(_ gr: Growth) -> SIMD3<Float> {
+        func m(_ gr: Growth) -> SIMD4<Float> {
             let (R, T, S) = fkAll(p, gr)
-            var nose: Float = -9, w: Float = 0, top: Float = -9, lo: Float = 9
+            var nose: Float = -9, w: Float = 0, top: Float = -9, lo: Float = 9, rear: Float = 0
             for v in 0..<nv {
                 var q = SIMD3<Float>(0, 0, 0), bestW: Float = -1, best = 0
                 for k in 0..<4 {
@@ -10780,14 +10780,18 @@ extension DogData {
                 let gp = best < group.count ? group[best] : (best - J.count < extras.count ? extras[best - J.count].group : 0)
                 lo = min(lo, q.y)
                 if gp == 1 || gp == 2 { nose = max(nose, q.z) }
-                if gp == 0 { w = max(w, abs(q.x)) }
+                if gp == 0 { w = max(w, abs(q.x)); rear = max(rear, -q.z) }
                 if gp != 4 { top = max(top, q.y) }
             }
-            return SIMD3<Float>(nose, w, top - lo)
+            return SIMD4<Float>(nose, w, top - lo, rear)
         }
-        let a = m(Growth.at(age, kind, look: look)), b = m(Growth.at(800, kind, look: look))
-        guard b.x > 0.01, b.y > 0.005, b.z > 0.01 else { return PetBody.Shape() }
+        let b = m(Growth.at(800, kind, look: look))
+        guard b.x > 0.01, b.y > 0.005, b.z > 0.01, b.w > 0.01 else { return PetBody.Shape() }
+        // 0.14.43 다 큰 몸의 엉덩이 끝이 기본 값(PetBody.rear)보다 뒤면 그만큼 (짧으면 기본 값 그대로 — 지금 종들 그대로)
+        let rear0 = max(1, min(1.3, b.w / (kind == .cat ? 0.146 : 0.157)))
+        guard age < 700 else { return PetBody.Shape(rear: rear0) }
+        let a = m(Growth.at(age, kind, look: look))
         func cl(_ v: Float) -> Float { max(0.7, min(1.4, v)) }
-        return PetBody.Shape(nose: cl(a.x / b.x), halfW: cl(a.y / b.y), height: cl(a.z / b.z))
+        return PetBody.Shape(nose: cl(a.x / b.x), halfW: cl(a.y / b.y), height: cl(a.z / b.z), rear: cl(a.w / b.w) * rear0)
     }
 }

@@ -28,6 +28,11 @@ LEGS = ("FL", "FR", "HL", "HR")
 DYK = REST[IDX["HL0"]][1] / .137
 # 0.14.18 발 자리(디딤 앞뒤·드는 높이·걸음 보폭)도 다리 길이 비율만큼 — 닥스훈트만 (말티즈·코카·고양이는 1, 지금 동작 그대로)
 LK = DYK if DACH else 1.
+# 0.14.43 몸을 앞으로 숙이는 각(pitch > 0)은 어깨 높이 / 엉덩이~가슴 거리 비로 — 몸이 길고 다리가 짧으면 같은 각에도 가슴이 더 많이 내려가
+# 앞다리가 받을 수 없을 만큼 접힘 (닥스훈트 몸을 사진대로 늘리자 뛰어내리기 착지에서 손목이 뒤로 젖혀짐). 말티즈(.843)·페르시안(.827)이 기준,
+# 그보다 몸이 긴 종은 가슴이 내려가는 깊이가 어깨 높이에 대해 같도록 각을 줄임 (sin 비) — 종마다 값 없이 몸 모양에서
+_PREF = .827 if CAT else .843
+PK = min(1., (REST[IDX["FL0"]][1] / np.linalg.norm(REST[IDX["chest"]][1:] - REST[IDX["root"]][1:])) / _PREF)
 D = dict(dx=0., dy=0., dz=0., pitch=0., yaw=0., roll=0., sp=(0., 0., 0.), ch=(0., 0., 0.), nk=(0., 0., 0.), hd=(0., 0., 0.),
          jaw=0., ear=(0., 0.), tail=(0., 0.), FL=(0., 0., 0., 0.), FR=(0., 0., 0., 0.), HL=(0., 0., 0., 0.), HR=(0., 0., 0., 0.),
          lid=0., tongue=0., wag=.3, sq=0., tailY=0., raw=0.)
@@ -123,7 +128,7 @@ def solve(s, pre=0., skip={}):
     """자세 → (뿌리 옮김 3, 관절 사원수 NJ×4, 덤 4). 디딘 발이 땅에 못 닿으면(다리가 다 펴짐) 몸을 그만큼 내림.
     pre: 미리 내려 둘 몸 높이 (clip 이 앞뒤 장과 이어지게 고른 값)"""
     q = np.tile(QI, (NJ, 1))
-    q[IDX["root"]] = qeuler(s["pitch"], s["yaw"], s["roll"])
+    q[IDX["root"]] = qeuler(s["pitch"] if s["pitch"] <= 0 else float(np.arcsin(min(1., np.sin(s["pitch"]) * PK))), s["yaw"], s["roll"])
     for n, k in (("spine", "sp"), ("chest", "ch"), ("neck", "nk"), ("head", "hd")):
         q[IDX[n]] = qeuler(*s[k])
     q[IDX["jaw"]] = rx(s["jaw"])

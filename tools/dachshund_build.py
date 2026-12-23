@@ -21,6 +21,15 @@ import numpy as np
 import dog_build as DB
 from dogrig import *
 from dog_build import sd_cone, sd_ell, smin, mesh_of, box_uv, ss
+import dogrig as RG
+# 0.14.43 몸은 옛 자리(REST0 …)로 빚고 적을 때 RG.warp_p 로 옮김 (dogrig BODY_WARP — 몸 펴기·고개 들기)
+REST = RG.REST0.copy(); TIPS = dict(RG.TIPS0); EYE = RG.EYE0; NOSE = RG.NOSE0; PAW_FRONT = RG.PAW_FRONT0.copy(); PAW_HIND = RG.PAW_HIND0.copy()
+EXTRA = [dict(e) for e in RG.EXTRA0]
+DB.REST, DB.TIPS, DB.EYE, DB.NOSE, DB.PAW_FRONT, DB.PAW_HIND = REST, TIPS, EYE, NOSE, PAW_FRONT, PAW_HIND
+
+
+def rest_all():
+    return np.concatenate([REST, np.array([e["r"] for e in EXTRA], float)])
 
 assert not CAT and LOOK == "dachshund"
 OUT = DB.OUT
@@ -78,7 +87,7 @@ def sdf_body(p):
         d = smin(d, sd_cone(p, (s * .027, .100, .084), (s * .030, .061, .071), .0200, .0160), .016)
         d = smin(d, sd_cone(p, (s * .030, .061, .071), (s * .034, .027, .083), .0148, .0124), .005)
         d = smin(d, sd_cone(p, (s * .034, .027, .083), (s * .037, .014, .090), .0118, .0112), .004)
-        d = smin(d, sd_ell(p, (s * .0395, .0105, .0965), (.0140, .0105, .0185)), .007)
+        d = smin(d, sd_ell(p, (s * .0390, .0100, .0960), (.0122, .0096, .0165)), .007)       # 0.14.43 발을 조금 작게 (사진)
         # 뒷다리: 둥글고 탄탄한 넓적다리 → 무릎 → 정강이 → 비절 → 발
         # 0.14.36: 무릎·비절 자리는 뼈대(dogrig, 사진의 선 자세 — 뒷다리가 거의 곧게 섬)를 따름. 넓적다리·둥근 볼기를 조금 가늘게 — 엉덩이 폭이 가슴의 1.16배였음
         kn, hk, me, ft = DB.hind_pts(s, .016)
@@ -86,7 +95,7 @@ def sdf_body(p):
         d = smin(d, sd_ell(p, (s * .029, .086, -.108), (.0160, .0250, .0235)), .012)
         d = smin(d, sd_cone(p, kn, hk, .0132, .0100), .005)
         d = smin(d, sd_cone(p, hk, me, .0100, .0094), .004)
-        d = smin(d, sd_ell(p, ft + np.array([0, .0100, .004]), (.0122, .0100, .0165)), .007)
+        d = smin(d, sd_ell(p, ft + np.array([0, .0094, .004]), (.0110, .0094, .0150)), .007)
     return smin(d, sdf_tail(p), .010)
 
 
@@ -347,6 +356,10 @@ def main():
     order = np.argsort(TZ, kind='stable')
     T = T[order]; TZ = TZ[order]
     zones = np.bincount(TZ, minlength=NZ + 1 + len(shade)).tolist()
+    V0 = V                                                                  # 0.14.43 몸 펴기·고개 들기 (dogrig BODY_WARP) — 법선·결도 같이
+    V = RG.warp_p(V0); Nn = RG.warp_dir(Nn, V0, True); CB = RG.warp_dir(CB, V0, False)
+    ear = PT > 0                                                            # 귀 조각은 머리와 통째로 (고개 들 때 귀 아래끝만 남아 늘어나지 않게)
+    V[ear] = RG.warp_p(V0[ear], rigid_head=True); Nn[ear] = RG.warp_dir(Nn[ear], V0[ear], True, rigid_head=True); CB[ear] = RG.warp_dir(CB[ear], V0[ear], False, rigid_head=True)
     nv, nt = len(V), len(T)
     meta = {"v": 1, "kind": "dog", "look": "dachshund", "nv": nv, "nt": nt,
             "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
@@ -364,6 +377,7 @@ def main():
             "eyeRGB": [0.15, 0.080, 0.042],   # 짙은 밤색 눈 (사진 4·5: 검은 털 위에서도 갈색이 보임)
             # 0.14.28: 짧고 매끈한 털의 윤기 — 털 겉면을 덜 거칠게, 털 끝으로 갈수록 살짝 푸르스름한 빛 (형선님: 빛 받으면 푸르스름한 광택)
             "furRough": .58, "tipTint": [0.90, 0.97, 1.18]}
+    meta = RG.warp_meta(meta)
     js = json.dumps(meta).encode()
     js += b' ' * ((4 - len(js) % 4) % 4)
     with open(os.path.join(OUT, 'dachshund.bin'), 'wb') as f:
@@ -372,7 +386,7 @@ def main():
         f.write(rec.tobytes())
         f.write(T.astype('<u4').tobytes())
     np.savez(os.path.join(os.path.dirname(os.path.abspath(__file__)), '_dachshund_cache.npz'), V=V, N=Nn, UV=UV, T=T, BI=BI, BW=BW, FL=FL, LG=LG, CB=CB, PT=PT, TZ=TZ,
-             EYE=np.array(EYE), NOSE=np.array(NOSE), EYER=EYE_R)
+             EYE=RG.warp_p(np.array(EYE)), NOSE=RG.warp_p(np.array(NOSE)), EYER=EYE_R)
     c, h = fur_texture()
     c.save(os.path.join(OUT, 'dachshund_fur_c.png')); h.save(os.path.join(OUT, 'dachshund_fur_h.png'))
     print('dachshund.bin', nv, '점', nt, '삼각형', os.path.getsize(os.path.join(OUT, 'dachshund.bin')) // 1024, 'KB', '구역', zones)

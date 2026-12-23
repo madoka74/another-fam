@@ -186,8 +186,16 @@ if CAT and LOOK == "siamese":
     # 엉덩 관절·발 닿는 자리는 그대로 두고 무릎·비절 자리만 옮김 (넓적다리:정강이 비 그대로). 몸 그물(siamese_build)도 이 자리를 따름.
     # 검사: tools/pose_audit.py BREED 표 (선 자세 무릎·비절 각)
     for _s, _n in ((1, "L"), (-1, "R")):
-        REST[IDX["H" + _n + "1"]] = (_s * .037, .1075, -.0653); REST[IDX["H" + _n + "2"]] = (_s * .037, .0529, -.0934)
-    PAW_HIND = np.array([0, -.0529, .0074])
+        REST[IDX["H" + _n + "1"]] = (_s * .037, .1055, -.0713); REST[IDX["H" + _n + "2"]] = (_s * .037, .0500, -.0980)
+    PAW_HIND = np.array([0, -.0500, .0100])
+    # ↑ 0.14.43b: 다리를 .8배로 줄이는 변형(BODY_WARP sy)이 위아래만 눌러 무릎·비절이 더 굽었음 (서 있을 때 116°·124°, 사진 122~145·130~155 밖) →
+    #   변형 뒤 각이 사진 가운데(무릎 133°·비절 136°)가 되게 옛 자리에서 펴 둠 (발 닿는 자리·넓적다리·정강이 길이 그대로). 비절은 여전히 엉덩 관절 뒤
+    # 0.14.43 (형선님 12/23 측면 사진 '뒷다리가 저런 형태여야 높이 뛰어오름'): 비절을 엉덩 관절 뒤로(−.093 → −.101, 발등뼈가 앞으로 비스듬),
+    # 발 닿는 자리는 거의 그대로 — 무릎 앞 · 비절 뒤로 접힌 Z 꼴. 꼬리는 1.25배 길게 (사진: 몸통 길이만큼)
+    _t1 = np.array(REST[IDX["tail1"]], float)
+    for _n in ("tail2", "tail3", "tail4"):
+        REST[IDX[_n]] = tuple(_t1 + (np.array(REST[IDX[_n]]) - _t1) * 1.25)
+    TIPS["tail4"] = tuple(_t1 + (np.array(TIPS["tail4"]) - _t1) * 1.25)
     EYE = (0.0120, .2290, .1315)            # 0.14.40c 눈을 크게·앞으로 (형선님 12/23 '눈이 훨씬 커야, 눈동자가 가운데') — 납작한 앱 눈의 앞면이 얼굴 겉 1mm 안, 앞에 판 아몬드 구멍(dog_build.eye_carve)으로 홍채가 다 보임. 전
     _EYE0 = (0.0136, .2290, .1290)            # 0.14.36 쐐기 얼굴에 맞춰 조금 작게·안쪽으로 (사진: 눈 바깥 꼬리가 얼굴 폭의 2/3 남짓). 큰 아몬드 눈 (앱이 eyeShape·eyeTilt 로 바깥 꼬리를 귀 쪽으로 올림) — 가운데가 얼굴 면 5mm 안 (눈꺼풀이 얼굴과 평평, 튀어나온 눈 없이)
     EYE_R = .0100                           # 0.14.40c 전 .0088
@@ -213,8 +221,12 @@ if CAT and LOOK == "bengal":
     PAW_HIND = np.array([0, -.050, .010])
     # 0.14.36 (형선님 12/21 9번): 서 있을 때 뒷무릎 111° → 사진(벵갈 옆모습 여섯 장) 약 126°·비절 약 142° — 엉덩 관절·발 자리 그대로, 무릎·비절만 옮김
     for _s, _n in ((1, "L"), (-1, "R")):
-        REST[IDX["H" + _n + "1"]] = (_s * .041, .1021, -.0788); REST[IDX["H" + _n + "2"]] = (_s * .041, .0495, -.1090)
-    PAW_HIND = np.array([0, -.0495, .0070])
+        REST[IDX["H" + _n + "1"]] = (_s * .041, .1001, -.0848); REST[IDX["H" + _n + "2"]] = (_s * .041, .0460, -.1120)
+    PAW_HIND = np.array([0, -.0460, .0100])        # 0.14.43b 샴과 같은 까닭으로 변형 뒤 무릎 132°·비절 137° 가 되게 (서 있을 때 115°·126° 였음)        # 0.14.43 비절을 뒤로 (−.109 → −.115, 사진 e867ebf1·샴과 같은 Z 꼴 뒷다리), 발 닿는 자리 그대로
+    _t1 = np.array(REST[IDX["tail1"]], float)      # 0.14.43 꼬리 1.4배 (사진: 몸통 길이 가까이)
+    for _n in ("tail2", "tail3", "tail4"):
+        REST[IDX[_n]] = tuple(_t1 + (np.array(REST[IDX[_n]]) - _t1) * 1.4)
+    TIPS["tail4"] = tuple(_t1 + (np.array(TIPS["tail4"]) - _t1) * 1.4)
     EYE = (0.0124, .2172, .1385)            # 0.14.40c 눈을 모음 (형선님 12/23 '얼굴 크기에 비해 너무 바깥') — 눈 가운데 z 는 bengal_build 가 얼굴 겉에 맞춰 다시 셈. 전 x .0158            # 0.14.28: 얼굴이 좁아진 만큼 안쪽, 면에서 5mm 안 — 눈꺼풀이 얼굴과 평평 (둥근 테·튀어나온 눈 없이)
     EYE_R = .0092                            # 0.14.24 얼굴이 짧아져 알을 조금 작게. 사진: 크지만 샴보다 둥글고 얼굴에 박힌 눈 — 고글·아이라인이 둘러 크게 보이므로 알은 조금 작게
     NOSE = (0, .2040, .1590)                # 0.14.42 3.5mm 위로 (얼굴을 짧게, 형선님 12/23). 넓은 코 (수염 패드 위) — 0.14.24 얼굴을 짧게 (bengal_build.py fz: 머리 가운데 앞을 .76배)
@@ -273,10 +285,13 @@ def growth_dog(age_days):
         muz = curve([(0, .58), (28, .66), (56, .76), (120, .88), (240, .96), (365, 1.0)])
     ear = curve([(0, .42), (14, .5), (56, .78), (180, .95), (365, 1.0)])
     tail = curve([(0, .55), (56, .8), (180, .95), (365, 1.0)])
-    leg = curve([(0, .50), (21, .58), (56, .76), (120, .90), (240, .98), (365, 1.0)])
-    girth = curve([(0, 1.12), (28, 1.16), (56, 1.12), (120, 1.04), (365, 1.0), (2900, 1.03), (3650, .97), (4745, .93)])
-    legw = curve([(0, 1.25), (56, 1.15), (180, 1.03), (365, 1.0)])
-    sc = {0: (girth, girth, 1.0), 1: (head, head, head), 2: (head * .96, head * .96, head * muz),
+    # 0.14.43 나이별 몸 비율 (DogRig.swift Growth 와 같음 — 근거·설명은 그쪽)
+    trunk = curve([(0, .82), (28, .85), (56, .89), (120, .95), (240, .99), (365, 1.0)])
+    leg = curve([(0, .50), (21, .58), (56, .76), (120, .92), (180, .99), (240, 1.01), (300, 1.0), (365, 1.0)])
+    girth = curve([(0, 1.12), (28, 1.16), (56, 1.12), (120, 1.0), (180, .93), (270, .96), (365, 1.0), (2900, 1.03), (3650, .97), (4745, .93)])
+    girthY = curve([(0, 1.12), (28, 1.16), (56, 1.12), (120, 1.0), (180, .93), (270, .96), (365, 1.0), (2900, 1.03), (3650, .96), (4745, .91)])
+    legw = curve([(0, 1.25), (56, 1.15), (120, 1.02), (180, .95), (270, .98), (365, 1.0), (3650, .98), (4745, .93)])
+    sc = {0: (girth, girthY, trunk), 1: (head, head, head), 2: (head * .96, head * .96, head * muz),
           3: (ear * head, ear * head, ear * head), 4: (tail, tail, tail), 5: (legw, leg, legw)}
     return {"g": g, "scale": sc}
 
@@ -292,17 +307,19 @@ def growth_cat(age_days):
     muz = curve([(0, .70), (56, .85), (180, .95), (365, 1.0)])
     ear = curve([(0, .55), (14, .70), (56, .95), (180, 1.0)])
     tail = curve([(0, .50), (56, .75), (180, .92), (365, 1.0)])
-    leg = curve([(0, .50), (21, .58), (56, .78), (120, .90), (240, .97), (365, 1.0)])
-    girth = curve([(0, 1.12), (28, 1.15), (56, 1.10), (120, 1.04), (365, 1.0), (2920, 1.04), (4015, .98), (5110, .93)])
-    legw = curve([(0, 1.25), (56, 1.15), (180, 1.04), (365, 1.0)])
-    sc = {0: (girth, girth, 1.0), 1: (head, head, head), 2: (head * .96, head * .96, head * muz),
+    trunk = curve([(0, .82), (28, .85), (56, .89), (120, .95), (240, .99), (365, 1.0)])
+    leg = curve([(0, .50), (21, .58), (56, .78), (120, .93), (180, .99), (240, 1.01), (365, 1.0)])
+    girth = curve([(0, 1.12), (28, 1.15), (56, 1.10), (120, 1.0), (180, .94), (300, .97), (365, 1.0), (2920, 1.04), (4015, .98), (5110, .93)])
+    girthY = curve([(0, 1.12), (28, 1.15), (56, 1.10), (120, 1.0), (180, .94), (300, .97), (365, 1.0), (2920, 1.04), (4015, .97), (5110, .90)])
+    legw = curve([(0, 1.25), (56, 1.15), (120, 1.02), (180, .95), (300, .98), (365, 1.0), (4015, .98), (5110, .93)])
+    sc = {0: (girth, girthY, trunk), 1: (head, head, head), 2: (head * .96, head * .96, head * muz),
           3: (ear * head, ear * head, ear * head), 4: (tail, tail, tail), 5: (legw, leg, legw)}
     return {"g": g, "scale": sc}
 
 
 # 0.14.33 아기 얼굴 길이·귀 크기 (Sim.swift BabyShape 와 같음): 얼굴 길이/머리 폭, 귀 높이/머리 폭 — 얼굴이 길거나 귀가 큰 품종도 아기 땐 기준 품종(말티즈·페르시안) 비율에서 시작
-BABY_ADULT = {"dog": (.949, .535), "cocker": (1.141, .478), "dachshund": (1.682, .605),
-              "cat": (.721, .247), "siamese": (1.174, .502), "bengal": (.861, .247)}
+BABY_ADULT = {"dog": (.960, .415), "cocker": (1.141, .478), "dachshund": (1.485, .549),        # 0.14.42 Sim.swift BabyShape 와 같게 (0.14.41 에 한쪽만 고쳐 어긋났었음)
+              "cat": (.721, .247), "siamese": (1.291, .588), "bengal": (1.075, .269)}
 
 
 def baby_shape(gr, look, cat, head0):
@@ -466,3 +483,134 @@ if CAT:
         STANCE = {"FL": np.array([.037, 0, .076]), "FR": np.array([-.037, 0, .076]), "HL": np.array([.041, 0, -.100]), "HR": np.array([-.041, 0, -.100])}
 elif LOOK == "dachshund":   # 닥스훈트 (0.14.28): 짧은 다리, 앞발은 가슴 앞 끝 아래·살짝 바깥 (발목 뼈 + 발바닥 자리)
     STANCE = {"FL": np.array([.035, 0, .095]), "FR": np.array([-.035, 0, .095]), "HL": np.array([.033, 0, -.113]), "HR": np.array([-.033, 0, -.113])}
+
+
+# ---------------- 0.14.43 몸 비율 고치기 (형선님 12/23 '측면 사진과 1:1, 뉴 3종은 비율·길이·크기가 어색') ----------------
+# 몸 모양·뼈대 값을 하나하나 옮겨 적지 않고, 다 만든 몸(그물·뼈·눈·코·입·발 자리)을 한 번에 펴고 줄이는 매끈한 변형.
+#   앞뒤: 엉덩이(zh)와 어깨(zs) 사이 몸통만 k 배로 늘림 (그 앞 머리·앞다리는 앞으로, 뒤 엉덩이·뒷다리·꼬리는 뒤로 그대로 옮겨짐) — 몸 가운데(z 0)는 제자리
+#   위아래: 다리 구간(y0 ~ y1)만 sy 배로 줄임 (그 위 몸통·머리는 그만큼 아래로, 발바닥은 그대로)
+# 경계는 1cm 에 걸쳐 매끈하게 (꺾임 없이). 만들기 도구는 옛 자리(REST0 …)로 몸을 빚고 마지막에 warp_p 로 옮겨 적음, 동작·앱은 옮긴 자리를 씀.
+# 종마다 값만 다름 (새 종도 같은 식) — BODY_WARP[LOOK]
+BODY_WARP = {}
+
+
+def _wtab(lo, hi, a, b, ramp=.010):
+    xs = np.linspace(lo, hi, 4001)
+    w = (np.clip((xs - (a - ramp)) / (2 * ramp), 0, 1) ** 2 * (3 - 2 * np.clip((xs - (a - ramp)) / (2 * ramp), 0, 1))) * \
+        (1 - np.clip((xs - (b - ramp)) / (2 * ramp), 0, 1) ** 2 * (3 - 2 * np.clip((xs - (b - ramp)) / (2 * ramp), 0, 1)))
+    return xs, w
+
+
+def _wmap(look):
+    """(z 표, z' 표, y 표, y' 표) — 표 밖은 끝 기울기 1 로 이음"""
+    c = BODY_WARP[look]
+    zs_, wz = _wtab(-.6, .6, c["zh"], c["zs"])
+    k = c.get("k", 1.)
+    dz = 1 + (k - 1) * wz
+    Fz = np.concatenate([[0], np.cumsum((dz[1:] + dz[:-1]) / 2 * np.diff(zs_))])
+    Fz -= np.interp(0, zs_, Fz)
+    ys_, wy = _wtab(-.3, .6, c["y0"], c["y1"])
+    sy = c.get("sy", 1.)
+    dy = 1 + (sy - 1) * wy
+    Gy = np.concatenate([[0], np.cumsum((dy[1:] + dy[:-1]) / 2 * np.diff(ys_))])
+    Gy += -.3 - Gy[0]
+    return zs_, Fz, dz, ys_, Gy, dy
+
+
+def _sst(x, a, b):
+    t = np.clip((x - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def warp_p(P, look=None, rigid_head=False):
+    """rigid_head: 귀처럼 머리에 붙은 따로 만든 조각 — 고개 들기를 머리와 똑같이 (목 쪽 늘어남 없이)"""
+    look = LOOK if look is None else look
+    P = np.array(P, float)
+    if look not in BODY_WARP: return P
+    c = BODY_WARP[look]
+    zs_, Fz, dz, ys_, Gy, dy = _wmap(look)
+    sh = P.shape; Q = P.reshape(-1, 3).copy()
+    if "head" in c:
+        # 고개 들기: 목 앞(머리) 쪽을 통째로 위·앞으로 옮김 — 목에서 매끈하게 늘어남 (가슴·앞다리는 그대로).
+        # 머리 크기(hs): 머리 뼈 자리를 가운데로 머리만 줄이거나 키움 (몸에 견준 머리 크기 — 사진 비율)
+        hy, hz, z0, z1, y0, y1 = c["head"]
+        hc = np.array(REST0[IDX["head"]], float)
+        # 머리 쪽: 목·머리 이음 자리(머리 뼈에서 아래 2.1cm·뒤 2.3cm)를 지나 앞·위를 보는 면의 앞 (귀·턱 포함, 목 아래·가슴은 빠짐)
+        u = np.array([0, .447, .894]); p0 = hc + np.array([0, -.021, -.023])
+        wh = np.ones(len(Q)) if rigid_head else _sst((Q - p0) @ u, -.004, .010)
+        # 옮길 몫: 면 앞(머리)은 통째로, 그 뒤 목은 z·y 구간으로 매끈하게 (hplane: 머리 면만 — 귀가 늘어나지 않게)
+        w = wh * _sst(Q[:, 2], z0, z1) if c.get("hplane") else _sst(Q[:, 2], z0, z1) * _sst(Q[:, 1], y0, y1)
+        if c.get("hplane") or rigid_head: w = np.maximum(w, wh * .999)
+        hs = c.get("hs", 1.)
+        if hs != 1.:
+            Q = hc + (Q - hc) * (1 + (hs - 1) * wh[:, None])
+        Q[:, 1] += hy * w; Q[:, 2] += hz * w
+    Q2 = Q.copy()
+    Q2[:, 2] = np.interp(Q[:, 2], zs_, Fz); Q2[:, 1] = np.interp(Q[:, 1], ys_, Gy)
+    return Q2.reshape(sh)
+
+
+def warp_dir(D, P, normal, look=None, rigid_head=False):
+    """법선(normal: 역전치)·결 방향을 변형의 야코비(수치)로 옮김 — 결은 길이를 지킴"""
+    look = LOOK if look is None else look
+    D = np.asarray(D, float).reshape(-1, 3)
+    if look not in BODY_WARP: return D
+    P = np.asarray(P, float).reshape(-1, 3); h = 1e-4
+    J = np.stack([(warp_p(P + np.eye(3)[k] * h, look, rigid_head) - warp_p(P - np.eye(3)[k] * h, look, rigid_head)) / (2 * h) for k in range(3)], 2)   # J[:, i, k] = d out_i / d in_k
+    if normal:
+        out = np.einsum('nki,nk->ni', np.linalg.inv(J), D)          # J^{-T} n
+        return out / (np.linalg.norm(out, axis=1, keepdims=True) + 1e-12)
+    out = np.einsum('nik,nk->ni', J, D)
+    return out / (np.linalg.norm(out, axis=1, keepdims=True) + 1e-12) * np.linalg.norm(D, axis=1, keepdims=True)
+
+
+REST0, TIPS0 = REST.copy(), dict(TIPS)
+EYE0, NOSE0, PAW_FRONT0, PAW_HIND0, STANCE0 = tuple(EYE), tuple(NOSE), PAW_FRONT.copy(), PAW_HIND.copy(), {k: v.copy() for k, v in STANCE.items()}
+EXTRA0 = [dict(e) for e in EXTRA]
+
+
+def apply_warp():
+    """뼈·발·눈·코·덧뼈 자리를 BODY_WARP 로 옮김 (모듈을 읽을 때 한 번). 옛 자리는 REST0 … 에 남음"""
+    global REST, TIPS, EYE, NOSE, PAW_FRONT, PAW_HIND, STANCE
+    if LOOK not in BODY_WARP: return
+    REST[:] = warp_p(REST0)
+    TIPS.clear(); TIPS.update({k: tuple(warp_p(np.array(v))) for k, v in TIPS0.items()})
+    EYE = tuple(warp_p(np.array(EYE0))); NOSE = tuple(warp_p(np.array(NOSE0)))
+    for nm in ("FL2", "HL2"):
+        pass
+    fj, hj = REST0[IDX["FL2"]], REST0[IDX["HL2"]]
+    PAW_FRONT = warp_p(fj + PAW_FRONT0) - warp_p(fj); PAW_HIND = warp_p(hj + PAW_HIND0) - warp_p(hj)
+    STANCE = {k: warp_p(v) for k, v in STANCE0.items()}
+    for e, e0 in zip(EXTRA, EXTRA0):
+        if e0.get("k") == "mid":
+            ra, rb = REST[e0["a"]], REST[e0["b"]]
+            e["r"] = tuple(ra + (rb - ra) * e0["t"])          # 앱이 두 뼈 사이 t 자리로 셈 — 옮긴 두 뼈에서 다시
+        elif "r" in e0: e["r"] = tuple(warp_p(np.array(e0["r"])))
+
+
+def warp_meta(meta):
+    """몸 파일 meta 의 자리 값들을 옮김 (뼈·끝·눈·코·입·발·덧뼈·수염 — 크기 값은 그대로)"""
+    if LOOK not in BODY_WARP: return meta
+    for k in ("eye", "nose", "mouth", "tongue", "mouthLow"):
+        if k in meta: meta[k] = [float(x) for x in warp_p(np.array(meta[k]))]
+    if "whiskers" in meta: meta["whiskers"]["pad"] = [round(float(x), 5) for x in warp_p(np.array(meta["whiskers"]["pad"]))]
+    meta["joints"] = [dict(j, r=[float(x) for x in REST[i]]) for i, j in enumerate(meta["joints"])]
+    meta["tips"] = {k: [float(x) for x in v] for k, v in TIPS.items()}
+    meta["pawFront"] = [float(x) for x in PAW_FRONT]; meta["pawHind"] = [float(x) for x in PAW_HIND]
+    meta["hipY"] = float(REST[IDX["HL0"]][1])
+    if "extra" in meta:
+        meta["extra"] = [{kk: (list(map(float, vv)) if isinstance(vv, (tuple, list, np.ndarray)) else vv) for kk, vv in e.items()} for e in EXTRA]
+    return meta
+
+
+# 종마다 몸 펴기·다리 줄이기 (0.14.43, 형선님 측면 사진과 1:1 — WORKLOG 0.14.43 표)
+BODY_WARP.update({
+    # 샴 (사진 70148fac): 몸길이/엉덩이 높이 1.47 · 배 밑 높이/엉덩이 높이 .47 — 0.14.42 는 1.02 · .63 (몸이 짧고 다리가 김 — 옆에서 네모)
+    "siamese": dict(zh=-.052, zs=.042, k=1.40, y0=.025, y1=.130, sy=.80, head=(.016, .006, .060, .105, .168, .200), hs=.90),   # 고개를 1.6cm 들어 목이 보이게 (사진)
+    # 벵갈 (사진 e867ebf1): 1.37 · .51 — 0.14.42 는 1.20 · .55
+    # 닥스훈트 (사진 87e54ec0): 몸길이/엉덩이 높이 2.4(걷는 중 앞다리를 뻗음) · 머리를 등보다 한참 높이 듦 · 머리 길이/몸길이 .41 —
+    # 0.14.42 는 2.04 · 머리가 등 높이로 앞을 봄 · .44. 품종 기준(형선님 12/19, 몸길이 ≈ 어깨 높이 2배)을 넘지 않게 2.2 로 조금만 펴고, 고개를 2.5cm 들고 머리 .95배
+    "dachshund": dict(zh=-.085, zs=.065, k=1.13, y0=.018, y1=.080, sy=.93, head=(.025, -.004, .085, .125, 0, 0), hplane=True, hs=.95),
+    "bengal": dict(zh=-.060, zs=.040, k=1.22, y0=.025, y1=.120, sy=.88, head=(.015, .004, .070, .108, .160, .192)),   # 고개를 1.5cm 들어 목이 보이게
+})
+apply_warp()
