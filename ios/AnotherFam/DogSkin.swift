@@ -711,6 +711,27 @@ final class DogSkin {
                 nn += (R[b] * rn) * w
                 cc += (R[b] * rc) * w
             }
+            // 0.14.40b 다리 경첩 둘레 (형선님 '접힐 때 종이 접히듯'): 선형 섞기는 굽힐수록 바깥 살이 관절 둘레 호 안쪽 직선으로 와 납작하게 꺼짐 →
+            // 부모·자식 뼈로 옮긴 두 자리를 자식 관절에서 본 방향으로 구면 보간(길이는 선형). tools/preview.py hinge_arc 와 같은 셈
+            let hg = D.hinge[v]
+            if hg >= 0 {
+                let ka = Int(hg & 15), kc = Int((hg >> 4) & 15), jc = Int(hg >> 8)
+                let ba = Int(D.bi[v * 4 + ka]), bc = Int(D.bi[v * 4 + kc])
+                let wa = D.bw[v * 4 + ka], wc = D.bw[v * 4 + kc]
+                let pa = A[ba] * rp + B[ba], pc = A[bc] * rp + B[bc]
+                let jp = T[jc]
+                let va = pa - jp, vc = pc - jp
+                let la = simd_length(va), lc = simd_length(vc)
+                if la > 1e-6 && lc > 1e-6 {
+                    let t = wc / (wa + wc)
+                    let ua = va / la, uc = vc / lc
+                    let th = acos(max(-1, min(1, simd_dot(ua, uc))))
+                    let st = sin(th)
+                    let dir: SIMD3<Float> = st > 1e-3 ? (ua * sin((1 - t) * th) + uc * sin(t * th)) / st : ua * (1 - t) + uc * t
+                    let arc = jp + dir * ((1 - t) * la + t * lc)
+                    p += (arc - (pa * (wa / (wa + wc)) + pc * t)) * (wa + wc)
+                }
+            }
             let nl = simd_length(nn)
             if nl > 1e-6 { nn /= nl }
             var d: SIMD3<Float> = nn + cc

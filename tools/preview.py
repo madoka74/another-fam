@@ -20,6 +20,51 @@ def coat(age):
     l = float(np.interp(age, [0, 28, 56, 180, 365, 540], [.07, .14, .26, .60, .88, 1.0]))
     return b, l
 
+
+def hinge_pairs(BI, BW):
+    """0.14.40b 다리 경첩 둘레 점: 무게 큰 두 뼈가 다리의 부모·자식(어깨~팔꿈치~손목, 엉덩이~무릎~발목)이면 (부모 칸, 자식 칸, 자식 뼈) — 앱 DogData.hinge 와 같은 셈"""
+    o = np.argsort(-BW, 1)
+    k1, k2 = o[:, 0], o[:, 1]
+    r = np.arange(len(BI))
+    b1, b2 = BI[r, k1], BI[r, k2]
+    w12 = BW[r, k1] + BW[r, k2]
+    lo, hi = IDX["FL0"], IDX["HR2"]
+    P = np.array(PARENT)
+    leg = (b1 >= lo) & (b1 <= hi) & (b2 >= lo) & (b2 <= hi)
+    c1 = leg & (P[np.clip(b2, 0, len(P) - 1)] == b1)          # b2 가 자식
+    c2 = leg & (P[np.clip(b1, 0, len(P) - 1)] == b2)          # b1 이 자식
+    ok = (c1 | c2) & (w12 > .85) & (BW[r, k2] > .04)
+    pa = np.where(c1, k1, k2); pc = np.where(c1, k2, k1)
+    child = np.where(c1, b2, b1)
+    return ok, pa, pc, child
+
+
+def hinge_arc(p, V, BI, BW, A, b, T):
+    """0.14.40b 경첩 둘레 살을 관절 둘레 호로 섞음 (선형 섞기는 굽힐수록 바깥이 납작하게 꺼져 '종이 접힘'): 부모·자식 뼈로 옮긴 두 자리를
+    자식 관절에서 본 방향으로 구면 보간, 길이는 선형. 나머지 무게(작음)는 선형 그대로"""
+    ok, pa, pc, child = hinge_pairs(BI, BW)
+    if not ok.any(): return p
+    idx = np.nonzero(ok)[0]
+    r = idx
+    ia, ic = BI[r, pa[r]], BI[r, pc[r]]
+    wa, wc = BW[r, pa[r]], BW[r, pc[r]]
+    Va = np.einsum('nij,nj->ni', A[ia], V[r]) + b[ia]
+    Vc = np.einsum('nij,nj->ni', A[ic], V[r]) + b[ic]
+    lin = wa[:, None] * Va + wc[:, None] * Vc
+    J = T[child[r]]
+    va, vc = Va - J, Vc - J
+    la, lc = np.linalg.norm(va, axis=1), np.linalg.norm(vc, axis=1)
+    t = (wc / (wa + wc))[:, None]
+    ua, uc = va / (la[:, None] + 1e-9), vc / (lc[:, None] + 1e-9)
+    th = np.arccos(np.clip((ua * uc).sum(1), -1, 1))[:, None]
+    st = np.sin(th)
+    dirv = np.where(st > 1e-3, (np.sin((1 - t) * th) * ua + np.sin(t * th) * uc) / np.maximum(st, 1e-3), (1 - t) * ua + t * uc)
+    arc = J + dirv * ((1 - t) * la[:, None] + t * lc[:, None])
+    out = p.copy()
+    out[r] = p[r] - lin + (wa + wc)[:, None] * arc
+    return out
+
+
 def shells(rot, root_pos=(0, 0, 0), age=None, grav=(0, -1, 0), floor=None, nsh=NSH):
     R, T, S = extras(rot, *fk(rot, root_pos, age))      # 0.14.28 덧뼈 (닥스훈트 등뼈 7마디·귀 3마디) — 앱 DogRig.fkAll 과 같음
     A, b = skin_mats(R, T, S)
@@ -30,6 +75,8 @@ def shells(rot, root_pos=(0, 0, 0), age=None, grav=(0, -1, 0), floor=None, nsh=N
         p += w * (np.einsum('nij,nj->ni', A[i], V) + b[i])
         n += w * np.einsum('nij,nj->ni', R[i], N)
         cb += w * np.einsum('nij,nj->ni', R[i], CB)
+    if os.environ.get('AF_ARC', '1') != '0':
+        p = hinge_arc(p, V, BI, BW, A, b, T)
     n /= np.linalg.norm(n, axis=1, keepdims=True)
     d = n + cb; d /= np.linalg.norm(d, axis=1, keepdims=True)
     g = growth(age)['g'] if age is not None else 1.0

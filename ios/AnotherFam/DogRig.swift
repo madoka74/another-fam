@@ -228,6 +228,8 @@ final class DogData: @unchecked Sendable {
     let fur: [Float], lng: [Float]
     let bi: [Int32]                    // 점마다 뼈 4
     let bw: [Float]                    // 점마다 무게 4
+    /// 0.14.40b 다리 경첩 둘레 점 (DogSkin 호 섞기): −1 이 아니면 부모 뼈 칸 | 자식 뼈 칸 << 4 | 자식 뼈 << 8 — tools/preview.py hinge_pairs 와 같은 셈
+    let hinge: [Int32]
     let idx: [UInt32]
     let parent: [Int], rest: [SIMD3<Float>], group: [Int]
     /// 덧뼈 (없으면 빈 목록) · 24 뼈 + 덧뼈 쉬는 자리 (점 무게의 뼈 번호가 덧뼈를 가리킬 수 있음 — 몸을 옮길 땐 fkAll 을 씀)
@@ -291,6 +293,22 @@ final class DogData: @unchecked Sendable {
         var fl = g.map { fur[$0] }.sorted()
         if fl.isEmpty { fl = [0.022] }
         self.groundSquash = min(0.025, fl[fl.count / 2] + 0.003)
+        // 0.14.40b 다리 경첩: 무게 큰 두 뼈가 다리의 부모·자식이고 둘의 무게가 85% 넘고 작은 쪽이 4% 넘으면
+        var hg = [Int32](repeating: -1, count: nv)
+        for v in 0..<nv {
+            var k1 = 0, k2 = 1
+            if bw[v * 4 + k2] > bw[v * 4 + k1] { swap(&k1, &k2) }
+            for k in 2..<4 {
+                let w = bw[v * 4 + k]
+                if w > bw[v * 4 + k1] { k2 = k1; k1 = k } else if w > bw[v * 4 + k2] { k2 = k }
+            }
+            let b1 = Int(bi[v * 4 + k1]), b2 = Int(bi[v * 4 + k2])
+            guard b1 >= J.FL0, b1 <= J.HR2, b2 >= J.FL0, b2 <= J.HR2, b1 < parent.count, b2 < parent.count,
+                  bw[v * 4 + k1] + bw[v * 4 + k2] > 0.85, bw[v * 4 + k2] > 0.04 else { continue }
+            if parent[b2] == b1 { hg[v] = Int32(k1 | (k2 << 4) | (b2 << 8)) }
+            else if parent[b1] == b2 { hg[v] = Int32(k2 | (k1 << 4) | (b1 << 8)) }
+        }
+        self.hinge = hg
         // 꼬리 끝(쉬는 자세)과 꼬리 굵기 반지름: 꼬리 마디 뼈에 붙은 점들로 잼 — 종마다 따로 적은 값 없음
         let tails = [J.tail1, J.tail2, J.tail3, J.tail4]
         var tip = rest[J.tail4], far: Float = 0
