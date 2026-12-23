@@ -7172,6 +7172,8 @@ final class Dog {
         guard cat else { return (cocker ? 0.55 : 0.5) * g }
         return catLeap(breed: breed, ageDays: Float(age), energy: pet.energy)
     }
+    /// 시뮬레이션 시험용 (0.14.39 FamSimTests.testCatLeap): 지금 한 번에 뛰어오를 수 있는 높이 — 셈만 읽음, 동작은 바꾸지 않음
+    var simLeapMax: Float { jumpUpMax() }
     /// 고양이가 한 번에 뛰어오르는 높이 (m, 0.14.38 — 형선님 12/22 3번 '어린 샴이 캣타워 2단을 뛰어오름 · 타샤도 한 번에 너무 높이 뜀 —
     /// 나이·종·체력에 맞게, 뛰기 어려운 나이부터 뛰지도 않게'): 전엔 모든 고양이가 몸 크기 × 1.45m (6주 아기 0.8m, 다 큰 페르시안 1.45m).
     /// 다 자란 높이는 품종 값(Breed.leap: 페르시안 0.8 · 샴 1.2 · 벵갈 1.4 — 무겁고 다리가 짧은 페르시안은 낮게, 날렵한 벵갈은 높게) ×

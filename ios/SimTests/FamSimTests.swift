@@ -489,6 +489,60 @@ final class FamSimTests: XCTestCase {
         XCTAssertTrue(fails.isEmpty, fails.joined(separator: "\n"))
     }
 
+    /// 0.14.39 고양이 뛰어오르기 (형선님 12/22 20:36 3번 '어린 샴이 캣타워 2단을 한 번에 — 점프를 안 하면 안 되지만, 과하게 높아도, 뛰기 어려운 나이부터 뛰어도 안 됨'):
+    /// 고양이 종만 한 가족으로 캣타워(발판 40·74·108cm, 둥지 142cm)와 함께 나이마다(4주·6주·12주·다 큼) 4분씩 돌리며, 혼자 뛰어오른 횟수와
+    /// 한 번에 오른 높이(뛰기 동작 시작 → 끝의 몸 높이 차)·가장 높이 오른 곳을 셈. 지켜야 할 것: 4주 이하는 0번 · 한 번에 오른 높이가 그 순간
+    /// 그 팸의 한도(Dog.jumpUpMax = 품종 × 나이 × 늙음 × 기운)를 5cm 넘지 않음. 다 큰 고양이가 실제로 오르는지는 SIMLEAP 줄로 봄(확률이라 실패로 치지 않음)
+    func testCatLeap() async throws {
+        let now = Date().timeIntervalSince1970
+        var fails: [String] = []
+        for (label, ageD, secs) in [("4주", 28.0, 180), ("6주", 42.0, 240), ("12주", 84.0, 240), ("다 큼", 280.0, 240)] {
+            var f = Self.family(now: now)
+            f.pets = f.pets.filter { $0.breed.kind == .cat }
+            for i in f.pets.indices {
+                f.pets[i].born = now - ageD / max(0.01, f.pets[i].breed.rate) * 86400
+                f.pets[i].energy = 0.95; f.pets[i].fun = 0.2; f.pets[i].food = 0.9; f.pets[i].water = 0.9; f.pets[i].potty = 0.95
+            }
+            f.active = f.pets.first?.id ?? ""
+            let s = PlaySession()
+            guard s.simBegin(f, t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+            try await host(s.root)
+            _ = s.simAdd("cattower", at: SIMD3<Float>(0.6, 0, -1.6), yaw: 0)
+            let dt: Float = 1.0 / 60
+            var inJump: [String: (y0: Float, lim: Float)] = [:]
+            var ups: [String: [(dy: Float, lim: Float)]] = [:]
+            var top: [String: Float] = [:]
+            for n in 0..<(secs * 60) {
+                s.simStep(dt)
+                if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                for d in s.dogs where d.cat {
+                    let y = d.pos.y - (s.room.floorY ?? 0)
+                    top[d.pid] = max(top[d.pid] ?? 0, y)
+                    let j = d.anim.current == "jump_up"
+                    if j, inJump[d.pid] == nil { inJump[d.pid] = (y, d.simLeapMax) }
+                    if !j, let st = inJump[d.pid] {
+                        inJump[d.pid] = nil
+                        if y - st.y0 > 0.05 { ups[d.pid, default: []].append((y - st.y0, st.lim)) }
+                    }
+                }
+            }
+            for d in s.dogs where d.cat {
+                guard let p = s.fam.pet(d.pid) else { continue }
+                let u = ups[d.pid] ?? []
+                let big = u.map(\.dy).max() ?? 0
+                print(String(format: "SIMLEAP %@ %@(%@) 뛰어오름 %ld번 · 한 번에 가장 높이 %.0fcm · 가장 높이 있던 곳 %.0fcm · 지금 한도 %.0fcm · 오른 높이 %@",
+                             label, p.name, p.species, u.count, big * 100, (top[d.pid] ?? 0) * 100, d.simLeapMax * 100,
+                             u.map { String(format: "%.0f", $0.dy * 100) }.joined(separator: ",")))
+                if ageD <= 28 && !u.isEmpty { fails.append("\(label) \(p.name): 4주 이하인데 \(u.count)번 뛰어오름") }
+                for e in u where e.dy > e.lim + 0.05 {
+                    fails.append(String(format: "%@ %@: 한 번에 %.0fcm 오름 (그때 한도 %.0fcm)", label, p.name, e.dy * 100, e.lim * 100))
+                }
+            }
+            s.simEnd()
+        }
+        XCTAssertTrue(fails.isEmpty, fails.joined(separator: "\n"))
+    }
+
     /// 0.14.27 돌봄 시험 (형선님 3번 '젖병 빠는 소리·움직임이 있다가 언젠가부터 없어짐 — 매번 전체 점검을 되풀이해야 해?'):
     /// 먹었는지(배가 찼는지)만 보던 시험을 넘어, 돌봄 중에 그 동작이 실제로 화면에 나왔는지(동작이 나온 화면 비율)와 동작에 붙은 소리 사건이
     /// 났는지를 셈. 모든 종으로 ① 갓난 아기(생후 10일)를 제 담요 위에서 젖병 ② 젖떼기 전 새끼(25일)를 바닥에서 젖병
