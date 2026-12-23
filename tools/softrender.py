@@ -59,7 +59,7 @@ def _raster(P, N, UV, TRI, ALB, texh, texc, th, zb, cb, W, H, use_tex, Ldir, amb
                     u1 = w0 * UV1[i0, 0] + w1 * UV1[i1, 0] + w2 * UV1[i2, 0]
                     v1 = w0 * UV1[i0, 1] + w1 * UV1[i1, 1] + w2 * UV1[i2, 1]
                     aw = ATL.shape[1]; ah = ATL.shape[0]
-                    ax = min(aw - 1, max(0, int(u1 * aw))); ay = min(ah - 1, max(0, int((1.0 - v1) * ah)))
+                    ax = min(aw - 1, max(0, int((u1 % 1.0) * aw))); ay = min(ah - 1, max(0, int(((1.0 - v1) % 1.0) * ah)))
                     ar = ATL[ay, ax, 0] * fac; ag = ATL[ay, ax, 1] * fac; ab = ATL[ay, ax, 2] * fac
                 nx = w0 * N[i0, 0] + w1 * N[i1, 0] + w2 * N[i2, 0]
                 ny = w0 * N[i0, 1] + w1 * N[i1, 1] + w2 * N[i2, 1]
@@ -153,6 +153,8 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
         use_atl = bool(J.get('paint')) and os.path.exists(f'{PV}/data/uv1.bin')
         if use_atl:
             uv1 = np.fromfile(f'{PV}/data/uv1.bin', '<f4').reshape(nv, 2).astype(np.float64)
+            if os.environ.get('AF_UV0PAINT'): uv1 = uv.copy()          # 진단: 그림을 uv0 으로 읽으면
+            if os.environ.get('AF_FLIPV'): uv1 = uv1.copy(); uv1[:, 1] = 1 - uv1[:, 1]   # 진단: 세로 뒤집힘이면
             pa = np.asarray(Image.open(os.path.join(md, J['paint'] + '.png')).convert('RGB'), dtype=np.float64) / 255
             py = np.asarray(Image.open(os.path.join(md, J['paint'] + '_young.png')).convert('RGB'), dtype=np.float64) / 255
             dk = J.get('dark', 0); atl = pa * (1 - dk) + py * dk
