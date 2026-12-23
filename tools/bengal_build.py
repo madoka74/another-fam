@@ -327,7 +327,7 @@ def spot_layout(V, N):
         belly = nrm[1] < -.55
         shoulder = (p[2] > .010) & (p[2] < .070) & (p[1] > .150)
         spine = abs(p[0]) < .016 and nrm[1] > .8
-        gap = .026 if belly else (.0180 if shoulder or spine else .0205)        # 0.14.24: 형선님 — 무늬가 더 많아야 함 (사진처럼 촘촘히)
+        gap = .022 if belly else (.0150 if shoulder or spine else .0168)        # 0.14.40 그림으로 칠하니 작은 로제트도 또렷 — 사진처럼 더 작고 촘촘히        # 0.14.24: 형선님 — 무늬가 더 많아야 함 (사진처럼 촘촘히)
         if pts and np.min(np.linalg.norm((np.array(pts) - p) * np.array([1, 1, 1 / 1.55]), axis=1)) < gap: continue   # 몸 길이 쪽은 길쭉한 꼴만큼 더 띄움 (서로 붙어 큰 얼룩이 되지 않게)
         pts.append(p)
         r = rng.random()
@@ -336,7 +336,7 @@ def spot_layout(V, N):
         elif spine: kind = 3 if r < .45 else (2 if r < .75 else 0)
         # 0.14.28 (형선님 기준): 도넛형(닫힌 로제트)·화살촉형(한쪽 트인)·발자국형(가운데 점 + 한쪽 작은 점 셋)이 섞이고 크기가 제각각
         else: kind = 0 if r < .50 else (1 if r < .68 else (4 if r < .84 else (2 if r < .93 else 3)))
-        size = (.0070 if belly else .0124) * (.62 + .76 * rng.random())   # 사진: 로제트 하나가 몸 길이의 6~8% — 많되 서로 붙지 않고 사이 금빛이 보이게
+        size = (.0058 if belly else .0100) * (.62 + .76 * rng.random())   # 사진: 로제트 하나가 몸 길이의 6~8% — 많되 서로 붙지 않고 사이 금빛이 보이게
         if p[2] < -.060 and p[1] > .120: size *= 1.05                               # 엉덩이 로제트가 조금 큼 (사진 3·4·6)
         tone = 7. if (kind == 3 or rng.random() < .25) else 8.                     # 마블 줄·일부 점은 짙은 밤색, 나머지는 검은 밤색
         spots.append(dict(i=int(i), p=p, n=nrm, kind=kind, size=size, tone=tone, ph=rng.random(4) * 6.28, open=rng.random() * 6.28,
@@ -436,7 +436,7 @@ def line_field(v, lines):
         dm = np.full(len(v), 9.)
         for i in range(len(pts) - 1):
             dm = np.minimum(dm, seg_dist(v, pts[i], pts[i + 1]))
-        out = np.maximum(out, k * (1 - ss(dm, w * .55, w * 1.35)))
+        out = np.maximum(out, k * (1 - ss(dm, w * .40, w * 1.00)))          # 0.14.40 칸마다 칠하니 줄이 또렷해져 — 사진처럼 가늘게 (전엔 삼각형이 뭉개 가늘게 보였음)
     return out
 
 
@@ -531,7 +531,7 @@ def darkness(v, n, part, spots=None, lines=None):
     for s in (1, -1):
         # 0.14.28: 아몬드꼴 가는 아이라인 (둥근 테 없이 — 형선님 기준). 위아래로 눌린 타원 거리
         de = np.linalg.norm((v - E * np.array([s, 1, 1])) * np.array([1, 1.45, 1]), axis=1)
-        put((1 - ss(de, EYE_R * 1.12, EYE_R * 1.22)) * ss(de, EYE_R * .90, EYE_R * 1.02), 8.)
+        put((1 - ss(de, EYE_R * 1.06, EYE_R * 1.14)) * ss(de, EYE_R * .90, EYE_R * 1.00), 8.)     # 0.14.40 가는 아이라인
     # 0.14.36 (형선님 12/21 10번 '코 주위로 동그랗게 패턴이 있는데 자연스러워?'): 코 가운데에서 7.6mm 떨어진 둥근 고리를 짙게 칠해,
     # 코(앱이 그리는 벽돌빛 코, 반폭 6.4mm) 바깥에 동그란 테가 생겼음. 사진(벵갈 열두 장)의 코는 벽돌빛 코 가죽 가장자리만 가늘게 짙고,
     # 그 둘레 주둥이·수염 패드는 밝은 크림 — 둥근 테는 없음 → 고리를 뺌 (코 가장자리 빛은 앱의 코 빛깔이 맡음)
@@ -597,21 +597,40 @@ def lmax_fn(p):
     return L
 
 
-MOUTH = (0.189, 0.131, 0.18, 0.019, 0.038)      # 입 가르기 (0.14.37, DB.mouth_box): 입술 선 y · 입꼬리 z · 앞 z · 깊이 · 반너비
+MOUTH = (0.189, 0.131, 0.18, 0.019, 0.038)      # 입 (0.14.37): 입술 선 y · 입꼬리 z · 앞 z · 깊이 · 반너비
+LIP = (.0008, .0010, .0008, .0016, .0040, .0065, .0150)          # 0.14.40 입술 선 굴곡 (DB.Mouth): 입꼬리 올림 · 수염 패드 밑 처짐 · 가운데 올림 · 둥글기 · 옆 위 입술 내려옴 · 아래턱 반너비 · 입꼬리 반너비
+
+
+def paint_rgb(P, N, tri, young, M, T, PT, JK, spots, lines):
+    """0.14.40 그림 빛깔: 바탕(흰 크림 → 금빛 → 주황빛 금색)은 짙음 값을 이어서, 로제트 속 적갈색·무늬(짙은·검은 밤색)는 부드러운 가장자리로 덮음, 입 안 살빛"""
+    lv = np.array(LV_RGB_YOUNG if young else LV_RGB)
+    pt = PT[T[tri, 0]]; jk = JK[T[tri]].mean(1) > .5
+    part = np.where(pt > 0, 2, np.where(jk, 1, 0))
+    out = np.zeros((len(P), 3))
+    for k, kind in ((0, "body"), (1, "jaw"), (2, "ear")):
+        s = part == k
+        if not s.any(): continue
+        g, D, B, K = darkness(P[s], N[s], kind, spots if kind == "body" else None, lines if kind == "body" else None)
+        c = np.stack([np.interp(g, LV_D, lv[:, ch]) for ch in range(3)], 1)
+        c = c + (lv[M_LEVEL] - c) * ss(B, .38, .62)[:, None]
+        pat = np.where((K > 7.5)[:, None], lv[8], lv[7])
+        c = c + (pat - c) * ss(D, .40, .60)[:, None]
+        out[s] = c
+    d = M.closed(P)
+    inside = ss(-d, .0005, .0011) * (M.out(P) < .002) * (part != 2)
+    return out + (np.array(DB.MOUTH_RGB) - out) * inside[:, None]
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
     ez = brighten_eye_pos()
     print('눈 앞 얼굴 면 z', round(float(ez), 4), '→ 눈 가운데 z', EYE[2], '(면에서', round(float(ez - EYE[2]) * 1000, 1), 'mm 안)')
-    box = DB.mouth_box(*MOUTH)
-    body_up, jaw_lo = DB.mouth_split(sdf_body, sdf_jaw, box)
+    M = DB.Mouth(sdf_body, sdf_jaw, MOUTH, LIP, REST[IDX["jaw"]])      # 0.14.40 한 그물 입 (볼이 늘어나고 입술이 둥근)
     y_lip, z_c, z_f, dep, wid = MOUTH
-    parts = [("body", body_up, (-.085, -.004, -.285), (.085, .262, .190), 5200, None),
-             ("jaw", jaw_lo, (-wid - .003, y_lip - dep - .003, z_c - .003), (wid + .003, y_lip + .003, z_f + .003), 420, ["jaw"]),
+    parts = [("body", M.f_open, (-.085, -.004, -.285), (.085, .262, .190), 5200, None),
              ("earL", sdf_ear(1), (.004, .214, .088), (.070, .276, .126), 260, ["earL", "head"]),
              ("earR", sdf_ear(-1), (-.070, .214, .088), (-.004, .276, .126), 260, ["earR", "head"])]
-    V = []; Nn = []; UV = []; T = []; BI = []; BW = []; FL = []; LG = []; CB = []; PT = []; TZ = []
+    V = []; Nn = []; UV = []; T = []; BI = []; BW = []; FL = []; LG = []; CB = []; PT = []; TZ = []; JK = []
     off = 0
     tails = [IDX[k] for k in ("tail1", "tail2", "tail3", "tail4")]
     lines = _snap_lines()
@@ -619,39 +638,29 @@ def main():
     for pi, (name, f, lo, hi, target, bones) in enumerate(parts):
         v, n, t = mesh_of(f, lo, hi, target)
         nt0 = len(t)
+        jk = None
         if name == "body":
-            v, n, t = refine(f, v, t, lmax_fn)
-            print('  나누기', len(t))
-            spots = spot_layout(v, n)
-        elif name != "jaw":
+            # 0.14.40: 무늬는 빛깔 그림(paint_step)이 칸마다 칠함 — 무늬 가장자리 나누기·등고선 자르기(점 1.6만 개)는 없앰. 몸 모양만 (머리는 조금 잘게)
+            v, n, t = DB.refine(f, v, t, lambda p: np.minimum(M.lmax(p), lmax_fn(p)))
+            v, n, w_jaw, low = M.close(v, t)
+            jk = M.jaw_kind(v, w_jaw, low)
+            # 무늬 자리(로제트 가운데) 고르기는 촘촘한 후보 점에서 (그물 점이 성기어도 무늬 배치는 전과 같은 촘촘함)
+            cv, cn, _ = DB.refine(M.closed, v, t, lmax_fn)
+            spots = spot_layout(cv, cn)
+        else:
             v, n, t = refine(f, v, t, lambda p: np.full(len(p), .0085))
-        kind = "body" if bones is None else ("jaw" if name == "jaw" else "ear")
-        g, Dk, Br, K = darkness(v, n, kind, spots if kind == "body" else None, lines if kind == "body" else None)
-        if kind == "body":
-            # 무늬 가장자리만 잘게: 무늬 선이 지나는 삼각형(꼭짓점·변 가운데·무게중심 중 짙음 .5 를 넘나드는 것)의 긴 변을 나눔.
-            # 몸 전체를 잘게 하면 점이 너무 많아짐 (앱은 점마다 겹 18장을 매 장면 휘어 그림)
-            for _ in range(EDGE_ROUNDS):
-                S = [v[t[:, 0]], v[t[:, 1]], v[t[:, 2]], (v[t[:, 0]] + v[t[:, 1]]) / 2, (v[t[:, 1]] + v[t[:, 2]]) / 2,
-                     (v[t[:, 2]] + v[t[:, 0]]) / 2, v[t].mean(1)]
-                SN = [n[t[:, 0]], n[t[:, 1]], n[t[:, 2]]] + [n[t].mean(1)] * 4
-                P = project(f, np.concatenate(S), 1); PN = np.concatenate(SN)
-                PN /= np.linalg.norm(PN, axis=1, keepdims=True) + 1e-12
-                dd = darkness(P, PN, kind, spots, lines)[1].reshape(7, len(t)).T
-                hit = (dd.min(1) < .5) & (dd.max(1) > .5)
-                nt0 = len(t)
-                v, n, t = refine(f, v, t, None, rounds=1, only=hit, lmax=EDGE_L)
-                print('  무늬 가장자리', int(hit.sum()), '→', len(t))
-                if len(t) == nt0: break
-            g, Dk, Br, K = darkness(v, n, kind, spots, lines)
-        # 등고선 자르기: 바탕 사다리 0~4 사이 넷 (먼저 — 무늬 자르기로 생긴 가는 삼각형을 또 자르지 않게) + 무늬 경계(D = .5) 한 번
-        F = np.stack([g, Dk, Br, K], 1)
-        for L in G_CUTS:
-            v, n, t, F = cut(v, n, t, F, 0, L); print('  바탕', L, len(t), len(v))
-        v, n, t, F = cut(v, n, t, F, 2, .5); print('  밤색', len(t), len(v))
-        v, n, t, F = cut(v, n, t, F, 1, .5); print('  무늬', len(t), len(v))
-        Ft = F[t].mean(1)
-        z = np.where(Ft[:, 1] > .5, np.where(Ft[:, 3] > 7.5, 8, 7), np.where(Ft[:, 2] > .5, M_LEVEL, G_ZONE[np.searchsorted(np.array(G_CUTS), Ft[:, 0])]))
-        src, uv, t2 = box_uv(v, n, t)
+        kind = "body" if bones is None else "ear"
+        # 구역 (그림을 못 쓸 때만 보이는 대체 빛깔): 삼각형 가운데의 빛깔 값으로
+        cen = v[t].mean(1); cnn = n[t].mean(1); cnn /= np.linalg.norm(cnn, axis=1, keepdims=True) + 1e-12
+        tj = jk[t].mean(1) > .5 if jk is not None else np.zeros(len(t), bool)
+        g = np.zeros(len(t)); Dk = np.zeros(len(t)); Br = np.zeros(len(t)); K = np.full(len(t), 8.)
+        for kk, sel in (("body" if kind == "body" else "ear", ~tj), ("jaw", tj)):
+            if sel.any():
+                a = darkness(cen[sel], cnn[sel], kk, spots if kk == "body" else None, lines if kk == "body" else None)
+                g[sel], Dk[sel], Br[sel], K[sel] = a
+        z = np.where(Dk > .5, np.where(K > 7.5, 8, 7), np.where(Br > .5, M_LEVEL, G_ZONE[np.searchsorted(np.array(G_CUTS), g)]))
+        if name == "body": z = np.where(DB.mouth_tris(M, v, t), NZ, z)         # 0.14.40 입 안 살빛 구역
+        src, uv, t2 = DB.no_split(v, n, t)                              # 0.14.40 uv 는 그림 펼치기에서 (paint_step)
         if bones is None:
             # 몸: 꼬리 뼈는 빼고 무게를 줌 → 몸에서 튀어나온 꼬리 점만 꼬리 뼈(+뿌리에서 엉덩이와 섞음) (0.13.69)
             allowed = [i for i, nm in enumerate(NAMES) if nm not in ("jaw", "earL", "earR", "tail1", "tail2", "tail3", "tail4")]
@@ -665,24 +674,30 @@ def main():
             bi[tl] = np.take_along_axis(bi_t, o, 1); w4 = np.take_along_axis(bw_t, o, 1)
             bw[tl] = w4 / (w4.sum(1, keepdims=True) + 1e-12)
             bi, bw = DB.smooth_leg_weights(v, t, bi, bw)          # 0.14.36 다리 관절을 둥글게 (DB.smooth_leg_weights)
-        elif name == "jaw":
-            bi, bw = DB.mouth_jaw_weight(v, z_c)
+            bi, bw = DB.add_jaw_weight(bi, bw, w_jaw)               # 0.14.40 입술 선 앞 아래 = 턱, 볼·턱 밑은 섞임
         else:
             e = IDX[bones[0]]
             bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = e; bi[:, 1] = IDX["head"]
             k = ss(v[:, 1], .231, .245); bw[:, 0] = k; bw[:, 1] = 1 - k
-        L, lg, cb = fur_fields(v, n, kind)
-        if name in ("body", "jaw"): L = DB.mouth_fur(v, n, L, y_lip, z_c, wid, inside=lambda q: np.minimum(sdf_body(q), sdf_jaw(q)))          # 0.14.37 입 가르기
-        if name == "body": bag = DB.mouth_fit(DB.mouth_bag(v, n, y_lip, z_c, wid), lambda q: np.minimum(sdf_body(q), sdf_jaw(q)))
-        V.append(v[src]); Nn.append(n[src]); UV.append(uv + pi * .37); T.append(t2 + off); TZ.append(z)
+        L, lg, cb = DB.by_kind(fur_fields, v, n, kind, jk)
+        if name == "body":
+            L = DB.mouth_fur2(M, v, L, low)
+            bag = DB.mouth_fit(DB.mouth_bag2(M, v, w_jaw, low), M.closed)
+        V.append(v[src]); Nn.append(n[src]); UV.append(uv); T.append(t2 + off); TZ.append(z)
         BI.append(bi[src]); BW.append(bw[src]); FL.append(L[src]); LG.append(lg[src]); CB.append(cb[src]); PT.append(np.full(len(src), pi))
+        JK.append(jk[src] if jk is not None else np.zeros(len(src), bool))
         off += len(src)
-        print(name, nt0, '→', len(t), '삼각형', len(src), '점', '구역', np.bincount(z, minlength=NZ))
+        print(name, nt0, '→', len(t), '삼각형', len(src), '점', '구역', np.bincount(z, minlength=NZ + 1))
     V = np.concatenate(V); Nn = np.concatenate(Nn); UV = np.concatenate(UV); T = np.concatenate(T); TZ = np.concatenate(TZ)
     BI = np.concatenate(BI); BW = np.concatenate(BW); FL = np.concatenate(FL); LG = np.concatenate(LG); CB = np.concatenate(CB); PT = np.concatenate(PT)
+    JK = np.concatenate(JK)
     order = np.argsort(TZ, kind='stable')
     T = T[order]; TZ = TZ[order]
-    zones = np.bincount(TZ, minlength=NZ).tolist()
+    zones = np.bincount(TZ, minlength=NZ + 1).tolist()
+    # 0.14.40 빛깔 그림 (DB.paint_step): 로제트·얼굴 줄을 칸마다 (한 칸 약 0.3mm) — 삼각형 크기에 묶이지 않음
+    V, Nn, T, UV1, pv = DB.paint_step(V, Nn, T, dict(UV=UV, BI=BI, BW=BW, FL=FL, LG=LG, CB=CB, PT=PT, JK=JK),
+                                      lambda P, N_, tri, young: paint_rgb(P, N_, tri, young, M, T, PT, JK, spots, lines), "bengal")
+    UV, BI, BW, FL, LG, CB, PT, JK = (pv[k] for k in ("UV", "BI", "BW", "FL", "LG", "CB", "PT", "JK"))
     nv, nt = len(V), len(T)
     meta = {"v": 1, "kind": "cat", "look": "bengal", "nv": nv, "nt": nt,
             "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
@@ -692,7 +707,8 @@ def main():
             **bag,
             "fur": "bengal_fur",
             # 빛깔·얼굴 값: 구역 빛깔(다 자란·새끼), 털 뿌리 그늘, 눈(연두·금빛 / 새끼 푸른 잿빛)·코(벽돌빛) 빛깔, 눈 꼴·기울기
-            "zoneRGB": [list(c) for c in LV_RGB], "zoneRGBYoung": [list(c) for c in LV_RGB_YOUNG], "rootK": .84,
+            "zoneRGB": [list(c) for c in LV_RGB] + [list(DB.MOUTH_RGB)], "zoneRGBYoung": [list(c) for c in LV_RGB_YOUNG] + [list(DB.MOUTH_RGB)], "rootK": .84,
+            "mouthZone": NZ, "uv1": 1, "paint": "bengal_paint",
             "eyeRGB": [.56, .58, .26], "eyeRGBYoung": [.38, .46, .54], "noseRGB": [.55, .30, .25],
             "eyeShape": [1.06, .80, .90], "eyeTilt": .18,
             # 0.14.28: 털끝 은은한 금빛 광택(글리터) — 털 끝으로 갈수록 금빛을 곱하고 겉을 덜 거칠게
@@ -704,7 +720,8 @@ def main():
         rec = np.concatenate([V, Nn, UV, CB, FL[:, None], LG[:, None], BI.astype(float), BW], 1).astype('<f4')
         f.write(rec.tobytes())
         f.write(T.astype('<u4').tobytes())
-    np.savez(os.path.join(os.path.dirname(os.path.abspath(__file__)), '_bengal_cache.npz'), V=V, N=Nn, UV=UV, T=T, BI=BI, BW=BW, FL=FL, LG=LG, CB=CB, PT=PT, TZ=TZ)
+        DB.write_uv1(f, UV1)
+    np.savez(os.path.join(os.path.dirname(os.path.abspath(__file__)), '_bengal_cache.npz'), V=V, N=Nn, UV=UV, T=T, BI=BI, BW=BW, FL=FL, LG=LG, CB=CB, PT=PT, TZ=TZ, UV1=UV1)
     c, h = fur_texture()
     c.save(os.path.join(OUT, 'bengal_fur_c.png')); h.save(os.path.join(OUT, 'bengal_fur_h.png'))
     print('bengal.bin', nv, '점', nt, '삼각형', os.path.getsize(os.path.join(OUT, 'bengal.bin')) // 1024, 'KB', '구역', zones)

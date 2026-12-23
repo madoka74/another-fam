@@ -11,10 +11,11 @@ import numba
 from PIL import Image
 
 PV = '/home/claude/prev'
+_Z2 = np.zeros((1, 2)); _Z3 = np.zeros((1, 1, 3))
 
 
 @numba.njit(cache=True)
-def _raster(P, N, UV, TRI, ALB, texh, texc, th, zb, cb, W, H, use_tex, Ldir, amb, dif):
+def _raster(P, N, UV, TRI, ALB, texh, texc, th, zb, cb, W, H, use_tex, Ldir, amb, dif, UV1, ATL, use_atl, fac):
     tw = texh.shape[1]; tht = texh.shape[0]
     for t in range(TRI.shape[0]):
         i0 = TRI[t, 0]; i1 = TRI[t, 1]; i2 = TRI[t, 2]
@@ -51,6 +52,15 @@ def _raster(P, N, UV, TRI, ALB, texh, texc, th, zb, cb, W, H, use_tex, Ldir, amb
                     if texh[ty, tx] < th:
                         continue
                     tr = texc[ty, tx, 0]; tg = texc[ty, tx, 1]; tb = texc[ty, tx, 2]
+                ar = ALB[t, 0]; ag = ALB[t, 1]; ab = ALB[t, 2]
+                if ar < 0:                    # 그림 대신 구역 빛 (입 안·입술 — 앱도 그림 재질 앞에서 고름)
+                    ar = -ar; ag = -ag; ab = -ab
+                elif use_atl:
+                    u1 = w0 * UV1[i0, 0] + w1 * UV1[i1, 0] + w2 * UV1[i2, 0]
+                    v1 = w0 * UV1[i0, 1] + w1 * UV1[i1, 1] + w2 * UV1[i2, 1]
+                    aw = ATL.shape[1]; ah = ATL.shape[0]
+                    ax = min(aw - 1, max(0, int(u1 * aw))); ay = min(ah - 1, max(0, int((1.0 - v1) * ah)))
+                    ar = ATL[ay, ax, 0] * fac; ag = ATL[ay, ax, 1] * fac; ab = ATL[ay, ax, 2] * fac
                 nx = w0 * N[i0, 0] + w1 * N[i1, 0] + w2 * N[i2, 0]
                 ny = w0 * N[i0, 1] + w1 * N[i1, 1] + w2 * N[i2, 1]
                 nz = w0 * N[i0, 2] + w1 * N[i1, 2] + w2 * N[i2, 2]
@@ -61,9 +71,9 @@ def _raster(P, N, UV, TRI, ALB, texh, texc, th, zb, cb, W, H, use_tex, Ldir, amb
                 hemi = 0.5 + 0.5 * ny
                 sh = amb * (0.55 + 0.45 * hemi) + dif * ld
                 zb[y, x] = z
-                cb[y, x, 0] = ALB[t, 0] * tr * sh
-                cb[y, x, 1] = ALB[t, 1] * tg * sh
-                cb[y, x, 2] = ALB[t, 2] * tb * sh
+                cb[y, x, 0] = ar * tr * sh
+                cb[y, x, 1] = ag * tg * sh
+                cb[y, x, 2] = ab * tb * sh
 
 
 def _sphere(c, r, sc=(1, 1, 1), n=18):
@@ -137,9 +147,19 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
         if floor and not alpha:
             fl = np.array([[-1.5, 0, -1.5], [1.5, 0, -1.5], [1.5, 0, 1.5], [-1.5, 0, 1.5]])
             _raster(proj(fl), np.tile([0, 1., 0], (4, 1)), np.zeros((4, 2)), np.array([[0, 1, 2], [0, 2, 3]], dtype=np.int64),
-                    np.tile([.60, .56, .50], (2, 1)), hi, ci, 0., zb, cb, cw, ch, False, L, amb, dif)
+                    np.tile([.60, .56, .50], (2, 1)), hi, ci, 0., zb, cb, cw, ch, False, L, amb, dif, _Z2, _Z3, False, 1.0)
         zones = J.get('zones')
-        for k in range(nsh):
+        # 0.14.40 빛깔 그림 (몸 파일에 uv1·paint 가 있으면): 다 자란·새끼 그림을 나이(dark)로 섞고 겹마다 뿌리 그늘
+        use_atl = bool(J.get('paint')) and os.path.exists(f'{PV}/data/uv1.bin')
+        if use_atl:
+            uv1 = np.fromfile(f'{PV}/data/uv1.bin', '<f4').reshape(nv, 2).astype(np.float64)
+            pa = np.asarray(Image.open(os.path.join(md, J['paint'] + '.png')).convert('RGB'), dtype=np.float64) / 255
+            py = np.asarray(Image.open(os.path.join(md, J['paint'] + '_young.png')).convert('RGB'), dtype=np.float64) / 255
+            dk = J.get('dark', 0); atl = pa * (1 - dk) + py * dk
+        else:
+            uv1 = np.zeros((nv, 2)); atl = _Z3
+        rk = J.get('rootK', .85)
+        for k in range(1 if os.environ.get('AF_SKIN') else nsh):      # AF_SKIN=1: 맨살(털 없이)만 — 꼴 보기용
             t = k / (nsh - 1)
             th = 0. if k == 0 else min(0.97, 0.14 + 0.84 * t)
             P = proj(pos[k] * g)
@@ -152,7 +172,7 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
             elif J.get('cat') and zones:
                 o = 0
                 for z, nz in enumerate(zones):
-                    alb[o:o + nz] = J['zcol'][z][k] if 'zcol' in J else cat_color(t, z, J.get('dark', 0))
+                    if z < 5: alb[o:o + nz] = J['zcol'][z][k] if 'zcol' in J else cat_color(t, z, J.get('dark', 0))
                     o += nz
             elif J.get('cocker') and zones:
                 ZC = [[.94, .80, .58], [.90, .70, .44], [.82, .52, .25]]; fct = 0.82 + 0.18 * t; o = 0
@@ -160,7 +180,10 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
                     alb[o:o + zones[z]] = np.array(ZC[z]) * fct; o += zones[z]
             else:
                 alb[:] = [0.80 + 0.20 * t, 0.75 + 0.24 * t, 0.70 + 0.27 * t]
-            _raster(P, nrm, uv, tri, alb, hi, ci, th, zb, cb, cw, ch, True, L, amb, dif)
+            mz = J.get('mouthZone')
+            if mz is not None and zones and mz < len(zones):            # 0.14.40 입 안 살빛 (앱 DogSkin 과 같은 빛, 털 없음)
+                o = int(sum(zones[:mz])); alb[o:o + zones[mz]] = [-0.80, -0.50, -0.52]
+            _raster(P, nrm, uv, tri, alb, hi, ci, th, zb, cb, cw, ch, True, L, amb, dif, uv1, atl, use_atl, (rk + (1 - rk) * t))
         # 눈·코 (preview 와 같은 꼴, 단순하게)
         parts = []
         cat = bool(J.get('cat'))
@@ -180,8 +203,12 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
         else:
             nd = J.get('noseDims') or [.0125, .0095, .0085]       # 0.14.18: 몸 파일 noseS (앱과 같은 코 크기)
             parts.append((*_sphere(np.array(J['nose']) * g, 1, (nd[0] * ns, nd[1] * ns, nd[2] * ns)), [.06, .055, .055]))
+        for c0, rr, M0, col in J.get('mouthParts', []):
+            p0, n0, tr0 = _sphere([0, 0, 0], 1, rr)
+            M0 = np.array(M0)
+            parts.append((np.array(c0) * g + p0 @ M0.T * g, n0 @ M0.T, tr0, col))
         for p, n, tr, col in parts:
-            _raster(proj(p), n, np.zeros((len(p), 2)), tr, np.tile(col, (len(tr), 1)), hi, ci, 0., zb, cb, cw, ch, False, L, amb, dif + .2)
+            _raster(proj(p), n, np.zeros((len(p), 2)), tr, np.tile(col, (len(tr), 1)), hi, ci, 0., zb, cb, cw, ch, False, L, amb, dif + .2, _Z2, _Z3, False, 1.0)
         x0 = (i % cols) * cw; y0 = (i // cols) * ch
         img[y0:y0 + ch, x0:x0 + cw, :3] = cb
         img[y0:y0 + ch, x0:x0 + cw, 3] = np.isfinite(zb)

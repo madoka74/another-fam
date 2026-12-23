@@ -300,30 +300,62 @@ def brightest(v, n, part):
     return np.clip(b, 0, 1)
 
 
+def pv_part(T, PT, JK, tri):
+    """삼각형마다 부위: 0 몸 · 1 턱 · 2 귀 (그림 굽기에서 빛깔 식을 고름)"""
+    pt = PT[T[tri, 0]]
+    jk = JK[T[tri]].mean(1) > .5
+    return np.where(pt > 0, 2, np.where(jk, 1, 0))
+
+
+def paint_rgb(P, N, tri, young, M, part):
+    """0.14.40 그림 빛깔: 구역(삼각형마다 사다리 한 단계 + 무작위 섞기) 대신 같은 식을 칸마다 이어진 값으로.
+    짙음(포인트) → 사다리 빛깔을 이어서 섞음, 가장 밝은 곳(목·가슴·뺨 바깥)은 밝은 크림으로 부드럽게, 입 안은 살빛"""
+    keys = KEY_RGB_YOUNG if young else KEY_RGB
+    bright = np.array(BRIGHT_YOUNG if young else BRIGHT)
+    out = np.zeros((len(P), 3))
+    for k, kind in ((0, "body"), (1, "jaw"), (2, "ear")):
+        s = part == k
+        if not s.any(): continue
+        pt = pointness(P[s], N[s], kind); br = brightest(P[s], N[s], kind)
+        lowp = pt * (1 - .75 * br * (1 - np.clip((pt - .16) * 5, 0, 1)))
+        if young and kind != "ear": lowp = lowp ** 1.8          # 새끼 얼굴: 사진(3201a0c0·cb8ba4b0)처럼 크림빛에 코·주둥이만 잿빛 — 가면 가장자리(.66)는 옅게
+        c = np.stack([np.interp(np.clip(lowp, 0, 1), KEY_D, [kk[ch] for kk in keys]) for ch in range(3)], 1)
+        bw = ss(br, .50, .75) * (1 - ss(pt, .16, .24))
+        c = c + (bright - c) * bw[:, None]
+        out[s] = c
+    d = M.closed(P)
+    inside = ss(-d, .0005, .0011) * (M.out(P) < .002) * (part != 2)
+    out = out + (np.array(DB.MOUTH_RGB) - out) * inside[:, None]
+    return out
+
+
 def fur_texture(size=512, seed=23):
     """샴 털: 아주 가늘고 촘촘한 짧은 털 (벨벳 같은 결)"""
     return DB.strand_texture(size, seed, n=22000, r0=.0040, r1=.0028, nc=5000, spread=.0045, tint=(255, 253, 249), lum0=.93)
 
 
-MOUTH = (.2075, .121, .165, .018, .035)      # 입 가르기 (0.14.37, DB.mouth_box): 입술 선 y · 입꼬리 z · 앞 z · 깊이 · 반너비
+MOUTH = (.2075, .121, .165, .018, .035)      # 입 (0.14.37): 입술 선 y · 입꼬리 z · 앞 z · 깊이 · 반너비
+LIP = (.0008, .0010, .0008, .0016, .0040, .0055, .0145)          # 0.14.40 입술 선 굴곡 (DB.Mouth): 입꼬리 올림 · 수염 패드 밑 처짐 · 가운데 올림 · 둥글기 · 옆 위 입술 내려옴 · 아래턱 반너비 · 입꼬리 반너비
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
     rng = np.random.default_rng(31)
-    box = DB.mouth_box(*MOUTH)
-    body_up, jaw_lo = DB.mouth_split(sdf_body, sdf_jaw, box)
+    M = DB.Mouth(sdf_body, sdf_jaw, MOUTH, LIP, REST[IDX["jaw"]])      # 0.14.40 한 그물 입
     y_lip, z_c, z_f, dep, wid = MOUTH
-    parts = [("body", body_up, (-.085, -.004, -.272), (.085, .262, .176), 6600, None),
-             ("jaw", jaw_lo, (-wid - .003, y_lip - dep - .003, z_c - .003), (wid + .003, y_lip + .003, z_f + .003), 420, ["jaw"]),
+    parts = [("body", M.f_open, (-.085, -.004, -.272), (.085, .262, .176), 6600, None),
              ("earL", sdf_ear(1), (.000, .212, .074), (.068, .298, .112), 420, ["earL", "head"]),
              ("earR", sdf_ear(-1), (-.068, .212, .074), (-.000, .298, .112), 420, ["earR", "head"])]
-    V = []; Nn = []; UV = []; T = []; BI = []; BW = []; FL = []; LG = []; CB = []; PT = []; TZ = []
+    V = []; Nn = []; UV = []; T = []; BI = []; BW = []; FL = []; LG = []; CB = []; PT = []; TZ = []; JK = []
     off = 0
     tails = [IDX[k] for k in ("tail1", "tail2", "tail3", "tail4")]
     for pi, (name, f, lo, hi, target, bones) in enumerate(parts):
         v, n, t = mesh_of(f, lo, hi, target)
-        src, uv, t2 = box_uv(v, n, t)
+        if name == "body":
+            v, n, t = DB.refine(f, v, t, M.lmax)                       # 입술 둘레만 잘게 (둥근 입술이 보이게)
+            v, n, w_jaw, low = M.close(v, t)                           # 벌린 모습 → 다문 자리
+            jk = M.jaw_kind(v, w_jaw, low)
+        src, uv, t2 = DB.no_split(v, n, t)                              # 0.14.40 uv 는 그림 펼치기에서 (paint_step)
         if bones is None:
             # 몸: 꼬리 뼈는 빼고 무게를 줌 → 몸에서 튀어나온 꼬리 점만 꼬리 뼈(+뿌리에서 엉덩이와 섞음) — 0.13.69 코카에서 배운 것:
             # 꼬리 무게가 엉덩이에 번지면 꼬리를 흔들 때마다 엉덩이가 흔들림
@@ -339,18 +371,18 @@ def main():
             bi[tl] = np.take_along_axis(bi_t, o, 1); w4 = np.take_along_axis(bw_t, o, 1)
             bw[tl] = w4 / (w4.sum(1, keepdims=True) + 1e-12)
             bi, bw = DB.smooth_leg_weights(v, t, bi, bw)          # 0.14.36 다리 관절을 둥글게 (DB.smooth_leg_weights)
-        elif name == "jaw":
-            bi, bw = DB.mouth_jaw_weight(v, z_c)
+            bi, bw = DB.add_jaw_weight(bi, bw, w_jaw)               # 0.14.40 입술 선 앞 아래 = 턱, 볼·턱 밑은 섞임
         else:
             e = IDX[bones[0]]
             bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = e; bi[:, 1] = IDX["head"]
             k = ear_weight(v, 1 if name == "earL" else -1); bw[:, 0] = k; bw[:, 1] = 1 - k
-        kind = "body" if bones is None else ("jaw" if name == "jaw" else "ear")
-        L, lg, cb = fur_fields(v, n, kind)
-        if name in ("body", "jaw"): L = DB.mouth_fur(v, n, L, y_lip, z_c, wid, inside=lambda q: np.minimum(sdf_body(q), sdf_jaw(q)))          # 0.14.37 입 가르기
-        if name == "body": bag = DB.mouth_fit(DB.mouth_bag(v, n, y_lip, z_c, wid), lambda q: np.minimum(sdf_body(q), sdf_jaw(q)))
-        pt = pointness(v, n, kind)
-        br = brightest(v, n, kind)
+        kind = "body" if bones is None else "ear"
+        L, lg, cb = DB.by_kind(fur_fields, v, n, kind, jk if kind == "body" else None)
+        if name == "body":
+            L = DB.mouth_fur2(M, v, L, low)
+            bag = DB.mouth_fit(DB.mouth_bag2(M, v, w_jaw, low), M.closed)
+        pt = DB.by_kind(pointness, v, n, kind, jk if kind == "body" else None)
+        br = DB.by_kind(brightest, v, n, kind, jk if kind == "body" else None)
         # 구역 (0.14.18): 삼각형 짙음 = 꼭짓점 평균 → 사다리 여덟 단계 사이에서 무작위로 섞어 고름(디더링) — 평균 빛깔이 짙음을 그대로 따라감.
         # 가장 밝은 곳(가슴·배·목 아래)도 크림과 같은 방식으로 섞음
         tt = np.interp(np.clip(pt[t].mean(1), 0, 1), LEV_D, np.arange(NLEV))
@@ -364,15 +396,22 @@ def main():
         lvl = np.minimum(NLEV - 1, np.floor(tt + rng.random(len(t))).astype(int))
         z = 1 + lvl
         z = np.where((bm > .62) & (pm < .2), 0, z)
+        if name == "body": z = np.where(DB.mouth_tris(M, v, t), NZ, z)         # 0.14.40 입 안 살빛 구역
         V.append(v[src]); Nn.append(n[src]); UV.append(uv + pi * .37); T.append(t2 + off); TZ.append(z)
         BI.append(bi[src]); BW.append(bw[src]); FL.append(L[src]); LG.append(lg[src]); CB.append(cb[src]); PT.append(np.full(len(src), pi))
+        JK.append(jk[src] if name == "body" else np.zeros(len(src), bool))
         off += len(src)
         print(name, len(v), '→', len(src), '점', len(t), '삼각형', '구역', np.bincount(z, minlength=NZ))
     V = np.concatenate(V); Nn = np.concatenate(Nn); UV = np.concatenate(UV); T = np.concatenate(T); TZ = np.concatenate(TZ)
     BI = np.concatenate(BI); BW = np.concatenate(BW); FL = np.concatenate(FL); LG = np.concatenate(LG); CB = np.concatenate(CB); PT = np.concatenate(PT)
+    JK = np.concatenate(JK)
     order = np.argsort(TZ, kind='stable')
     T = T[order]; TZ = TZ[order]
-    zones = np.bincount(TZ, minlength=NZ).tolist()
+    zones = np.bincount(TZ, minlength=NZ + 1).tolist()
+    # 0.14.40 빛깔 그림 (DB.paint_step): 구역 대신 점마다 빛깔 식을 그대로 — 가면 그라데이션이 계단지지 않음
+    V, Nn, T, UV1, pv = DB.paint_step(V, Nn, T, dict(UV=UV, BI=BI, BW=BW, FL=FL, LG=LG, CB=CB, PT=PT, JK=JK),
+                                      lambda P, N_, tri, young: paint_rgb(P, N_, tri, young, M, pv_part(T, PT, JK, tri)), "siamese")
+    UV, BI, BW, FL, LG, CB, PT, JK = (pv[k] for k in ("UV", "BI", "BW", "FL", "LG", "CB", "PT", "JK"))
     nv, nt = len(V), len(T)
     meta = {"v": 1, "kind": "cat", "look": "siamese", "nv": nv, "nt": nt,
             "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
@@ -382,7 +421,8 @@ def main():
             **bag,
             "fur": "siamese_fur",
             # 0.14.16 빛깔·얼굴 값 (앱이 있으면 쓰고 없으면 종류 기본값): 구역 빛깔(다 자란·새끼), 털 뿌리 그늘, 눈·코 빛깔, 눈 꼴·기울기
-            "zoneRGB": [list(c) for c in ZONE_RGB], "zoneRGBYoung": [list(c) for c in ZONE_RGB_YOUNG], "rootK": .86,
+            "zoneRGB": [list(c) for c in ZONE_RGB] + [list(DB.MOUTH_RGB)], "zoneRGBYoung": [list(c) for c in ZONE_RGB_YOUNG] + [list(DB.MOUTH_RGB)], "rootK": .86,
+            "mouthZone": NZ, "uv1": 1, "paint": "siamese_paint",
             "eyeRGB": [.40, .58, .78], "eyeRGBYoung": [.36, .52, .72], "noseRGB": [.24, .17, .15],
             "eyeShape": [1.05, .66, .90], "eyeTilt": .32}
     js = json.dumps(meta).encode()
@@ -392,7 +432,8 @@ def main():
         rec = np.concatenate([V, Nn, UV, CB, FL[:, None], LG[:, None], BI.astype(float), BW], 1).astype('<f4')
         f.write(rec.tobytes())
         f.write(T.astype('<u4').tobytes())
-    np.savez(os.path.join(os.path.dirname(os.path.abspath(__file__)), '_siamese_cache.npz'), V=V, N=Nn, UV=UV, T=T, BI=BI, BW=BW, FL=FL, LG=LG, CB=CB, PT=PT, TZ=TZ)
+        DB.write_uv1(f, UV1)
+    np.savez(os.path.join(os.path.dirname(os.path.abspath(__file__)), '_siamese_cache.npz'), V=V, N=Nn, UV=UV, T=T, BI=BI, BW=BW, FL=FL, LG=LG, CB=CB, PT=PT, TZ=TZ, UV1=UV1)
     c, h = fur_texture()
     c.save(os.path.join(OUT, 'siamese_fur_c.png')); h.save(os.path.join(OUT, 'siamese_fur_h.png'))
     print('siamese.bin', nv, '점', nt, '삼각형', os.path.getsize(os.path.join(OUT, 'siamese.bin')) // 1024, 'KB', '구역', zones)

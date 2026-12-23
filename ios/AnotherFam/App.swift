@@ -33,6 +33,12 @@ struct AnotherFamApp: App {
         }
         .defaultSize(width: 1180, height: 740)
 
+        // 0.14.40 얼굴·입 화면 확인 (화면 찍기 -afScreens faces 일 때만 열림)
+        WindowGroup(id: "faces") {
+            FaceDemoView()
+        }
+        .defaultSize(width: 1500, height: 820)
+
         // 현실이 그대로 보이는 섞인 공간 — 강아지가 현실 바닥·가구 사이를 다님
         ImmersiveSpace(id: "play") {
             PlayView()

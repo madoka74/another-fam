@@ -214,6 +214,12 @@ final class DogData: @unchecked Sendable {
     let mouthP: SIMD3<Float>, mouthS: SIMD3<Float>, tongueP: SIMD3<Float>, tongueS: SIMD3<Float>
     /// 입바닥 (0.14.37, 턱 뼈): 입을 가른 몸 파일에만 — 벌리면 턱 조각 윗면을 짙은 붉은색으로 덮음
     var mouthLow: (p: SIMD3<Float>, s: SIMD3<Float>)? = nil
+    /// 0.14.40 빛깔 그림 (샴·벵갈): 몸을 펼친 두 번째 무늬 좌표(uv1, 점마다)와 그림 이름 (Model/<이름>.png · <이름>_young.png).
+    /// 있으면 털 빛깔을 구역(삼각형마다 한 빛깔) 대신 이 그림으로 칠함 (DogSkin · FurPaint.usda). 없거나 재질을 못 읽으면 구역 빛깔
+    var uv1: [SIMD2<Float>]? = nil
+    var paintTex: String? = nil
+    /// 0.14.40 입 안 살빛 구역 (구역 번호, 없으면 -1): 털 없이 분홍 살빛 — 벌린 입 안(입천장·입바닥)이 털빛(짙은 갈색·흰색)으로 보였음
+    var mouthZone = -1
     /// 털 무늬 그림 이름 앞부분 (fur → fur_c.png·fur_h.png)
     let furTex: String
     let nv: Int, nt: Int
@@ -496,6 +502,19 @@ final class DogData: @unchecked Sendable {
                        hipY: Float((m["hipY"] as? NSNumber)?.doubleValue ?? 0.137), stride: stride, frames: frames, clips: clips, extras: ex)
         data.paint = paint
         if m["mouthLow"] != nil, m["mouthLowS"] != nil { data.mouthLow = (v3(m["mouthLow"]), v3(m["mouthLowS"])) }
+        if let z = m["mouthZone"] as? NSNumber, z.intValue >= 0, z.intValue < zones.count, zones.count > 1 { data.mouthZone = z.intValue }
+        // uv1: 삼각형 뒤 nv × 2 float (0.14.40). 옛 파일엔 없음
+        let o1 = nv * 84 + nt * 12
+        if (m["uv1"] as? NSNumber)?.intValue == 1, body.count >= o1 + nv * 8 {
+            var u1: [SIMD2<Float>] = []
+            u1.reserveCapacity(nv)
+            body.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+                func f(_ o: Int) -> Float { Float(bitPattern: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: o, as: UInt32.self))) }
+                for v in 0..<nv { u1.append(SIMD2<Float>(f(o1 + v * 8), f(o1 + v * 8 + 4))) }
+            }
+            data.uv1 = u1
+            data.paintTex = m["paint"] as? String
+        }
         return data
     }
 

@@ -9,9 +9,12 @@ on:
       seeds: { description: '0.14.35 다시 돌리기 씨앗 수 (비우면 무작위 3번)', default: '' }
       replay: { description: '다시 돌리기 파일 이름 조각, 쉼표 (비우면 전부)', default: '' }
       only: { description: '이 시험만 (예: testReplays, 비우면 전부)', default: '' }
-  push:
+  # 0.14.40 '빌드 먼저' (형선님 12/23 '고친 걸 받기까지 하루이틀'): 커밋마다 바로 돌면 한 판 1시간 반 동안 맥을 잡아 TestFlight 빌드가 맥을 못 받고
+  # 15분 기다리다 취소되곤 했음 → TestFlight 빌드(ios.yml)가 끝난 뒤에 돎. 결과·기준 비교는 그대로, 빌드를 막지 않음
+  workflow_run:
+    workflows: ["visionOS TestFlight"]
+    types: [completed]
     branches: [main]
-    paths: ['ios/**', 'version.json', '.github/workflows/sim.yml', 'tools/sim_compare.py']
 # 0.14.39: 돌고 있는 판은 새 커밋이 와도 끝까지 돎 (전엔 cancel-in-progress 라 main 에 커밋이 올 때마다 1시간 넘게 돈 판이 멈춰, 12/22 하루 379 판이 세 번 결과 없이 끝남).
 # 기다리는 판은 하나만 — 더 새 커밋의 판이 오면 기다리던 판 자리를 차지함 (GitHub concurrency 규칙)
 concurrency: { group: 'sim-${{ github.ref }}', cancel-in-progress: false }

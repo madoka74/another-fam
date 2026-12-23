@@ -191,6 +191,11 @@ def fur_fields(v, n, part):
     return L, lg, comb
 
 
+def no_split(v, n, t):
+    """그림으로 칠하는 몸 (paint_step 이 uv 를 펼친 좌표로 정함): 점을 나누지 않음"""
+    return np.arange(len(v)), np.zeros((len(v), 2)), t
+
+
 def box_uv(v, n, t, scale=.06):
     """세 축 투영 (삼각형마다 가장 마주 보는 축) — 축이 바뀌는 곳은 점을 나눔. 털 무늬는 무작위라 이음이 안 보임"""
     fn = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]])
@@ -241,45 +246,55 @@ def fur_texture(size=512, seed=7):
 
 
 MOUTH = (.2120, .160, .236, .032, .040)      # 입 가르기 (0.14.37): 입술 선 y · 입꼬리 z · 앞 z · 깊이 · 반너비
+LIP = (-.0014, .0010, .0006, .0020, .0045, .0160, .0300)          # 0.14.40 입술 선 굴곡 (Mouth): 입꼬리 올림 · 수염 패드 밑 처짐 · 가운데 올림 · 둥글기 · 옆 위 입술 내려옴 · 아래턱 반너비 · 입꼬리 반너비
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
-    box = mouth_box(*MOUTH)
-    body_up, jaw_lo = mouth_split(sdf_body, sdf_jaw, box)
+    M = Mouth(sdf_body, sdf_jaw, MOUTH, LIP, REST[IDX["jaw"]])      # 0.14.40 한 그물 입 (볼이 늘어나고 입술이 둥근)
     y_lip, z_c, z_f, dep, wid = MOUTH
-    parts = [("body", body_up, (-.085, -.005, -.20), (.085, .31, .235), 5800, None),
-             ("jaw", jaw_lo, (-wid - .003, y_lip - dep - .003, z_c - .003), (wid + .003, y_lip + .003, z_f + .003), 420, ["jaw"]),
+    parts = [("body", M.f_open, (-.085, -.005, -.20), (.085, .31, .235), 5800, None),
              ("earL", sdf_ear(1), (.025, .19, .10), (.07, .28, .17), 330, ["earL", "head"]),
              ("earR", sdf_ear(-1), (-.07, .19, .10), (-.025, .28, .17), 330, ["earR", "head"])]
-    V = []; Nn = []; UV = []; T = []; BI = []; BW = []; FL = []; LG = []; CB = []; PT = []
+    V = []; Nn = []; UV = []; T = []; BI = []; BW = []; FL = []; LG = []; CB = []; PT = []; TZ = []
     off = 0
     for pi, (name, f, lo, hi, target, bones) in enumerate(parts):
         v, n, t = mesh_of(f, lo, hi, target)
+        jk = None
+        if name == "body":
+            v, n, t = refine(f, v, t, M.lmax)                       # 입술 둘레만 잘게 (둥근 입술이 보이게)
+            v, n, w_jaw, low = M.close(v, t)                           # 벌린 모습 → 다문 자리
+            jk = M.jaw_kind(v, w_jaw, low)
         src, uv, t2 = box_uv(v, n, t)
         if bones is None:
             allowed = [i for i, nm in enumerate(NAMES) if nm not in ("jaw", "earL", "earR")]
             bi, bw = weights(v, allowed)
-        elif name == "jaw":
-            bi, bw = mouth_jaw_weight(v, z_c)
+            bi, bw = add_jaw_weight(bi, bw, w_jaw)               # 0.14.40 입술 선 앞 아래 = 턱, 볼·턱 밑은 섞임
         else:
             e = IDX[bones[0]]
             bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = e; bi[:, 1] = IDX["head"]
             k = ss(.270 - v[:, 1], 0, .02); bw[:, 0] = k; bw[:, 1] = 1 - k
-        L, lg, cb = fur_fields(v, n, "body" if bones is None else ("jaw" if name == "jaw" else "ear"))
-        if name in ("body", "jaw"): L = mouth_fur(v, n, L, y_lip, z_c, wid, inside=lambda q: np.minimum(sdf_body(q), sdf_jaw(q)))
-        if name == "body": bag = mouth_fit(mouth_bag(v, n, y_lip, z_c, wid), lambda q: np.minimum(sdf_body(q), sdf_jaw(q)))
-        V.append(v[src]); Nn.append(n[src]); UV.append(uv + pi * .37); T.append(t2 + off)
+        kind = "body" if bones is None else "ear"
+        L, lg, cb = by_kind(fur_fields, v, n, kind, jk)
+        if name == "body":
+            L = mouth_fur2(M, v, L, low)
+            bag = mouth_fit(mouth_bag2(M, v, w_jaw, low), M.closed)
+        z = np.zeros(len(t), int)
+        if name == "body": z = np.where(mouth_tris(M, v, t), 1, z)         # 0.14.40 입 안 살빛 구역 (구역 0 털, 1 입 안)
+        V.append(v[src]); Nn.append(n[src]); UV.append(uv + pi * .37); T.append(t2 + off); TZ.append(z)
         BI.append(bi[src]); BW.append(bw[src]); FL.append(L[src]); LG.append(lg[src]); CB.append(cb[src]); PT.append(np.full(len(src), pi))
         off += len(src)
         print(name, len(v), '→', len(src), '점', len(t), '삼각형')
-    V = np.concatenate(V); Nn = np.concatenate(Nn); UV = np.concatenate(UV); T = np.concatenate(T)
+    V = np.concatenate(V); Nn = np.concatenate(Nn); UV = np.concatenate(UV); T = np.concatenate(T); TZ = np.concatenate(TZ)
+    order = np.argsort(TZ, kind='stable')
+    T = T[order]; TZ = TZ[order]
+    zones = np.bincount(TZ, minlength=2).tolist()
     BI = np.concatenate(BI); BW = np.concatenate(BW); FL = np.concatenate(FL); LG = np.concatenate(LG); CB = np.concatenate(CB); PT = np.concatenate(PT)
     nv, nt = len(V), len(T)
     meta = {"v": 1, "nv": nv, "nt": nt, "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE), "eyeR": EYE_R, "nose": list(NOSE),
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
-            "noseS": [.0098, .0078, .0072], "hipY": float(REST[IDX["HL0"]][1]), **bag}
+            "noseS": [.0098, .0078, .0072], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "mouthZone": 1, **bag}
     js = json.dumps(meta).encode()
     js += b' ' * ((4 - len(js) % 4) % 4)
     with open(os.path.join(OUT, 'dog.bin'), 'wb') as f:
@@ -288,7 +303,7 @@ def main():
         rec = np.concatenate([V, Nn, UV, CB, FL[:, None], LG[:, None], BI.astype(float), BW], 1).astype('<f4')
         f.write(rec.tobytes())
         f.write(T.astype('<u4').tobytes())
-    np.savez(os.path.join(os.path.dirname(__file__), '_dog_cache.npz'), V=V, N=Nn, UV=UV, T=T, BI=BI, BW=BW, FL=FL, LG=LG, CB=CB, PT=PT)
+    np.savez(os.path.join(os.path.dirname(__file__), '_dog_cache.npz'), V=V, N=Nn, UV=UV, T=T, BI=BI, BW=BW, FL=FL, LG=LG, CB=CB, PT=PT, TZ=TZ)
     c, h = fur_texture()
     c.save(os.path.join(OUT, 'fur_c.png')); h.save(os.path.join(OUT, 'fur_h.png'))
     print('dog.bin', nv, '점', nt, '삼각형', os.path.getsize(os.path.join(OUT, 'dog.bin')) // 1024, 'KB')
@@ -419,6 +434,417 @@ def mouth_bag(v, n, y_lip, z_c, width, margin=.0016):
     low = [0., float(y_lip - .0020), float(zc)]
     tongue = [0., float(y_lip - .0012), float(zc + rz * .1)]; tongueS = [float(rx * .60), float(min(.0035, rz * .80 * .45)), float(rz * .80)]   # 0.14.38: 작은 입은 혀를 얇게 (샴 혀가 둥근 알처럼 보였음)
     return {"mouth": mouth, "mouthS": mouthS, "mouthLow": low, "mouthLowS": mouthS, "tongue": tongue, "tongueS": tongueS}
+
+
+
+# ---------------- 입 (0.14.40): 한 그물로 빚고 볼 살이 늘어나게 ----------------
+# 형선님 12/23 '입이 다들 너무 무섭게 나와. 칼로 자른 듯 얼굴을 갈라서 입이 벌어지니 더 그렇고.. 입 위아래로 자연스럽게 살짝 굴곡도 있어야'.
+# 0.14.37~39 는 아래턱을 따로 빚은 조각(mouth_box)으로 떼어 내, 벌리면 ① 입꼬리(턱 관절 바로 앞)에서 평평한 두 면이 쐐기처럼 갈라지고
+# ② 아래턱 조각 뒤·아래가 얼굴과 끊겨 떨어진 덩어리로 보이며 ③ 입술 선이 곧은 평면이었음.
+# 이제: 입을 벌린 모습(TH0)으로 머리 한 그물을 빚고(입술은 둥글게 말림, 입술 선은 입꼬리·수염 패드·가운데 굴곡), 그 점들을 다문 자리로
+# 되돌려(뼈 무게 섞음의 거꾸로) 저장. 입술 선 앞은 위(머리)·아래(턱)로 갈리고, 입꼬리 뒤 볼·턱 밑 살은 머리·턱 무게가 섞여 벌릴 때 늘어남.
+MOUTH_TH0 = .35
+
+
+def smax(a, b, k):
+    return -smin(-a, -b, k)
+
+
+def _rotx(p, J, a):
+    c, s = np.cos(a), np.sin(a)
+    q = p - J
+    return np.stack([q[:, 0], q[:, 1] * c - q[:, 2] * s, q[:, 1] * s + q[:, 2] * c], 1) + J
+
+
+def _unblend(p, J, w, a):
+    """뼈 무게 섞음 p = J + (I + w (R(a) - I)) (q - J) 의 거꾸로 (x 축 돌림)"""
+    c, s = np.cos(a), np.sin(a)
+    A = 1 + w * (c - 1); B = w * s
+    det = A * A + B * B
+    q = p - J
+    y = (A * q[:, 1] + B * q[:, 2]) / det
+    z = (-B * q[:, 1] + A * q[:, 2]) / det
+    return np.stack([q[:, 0], y, z], 1) + J
+
+
+class Mouth:
+    """mouth = (입술 선 y · 입꼬리 z · 앞 z · 턱 깊이 · 반너비) — 0.14.37 MOUTH 와 같은 값.
+    shape = (입꼬리 올림 · 수염 패드 아래 처짐 · 가운데(인중 밑) 올림 · 입술 둥글기) m. 고양이는 입꼬리가 살짝 올라간 '웃는' 선, 개는 내려감"""
+
+    def __init__(self, body_f, jaw_f, mouth, shape, pivot, th0=MOUTH_TH0, blend=None, inset=None):
+        self.body_f, self.jaw_f = body_f, jaw_f
+        self.y_lip, self.z_c, self.z_f, self.dep, self.wid = mouth
+        self.corner, self.sag, self.notch, self.r = shape[:4]
+        self.side, self.x0 = (shape[4], shape[5]) if len(shape) > 5 else (0., .01)
+        self.xm = shape[6] if len(shape) > 6 else self.x0 + .007          # 입꼬리 반너비 (입 테두리 타원의 옆 반지름)
+        self.J = np.asarray(pivot, float)
+        self.th0 = th0
+        self.len = self.z_f - self.z_c
+        self.Lc = min(.45 * self.len, .014)       # 볼 (입꼬리 뒤로 늘어나는 살 — 주둥이가 긴 종도 1.4cm 까지)
+        self.hb = .0065                          # 볼에서 머리·턱 무게가 섞이는 높이 반
+        self.fd = .008                           # 턱 밑 살이 턱을 따르다 목으로 넘어가는 폭
+        self.cut_len = .004                      # 입꼬리에서 입술 틈이 닫히는 길이 (0.14.40b .003 → .004: 입꼬리가 칼끝처럼 얇지 않게, 더 길면 위 입술 끝이 턱을 따라 처짐)
+        self.gap_end = .012                      # 입꼬리 밖에서 가름 면을 밀어내는 양
+        self.r_end = 1.5                         # 입꼬리 둥글기 배수
+        # 0.14.40b 아래턱: 턱 덩어리를 얼굴·목에 부드럽게 녹이고(붙인 덩어리 X), 위 입술보다 좁고 얇게 들어가 있게
+        self.blend = .35 * self.wid if blend is None else blend      # 턱과 얼굴 사이 녹임 반경
+        self.inset = .07 * self.wid if inset is None else inset      # 아래턱이 위 입술 안으로 들어간 깊이
+
+    def raw(self, q):
+        return smin(self.body_f(q), self.jaw_f(q), self.blend)
+
+    def closed(self, q):
+        """다문 몸 (아래턱이 위 입술 안으로 들어간 꼴)"""
+        return self.raw(q) + self.recess(q)
+
+    def recess(self, q):
+        """아래 갈래만 안으로 들어가는 양 (입꼬리 앞 · 입술 선 밑 아래턱 둘레) — 위 입술이 아래턱을 살짝 덮음"""
+        e = q[:, 1] - self.ylip(q[:, 0], q[:, 2])
+        front = ss(-self.out(q), -.003, .005)
+        depth = ss(-e, -.002, .002) * (1 - ss(-e, self.dep * 1.4, self.dep * 1.4 + .012))
+        return self.inset * front * depth
+
+    def ylip(self, x, z):
+        u = np.clip((z - self.z_c) / self.len, 0, 1)
+        y = self.y_lip + self.corner * (1 - u) ** 2 - self.sag * np.sin(np.pi * np.clip(u / .85, 0, 1)) ** 2
+        y = y + self.notch * np.exp(-(x / .0035) ** 2) * ss(u, .70, 1.0)
+        # 옆: 위 입술(수염 패드 밑 살)이 아래턱 옆을 덮어 내려옴 — 아래턱은 위 주둥이보다 좁음 (정면에서 벌린 입이 넓은 삽이 아니라 둥근 꼴)
+        y = y - self.side * ss(np.abs(x), self.x0, self.x0 + .006)
+        return y
+
+    def out(self, q):
+        """입 테두리(위에서 본 입술 선: 입꼬리 둘 ±xm 에서 앞끝까지 반 타원) 밖 거리 — 음수면 입술 선 안 (앞·가운데). 입꼬리 뒤와 옆 볼은 양수"""
+        rz = self.z_f + .004 - self.z_c; rxm = self.xm
+        k = ((np.maximum(q[:, 2] - self.z_c, 0) / rz) ** 4 + (q[:, 0] / rxm) ** 4) ** .25     # 입꼬리 줄(z_c)에서 옆 반너비 xm — 네모에 가까운 타원이라 옆은 주둥이 밖, 입꼬리만 섞임
+        return np.maximum(self.z_c - q[:, 2], (k - 1) * min(rz, rxm))
+
+    def _c(self, q):
+        return ss(-self.out(q), 0, self.cut_len)
+
+    def _fields(self, q):
+        e = q[:, 1] - self.ylip(q[:, 0], q[:, 2])
+        dz = -self.out(q)
+        u = np.clip((q[:, 2] - self.z_c) / self.len, 0, 1)
+        da = self.dep * (.4 + .6 * u)
+        df = 1 - ss(-e, da, da + self.fd)
+        cheek = (1 - ss(e, -self.hb, self.hb)) * ss(dz, -self.Lc, 0)
+        return e, df, cheek
+
+    def weights(self, p):
+        """(위 갈래 무게, 아래 갈래 무게) — 벌린 자리 p 에서. 입꼬리 뒤는 둘이 같음"""
+        ph = _rotx(p, self.J, -self.th0 / 2)
+        _, dfh, ch = self._fields(ph)
+        c_h = self._c(ph)
+        p1 = _rotx(p, self.J, -self.th0)
+        _, df1, _ = self._fields(p1)
+        c_1 = self._c(p1)
+        wu = (1 - c_h) * ch * dfh
+        wl = (1 - c_1) * ch * dfh + c_1 * df1
+        return np.clip(wu, 0, 1), np.clip(wl, 0, 1)
+
+    def branches(self, p):
+        wu, wl = self.weights(p)
+        qu = _unblend(p, self.J, wu, self.th0); ql = _unblend(p, self.J, wl, self.th0)
+        c_u, c_l = self._c(qu), self._c(ql)
+        cu = (self.ylip(qu[:, 0], qu[:, 2]) - qu[:, 1]) - (1 - c_u) * self.gap_end
+        cl = (ql[:, 1] - self.ylip(ql[:, 0], ql[:, 2])) - (1 - c_l) * self.gap_end
+        # 입꼬리로 갈수록 입술 둥글기를 키움 — 두 갈래가 얇은 쐐기로 만나며 생기던 조각(입꼬리 털뭉치·가시)을 둥근 입꼬리로
+        ru = self.r * (1 + self.r_end * (1 - c_u)); rl = self.r * (1 + self.r_end * (1 - c_l))
+        U = smax(self.raw(qu), cu, ru)
+        L = smax(self.closed(ql), cl, rl)
+        return U, L, wu, wl, qu, ql
+
+    def f_open(self, p):
+        out = self.body_f(p)
+        J = self.J
+        near = (np.abs(p[:, 0]) < self.wid + .02) & (p[:, 2] > self.z_c - self.Lc - .02) & (p[:, 1] > self.y_lip - self.dep - .04) & (p[:, 1] < self.y_lip + .03)
+        if near.any():
+            U, L, *_ = self.branches(p[near])
+            out[near] = np.minimum(U, L)
+        return out
+
+    def close(self, v, t):
+        """벌린 모습의 그물 점 → 다문 자리 · 턱 무게 · 갈래(아래 = True) · 다문 자리 법선"""
+        U, L, wu, wl, qu, ql = self.branches(v)
+        low = np.abs(L) < np.abs(U)
+        w = np.where(low, wl, wu)
+        q = np.where(low[:, None], ql, qu)
+        far = (np.abs(v[:, 0]) >= self.wid + .02) | (v[:, 2] <= self.z_c - self.Lc - .02) | (v[:, 1] <= self.y_lip - self.dep - .04) | (v[:, 1] >= self.y_lip + .03)
+        q[far] = v[far]; w[far] = 0; low[far] = False
+        w = self.smooth_corner(q, t, w)
+        n = vertex_normals(q, t)
+        return q, n, w, low
+
+    def smooth_corner(self, q, t, w, it=10):
+        """0.14.40b 입꼬리·볼: 그물 이웃끼리 턱 무게를 고르게 — 한 삼각형 안에서 무게가 크게 뛰면 입 벌릴 때 그 삼각형만 길게 늘어나 실 같은 조각(입꼬리 털뭉치)이 됨.
+        입 틈 안(위·아래 입술이 떨어진 곳)은 그물이 이어져 있지 않아 섞이지 않음"""
+        o = self.out(q)
+        e = q[:, 1] - self.ylip(q[:, 0], q[:, 2])
+        sel = (o > -.002) & (o < .012) & (np.abs(e) < self.hb * 2.2) & (np.abs(q[:, 0]) < self.wid + .02)
+        if not sel.any(): return w
+        E = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]])
+        E = np.concatenate([E, E[:, ::-1]])
+        deg = np.bincount(E[:, 0], minlength=len(q)).astype(float) + 1
+        w = w.astype(float).copy()
+        for _ in range(it):
+            acc = w.copy()
+            np.add.at(acc, E[:, 0], w[E[:, 1]])
+            w = np.where(sel, acc / deg, w)
+        return w
+
+    def lmax(self, p, fine=.0038):
+        """나눌 변 길이 한계 — 입술 둘레(위 입술 선·벌린 아래 입술 선 곁)만 잘게"""
+        eu = p[:, 1] - self.ylip(p[:, 0], p[:, 2])
+        p1 = _rotx(p, self.J, -self.th0)
+        el = p1[:, 1] - self.ylip(p1[:, 0], p1[:, 2])
+        # 입술 테두리(입술 선이 겉살과 만나는 곳)만 — 입 안 넓은 면(입천장·입바닥)은 잘게 나누지 않음
+        rim = (np.abs(eu) < .0035) & (np.abs(self.closed(p)) < .0035) | (np.abs(el) < .0035) & (np.abs(self.closed(p1)) < .0035)
+        zone = rim & (self.out(p) < .004)
+        return np.where(zone, fine, 1.0)
+
+    def jaw_kind(self, q, w, low):
+        """털·빛깔을 '턱'으로 칠할 점: 입술 선 앞의 아래 갈래"""
+        return low & (w > .5) & (self.out(q) < -.001)
+
+
+# 입 안 살빛 (0.14.40): 입천장·잇몸·입바닥 — 다문 몸 속에 든 면(벌릴 때만 보임). 앱은 이 구역을 털 없이 이 빛으로 (DogSkin mouthZone)
+MOUTH_RGB = (0.80, 0.50, 0.52)
+
+
+
+def mouth_tris(M, q, t, tol=.0009):
+    """입 안 면 삼각형: 세 점이 모두 다문 몸 속(tol 넘게)"""
+    inside = (M.closed(q) < -tol) & (M.out(q) < .002)
+    return inside[t].all(1)
+
+
+def by_kind(fn, v, n, kind, jk):
+    """점마다 부위 함수(fur_fields·pointness 등)를 부름 — jk 인 점은 '턱'으로"""
+    out = fn(v, n, kind)
+    if jk is None or not jk.any(): return out
+    oj = fn(v[jk], n[jk], "jaw")
+    if isinstance(out, tuple):
+        out = tuple(np.array(a, copy=True) for a in out)
+        for a, b in zip(out, oj): a[jk] = b
+        return out
+    out = np.array(out, copy=True); out[jk] = oj
+    return out
+
+
+def vertex_normals(v, t):
+    fn = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]])
+    n = np.zeros_like(v)
+    for k in range(3): np.add.at(n, t[:, k], fn)
+    return n / (np.linalg.norm(n, axis=1, keepdims=True) + 1e-12)
+
+
+def add_jaw_weight(bi, bw, w):
+    """몸 무게에 턱 무게 w 를 섞음 (나머지는 1 - w 로 줄임), 큰 넷만"""
+    J = IDX["jaw"]
+    bi2 = np.concatenate([bi, np.full((len(w), 1), J)], 1)
+    bw2 = np.concatenate([bw * (1 - w)[:, None], w[:, None]], 1)
+    o = np.argsort(-bw2, 1)[:, :4]
+    bi3 = np.take_along_axis(bi2, o, 1); bw3 = np.take_along_axis(bw2, o, 1)
+    bw3[bw3 < .01] = 0
+    return bi3, bw3 / (bw3.sum(1, keepdims=True) + 1e-12)
+
+
+def mouth_bag2(M, q, w, low, margin=.0016):
+    """입 안 덩어리(입천장·입바닥·혀) 자리·크기 — 다문 입에서 입술 틈 안쪽(몸 속)에 든 위 갈래 점으로 잼"""
+    inside = M.closed(q) < -.0008
+    s = inside & ~low & (M.out(q) < 0) & (np.abs(q[:, 1] - M.ylip(q[:, 0], q[:, 2])) < .0015)
+    if s.sum() < 6:
+        raise RuntimeError(f'입 안 면이 너무 작음 ({s.sum()}점)')
+    z0, z1 = q[s, 2].min(), q[s, 2].max()
+    zc = (z0 + z1) / 2
+    mid = s & (np.abs(q[:, 2] - zc) < (z1 - z0) * .25)
+    hw = np.abs(q[mid, 0]).max() if mid.any() else np.abs(q[s, 0]).max()
+    yl = float(np.median(M.ylip(q[s, 0], q[s, 2])))
+    rx = max(.002, hw * .80 - margin); rz = max(.003, (z1 - z0) / 2 - margin)
+    mouth = [0., yl + .0020, float(zc)]; mouthS = [float(rx), .0040, float(rz)]
+    lowp = [0., yl - .0020, float(zc)]
+    tongue = [0., yl - .0012, float(zc + rz * .1)]; tongueS = [float(rx * .60), float(min(.0035, rz * .80 * .45)), float(rz * .80)]
+    return {"mouth": mouth, "mouthS": mouthS, "mouthLow": lowp, "mouthLowS": mouthS, "tongue": tongue, "tongueS": tongueS}
+
+
+def mouth_fur2(M, q, L, low):
+    """다문 입 안쪽(몸 속) 점은 털 없음. 입술 가까이는 털이 점점 짧아져 입술 가장자리는 거의 맨살 (0.14.40b — 벌릴 때 입꼬리에 털뭉치가 튀어나오지 않게)"""
+    d = M.closed(q)
+    L = L.copy()
+    o = M.out(q)
+    L[(d < -.0012) & (o < .002)] = 0
+    e = np.abs(q[:, 1] - M.ylip(q[:, 0], q[:, 2]))
+    k = .12 + .88 * ss(e, M.r * .5, M.r * .5 + .0065)       # 입술 선에서 6~7mm 안 털 짧게
+    k = 1 - (1 - k) * (1 - ss(o, .001, .010))                # 입꼬리 뒤 볼로 가며 원래 길이
+    sel = d >= -.0012
+    L[sel] = L[sel] * k[sel]
+    return L
+
+
+def grad(f, p, e=1e-4):
+    return np.stack([f(p + np.eye(3)[i] * e) - f(p - np.eye(3)[i] * e) for i in range(3)], 1) / (2 * e)
+
+
+def project(f, p, it=3):
+    for _ in range(it):
+        g = grad(f, p)
+        p = p - (f(p) / (np.einsum('ij,ij->i', g, g) + 1e-12))[:, None] * g
+    return p
+
+
+def refine(f, v, t, lmax_fn, rounds=8, only=None, lmax=None):
+    """긴 변 나누기 (빨강-초록 나누기): 한계보다 긴 변을 가운데에서 나누고 새 점은 몸 면 위로. 이웃 삼각형도 같은 변을 나눠 틈이 없음"""
+    for _ in range(rounds):
+        e = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]])
+        L = np.linalg.norm(v[e[:, 0]] - v[e[:, 1]], axis=1)
+        mid = (v[e[:, 0]] + v[e[:, 1]]) / 2
+        if only is not None:
+            mark = (L > lmax) & np.tile(only, 3)
+        else:
+            mark = L > lmax_fn(mid)
+        if not mark.any(): break
+        # 삼각형마다 가장 긴 변이 표시되면 그 변을 나눔 (가장 긴 변을 나눠 삼각형이 가늘어지지 않게)
+        nt = len(t)
+        L3 = L.reshape(3, nt).T; M3 = mark.reshape(3, nt).T
+        longest = np.argmax(L3, 1)
+        want = M3.any(1)
+        key = {}
+        newp = []
+        def kid(a, b):
+            k = (a, b) if a < b else (b, a)
+            if k not in key:
+                key[k] = len(v) + len(newp); newp.append((v[a] + v[b]) / 2)
+            return key[k]
+        split = np.zeros((nt, 3), bool)
+        split[np.arange(nt)[want], longest[want]] = True
+        # 이웃과 맞추기: 나눈 변은 그 변을 쓰는 모든 삼각형에서 나눔 (가장 긴 변 규칙을 지킴).
+        # 0.14.28: 바뀜이 없을 때까지 (전엔 네 번만 돌아, 무늬 가장자리만 나눌 때 번짐이 덜 끝나 이웃과 어긋난 변 — 그물 틈 — 이 남았음. MeshTests 가 잡음)
+        for _r in range(200):
+            es = set()
+            for fi, k in zip(*np.nonzero(split)):
+                a, b = t[fi, k], t[fi, (k + 1) % 3]
+                es.add((min(a, b), max(a, b)))
+            changed = False
+            for fi in range(nt):
+                for k in range(3):
+                    a, b = t[fi, k], t[fi, (k + 1) % 3]
+                    if not split[fi, k] and (min(a, b), max(a, b)) in es:
+                        split[fi, k] = True; changed = True
+                # 다른 변이 나뉘면 가장 긴 변도 나눔 (모양 좋게)
+                if split[fi].any() and not split[fi, longest[fi]]:
+                    split[fi, longest[fi]] = True; changed = True
+            if not changed: break
+        out = []
+        for fi in range(nt):
+            a, b, c = t[fi]
+            sp = split[fi]
+            if not sp.any():
+                out.append((a, b, c)); continue
+            # 가장 긴 변부터 나눔: 가장 긴 변 (k) 가운데 m 과 맞은편 꼭짓점으로 둘로, 나머지 나뉜 변은 그 반쪽에서 다시
+            k = longest[fi]
+            q = [t[fi, k], t[fi, (k + 1) % 3], t[fi, (k + 2) % 3]]          # q0-q1 이 가장 긴 변
+            sk = [sp[k], sp[(k + 1) % 3], sp[(k + 2) % 3]]
+            m = kid(q[0], q[1])
+            # 반쪽 1: (q0, m, q2), 반쪽 2: (m, q1, q2)
+            if sk[2]:     # 변 q2-q0
+                m2 = kid(q[2], q[0]); out += [(q[0], m, m2), (m, q[2], m2)]
+            else:
+                out.append((q[0], m, q[2]))
+            if sk[1]:     # 변 q1-q2
+                m1 = kid(q[1], q[2]); out += [(m, q[1], m1), (m, m1, q[2])]
+            else:
+                out.append((m, q[1], q[2]))
+        if newp:
+            P = project(f, np.array(newp))
+            v = np.concatenate([v, P])
+        t = np.array(out, int)
+    nr = grad(f, v)
+    nr /= np.linalg.norm(nr, axis=1, keepdims=True) + 1e-12
+    return v, nr, t
+
+
+# ---------------- 빛깔 그림 (0.14.40): 몸에 펼친 그림으로 털 빛깔을 칠함 ----------------
+# 0.14.37 까지 빛깔은 삼각형(변 5mm 남짓)마다 한 단계(구역) — 샴 가면 그라데이션이 계단지고 벵갈 로제트(지름 1~2cm)가 삼각형 두세 개로 뭉개졌음.
+# 이제 몸 그물을 펼쳐(xatlas, 두 번째 무늬 좌표 uv1) 그림 한 장(1024², 한 칸 약 0.3mm)에 점마다 빛깔 식을 그대로 칠함 — 삼각형 크기와 상관없이
+# 사진처럼 부드러운 그라데이션·또렷한 로제트. 앱은 털 겹마다 이 그림(나이에 맞춰 새끼 그림과 섞음)을 털 가닥 무늬와 곱함 (DogSkin·FurPaint.usda).
+# 구역(zones)은 그대로 남겨 그림을 못 쓰는 경우(재질을 못 읽을 때)에 씀.
+def unwrap(V, T, size=1024, pad=6):
+    """(새 점 → 옛 점 번호, 새 삼각형, uv1) — 삼각형 차례는 그대로"""
+    import xatlas
+    at = xatlas.Atlas()
+    at.add_mesh(V.astype(np.float32), T.astype(np.uint32))
+    co = xatlas.ChartOptions()
+    po = xatlas.PackOptions(); po.resolution = size; po.padding = pad; po.bilinear = True; po.bruteForce = False
+    at.generate(co, po)
+    vm, it, uvs = at[0]
+    return np.asarray(vm, int), np.asarray(it, int).reshape(-1, 3), np.asarray(uvs, float)
+
+
+def bake(V, N, T, UV, fn, size=1024, dil=8):
+    """그림 굽기: 칸마다 삼각형 안 자리·법선을 섞어 fn(자리, 법선, 삼각형 번호) → RGB. 빈 칸은 이웃 빛으로 채움(겹침 경계 번짐 막기)"""
+    H = W = size
+    img = np.zeros((H, W, 3)); has = np.zeros((H, W), bool)
+    P = UV * np.array([W, H]); P[:, 1] = H - P[:, 1]                     # 그림 줄 = (1 - v) × 높이 (RealityKit·softrender 와 같음)
+    rows = []; cols = []; tri = []; bary = []
+    for ti, (a, b, c) in enumerate(T):
+        pa, pb, pc = P[a], P[b], P[c]
+        x0 = int(max(0, np.floor(min(pa[0], pb[0], pc[0])))); x1 = int(min(W - 1, np.ceil(max(pa[0], pb[0], pc[0]))))
+        y0 = int(max(0, np.floor(min(pa[1], pb[1], pc[1])))); y1 = int(min(H - 1, np.ceil(max(pa[1], pb[1], pc[1]))))
+        if x1 < x0 or y1 < y0: continue
+        gx, gy = np.meshgrid(np.arange(x0, x1 + 1) + .5, np.arange(y0, y1 + 1) + .5)
+        gx = gx.ravel(); gy = gy.ravel()
+        d = (pb[0] - pa[0]) * (pc[1] - pa[1]) - (pc[0] - pa[0]) * (pb[1] - pa[1])
+        if abs(d) < 1e-12: continue
+        w1 = ((gx - pa[0]) * (pc[1] - pa[1]) - (pc[0] - pa[0]) * (gy - pa[1])) / d
+        w2 = ((pb[0] - pa[0]) * (gy - pa[1]) - (gx - pa[0]) * (pb[1] - pa[1])) / d
+        w0 = 1 - w1 - w2
+        e = -.02
+        ok = (w0 >= e) & (w1 >= e) & (w2 >= e)
+        if not ok.any(): continue
+        rows.append(gy[ok].astype(int)); cols.append(gx[ok].astype(int)); tri.append(np.full(ok.sum(), ti))
+        bary.append(np.clip(np.stack([w0[ok], w1[ok], w2[ok]], 1), 0, 1))
+    rows = np.concatenate(rows); cols = np.concatenate(cols); tri = np.concatenate(tri); bary = np.concatenate(bary)
+    bary /= bary.sum(1, keepdims=True)
+    tv = T[tri]
+    Pp = (V[tv] * bary[:, :, None]).sum(1)
+    Np = (N[tv] * bary[:, :, None]).sum(1); Np /= np.linalg.norm(Np, axis=1, keepdims=True) + 1e-12
+    col = fn(Pp, Np, tri)
+    img[rows, cols] = col; has[rows, cols] = True
+    for _ in range(dil):                                                  # 빈 칸 채우기 (번짐 막이)
+        acc = np.zeros_like(img); cnt = np.zeros((H, W))
+        for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, -1), (1, -1), (-1, 1)):
+            sh = np.roll(np.roll(has, dy, 0), dx, 1); si = np.roll(np.roll(img, dy, 0), dx, 1)
+            acc += si * sh[..., None]; cnt += sh
+        fill = ~has & (cnt > 0)
+        img[fill] = acc[fill] / cnt[fill, None]; has |= fill
+    return img, has
+
+
+def save_paint(img, path):
+    # 빛깔 값은 앱 구역 빛깔(zoneRGB, UIColor = sRGB 값)과 같은 값을 그대로 PNG 에 (PNG 도 sRGB — 앱이 .color 로 읽어 똑같이 풂)
+    Image.fromarray((np.clip(img, 0, 1) * 255 + .5).astype(np.uint8), 'RGB').save(path, optimize=True)
+
+
+
+def paint_step(V, N, T, per_vertex, fn, look, size=1024):
+    """몸 그물을 펼쳐 빛깔 그림 두 장(다 자란·새끼)을 구움 → (점마다 배열들을 새 점 차례로, 새 삼각형, uv1).
+    fn(자리, 법선, 삼각형 번호, young) → RGB. 그림: Model/<look>_paint.png · <look>_paint_young.png"""
+    vm, T2, uv1 = unwrap(V, T, size)
+    V2, N2 = V[vm], N[vm]
+    out = {k: a[vm] for k, a in per_vertex.items()}
+    # 털 가닥 무늬 좌표(uv0)도 펼친 좌표로 (xatlas 는 몸 어디서나 같은 크기로 펼침 — 6cm 마다 한 장): 세 축 투영(box_uv)이 점을 또 나누지 않게
+    e = np.concatenate([T2[:, [0, 1]], T2[:, [1, 2]]])
+    k = np.median(np.linalg.norm(V2[e[:, 0]] - V2[e[:, 1]], axis=1) / (np.linalg.norm(uv1[e[:, 0]] - uv1[e[:, 1]], axis=1) + 1e-12))
+    out["UV"] = uv1 * k / .06
+    for young, suf in ((False, ''), (True, '_young')):
+        img, _ = bake(V2, N2, T2, uv1, lambda P, Nn, tri: fn(P, Nn, tri, young), size)
+        save_paint(img, os.path.join(OUT, f'{look}_paint{suf}.png'))
+    return V2, N2, T2, uv1, out
+
+
+def write_uv1(f, uv1):
+    """몸 파일 끝(삼각형 뒤)에 uv1 — 옛 앱·도구는 이 뒤를 읽지 않음 (meta "uv1": 1)"""
+    f.write(uv1.astype('<f4').tobytes())
 
 
 if __name__ == '__main__':

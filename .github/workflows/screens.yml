@@ -4,10 +4,10 @@ name: Screens
 on:
   workflow_dispatch:
     inputs:
-      shots: { description: '찍을 화면 (빈칸이면 전부): settings pet spaces space edit floor', default: '' }
+      shots: { description: '찍을 화면 (빈칸이면 전부): settings pet spaces space edit floor faces', default: '' }
   push:
     branches: [main]
-    paths: ['ios/AnotherFam/SettingsViews.swift', 'ios/AnotherFam/SpaceEditView.swift', 'ios/AnotherFam/ScreenDemo.swift', '.github/workflows/screens.yml']
+    paths: ['ios/AnotherFam/SettingsViews.swift', 'ios/AnotherFam/SpaceEditView.swift', 'ios/AnotherFam/ScreenDemo.swift']
 concurrency: { group: screens, cancel-in-progress: true }
 jobs:
   screens:
@@ -62,7 +62,7 @@ jobs:
           echo "앱 $APP"
           xcrun simctl install "$UDID" "$APP"
           OUT="$RUNNER_TEMP/shots"; mkdir -p "$OUT"
-          LIST="${SHOTS:-settings pet spaces space edit floor}"
+          LIST="${SHOTS:-settings pet spaces space edit floor faces}"
           for n in $LIST; do
             xcrun simctl terminate "$UDID" com.blankishworks.another-fam 2>/dev/null || true
             sleep 2

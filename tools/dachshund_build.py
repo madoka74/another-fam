@@ -257,7 +257,8 @@ def fur_texture(size=512, seed=41):
     return DB.strand_texture(size, seed, n=18000, r0=.0050, r1=.0034, nc=3600, spread=.0055, tint=(255, 255, 255), lum0=.92)
 
 
-MOUTH = (0.166, 0.147, 0.225, 0.016, 0.035)      # 입 가르기 (0.14.37, DB.mouth_box): 입술 선 y · 입꼬리 z · 앞 z · 깊이 · 반너비
+MOUTH = (0.1705, 0.147, 0.225, 0.016, 0.035)      # 입 가르기 (0.14.37, DB.mouth_box): 입술 선 y · 입꼬리 z · 앞 z · 깊이 · 반너비
+LIP = (-.0016, .0008, .0005, .0018, .0040, .0090, .0190)          # 0.14.40 입술 선 굴곡 (DB.Mouth): 입꼬리 올림 · 수염 패드 밑 처짐 · 가운데 올림 · 둥글기 · 옆 위 입술 내려옴 · 아래턱 반너비 · 입꼬리 반너비
 
 
 def main():
@@ -266,11 +267,9 @@ def main():
     # 0.14.22: 몸 상자 위를 .220 → .250 — 0.14.18 에 머리를 2.8cm 들어 올리며 머리뼈 꼭대기(약 .235)가 상자 밖으로 나가
     # 마칭큐브가 머리 위를 평평하게 잘라 구멍이 났음 (형선님 '머리 안이 비어 보임'). 검사: ios/Spec MeshTests (모든 종 그물 닫힘)
     # 0.14.28: 상자 뒤를 −.270 → −.335 (꼬리가 몸길이의 2/3로 길어짐 — 상자가 꼬리를 자르면 그물에 구멍, MeshTests 가 잡음)
-    box = DB.mouth_box(*MOUTH)
-    body_up, jaw_lo = DB.mouth_split(sdf_body, sdf_jaw, box)
+    M = DB.Mouth(sdf_body, sdf_jaw, MOUTH, LIP, REST[IDX["jaw"]])      # 0.14.40 한 그물 입 (볼이 늘어나고 입술이 둥근)
     y_lip, z_c, z_f, dep, wid = MOUTH
-    parts = [("body", body_up, (-.080, -.004, -.335), (.080, .250, .232), 8400, None),
-             ("jaw", jaw_lo, (-wid - .003, y_lip - dep - .003, z_c - .003), (wid + .003, y_lip + .003, z_f + .003), 440, ["jaw"]),
+    parts = [("body", M.f_open, (-.080, -.004, -.335), (.080, .250, .232), 8400, None),
              ("earL", sdf_ear(1), (.014, .124, .088), (.050, .222, .154), 340, ["earL", "head"]),
              ("earR", sdf_ear(-1), (-.050, .124, .088), (-.014, .222, .154), 340, ["earR", "head"])]
     V = []; Nn = []; UV = []; T = []; BI = []; BW = []; FL = []; LG = []; CB = []; PT = []; TZ = []
@@ -278,6 +277,11 @@ def main():
     tails = [IDX[k] for k in ("tail1", "tail2", "tail3", "tail4")]
     for pi, (name, f, lo, hi, target, bones) in enumerate(parts):
         v, n, t = mesh_of(f, lo, hi, target)
+        jk = None
+        if name == "body":
+            v, n, t = DB.refine(f, v, t, M.lmax)                       # 입술 둘레만 잘게 (둥근 입술이 보이게)
+            v, n, w_jaw, low = M.close(v, t)                           # 벌린 모습 → 다문 자리
+            jk = M.jaw_kind(v, w_jaw, low)
         src, uv, t2 = box_uv(v, n, t)
         if bones is None:
             # 몸: 꼬리 뼈는 몸에서 튀어나온 꼬리 점에만 (엉덩이가 꼬리 흔들기에 끌려가지 않게 — 0.13.69 코카에서 배운 것)
@@ -293,8 +297,7 @@ def main():
             bw[tl] = w4 / (w4.sum(1, keepdims=True) + 1e-12)
             bi, bw = redistribute(bi, bw, [jidx(n) for n in SPINE], v[:, 2], [rest_of(n)[2] for n in SPINE])
             bi, bw = DB.smooth_leg_weights(v, t, bi, bw)          # 0.14.36 다리 관절을 둥글게 (DB.smooth_leg_weights)
-        elif name == "jaw":
-            bi, bw = DB.mouth_jaw_weight(v, z_c)
+            bi, bw = DB.add_jaw_weight(bi, bw, w_jaw)               # 0.14.40 입술 선 앞 아래 = 턱, 볼·턱 밑은 섞임
         else:
             e = IDX[bones[0]]
             bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = e; bi[:, 1] = IDX["head"]
@@ -302,12 +305,14 @@ def main():
             k = ss(.210 - v[:, 1], 0, .050) ** 1.3; bw[:, 0] = k; bw[:, 1] = 1 - k
             e = bones[0]
             bi, bw = redistribute(bi, bw, [jidx(e), jidx(e + "2"), jidx(e + "3")], v[:, 1], EAR_Y)
-        kind = "body" if bones is None else ("jaw" if name == "jaw" else "ear")
-        L, lg, cb = fur_fields(v, n, kind)
-        if name in ("body", "jaw"): L = DB.mouth_fur(v, n, L, y_lip, z_c, wid, inside=lambda q: np.minimum(sdf_body(q), sdf_jaw(q)))          # 0.14.37 입 가르기
-        if name == "body": bag = DB.mouth_fit(DB.mouth_bag(v, n, y_lip, z_c, wid), lambda q: np.minimum(sdf_body(q), sdf_jaw(q)))
-        tt = np.clip(tan(v, n, kind)[t].mean(1), 0, 1) * (NLEV - 1)
+        kind = "body" if bones is None else "ear"
+        L, lg, cb = DB.by_kind(fur_fields, v, n, kind, jk)
+        if name == "body":
+            L = DB.mouth_fur2(M, v, L, low)
+            bag = DB.mouth_fit(DB.mouth_bag2(M, v, w_jaw, low), M.closed)
+        tt = np.clip(DB.by_kind(tan, v, n, kind, jk)[t].mean(1), 0, 1) * (NLEV - 1)
         z = np.minimum(NLEV - 1, np.floor(tt + rng.random(len(t))).astype(int))
+        if name == "body": z = np.where(DB.mouth_tris(M, v, t), NZ, z)         # 0.14.40 입 안 살빛 구역
         V.append(v[src]); Nn.append(n[src]); UV.append(uv + pi * .37); T.append(t2 + off); TZ.append(z)
         BI.append(bi[src]); BW.append(bw[src]); FL.append(L[src]); LG.append(lg[src]); CB.append(cb[src]); PT.append(np.full(len(src), pi))
         off += len(src)
@@ -316,7 +321,7 @@ def main():
     BI = np.concatenate(BI); BW = np.concatenate(BW); FL = np.concatenate(FL); LG = np.concatenate(LG); CB = np.concatenate(CB); PT = np.concatenate(PT)
     order = np.argsort(TZ, kind='stable')
     T = T[order]; TZ = TZ[order]
-    zones = np.bincount(TZ, minlength=NZ).tolist()
+    zones = np.bincount(TZ, minlength=NZ + 1).tolist()
     nv, nt = len(V), len(T)
     meta = {"v": 1, "kind": "dog", "look": "dachshund", "nv": nv, "nt": nt,
             "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
@@ -324,11 +329,11 @@ def main():
             # 덧뼈 (0.14.28, 등뼈 7마디·귀 3마디): 앱 DogRig.extras 가 읽음 — 24 뼈 뒤 차례 (24, 25, …)
             "extra": [{kk: (list(map(float, vv)) if isinstance(vv, (tuple, list, np.ndarray)) else vv) for kk, vv in e.items()} for e in EXTRA], "eyeR": EYE_R, "nose": list(NOSE),
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
-            "noseS": [.0072, .0056, .0054], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones,
+            "noseS": [.0072, .0056, .0054], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "mouthZone": NZ,
             **bag,
             "fur": "dachshund_fur",
             # 빛깔 값 (0.14.16 DogPaint — 앱이 있으면 씀): 구역 빛깔(새끼도 같은 블랙 앤 탄), 털 뿌리 그늘
-            "zoneRGB": [list(c) for c in ZONE_RGB], "zoneRGBYoung": [list(c) for c in ZONE_RGB], "rootK": .85,
+            "zoneRGB": [list(c) for c in ZONE_RGB] + [list(DB.MOUTH_RGB)], "zoneRGBYoung": [list(c) for c in ZONE_RGB] + [list(DB.MOUTH_RGB)], "rootK": .85,
             "eyeRGB": [0.15, 0.080, 0.042],   # 짙은 밤색 눈 (사진 4·5: 검은 털 위에서도 갈색이 보임)
             # 0.14.28: 짧고 매끈한 털의 윤기 — 털 겉면을 덜 거칠게, 털 끝으로 갈수록 살짝 푸르스름한 빛 (형선님: 빛 받으면 푸르스름한 광택)
             "furRough": .58, "tipTint": [0.90, 0.97, 1.18]}

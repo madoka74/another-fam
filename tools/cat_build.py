@@ -234,43 +234,48 @@ def fur_texture(size=512, seed=11):
 
 
 MOUTH = (0.189, 0.145, 0.19, 0.017, 0.04)      # 입 가르기 (0.14.37, DB.mouth_box): 입술 선 y · 입꼬리 z · 앞 z · 깊이 · 반너비
+LIP = (.0006, .0008, .0006, .0018, .0040, .0065, .0135)          # 0.14.40 입술 선 굴곡 (DB.Mouth): 입꼬리 올림 · 수염 패드 밑 처짐 · 가운데 올림 · 둥글기 · 옆 위 입술 내려옴 · 아래턱 반너비 · 입꼬리 반너비
 
 
 def main():
     os.makedirs(OUT, exist_ok=True)
     rng = np.random.default_rng(5)
-    box = DB.mouth_box(*MOUTH)
-    body_up, jaw_lo = DB.mouth_split(sdf_body, sdf_jaw, box)
+    M = DB.Mouth(sdf_body, sdf_jaw, MOUTH, LIP, REST[IDX["jaw"]])      # 0.14.40 한 그물 입 (볼이 늘어나고 입술이 둥근)
     y_lip, z_c, z_f, dep, wid = MOUTH
-    parts = [("body", body_up, (-.105, -.005, -.290), (.105, .275, .200), 6400, None),
-             ("jaw", jaw_lo, (-wid - .003, y_lip - dep - .003, z_c - .003), (wid + .003, y_lip + .003, z_f + .003), 420, ["jaw"]),
+    parts = [("body", M.f_open, (-.105, -.005, -.290), (.105, .275, .200), 6400, None),
              ("earL", sdf_ear(1), (.010, .225, .100), (.075, .290, .150), 260, ["earL", "head"]),
              ("earR", sdf_ear(-1), (-.075, .225, .100), (-.010, .290, .150), 260, ["earR", "head"])]
     V = []; Nn = []; UV = []; T = []; BI = []; BW = []; FL = []; LG = []; CB = []; PT = []; TZ = []
     off = 0
     for pi, (name, f, lo, hi, target, bones) in enumerate(parts):
         v, n, t = mesh_of(f, lo, hi, target)
+        jk = None
+        if name == "body":
+            v, n, t = DB.refine(f, v, t, M.lmax)                       # 입술 둘레만 잘게 (둥근 입술이 보이게)
+            v, n, w_jaw, low = M.close(v, t)                           # 벌린 모습 → 다문 자리
+            jk = M.jaw_kind(v, w_jaw, low)
         src, uv, t2 = box_uv(v, n, t)
         if bones is None:
             allowed = [i for i, nm in enumerate(NAMES) if nm not in ("jaw", "earL", "earR")]
             bi, bw = weights(v, allowed)
-        elif name == "jaw":
-            bi, bw = DB.mouth_jaw_weight(v, z_c)
+            bi, bw = DB.add_jaw_weight(bi, bw, w_jaw)               # 0.14.40 입술 선 앞 아래 = 턱, 볼·턱 밑은 섞임
         else:
             e = IDX[bones[0]]
             bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = e; bi[:, 1] = IDX["head"]
             k = ss(v[:, 1], .240, .252); bw[:, 0] = k; bw[:, 1] = 1 - k
-        kind = "body" if bones is None else ("jaw" if name == "jaw" else "ear")
-        L, lg, cb = fur_fields(v, n, kind)
-        if name in ("body", "jaw"): L = DB.mouth_fur(v, n, L, y_lip, z_c, wid, inside=lambda q: np.minimum(sdf_body(q), sdf_jaw(q)))          # 0.14.37 입 가르기
-        if name == "body": bag = DB.mouth_fit(DB.mouth_bag(v, n, y_lip, z_c, wid), lambda q: np.minimum(sdf_body(q), sdf_jaw(q)))
-        tip = tipping(v, n, kind)
+        kind = "body" if bones is None else "ear"
+        L, lg, cb = DB.by_kind(fur_fields, v, n, kind, jk)
+        if name == "body":
+            L = DB.mouth_fur2(M, v, L, low)
+            bag = DB.mouth_fit(DB.mouth_bag2(M, v, w_jaw, low), M.closed)
+        tip = DB.by_kind(tipping, v, n, kind, jk)
         # 삼각형 구역: 꼭짓점 물듦 평균 + 무작위 (경계가 줄무늬로 보이지 않고 섞이게)
         tt = tip[t].mean(1) + rng.normal(0, .14, len(t))
         z = np.clip(np.floor(tt * 4 + .35), 0, 3).astype(int)
-        ac = accent(v, n, kind)[t].mean(1) + rng.normal(0, .12, len(t))
+        ac = DB.by_kind(accent, v, n, kind, jk)[t].mean(1) + rng.normal(0, .12, len(t))
         z = np.where(ac > .5, 4, z)
-        if kind == "jaw": z[:] = 0
+        if jk is not None: z = np.where(jk[t].mean(1) > .5, 0, z)
+        if name == "body": z = np.where(DB.mouth_tris(M, v, t), NZ, z)         # 0.14.40 입 안 살빛 구역
         V.append(v[src]); Nn.append(n[src]); UV.append(uv + pi * .37); T.append(t2 + off); TZ.append(z)
         BI.append(bi[src]); BW.append(bw[src]); FL.append(L[src]); LG.append(lg[src]); CB.append(cb[src]); PT.append(np.full(len(src), pi))
         off += len(src)
@@ -280,13 +285,13 @@ def main():
     # 삼각형을 구역 차례로 (앱은 구역마다 한 덩어리로 칠함)
     order = np.argsort(TZ, kind='stable')
     T = T[order]; TZ = TZ[order]
-    zones = np.bincount(TZ, minlength=NZ).tolist()
+    zones = np.bincount(TZ, minlength=NZ + 1).tolist()
     nv, nt = len(V), len(T)
     meta = {"v": 1, "kind": "cat", "nv": nv, "nt": nt,
             "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE), "eyeR": EYE_R, "nose": list(NOSE),
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
-            "noseS": [.0068, .0045, .0036], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones,
+            "noseS": [.0068, .0045, .0036], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "mouthZone": NZ,
             **bag,
             "fur": "cat_fur"}
     js = json.dumps(meta).encode()

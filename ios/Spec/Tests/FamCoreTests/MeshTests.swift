@@ -23,7 +23,8 @@ final class MeshTests: XCTestCase {
         let js = try JSONSerialization.jsonObject(with: d.subdata(in: 8..<(8 + jl))) as? [String: Any] ?? [:]
         guard let nv = js["nv"] as? Int, let nt = js["nt"] as? Int else { return nil }
         let body = 8 + jl
-        let stride = (d.count - body - nt * 12) / (nv * 4)
+        let uv1 = (js["uv1"] as? Int) == 1 ? nv * 8 : 0          // 0.14.40 빛깔 그림 좌표 (삼각형 뒤 nv × 2 float)
+        let stride = (d.count - body - nt * 12 - uv1) / (nv * 4)
         var rec = [Float](repeating: 0, count: nv * stride)
         var tri = [UInt32](repeating: 0, count: nt * 3)
         _ = rec.withUnsafeMutableBytes { d.copyBytes(to: $0, from: body..<(body + nv * stride * 4)) }

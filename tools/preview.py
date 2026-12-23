@@ -44,6 +44,34 @@ def shells(rot, root_pos=(0, 0, 0), age=None, grav=(0, -1, 0), floor=None, nsh=N
         out.append(q)
     return np.array(out), n, (R, T, S), g
 
+def mouth_parts(m, R, T, S):
+    """앱 DogSkin 과 같은 입 안 덩어리 (가운데, 반지름, 돌림, 빛깔) — 세계 좌표"""
+    hd, jw = IDX['head'], IDX['jaw']
+    hr, jr = REST[hd], REST[jw]
+    def W(j, q, rs=None):
+        return T[j] + R[j] @ ((np.asarray(q, float) - REST[j]) * S[j])
+    out = []
+    mP = np.array(m.get('mouth', [0, .2165, .176])); mS = np.array(m.get('mouthS', [.0135, .0055, .017]))
+    out.append((W(hd, mP), mS * S[hd], R[hd], [.62, .32, .34]))
+    out.append((W(hd, mP - [0, 0, mS[2] * .62]), np.array([mS[0] * .6, mS[1] * 1.08, mS[2] * .36]) * S[hd], R[hd], [.20, .06, .07]))
+    if 'mouthLow' in m:
+        out.append((W(jw, m['mouthLow']), np.array(m['mouthLowS']) * S[jw], R[jw], [.48, .21, .23]))
+    tP = np.array(m.get('tongue', [0, .2215, .176])); tS = np.array(m.get('tongueS', [.0078, .0028, .014]))
+    out.append((W(jw, tP), tS * S[jw], R[jw], [.92, .50, .55]))
+    # 입 안 벽 (DogSkin.apply): 머리 기준 턱 돌림 a 가 0.06 넘을 때
+    Rrel = R[hd].T @ R[jw]
+    a = np.arctan2(Rrel[2, 1], Rrel[1, 1])
+    if abs(a) >= .06:
+        lipY = mP[1] - mS[1] * .5
+        Lm = max(.005, mP[2] + mS[2] + .0016 - jr[2]); dd = Lm * .38
+        U = np.array([0, lipY, jr[2] + dd]); Lw = jr + Rrel @ (U - jr)
+        gap = np.linalg.norm(U - Lw)
+        wv = max(mS[0], np.array(m.get('mouthLowS', [0, 0, 0]))[0])
+        c, s_ = np.cos(a / 2), np.sin(a / 2); Rh = np.array([[1, 0, 0], [0, c, -s_], [0, s_, c]])
+        out.append((W(hd, (U + Lw) / 2), np.array([wv * .92, max(.0006, gap * .62), dd * .95]) * S[hd], R[hd] @ Rh, [.50, .20, .22]))
+    return [[list(map(float, c)), list(map(float, r)), np.asarray(M).tolist(), col] for c, r, M, col in out]
+
+
 def export(name, rot, root_pos=(0, 0, 0), age=None, extra=None):
     sh, n, (R, T, S), g = shells(rot, root_pos, age, floor=0.0)
     hd = IDX['head']
@@ -69,6 +97,18 @@ def export(name, rot, root_pos=(0, 0, 0), age=None, extra=None):
         if "eyeRGB" in m: d["eyecol"] = [a * (1 - dk) + b * dk for a, b in zip(m["eyeRGB"], m.get("eyeRGBYoung", m["eyeRGB"]))]
         if "noseRGB" in m: d["nosecol"] = m["noseRGB"]
         if not CAT and "noseS" in m: d["noseDims"] = m["noseS"]
+    # 0.14.40: 입 안 (앱 DogSkin.buildFace·apply 와 같은 덩어리 — 입천장·목구멍·입 안 벽은 머리, 입바닥·혀는 턱). 그림으로 벌린 입을 보려고
+    try:
+        md = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'ios', 'AnotherFam', 'Model')
+        mname = {'': ('cat' if CAT else 'dog'), 'cocker': 'cocker'}.get(LOOK, LOOK)
+        raw = open(os.path.join(md, mname + '.bin'), 'rb').read(); mm = json.loads(raw[8:8 + int.from_bytes(raw[4:8], 'little')])
+        d["mouthParts"] = mouth_parts(mm, R, T, S)
+        if "mouthZone" in mm: d["mouthZone"] = mm["mouthZone"]; d["zones"] = mm["zones"]
+        if mm.get("paint") and 'UV1' in C.files:
+            d["paint"] = mm["paint"]; d["rootK"] = mm.get("rootK", .85)
+            os.makedirs(PV + '/data', exist_ok=True); C['UV1'].astype('<f4').tofile(f'{PV}/data/uv1.bin')
+    except Exception as ex:
+        print('입 안 덩어리 없음:', ex)
     if extra: d.update(extra)
     os.makedirs(PV + '/data', exist_ok=True)
     sh.astype('<f4').tofile(f'{PV}/data/{name}.pos'); n.astype('<f4').tofile(f'{PV}/data/{name}.nrm')
