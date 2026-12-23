@@ -327,7 +327,7 @@ def spot_layout(V, N):
         belly = nrm[1] < -.55
         shoulder = (p[2] > .010) & (p[2] < .070) & (p[1] > .150)
         spine = abs(p[0]) < .016 and nrm[1] > .8
-        gap = .022 if belly else (.0150 if shoulder or spine else .0168)        # 0.14.40 그림으로 칠하니 작은 로제트도 또렷 — 사진처럼 더 작고 촘촘히        # 0.14.24: 형선님 — 무늬가 더 많아야 함 (사진처럼 촘촘히)
+        gap = .0145 if belly else (.0098 if shoulder or spine else .0108)       # 0.14.40b 사진(형선님 벵갈 세 장)처럼 작은 점이 촘촘히 — 383 로제트는 사진보다 1.6배 크고 듬성        # 0.14.40 그림으로 칠하니 작은 로제트도 또렷 — 사진처럼 더 작고 촘촘히        # 0.14.24: 형선님 — 무늬가 더 많아야 함 (사진처럼 촘촘히)
         if pts and np.min(np.linalg.norm((np.array(pts) - p) * np.array([1, 1, 1 / 1.55]), axis=1)) < gap: continue   # 몸 길이 쪽은 길쭉한 꼴만큼 더 띄움 (서로 붙어 큰 얼룩이 되지 않게)
         pts.append(p)
         r = rng.random()
@@ -335,8 +335,9 @@ def spot_layout(V, N):
         elif shoulder: kind = 3 if r < .55 else (2 if r < .80 else 1)
         elif spine: kind = 3 if r < .45 else (2 if r < .75 else 0)
         # 0.14.28 (형선님 기준): 도넛형(닫힌 로제트)·화살촉형(한쪽 트인)·발자국형(가운데 점 + 한쪽 작은 점 셋)이 섞이고 크기가 제각각
-        else: kind = 0 if r < .50 else (1 if r < .68 else (4 if r < .84 else (2 if r < .93 else 3)))
-        size = (.0058 if belly else .0100) * (.62 + .76 * rng.random())   # 사진: 로제트 하나가 몸 길이의 6~8% — 많되 서로 붙지 않고 사이 금빛이 보이게
+        # 0.14.40b 사진: 대부분 속이 찬 짙은 점·한쪽 트인 점, 속이 밤색인 로제트는 일부 — 똑같은 도넛이 줄지어 '로봇 그림' 같았음
+        else: kind = 0 if r < .26 else (1 if r < .46 else (4 if r < .56 else (2 if r < .90 else 3)))
+        size = (.0040 if belly else .0064) * (.55 + .90 * rng.random())   # 사진: 로제트 하나가 몸 길이의 6~8% — 많되 서로 붙지 않고 사이 금빛이 보이게
         if p[2] < -.060 and p[1] > .120: size *= 1.05                               # 엉덩이 로제트가 조금 큼 (사진 3·4·6)
         tone = 7. if (kind == 3 or rng.random() < .25) else 8.                     # 마블 줄·일부 점은 짙은 밤색, 나머지는 검은 밤색
         spots.append(dict(i=int(i), p=p, n=nrm, kind=kind, size=size, tone=tone, ph=rng.random(4) * 6.28, open=rng.random() * 6.28,
@@ -372,6 +373,7 @@ def spot_field(v, n, spots):
         th = np.arctan2(w / rw, u / ru)
         wob = 1 + .13 * np.sin(3 * th + s["ph"][0]) + .05 * np.sin(5 * th + s["ph"][1]) + .06 * np.sin(2 * th + s["ph"][2])
         e = np.sqrt((u / ru) ** 2 + (w / rw) ** 2) / wob
+        e = e * (1 + .10 * noise3(v[idx] * 1.0, 900, 31 + int(s["ph"][3] * 10)))     # 0.14.40b 가장자리를 털결처럼 고르지 않게 (매끈한 타원 X)
         if k in (2, 3):
             dv_ = 1 - ss(e, .80, 1.0)
             bv = np.zeros(len(idx))
@@ -383,12 +385,12 @@ def spot_field(v, n, spots):
                 dv_ = np.maximum(dv_, 1 - ss(np.sqrt(du ** 2 + dw ** 2) / (.30 * sz), .80, 1.0))
             bv = np.zeros(len(idx))
         else:
-            dv_ = 1 - ss(np.abs(e - .80), .16, .26)                               # 테 (0.14.28: 또렷한 진한 갈색~검정 테두리)
+            dv_ = 1 - ss(np.abs(e - .74), .20, .32)                               # 테 (0.14.40b 두껍게 — 작은 로제트는 사진에서 속이 조금만 보임)
             if k == 1:   # 트인 로제트 (테의 한쪽이 끊김 — 화살촉·반달 꼴), 속은 바탕 빛
                 dv_ = dv_ * (1 - ss(np.cos(th - s["open"]), .30, .70))
                 bv = np.zeros(len(idx))
             else:
-                bv = 1 - ss(e, .58, .68)                                           # 적갈색 속 (테 안쪽 가장자리 밑까지 — 넓게 보이게)
+                bv = 1 - ss(e, .46, .58)                                           # 적갈색 속
         tone = s["tone"]
         upd = dv_ > D[idx]
         K[idx] = np.where(upd & (dv_ > .3), tone, K[idx])
