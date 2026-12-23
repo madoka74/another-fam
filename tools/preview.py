@@ -151,6 +151,10 @@ def export(name, rot, root_pos=(0, 0, 0), age=None, extra=None):
         raw = open(os.path.join(md, mname + '.bin'), 'rb').read(); mm = json.loads(raw[8:8 + int.from_bytes(raw[4:8], 'little')])
         d["mouthParts"] = mouth_parts(mm, R, T, S)
         if "mouthZone" in mm: d["mouthZone"] = mm["mouthZone"]; d["zones"] = mm["zones"]
+        if mm.get("zoneShade"): d["zoneShade"] = mm["zoneShade"]; d["lipRGB"] = mm.get("lipRGB", [.12, .09, .08])     # 0.14.42 입 둘레 구역
+        if mm.get("whiskers"):                                                       # 0.14.42 수염 (머리 뼈 돌림·자리·크기)
+            d["whisk"] = {"pad": mm["whiskers"]["pad"], "len": mm["whiskers"]["len"], "rgb": mm["whiskers"].get("rgb", [.95, .94, .90]),
+                          "R": R[hd].tolist(), "T": T[hd].tolist(), "S": sc.tolist(), "hr": REST[hd].tolist()}
         if mm.get("paint") and 'UV1' in C.files:
             d["paint"] = mm["paint"]; d["rootK"] = mm.get("rootK", .85)
             os.makedirs(PV + '/data', exist_ok=True); C['UV1'].astype('<f4').tofile(f'{PV}/data/uv1.bin')

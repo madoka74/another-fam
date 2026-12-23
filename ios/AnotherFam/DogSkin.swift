@@ -178,7 +178,8 @@ final class DogSkin {
     /// 뿌리는 조금 짙고 끝으로 갈수록 밝음
     private static let cockerZone: [SIMD3<Float>] = [SIMD3<Float>(0.94, 0.80, 0.58), SIMD3<Float>(0.90, 0.70, 0.44), SIMD3<Float>(0.82, 0.52, 0.25)]
 
-    private static func shellMat(_ k: Int, clean: Float, thin: Float, kind: Kind = .dog, zone: Int = 0, dark: Float = 0, fur: String = "fur", look: String = "", paint: DogPaint = DogPaint()) -> RealityKit.Material {
+    private static func shellMat(_ k: Int, clean: Float, thin: Float, kind: Kind = .dog, zone: Int = 0, dark: Float = 0, fur: String = "fur", look: String = "", paint: DogPaint = DogPaint(),
+                                 lip: SIMD3<Float> = .zero, lipAmt: Float = 0) -> RealityKit.Material {
         let t = Float(k) / Float(N - 1)
         // 0.13.85 더러움 20단계 (clean 은 setTone 에서 0.05 단위로 맞춰 옴): 전엔 가장 더러워도 흰 털이 살짝 누레지는 정도(10단계)라 거의 구분이 안 갔음.
         // 이제 더러울수록 ① 흙빛(회갈색)으로 어두워지고 ② 털끝이 뭉쳐 듬성해 보이며(가닥 문턱 ↑) ③ 끝으로 갈수록 덜 밝아짐(먼지가 앉은 끝털)
@@ -221,7 +222,9 @@ final class DogSkin {
             let grime: SIMD3<Float> = lum > 0.5 ? SIMD3<Float>(0.47, 0.40, 0.31) : SIMD3<Float>(0.36, 0.31, 0.26)
             return b + (grime - b) * (grimeA * (0.85 + 0.15 * tt))
         }
-        let c: SIMD3<Float> = grimed(base, t)
+        // 0.14.42 입 둘레 구역: 본래 빛깔을 입술 빛(lip) 쪽으로 섞음
+        func lipped(_ b: SIMD3<Float>) -> SIMD3<Float> { lipAmt > 0 ? b + (lip - b) * lipAmt : b }
+        let c: SIMD3<Float> = grimed(lipped(base), t)
         var m = PhysicallyBasedMaterial()
         // 0.14.28: 품종 털 거칠기 (짧고 매끈한 털은 윤기) — 뿌리 쪽은 그대로 거칠고 끝으로 갈수록 그 값
         let fr: Float = paint.furRough.map { 0.92 + ($0 - 0.92) * t } ?? 0.92
@@ -230,7 +233,7 @@ final class DogSkin {
         if k == 0 {
             var skin0: SIMD3<Float> = look == "cocker" ? cockerZone[max(0, min(2, zone))] * 0.82 : (kind == .cat ? SIMD3<Float>(0.80, 0.76, 0.71) : SIMD3<Float>(0.90, 0.86, 0.82))
             if let pc = painted { skin0 = pc * paint.rootK }
-            m.baseColor = .init(tint: color(grimed(skin0, 0)))
+            m.baseColor = .init(tint: color(grimed(lipped(skin0), 0)))
             return m
         }
         if let tc = texC[fur], let th = texH[fur] {
@@ -266,6 +269,9 @@ final class DogSkin {
         return (0..<max(1, D.zones.count)).map { z in
             if z == D.mouthZone { return DogSkin.mouthMat(k, clean: clean) }
             if let pm = painted { return pm }
+            if let sh = D.zoneShade[z] {
+                return DogSkin.shellMat(k, clean: clean, thin: thin, kind: D.kind, zone: sh.base, dark: dark, fur: D.furTex, look: D.look, paint: D.paint, lip: D.lipRGB, lipAmt: sh.amt)
+            }
             return DogSkin.shellMat(k, clean: clean, thin: thin, kind: D.kind, zone: z, dark: dark, fur: D.furTex, look: D.look, paint: D.paint)
         }
     }
@@ -408,6 +414,63 @@ final class DogSkin {
         for k in 0..<DogSkin.N { shells[k].model?.materials = mats(k, clean: cq, thin: thin) }
     }
 
+    /// 0.14.42 수염 선 (한쪽 s = ±1): 세 줄 × 네 가닥 — 줄마다 위아래 각(.35 · .08 · −.22 rad), 앞 가닥일수록 앞을 봄(바깥으로 .85 → 1.25 rad),
+    /// 끝으로 갈수록 아래(길이의 0.26)·뒤(0.08)로 휨. 점 7개. tools/softrender.py whisker_lines 와 같은 식
+    static func whiskerLines(_ pad: SIMD3<Float>, _ len: Float, _ s: Float) -> [[SIMD3<Float>]] {
+        let el: [Float] = [0.35, 0.08, -0.22], rowY: [Float] = [0.0021, 0, -0.0021], rowL: [Float] = [0.85, 1.0, 0.9]
+        var out: [[SIMD3<Float>]] = []
+        for r in 0..<3 {
+            for c in 0..<4 {
+                let az = 0.85 + 0.4 * Float(c) / 3
+                let root = SIMD3<Float>(s * pad.x - s * 0.0007 * Float(c), pad.y + rowY[r], pad.z + 0.0030 - 0.0020 * Float(c))
+                let d = SIMD3<Float>(s * sin(az) * cos(el[r]), sin(el[r]), cos(az) * cos(el[r]))
+                let L = len * rowL[r] * (1 - 0.05 * Float(c))
+                out.append((0...6).map { (k: Int) -> SIMD3<Float> in
+                    let t = Float(k) / 6
+                    return root + d * (L * t) + SIMD3<Float>(0, -0.26 * L * t * t, -0.08 * L * t * t)
+                })
+            }
+        }
+        return out
+    }
+
+    /// 수염 그물: 선마다 세모 단면 관 (굵기 뿌리 0.20mm → 끝 0.04mm)
+    static func whiskerMesh(_ pad: SIMD3<Float>, _ len: Float) -> MeshResource? {
+        var pos: [SIMD3<Float>] = [], nrm: [SIMD3<Float>] = [], idx: [UInt32] = []
+        for s: Float in [1, -1] {
+            for line in whiskerLines(pad, len, s) {
+                let base = UInt32(pos.count)
+                for (k, p) in line.enumerated() {
+                    let tg = simd_normalize(line[min(k + 1, line.count - 1)] - line[max(k - 1, 0)])
+                    var u = simd_cross(tg, SIMD3<Float>(0, 1, 0))
+                    if simd_length(u) < 1e-4 { u = simd_cross(tg, SIMD3<Float>(1, 0, 0)) }
+                    u = simd_normalize(u)
+                    let v = simd_cross(tg, u)
+                    let t = Float(k) / Float(line.count - 1)
+                    let rad = 0.00020 * (1 - t) + 0.00004
+                    for a in 0..<3 {
+                        let ang = Float(a) * 2 * .pi / 3
+                        let n = u * cos(ang) + v * sin(ang)
+                        pos.append(p + n * rad); nrm.append(n)
+                    }
+                }
+                for k in 0..<(line.count - 1) {
+                    for a in 0..<3 {
+                        let a0 = base + UInt32(k * 3 + a), a1 = base + UInt32(k * 3 + (a + 1) % 3)
+                        let b0 = a0 + 3, b1 = a1 + 3
+                        idx += [a0, b0, a1, a1, b0, b1, a1, b0, a0, b1, b0, a1]      // 양면 (가는 관이라 감김 방향과 상관없이 보이게)
+                    }
+                }
+            }
+        }
+        guard !idx.isEmpty else { return nil }
+        var d = MeshDescriptor(name: "whiskers")
+        d.positions = MeshBuffers.Positions(pos)
+        d.normals = MeshBuffers.Normals(nrm)
+        d.primitives = .triangles(idx)
+        return try? MeshResource.generate(from: [d])
+    }
+
     // MARK: 얼굴 (눈·눈꺼풀·코·입 안·혀)
     private func buildFace() {
         let hr = D.rest[J.head], jr = D.rest[J.jaw]
@@ -509,6 +572,15 @@ final class DogSkin {
             ph.position = D.nose - hr + SIMD3<Float>(0, -ns.y * 1.21, -ns.z * 0.24)
             ph.scale = SIMD3<Float>(ns.x * 0.08, ns.y * 0.57, ns.z * 0.24)
             headPivot.addChild(ph)
+        }
+        // 0.14.42 수염 (형선님 12/23 391 '샴·벵갈 수염 어딨어?'): 수염 패드에서 옆·앞으로 부채꼴로 뻗어 끝이 살짝 처지는 가는 털 — 머리를 따라 움직임
+        if let w = D.whisker, let mesh = DogSkin.whiskerMesh(w.pad, w.len) {
+            var wm = PhysicallyBasedMaterial()
+            wm.baseColor = .init(tint: DogSkin.color(w.rgb))
+            wm.roughness = .init(floatLiteral: 0.38)
+            let e = ModelEntity(mesh: mesh, materials: [wm])
+            e.position = -hr
+            headPivot.addChild(e)
         }
         // 입 안 색 (0.14.38, 형선님 12/22 20:36 4번 '하품할 때 위쪽 검정 구멍은 뭐야'): 입천장·입바닥을 거의 검정(0.16, 0.05, 0.06)으로 칠해
         // 벌린 입 위쪽이 뚫린 구멍처럼 보였음. 실제 개·고양이 입천장은 분홍빛 살색(주름진 점막), 목구멍 쪽만 어두움 —

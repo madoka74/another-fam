@@ -62,7 +62,7 @@ def sdf_body(p):
 
 # 0.14.40c 말티즈 눈 (형선님 12/23 사진 IMG_4217: 크고 둥근 눈이 코 가까이) — 조금 크게·안쪽으로, z 는 얼굴 겉에 맞춰 다시 셈
 M_EYE = (0.0185, .2385, .1805)
-M_EYER = .0118
+M_EYER = .0111                     # 0.14.42 형선님 '눈을 조금만 작게, 예전(10.5mm)보다 조금만 크게' (391 11.8mm)
 M_CARVE = False
 
 
@@ -263,6 +263,7 @@ def main():
     M_CARVE = True
     print('눈 가운데', np.round(M_EYE, 4))
     M = Mouth(sdf_body, sdf_jaw, MOUTH, LIP, REST[IDX["jaw"]])      # 0.14.40 한 그물 입 (볼이 늘어나고 입술이 둥근)
+    M.top = NOSE[1] - .0067 * .3                                   # 0.14.42 인중 위 끝 (코 밑)
     y_lip, z_c, z_f, dep, wid = MOUTH
     parts = [("body", M.f_open, (-.085, -.005, -.20), (.085, .31, .235), 5800, None),
              ("earL", sdf_ear(1), (.025, .19, .10), (.07, .28, .17), 330, ["earL", "head"]),
@@ -291,7 +292,9 @@ def main():
             L = mouth_fur2(M, v, L, low)
             bag = mouth_fit(mouth_bag2(M, v, w_jaw, low), M.closed)
         z = np.zeros(len(t), int)
-        if name == "body": z = np.where(mouth_tris(M, v, t), 1, z)         # 0.14.40 입 안 살빛 구역 (구역 0 털, 1 입 안)
+        if name == "body":
+            z = np.where(mouth_tris(M, v, t), 1, z)         # 0.14.40 입 안 살빛 구역 (구역 0 털, 1 입 안)
+            z, shade = lip_zones(M, v, t, z, 1)     # 0.14.42 입 둘레 짙은 빛 (구역 2~)
         V.append(v[src]); Nn.append(n[src]); UV.append(uv + pi * .37); T.append(t2 + off); TZ.append(z)
         BI.append(bi[src]); BW.append(bw[src]); FL.append(L[src]); LG.append(lg[src]); CB.append(cb[src]); PT.append(np.full(len(src), pi))
         off += len(src)
@@ -299,13 +302,14 @@ def main():
     V = np.concatenate(V); Nn = np.concatenate(Nn); UV = np.concatenate(UV); T = np.concatenate(T); TZ = np.concatenate(TZ)
     order = np.argsort(TZ, kind='stable')
     T = T[order]; TZ = TZ[order]
-    zones = np.bincount(TZ, minlength=2).tolist()
+    zones = np.bincount(TZ, minlength=2 + len(shade)).tolist()
     BI = np.concatenate(BI); BW = np.concatenate(BW); FL = np.concatenate(FL); LG = np.concatenate(LG); CB = np.concatenate(CB); PT = np.concatenate(PT)
     nv, nt = len(V), len(T)
     meta = {"v": 1, "nv": nv, "nt": nt, "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(M_EYE), "eyeR": M_EYER, "nose": list(NOSE),
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
-            "noseS": [.0084, .0067, .0062], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "mouthZone": 1, **bag}
+            "noseS": [.0084, .0067, .0062], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "mouthZone": 1, **bag,
+            "zoneShade": shade, "lipRGB": [.13, .10, .10]}
     js = json.dumps(meta).encode()
     js += b' ' * ((4 - len(js) % 4) % 4)
     with open(os.path.join(OUT, 'dog.bin'), 'wb') as f:
@@ -501,6 +505,7 @@ class Mouth:
         # 0.14.40b 아래턱: 턱 덩어리를 얼굴·목에 부드럽게 녹이고(붙인 덩어리 X), 위 입술보다 좁고 얇게 들어가 있게
         self.blend = .35 * self.wid if blend is None else blend      # 턱과 얼굴 사이 녹임 반경
         self.inset = .07 * self.wid if inset is None else inset      # 아래턱이 위 입술 안으로 들어간 깊이
+        self.top = None                          # 0.14.42 인중 위 끝 y (코 밑) — 만들기 도구가 정하면 입 둘레 짙은 빛 띠를 잘게 나누고 칠함
 
     def raw(self, q):
         return smin(self.body_f(q), self.jaw_f(q), self.blend)
@@ -623,7 +628,22 @@ class Mouth:
         # 입술 테두리(입술 선이 겉살과 만나는 곳)만 — 입 안 넓은 면(입천장·입바닥)은 잘게 나누지 않음
         rim = (np.abs(eu) < .0035) & (np.abs(self.closed(p)) < .0035) | (np.abs(el) < .0035) & (np.abs(self.closed(p1)) < .0035)
         zone = rim & (self.out(p) < .004)
-        return np.where(zone, fine, 1.0)
+        L = np.where(zone, fine, 1.0)
+        if self.top is not None:
+            # 0.14.42 입 둘레 짙은 빛 띠(lip_zones)·인중이 삼각형 계단으로 보이지 않게 그 띠 겉면만 더 잘게
+            band = (lip_dist(self, p, self.top) < LIP_BANDS[2] * 1.1) & (np.abs(self.closed(p)) < .002) | \
+                   (lip_dist(self, p1, None) < LIP_BANDS[2] * 1.1) & (np.abs(self.closed(p1)) < .002) & (el < 0)     # 벌린 아래턱 쪽 (다문 자리로 돌려 잼)
+            # 겉을 보는 면만 (입 안 벽·입술 틈 안쪽은 칠해도 안 보이고 점만 늘어남): 다문 몸 기울기가 주둥이 바깥(옆·앞)을 향하는 곳
+            i = np.nonzero(band)[0]
+            if len(i):
+                q = np.where((el[i] < 0)[:, None], p1[i], p[i]); h = .0004
+                g = np.stack([self.closed(q + np.eye(3)[k] * h) - self.closed(q - np.eye(3)[k] * h) for k in range(3)], 1)
+                g /= np.linalg.norm(g, axis=1, keepdims=True) + 1e-12
+                rad = np.stack([q[:, 0], np.zeros(len(q)), q[:, 2] - (self.z_c - .010)], 1)
+                rad /= np.linalg.norm(rad, axis=1, keepdims=True) + 1e-12
+                band[i] = (g * rad).sum(1) > .35
+            L = np.where(band, np.minimum(L, .0020), L)
+        return L
 
     def jaw_kind(self, q, w, low):
         """털·빛깔을 '턱'으로 칠할 점: 입술 선 앞의 아래 갈래"""
@@ -939,6 +959,69 @@ def eye_lmax(q, eye, R, fine=.0016, rad=1.2):
     """눈꺼풀 둘레만 잘게 나눌 변 길이 (구멍 가장자리가 톱니 없이 둥글게)"""
     de = np.minimum(np.linalg.norm(q - np.array([eye[0], eye[1], eye[2]]), axis=1), np.linalg.norm(q - np.array([-eye[0], eye[1], eye[2]]), axis=1))
     return np.where(de < R * rad, fine, 1.0)
+
+
+# ---------------- 0.14.42 입 둘레 짙은 빛 (형선님 12/23 391 기기: '입 모양은 괜찮아졌는데 컬러 때문에 안 보여 — 사진을 보면 입 자체는 약간 어둡고
+# 입에서 바깥으로 살짝 그라데이션이 있어 구분이 됨') ----------------
+LIP_BANDS = (.0011, .0024, .0040)          # 입술 선(·인중)에서 거리: 이 안이면 1 · 2 · 3 단계
+LIP_AMT = (.88, .62, .30)                  # 단계마다 입술 빛 쪽으로 섞는 양 (가장 짙은 1 단계가 입술 선, 바깥으로 옅어짐)
+
+
+def lip_dist(M, P, top=None):
+    """입술 선(八)과 인중(코 밑 ~ 입술 가운데 세로 줄)까지 거리 (다문 자리 P). 입꼬리 밖(볼 쪽)으로는 빨리 멀어져 입꼬리에서 흐려짐"""
+    e = np.abs(P[:, 1] - M.ylip(P[:, 0], P[:, 2]))
+    d = e + np.maximum(M.out(P) + .0008, 0) * 1.6
+    if top is not None:
+        yc = M.ylip(np.zeros(len(P)), P[:, 2])
+        ph = np.abs(P[:, 0]) * 2.2 + np.maximum(P[:, 1] - top, 0) * 2 + np.maximum(yc - P[:, 1], 0) * 2
+        front = P[:, 2] > M.z_c + .55 * (M.z_f - M.z_c)              # 주둥이 앞면만 (y·|x| 조건과 함께 — 입 안은 구역에서 뺌)
+        d = np.minimum(d, np.where(front, ph, 1.))
+    return d
+
+
+def lip_amount(M, P, top=None):
+    """빛깔 그림(샴·벵갈)용: 입술 선에서 바깥으로 이어지는 섞는 양 (0 ~ LIP_AMT[0])"""
+    top = M.top if top is None else top
+    d = lip_dist(M, P, top)
+    return np.interp(d, [0, LIP_BANDS[0] * .5, LIP_BANDS[1], LIP_BANDS[2] * 1.15], [LIP_AMT[0], LIP_AMT[0], LIP_AMT[1] * .9, 0])
+
+
+def lip_zones(M, v, t, z, mouth_z, top=None, skip=None):
+    top = M.top if top is None else top
+    """삼각형 구역 z (다문 자리 v) → 입 둘레 삼각형을 새 구역으로 옮김. 새 구역 = mouth_z + 1 부터, (본래 구역, 단계)마다 하나.
+    → (새 z, [[새 구역, 본래 구역, 섞는 양], ...]). skip: 옮기지 않을 삼각형 (귀 등)"""
+    c = v[t].mean(1)
+    d = lip_dist(M, c, top)
+    nt_ = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]]); nt_ /= np.linalg.norm(nt_, axis=1, keepdims=True) + 1e-12
+    rad = np.stack([c[:, 0], np.zeros(len(c)), c[:, 2] - (M.z_c - .010)], 1); rad /= np.linalg.norm(rad, axis=1, keepdims=True) + 1e-12
+    d = np.where((nt_ * rad).sum(1) > .2, d, 1.)                       # 겉을 보는 삼각형만 (입술 틈 안쪽 벽은 그대로)
+    b = np.select([d < LIP_BANDS[0], d < LIP_BANDS[1], d < LIP_BANDS[2]], [1, 2, 3], 0)
+    b = np.where(z == mouth_z, 0, b)
+    if skip is not None: b = np.where(skip, 0, b)
+    z = z.copy(); shade = []; nxt = mouth_z + 1
+    for k in (1, 2, 3):
+        s = (b == k)
+        if not s.any(): continue
+        # 단계마다 본래 구역은 많은 것 셋까지만 (구역 하나 = 털 겹마다 재질 하나 — 닥스훈트처럼 빛깔 단계가 많은 몸에서 구역이 수십 개로 늘지 않게).
+        # 나머지는 번호가 가장 가까운 것으로 (빛깔 사다리 차례라 가까운 빛)
+        cnt = np.bincount(z[s]); top = np.argsort(-cnt)[:3]; top = top[cnt[top] > 0]
+        base_of = top[np.argmin(np.abs(z[s][:, None] - top[None, :]), 1)]
+        idx = np.nonzero(s)[0]
+        for base in top:
+            sel = idx[base_of == base]
+            z[sel] = nxt; shade.append([int(nxt), int(base), float(LIP_AMT[k - 1])]); nxt += 1
+    return z, shade
+
+
+
+def whisker_pad(f, c, d=(.55, .05, .83), ln=.058, rgb=(.95, .94, .90)):
+    """0.14.42 수염 (몸 파일 "whiskers"): 왼쪽 수염 패드 가운데 c 에서 d 쪽으로 몸 겉까지 간 점(0.4mm 안) — 앱 DogSkin.whiskerLines 가 이 점에서 세 줄 × 네 가닥"""
+    c = np.asarray(c, float); d = np.asarray(d, float); d /= np.linalg.norm(d)
+    t = np.linspace(0, .03, 601); P = c + np.outer(t, d)
+    v = f(P); k = np.nonzero(v > 0)[0]
+    t0 = t[k[0]] if len(k) else 0.
+    p = c + d * (t0 - .0004)
+    return {"pad": [round(float(x), 5) for x in p], "len": ln, "rgb": list(rgb)}
 
 
 if __name__ == "__main__":

@@ -182,6 +182,16 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
                     alb[o:o + zones[z]] = np.array(ZC[z]) * fct; o += zones[z]
             else:
                 alb[:] = [0.80 + 0.20 * t, 0.75 + 0.24 * t, 0.70 + 0.27 * t]
+            if J.get('zoneShade') and zones:                     # 0.14.42 입 둘레 구역: 본래 구역 빛깔을 입술 빛 쪽으로 (앱 DogSkin.mats 와 같은 식)
+                starts = np.concatenate([[0], np.cumsum(zones)]).astype(int)
+                lipc = np.array(J.get('lipRGB', [.12, .09, .08]))
+                for zz, bz, am in J['zoneShade']:
+                    if zz >= len(zones) or zones[zz] == 0: continue
+                    if J.get('cat') and 'zcol' not in J: bc = np.array(cat_color(t, bz, J.get('dark', 0)))
+                    elif J.get('cocker') and 'zcol' not in J: bc = np.array([[.94, .80, .58], [.90, .70, .44], [.82, .52, .25]][bz]) * (0.82 + 0.18 * t)
+                    elif 'zcol' in J: bc = np.array(J['zcol'][bz][k])
+                    else: bc = np.array([0.80 + 0.20 * t, 0.75 + 0.24 * t, 0.70 + 0.27 * t])
+                    alb[starts[zz]:starts[zz + 1]] = bc + (lipc - bc) * am
             mz = J.get('mouthZone')
             if mz is not None and zones and mz < len(zones):            # 0.14.40 입 안 살빛 (앱 DogSkin 과 같은 빛, 털 없음)
                 o = int(sum(zones[:mz])); alb[o:o + zones[mz]] = [-0.80, -0.50, -0.52]
@@ -222,6 +232,11 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
         else:
             nd = J.get('noseDims') or [.0125, .0095, .0085]       # 0.14.18: 몸 파일 noseS (앱과 같은 코 크기)
             parts.append((*_sphere(np.array(J['nose']) * g, 1, (nd[0] * ns, nd[1] * ns, nd[2] * ns)), [.06, .055, .055]))
+        if J.get('whisk'):                     # 0.14.42 수염 (머리 뼈를 따라 — preview 가 머리 돌림·자리를 넘김)
+            wp, wn, wt = whisker_mesh(J['whisk']['pad'], J['whisk']['len'])
+            Rh = np.array(J['whisk']['R']); Th = np.array(J['whisk']['T']); Sh = np.array(J['whisk']['S']); Hr = np.array(J['whisk']['hr'])
+            pw = (Th + ((wp - Hr) * Sh) @ Rh.T) * g; nw = wn @ Rh.T
+            parts.append((pw, nw, wt, J['whisk']['rgb']))
         for c0, rr, M0, col in J.get('mouthParts', []):
             p0, n0, tr0 = _sphere([0, 0, 0], 1, rr)
             M0 = np.array(M0)
@@ -244,6 +259,40 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
     else:
         Image.fromarray((rgb * 255).astype(np.uint8)).resize((w, h), Image.LANCZOS).save(out)
     return out
+
+
+def whisker_lines(pad, ln, s):
+    """0.14.42 수염 선 — 앱 DogSkin.whiskerLines 와 같은 식"""
+    el = [.35, .08, -.22]; rowY = [.0021, 0, -.0021]; rowL = [.85, 1.0, .9]
+    out = []
+    for r in range(3):
+        for c in range(4):
+            az = .85 + .4 * c / 3
+            root = np.array([s * pad[0] - s * .0007 * c, pad[1] + rowY[r], pad[2] + .0030 - .0020 * c])
+            d = np.array([s * np.sin(az) * np.cos(el[r]), np.sin(el[r]), np.cos(az) * np.cos(el[r])])
+            L = ln * rowL[r] * (1 - .05 * c)
+            t = np.linspace(0, 1, 7)[:, None]
+            out.append(root + d * (L * t) + np.array([0, -.26, -.08]) * L * t * t)
+    return out
+
+
+def whisker_mesh(pad, ln):
+    P = []; N = []; T = []
+    for s in (1, -1):
+        for line in whisker_lines(pad, ln, s):
+            b = len(P)
+            for k, p in enumerate(line):
+                tg = line[min(k + 1, 6)] - line[max(k - 1, 0)]; tg /= np.linalg.norm(tg)
+                u = np.cross(tg, [0, 1, 0]); u /= np.linalg.norm(u); v = np.cross(tg, u)
+                rad = .00020 * (1 - k / 6) + .00004
+                for a in range(3):
+                    n = u * np.cos(a * 2 * np.pi / 3) + v * np.sin(a * 2 * np.pi / 3)
+                    P.append(p + n * rad); N.append(n)
+            for k in range(6):
+                for a in range(3):
+                    a0 = b + k * 3 + a; a1 = b + k * 3 + (a + 1) % 3
+                    T += [[a0, a0 + 3, a1], [a1, a0 + 3, a1 + 3], [a1, a0 + 3, a0], [a1 + 3, a0 + 3, a1]]
+    return np.array(P), np.array(N), np.array(T, dtype=np.int64)
 
 
 def patch():

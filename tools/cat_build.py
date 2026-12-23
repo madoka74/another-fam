@@ -251,6 +251,7 @@ def main():
     CARVE = True
     print('눈 가운데', np.round(EYE, 4))
     M = DB.Mouth(sdf_body, sdf_jaw, MOUTH, LIP, REST[IDX["jaw"]])      # 0.14.40 한 그물 입 (볼이 늘어나고 입술이 둥근)
+    M.top = NOSE[1] - .0043 * .3                                   # 0.14.42 인중 위 끝 (코 밑) — 입 둘레 짙은 빛 띠
     y_lip, z_c, z_f, dep, wid = MOUTH
     parts = [("body", M.f_open, (-.105, -.005, -.290), (.105, .275, .200), 6400, None),
              ("earL", sdf_ear(1), (.010, .225, .100), (.075, .290, .150), 260, ["earL", "head"]),
@@ -285,7 +286,9 @@ def main():
         ac = DB.by_kind(accent, v, n, kind, jk)[t].mean(1) + rng.normal(0, .12, len(t))
         z = np.where(ac > .5, 4, z)
         if jk is not None: z = np.where(jk[t].mean(1) > .5, 0, z)
-        if name == "body": z = np.where(DB.mouth_tris(M, v, t), NZ, z)         # 0.14.40 입 안 살빛 구역
+        if name == "body":
+            z = np.where(DB.mouth_tris(M, v, t), NZ, z)         # 0.14.40 입 안 살빛 구역
+            z, shade = DB.lip_zones(M, v, t, z, NZ)     # 0.14.42 입 둘레 짙은 빛 (구역 NZ+1~)
         V.append(v[src]); Nn.append(n[src]); UV.append(uv + pi * .37); T.append(t2 + off); TZ.append(z)
         BI.append(bi[src]); BW.append(bw[src]); FL.append(L[src]); LG.append(lg[src]); CB.append(cb[src]); PT.append(np.full(len(src), pi))
         off += len(src)
@@ -295,15 +298,17 @@ def main():
     # 삼각형을 구역 차례로 (앱은 구역마다 한 덩어리로 칠함)
     order = np.argsort(TZ, kind='stable')
     T = T[order]; TZ = TZ[order]
-    zones = np.bincount(TZ, minlength=NZ + 1).tolist()
+    zones = np.bincount(TZ, minlength=NZ + 1 + len(shade)).tolist()
     nv, nt = len(V), len(T)
     meta = {"v": 1, "kind": "cat", "nv": nv, "nt": nt,
             "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE), "eyeR": EYE_R, "nose": list(NOSE), "eyeShape": list(EYE_SHAPE), "eyeTilt": 0.,
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
-            "noseS": [.0058, .0039, .0031], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "mouthZone": NZ,
+            "noseS": [.0064, .0043, .0034],          # 0.14.42 형선님 '코를 조금만 크게' (391 .0058 — 그 전 .0068)
+            "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "mouthZone": NZ,
             **bag,
-            "fur": "cat_fur"}
+            "fur": "cat_fur", "zoneShade": shade, "lipRGB": [.50, .33, .35],
+            "whiskers": DB.whisker_pad(M.closed, (.0055, .1985, .1720), ln=.052)}      # 0.14.42 흰 수염 (고양이 세 종 — 사진 IMG_4216 에도 긴 흰 수염)
     js = json.dumps(meta).encode()
     js += b' ' * ((4 - len(js) % 4) % 4)
     with open(os.path.join(OUT, 'cat.bin'), 'wb') as f:

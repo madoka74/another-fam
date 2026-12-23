@@ -211,6 +211,7 @@ def main():
     CARVE = True
     print('눈 가운데', np.round(EYE_S, 4))
     M = DB.Mouth(sdf_body, sdf_jaw, MOUTH, LIP, REST[IDX["jaw"]])      # 0.14.40 한 그물 입 (볼이 늘어나고 입술이 둥근)
+    M.top = NOSE_S[1] - .0079 * .3                                   # 0.14.42 인중 위 끝 (코 밑) — 입 둘레 짙은 빛 띠
     y_lip, z_c, z_f, dep, wid = MOUTH
     parts = [("body", M.f_open, (-.09, -.005, -.235), (.09, .31, .24), 6000, None),
              ("earL", sdf_ear(1), (.025, .125, .085), (.075, .275, .180), 360, ["earL", "head"]),
@@ -252,7 +253,9 @@ def main():
         tt = zt[t].mean(1) + rng.normal(0, .18, len(t))
         z = np.clip(np.round(tt), 0, NZ - 1).astype(int)
         if jk is not None: z = np.where(jk[t].mean(1) > .5, 0, z)
-        if name == "body": z = np.where(DB.mouth_tris(M, v, t), NZ, z)         # 0.14.40 입 안 살빛 구역
+        if name == "body":
+            z = np.where(DB.mouth_tris(M, v, t), NZ, z)         # 0.14.40 입 안 살빛 구역
+            z, shade = DB.lip_zones(M, v, t, z, NZ)     # 0.14.42 입 둘레 짙은 빛 (구역 NZ+1~)
         V.append(v[src]); Nn.append(n[src]); UV.append(uv + pi * .37); T.append(t2 + off); TZ.append(z)
         BI.append(bi[src]); BW.append(bw[src]); FL.append(L[src]); LG.append(lg[src]); CB.append(cb[src]); PT.append(np.full(len(src), pi))
         off += len(src)
@@ -261,13 +264,13 @@ def main():
     BI = np.concatenate(BI); BW = np.concatenate(BW); FL = np.concatenate(FL); LG = np.concatenate(LG); CB = np.concatenate(CB); PT = np.concatenate(PT)
     order = np.argsort(TZ, kind='stable')
     T = T[order]; TZ = TZ[order]
-    zones = np.bincount(TZ, minlength=NZ + 1).tolist()
+    zones = np.bincount(TZ, minlength=NZ + 1 + len(shade)).tolist()
     nv, nt = len(V), len(T)
     meta = {"v": 1, "kind": "dog", "look": "cocker", "nv": nv, "nt": nt,
             "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE_S), "nose": list(NOSE_S),
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
-            "noseS": [.0102, .0079, .0071], "eyeR": EYE_RA, "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "mouthZone": NZ, "fur": "cocker_fur", **bag}
+            "noseS": [.0102, .0079, .0071], "eyeR": EYE_RA, "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "mouthZone": NZ, "fur": "cocker_fur", **bag, "zoneShade": shade, "lipRGB": [.22, .13, .09]}
     js = json.dumps(meta).encode()
     js += b' ' * ((4 - len(js) % 4) % 4)
     with open(os.path.join(OUT, 'cocker.bin'), 'wb') as f:

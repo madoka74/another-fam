@@ -55,18 +55,24 @@ def unhead(p):
 
 def sdf_head(p):
     """길고 코끝으로 가늘어지는 머리: 둥근 머리뼈 + 낮고 완만한 이마 턱 + 머리 길이 절반쯤의 주둥이 + 윗입술"""
-    d = sd_ell(p, (0, .192, .120), (.0240, .0230, .031))                          # 머리뼈
-    d = smin(d, sd_ell(p, (0, .189, .146), (.0200, .0170, .020)), .011)           # 눈 둘레·이마 (낮은 스톱)
-    d = smin(d, sd_cone(p, (0, .183, .150), (0, .176, .2075), .0165, .0085), .011)   # 주둥이 (코끝으로 가늘어짐)
+    # 0.14.42 (형선님 12/23 391 사진 첨부7: '다른 팸들처럼 얼굴이 앞(아래)쪽이 좁아져야, 눈 사이가 너무 멀고 옆에 있음'): 머리뼈 아래를 좁히고
+    # 눈 둘레를 앞을 보는 면으로 — 정면에서 둥근 머리 위에서 주둥이로 V 꼴로 좁아짐, 눈은 그 앞면에서 앞을 봄
+    d = sd_ell(p, (0, .1950, .118), (.0222, .0210, .031))                         # 머리뼈 (아래를 좁게 — 전 반폭 2.4cm 가 y .169 까지)
+    d = smin(d, sd_ell(p, (0, .1895, .1455), (.0195, .0150, .0175)), .012)        # 눈 둘레 — 앞을 보는 면 (낮은 스톱)
+    d = smin(d, sd_cone(p, (0, .183, .150), (0, .176, .2075), .0150, .0080), .011)   # 주둥이 (코끝으로 가늘어짐)
     for s in (1, -1):
-        d = smin(d, sd_ell(p, (s * .0082, .1710, .185), (.0090, .0085, .0190)), .006)  # 윗입술
+        d = smin(d, sd_ell(p, (s * .0072, .1715, .185), (.0080, .0080, .0190)), .006)  # 윗입술 (좁게)
     return d
+
+
+CARVE = False
 
 
 def sdf_body(p):
     d = sdf_core(p)
     d = smin(d, sd_cone(p, (0, .118, .080), (0, .176, .116), .029, .020), .018)  # 목 (근육진, 비스듬히 세움)
     d = smin(d, sdf_head(p), .010)
+    if CARVE: d = DB.eye_carve(p, d, EYE, EYE_R, (1, 1, 1), 0., k=.86, yaw=0., base=(.86, .86, .86), zshift=0.)   # 0.14.42 눈꺼풀 사이로 눈알이 다 보이게 (말티즈와 같은 식)
     for s in (1, -1):
         # 앞다리: 가슴을 감싸는 짧고 굵은 위팔(팔꿈치는 몸에 붙음) → 짧은 아래팔 → 크고 살짝 바깥을 보는 발
         d = smin(d, sd_cone(p, (s * .027, .100, .084), (s * .030, .061, .071), .0200, .0160), .016)
@@ -104,9 +110,21 @@ def sdf_jaw(p):
 
 def sdf_ear(s):
     """길고 넓적한 귀 — 눈높이 뒤, 머리 위쪽 뒤편에 붙어 뺨을 덮고 턱선 아래까지, 끝은 둥글게"""
+    # 0.14.42 (형선님 12/23 391 '귀가 자연스럽게 접혀 살짝 앞쪽으로 떨어져야 하는데, 위로 올라갔다가 아래로 떨어지네'): 귀 판 위끝이 뿌리보다
+    # 높이 솟아(앞에서 머리 옆에 혹처럼) 보였음 → 판 위끝을 뿌리 높이 아래로 내리고, 뿌리에서 바깥·아래로 접혀 넘어가는 접힌 살을 두고,
+    # 판은 아래로 갈수록 앞으로 (18°) — 사진처럼 뺨을 감싸며 앞쪽으로 늘어짐
+    # 판 면은 옆을 똑바로 보지 않고 앞·바깥을 봄(뒤 가장자리가 바깥으로 .45 rad) — 사진처럼 앞에서 귀의 넓은 면이 보이고 얼굴을 감쌈
+    ca, sa = np.cos(-.30), np.sin(-.30)
+    ya = .45
+    xa = np.array([np.cos(ya), 0, s * np.sin(ya)]); za = np.array([-s * np.sin(ya), 0, np.cos(ya)])
     def f(p):
-        d = sd_ell(p, (s * .0330, .1690, .1210), (.0046, .0365, .0225))         # 넓은 귀 (뺨에 붙어 늘어짐)
-        d = smin(d, sd_ell(p, (s * .0270, .1980, .1140), (.0080, .0090, .0160)), .008)   # 귀 뿌리 (머리 위 옆, 눈 뒤)
+        c = np.array([s * .0350, .1650, .1205])
+        r = p - c
+        q = np.stack([r @ xa, r[:, 1], r @ za], 1)
+        q = np.stack([q[:, 0], ca * q[:, 1] - sa * q[:, 2], sa * q[:, 1] + ca * q[:, 2]], 1)   # 판 가로축으로 돌림: 아래가 앞으로
+        d = sd_ell(q, (0, 0, 0), (.0046, .0340, .0235))                           # 넓은 귀 판 (뺨에 붙어 늘어짐)
+        d = smin(d, sd_ell(p, (s * .0285, .1930, .1180), (.0068, .0075, .0150)), .009)   # 접힌 곳 (뿌리에서 바깥·아래로 넘어감)
+        d = smin(d, sd_ell(p, (s * .0245, .1975, .1140), (.0070, .0080, .0150)), .008)   # 귀 뿌리 (머리 위 옆, 눈 뒤)
         return d
     return f
 
@@ -267,11 +285,16 @@ def main():
     # 0.14.22: 몸 상자 위를 .220 → .250 — 0.14.18 에 머리를 2.8cm 들어 올리며 머리뼈 꼭대기(약 .235)가 상자 밖으로 나가
     # 마칭큐브가 머리 위를 평평하게 잘라 구멍이 났음 (형선님 '머리 안이 비어 보임'). 검사: ios/Spec MeshTests (모든 종 그물 닫힘)
     # 0.14.28: 상자 뒤를 −.270 → −.335 (꼬리가 몸길이의 2/3로 길어짐 — 상자가 꼬리를 자르면 그물에 구멍, MeshTests 가 잡음)
+    global EYE, CARVE
+    EYE = (EYE[0], EYE[1], DB.eye_z_at(sdf_body, EYE[0], EYE[1], EYE_R, 1., base_z=.86 / .6, gap=.0012, zshift=0.))
+    CARVE = True
+    print('눈 가운데', np.round(EYE, 4))
     M = DB.Mouth(sdf_body, sdf_jaw, MOUTH, LIP, REST[IDX["jaw"]])      # 0.14.40 한 그물 입 (볼이 늘어나고 입술이 둥근)
+    M.top = NOSE[1] - .0056 * .3                                   # 0.14.42 인중 위 끝 (코 밑) — 입 둘레 짙은 빛 띠
     y_lip, z_c, z_f, dep, wid = MOUTH
     parts = [("body", M.f_open, (-.080, -.004, -.335), (.080, .250, .232), 8400, None),
-             ("earL", sdf_ear(1), (.014, .124, .088), (.050, .222, .154), 340, ["earL", "head"]),
-             ("earR", sdf_ear(-1), (-.050, .124, .088), (-.014, .222, .154), 340, ["earR", "head"])]
+             ("earL", sdf_ear(1), (.010, .118, .080), (.062, .222, .172), 340, ["earL", "head"]),
+             ("earR", sdf_ear(-1), (-.062, .118, .080), (-.010, .222, .172), 340, ["earR", "head"])]
     V = []; Nn = []; UV = []; T = []; BI = []; BW = []; FL = []; LG = []; CB = []; PT = []; TZ = []
     off = 0
     tails = [IDX[k] for k in ("tail1", "tail2", "tail3", "tail4")]
@@ -279,7 +302,7 @@ def main():
         v, n, t = mesh_of(f, lo, hi, target)
         jk = None
         if name == "body":
-            v, n, t = DB.refine(f, v, t, M.lmax)                       # 입술 둘레만 잘게 (둥근 입술이 보이게)
+            v, n, t = DB.refine(f, v, t, lambda q: np.minimum(M.lmax(q), DB.eye_lmax(q, EYE, EYE_R, .0020)))   # 입술 둘레·눈꺼풀만 잘게
             v, n, w_jaw, low = M.close(v, t)                           # 벌린 모습 → 다문 자리
             jk = M.jaw_kind(v, w_jaw, low)
         src, uv, t2 = box_uv(v, n, t)
@@ -312,7 +335,9 @@ def main():
             bag = DB.mouth_fit(DB.mouth_bag2(M, v, w_jaw, low), M.closed)
         tt = np.clip(DB.by_kind(tan, v, n, kind, jk)[t].mean(1), 0, 1) * (NLEV - 1)
         z = np.minimum(NLEV - 1, np.floor(tt + rng.random(len(t))).astype(int))
-        if name == "body": z = np.where(DB.mouth_tris(M, v, t), NZ, z)         # 0.14.40 입 안 살빛 구역
+        if name == "body":
+            z = np.where(DB.mouth_tris(M, v, t), NZ, z)         # 0.14.40 입 안 살빛 구역
+            z, shade = DB.lip_zones(M, v, t, z, NZ)     # 0.14.42 입 둘레 짙은 빛 (구역 NZ+1~)
         V.append(v[src]); Nn.append(n[src]); UV.append(uv + pi * .37); T.append(t2 + off); TZ.append(z)
         BI.append(bi[src]); BW.append(bw[src]); FL.append(L[src]); LG.append(lg[src]); CB.append(cb[src]); PT.append(np.full(len(src), pi))
         off += len(src)
@@ -321,7 +346,7 @@ def main():
     BI = np.concatenate(BI); BW = np.concatenate(BW); FL = np.concatenate(FL); LG = np.concatenate(LG); CB = np.concatenate(CB); PT = np.concatenate(PT)
     order = np.argsort(TZ, kind='stable')
     T = T[order]; TZ = TZ[order]
-    zones = np.bincount(TZ, minlength=NZ + 1).tolist()
+    zones = np.bincount(TZ, minlength=NZ + 1 + len(shade)).tolist()
     nv, nt = len(V), len(T)
     meta = {"v": 1, "kind": "dog", "look": "dachshund", "nv": nv, "nt": nt,
             "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
@@ -333,7 +358,9 @@ def main():
             **bag,
             "fur": "dachshund_fur",
             # 빛깔 값 (0.14.16 DogPaint — 앱이 있으면 씀): 구역 빛깔(새끼도 같은 블랙 앤 탄), 털 뿌리 그늘
-            "zoneRGB": [list(c) for c in ZONE_RGB] + [list(DB.MOUTH_RGB)], "zoneRGBYoung": [list(c) for c in ZONE_RGB] + [list(DB.MOUTH_RGB)], "rootK": .85,
+            "zoneRGB": [list(c) for c in ZONE_RGB] + [list(DB.MOUTH_RGB)] + [list(ZONE_RGB[b]) for _, b, _ in shade],
+            "zoneRGBYoung": [list(c) for c in ZONE_RGB] + [list(DB.MOUTH_RGB)] + [list(ZONE_RGB[b]) for _, b, _ in shade], "rootK": .85,
+            "zoneShade": shade, "lipRGB": [.09, .07, .06],      # 0.14.42 입 둘레 (구역 빛깔은 본래 구역 그대로, 앱이 입술 빛 쪽으로 섞음)
             "eyeRGB": [0.15, 0.080, 0.042],   # 짙은 밤색 눈 (사진 4·5: 검은 털 위에서도 갈색이 보임)
             # 0.14.28: 짧고 매끈한 털의 윤기 — 털 겉면을 덜 거칠게, 털 끝으로 갈수록 살짝 푸르스름한 빛 (형선님: 빛 받으면 푸르스름한 광택)
             "furRough": .58, "tipTint": [0.90, 0.97, 1.18]}

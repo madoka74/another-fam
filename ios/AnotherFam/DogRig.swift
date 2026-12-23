@@ -220,6 +220,13 @@ final class DogData: @unchecked Sendable {
     var paintTex: String? = nil
     /// 0.14.40 입 안 살빛 구역 (구역 번호, 없으면 -1): 털 없이 분홍 살빛 — 벌린 입 안(입천장·입바닥)이 털빛(짙은 갈색·흰색)으로 보였음
     var mouthZone = -1
+    /// 0.14.42 입 둘레 짙은 빛 (형선님 12/23 '사진은 입 자체가 약간 어둡고 바깥으로 살짝 그라데이션'): 입술 선·인중에 가까운 삼각형을 따로 둔 구역.
+    /// 구역 번호 → (본래 구역, lipRGB 로 섞는 양). 그 구역 빛깔을 본래 구역 재질 그대로 만든 뒤 lipRGB 쪽으로 섞음 (빛깔 그림이 있는 샴·벵갈은 그림에 그려 넣어 이 값이 없음)
+    var zoneShade: [Int: (base: Int, amt: Float)] = [:]
+    var lipRGB = SIMD3<Float>(0.12, 0.09, 0.08)
+    /// 0.14.42 수염 (형선님 12/23 '수염은 어딨어?'): 몸 파일 "whiskers" — 왼쪽 수염 패드 겉 한 점(쉬는 자세, 오른쪽은 x 반대)·가장 긴 수염 길이·빛깔.
+    /// 없으면 수염 없음. 모양은 DogSkin.whiskerLines (tools/softrender.py whisker_lines 와 같은 식)
+    var whisker: (pad: SIMD3<Float>, len: Float, rgb: SIMD3<Float>)? = nil
     /// 털 무늬 그림 이름 앞부분 (fur → fur_c.png·fur_h.png)
     let furTex: String
     let nv: Int, nt: Int
@@ -521,6 +528,14 @@ final class DogData: @unchecked Sendable {
         data.paint = paint
         if m["mouthLow"] != nil, m["mouthLowS"] != nil { data.mouthLow = (v3(m["mouthLow"]), v3(m["mouthLowS"])) }
         if let z = m["mouthZone"] as? NSNumber, z.intValue >= 0, z.intValue < zones.count, zones.count > 1 { data.mouthZone = z.intValue }
+        for e in (m["zoneShade"] as? [[NSNumber]]) ?? [] where e.count == 3 {
+            let z = e[0].intValue, b = e[1].intValue
+            if z >= 0, z < zones.count, b >= 0, b < zones.count, b != z, b != data.mouthZone { data.zoneShade[z] = (b, max(0, min(1, e[2].floatValue))) }
+        }
+        if m["lipRGB"] != nil { data.lipRGB = v3(m["lipRGB"]) }
+        if let w = m["whiskers"] as? [String: Any], w["pad"] != nil, let l = w["len"] as? NSNumber, l.floatValue > 0.005, l.floatValue < 0.15 {
+            data.whisker = (v3(w["pad"]), l.floatValue, w["rgb"] != nil ? v3(w["rgb"]) : SIMD3<Float>(0.95, 0.94, 0.90))
+        }
         // uv1: 삼각형 뒤 nv × 2 float (0.14.40). 옛 파일엔 없음
         let o1 = nv * 84 + nt * 12
         if (m["uv1"] as? NSNumber)?.intValue == 1, body.count >= o1 + nv * 8 {
