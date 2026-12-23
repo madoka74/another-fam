@@ -571,6 +571,13 @@ class Mouth:
         q = np.where(low[:, None], ql, qu)
         far = (np.abs(v[:, 0]) >= self.wid + .02) | (v[:, 2] <= self.z_c - self.Lc - .02) | (v[:, 1] <= self.y_lip - self.dep - .04) | (v[:, 1] >= self.y_lip + .03)
         q[far] = v[far]; w[far] = 0; low[far] = False
+        # 0.14.40c 입꼬리 조각 (페르시안 흰 조각): 입꼬리 바로 안쪽(입술 선 2~3mm 밑, 입꼬리 3mm 안)의 위 갈래 점이 다문 자리로 돌아온 뒤
+        # 다문 몸 겉보다 1~2mm 밖에 남아, 위 입술 밑면이 입꼬리에서 작은 턱(조각)처럼 튀어나왔음 — 털이 빠진 자리라 흰 살로 보임.
+        # 다문 몸 겉 밖에 남은 입술 둘레 점만 겉면으로 끌어당김 (몸 속 점·입꼬리 뒤 볼은 그대로)
+        if os.environ.get("CORNER_PROJ", "1") == "1":
+            o = self.out(q); e = q[:, 1] - self.ylip(q[:, 0], q[:, 2])
+            pr = (~far) & (self.closed(q) > .0003) & (o > -.008) & (o < .006) & (np.abs(e) < .008)
+            if pr.any(): q[pr] = project(self.closed, q[pr])
         w = self.smooth_corner(q, t, w)
         n = vertex_normals(q, t)
         return q, n, w, low
