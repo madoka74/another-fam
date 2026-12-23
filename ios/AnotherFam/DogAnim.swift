@@ -398,6 +398,7 @@ final class DogAnimator {
             }
             lift += (want - lift) * min(1, dt * 14)
         }
+        restPaws(&p, dt)
         D.tailRest(&p, growth, lift: lift)
         pose = p
         var job = SkinJob()
@@ -406,6 +407,28 @@ final class DogAnimator {
         job.lift = lift
         job.eyeOpen = Float(min(1, max(0, (age - 10) / 4)))
         return job
+    }
+
+    /// 0.14.40b 엎드린 발을 바닥에 (형선님 12/23 383 '닥스가 그냥 앉아/엎드려 있는데 앞뒤가 뜸'): 엎드림·쉬기·스플롯 동작은 다 큰 몸에 맞춰
+    /// 접은 발끝을 바닥 근처에 두는데, 어린 몸은 몸통이 다리보다 크게 자라 있어(아기 비율) 몸통을 바닥에 얹으면 접은 발이 바닥 위 1~2cm 에 떴음
+    /// (닥스 45일 앞발 1.7cm — 털이 짧아 그대로 보임). 엎드려 가만있을 때 바닥 위 4cm 안에 뜬 발은 다리를 펴 바닥에 닿게 (FootLock 두 마디 IK)
+    private var pawDrop = [Float](repeating: 0, count: 4)
+    private static let lyingPostures: Set<String> = ["down", "rest", "sploot"]
+    private func restPaws(_ p: inout Pose, _ dt: Float) {
+        let on = !airborne && !inTransition && DogAnimator.lyingPostures.contains(posture)
+        if !on && pawDrop.allSatisfy({ abs($0) < 1e-4 }) { return }
+        let (R, T, S) = D.fkAll(p, growth)
+        var offs = [SIMD3<Float>](repeating: .zero, count: 4), tips = offs
+        for (k, j) in J.paws.enumerated() {
+            let pw = T[j] + R[j] * ((k < 2 ? D.pawFront : D.pawHind) * S[j])
+            tips[k] = pw - T[j]
+            let h = pw.y + lift
+            let want: Float = on && h > 0.003 && h < 0.04 ? -(h - 0.001) : 0
+            pawDrop[k] += (want - pawDrop[k]) * min(1, dt * 6)
+            offs[k] = SIMD3<Float>(0, pawDrop[k], 0)
+        }
+        if offs.allSatisfy({ simd_length($0) < 1e-5 }) { return }
+        _ = FootLock.solve(&p.q, parent: D.parent, T: T, starts: [J.FL0, J.FR0, J.HL0, J.HR0], offs: offs, tips: tips)
     }
 
     /// 늘 얹는 것: 숨·깜빡임·꼬리·귀·바라보기·입·작은 흔들림
