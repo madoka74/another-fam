@@ -412,8 +412,18 @@ def seq(name, steps, **kw):
 STAND = S()
 SIT = S(dy=-.088, pitch=-.62, dz=.03, sp=(.10, 0, 0), ch=(.22, 0, 0), nk=(.14, 0, 0), hd=(.16, 0, 0), tail=(-.15, 0),
         HL=(.014, .012, .112, -1.3), HR=(.014, .012, .112, -1.3))
+# 0.14.40b 엎드림 다리 (형선님 12/23 '앞발이 계속 종이 접히듯'): 0.14.37 발 자리는 뒷발을 몸 밑 앞쪽(z .080)에 둬, 비절이 엉덩이 바로 밑으로 와
+# 넓적다리·정강이가 좁은 틈에 접히느라 무릎이 엉덩이보다 3cm 위로 솟았음(샴 — 종이를 접은 꼴), 앞발은 손목이 어깨 앞이라 팔꿈치가 바닥 밑(−0.3cm).
+# → 뒷발은 비절이 엉덩이 뒤 바닥에 닿고 발등이 앞으로 눕게(무릎이 엉덩이 아래·앞, 실제 엎드린 개·고양이), 정강이가 긴 고양이는 조금 더 뒤로.
+#   앞발은 손목을 어깨 밑 가까이 — 위팔이 뒤로 누워 팔꿈치가 몸 옆 바닥 위, 아래팔이 바닥을 따라 앞으로
+_HZ = float(os.environ.get("HZ", ".045" if CAT else ".058")); _FZ = float(os.environ.get("FZ", ".030")); _HP = float(os.environ.get("HP", "-1.4"))
 DOWN = S(dy=-.101, pitch=-.03, nk=(-.25, 0, 0), hd=(.22, 0, 0), tail=(-.25, -.1),
-         FL=(.004, .012, .042, -1.45), FR=(.004, .012, .042, -1.45), HL=(.026, .014, .080, -1.3), HR=(.026, .014, .080, -1.3))
+         FL=(.004, .012, _FZ, -1.45), FR=(.004, .012, _FZ, -1.45), HL=(.026, .014, _HZ, _HP), HR=(.026, .014, _HZ, _HP))
+# 굴러 넘어가는 중간 자세(엎드림에서 옆으로·웅크리기·구르기·몸 핥기)는 0.14.37 발 자리 그대로 — 몸을 굴린 채 새 발 자리(발등을 바닥에 눕힘)를 쓰면
+# 발목·손목이 117~160° 비틀렸음(검사 한도 90°, AnimTwistTests). 가만히 엎드린 자세만 새 자리
+LEGS37 = dict(FL=(.004, .012, .042, -1.45), FR=(.004, .012, .042, -1.45), HL=(.026, .014, .080, -1.3), HR=(.026, .014, .080, -1.3))
+def DOWNR(**kw):
+    return S(DOWN, **dict(LEGS37, **kw))
 # 코카(0.13.9): 다리가 말티즈보다 굵어(반지름 ~3.5cm) 같은 높이로 엎드리면 접은 팔꿈치 겉이 바닥 밑 4.4cm까지 들어가 납작하게 눌렸음
 # → 몸을 1.3cm(몸 단위) 덜 내림: 가슴은 바닥에 닿고(−0.4cm) 팔꿈치는 2~3cm만 눌림 (말티즈 2cm와 비슷)
 if COCKER: DOWN = S(DOWN, dy=-.088)
@@ -454,6 +464,9 @@ NEWBORN = S(DOWN, dy=-.10, nk=(.3, 0, 0), hd=(.25, 0, 0), lid=1, wag=0, tail=(-.
 if CAT:
     # 고양이 앉기: 앞다리는 곧게, 꼬리는 몸 옆으로 둘러 바닥에 (앉은 채 꼬리를 뒤로 내리면 바닥을 뚫음)
     SIT = S(SIT, raw=1, nk=(.10, 0, 0), hd=(.10, 0, 0), tail=(-.7, .2), tailY=-1.6)
+    # 0.14.40b (형선님 12/23 '뒷다리 구부렸을 때'): 정강이가 긴 고양이는 개 앉기 발 자리(z .112)면 비절이 엉덩이보다 2cm 앞에 와
+    # 무릎이 엉덩이보다 높이 솟고 발등·정강이가 ㄹ 꼴로 꺾여 보였음(샴) → 비절이 엉덩이 밑 바닥에, 무릎이 엉덩이 아래 앞으로 (실제 앉은 고양이)
+    SIT = S(SIT, HL=(.014, .012, float(os.environ.get("SZ", ".090")), -1.35), HR=(.014, .012, float(os.environ.get("SZ", ".090")), -1.35))
     BEG = S(BEG, raw=1, tail=(-.7, .2), tailY=-1.6)
     # 엎드리기·쉬기: 꼬리를 몸 왼쪽 바닥에 둘러 놓음 (오른쪽으로 눕는 옆으로 눕기·웅크리기와 같은 쪽이라 굴러도 꼬리가 몸 밑에 깔리지 않음)
     DOWN = S(DOWN, raw=1, tail=(-.4, .5), tailY=-1.7)
@@ -572,10 +585,10 @@ SM2 = sploot_mid(.75, _dl, SPLOOT["HL"], (0., .18, -.01))
 # 0.13.75: 1.2초는 접고 펴는 게 너무 빨랐음 → 2초
 trans("down", "sploot", DOWN, SPLOOT, 2.0, [(.25, SM1), (.5, SMR), (.75, SM2)])
 trans("sploot", "down", SPLOOT, DOWN, 2.0, [(.25, SM2), (.5, SMR), (.75, SM1)])
-trans("down", "side", DOWN, SIDE, 1.0, [(.5, S(DOWN, roll=.7, dy=-.104, dx=-.01))], [(.75, "thump")])
-trans("side", "down", SIDE, DOWN, 1.0, [(.5, S(DOWN, roll=.7, dy=-.104, dx=-.01))])
-trans("down", "curl", DOWN, CURL, 1.4, [(.45, S(DOWN, roll=.7, dy=-.104, dx=-.01))])   # 0.13.36: 옆으로 눕기처럼 굴러 누운 뒤 말기
-trans("curl", "down", CURL, DOWN, 1.2, [(.55, S(DOWN, roll=.7, dy=-.104, dx=-.01))])
+trans("down", "side", DOWN, SIDE, 1.0, [(.5, DOWNR(roll=.7, dy=-.104, dx=-.01))], [(.75, "thump")])
+trans("side", "down", SIDE, DOWN, 1.0, [(.5, DOWNR(roll=.7, dy=-.104, dx=-.01))])
+trans("down", "curl", DOWN, CURL, 1.4, [(.45, DOWNR(roll=.7, dy=-.104, dx=-.01))])   # 0.13.36: 옆으로 눕기처럼 굴러 누운 뒤 말기
+trans("curl", "down", CURL, DOWN, 1.2, [(.55, DOWNR(roll=.7, dy=-.104, dx=-.01))])
 trans("side", "belly", SIDE, BELLY, .9, [(.5, S(BELLY, roll=2.2))])
 trans("belly", "side", BELLY, SIDE, .8, [(.5, S(SIDE, roll=2.2))])
 trans("sit", "beg", SIT, BEG, .6)
@@ -893,7 +906,7 @@ def spin(name, sgn):
 spin("spin_l", 1); spin("spin_r", -1)
 # 강아지 (3~7주): 비틀거림·넘어짐
 seq("wobble", [(0, S(dy=-.012, wag=.4)), (.5, S(dy=-.014, roll=.12, yaw=.08, FL=(.012, 0, 0, 0), HR=(.012, 0, 0, 0))), (.5, S(dy=-.012, roll=-.1, yaw=-.06, FR=(.014, 0, .01, 0))), (.5, S(dy=-.012, wag=.4))], loop=True, tag="pup")
-seq("tumble", [(0, S(dy=-.012)), (.25, S(dy=-.03, pitch=.3, roll=.15, FL=(.02, 0, -.02, 0), FR=(0, .01, .03, -.4))), (.3, S(DOWN, roll=.9, pitch=.2, dy=-.10, dx=-.02, FL=(.004, .012, .070, -1.45), FR=(.004, .012, .070, -1.45))), (.35, S(SIDE, roll=1.5)), (.5, S(SIDE)), (.5, S(DOWN, roll=.7, dy=-.104, dx=-.01)), (.3, DOWN), (.45, S(dy=-.012))], events=[(.5, "thump")], tag="pup")   # 0.13.39: 옆으로 누운 데서 바로 엎드리며(고양이) 들린 뒷발이 배 밑을 가로질러 배 속을 지나갔음 → 옆으로 눕기→엎드리기와 같은 길로 엎드렸다 일어섬
+seq("tumble", [(0, S(dy=-.012)), (.25, S(dy=-.03, pitch=.3, roll=.15, FL=(.02, 0, -.02, 0), FR=(0, .01, .03, -.4))), (.3, DOWNR(roll=.9, pitch=.2, dy=-.10, dx=-.02, FL=(.004, .012, .070, -1.45), FR=(.004, .012, .070, -1.45))), (.35, S(SIDE, roll=1.5)), (.5, S(SIDE)), (.5, DOWNR(roll=.7, dy=-.104, dx=-.01)), (.3, DOWN), (.45, S(dy=-.012))], events=[(.5, "thump")], tag="pup")   # 0.13.39: 옆으로 누운 데서 바로 엎드리며(고양이) 들린 뒷발이 배 밑을 가로질러 배 속을 지나갔음 → 옆으로 눕기→엎드리기와 같은 길로 엎드렸다 일어섬
 seq("plop", [(0, S(dy=-.012)), (.35, S(SIT, dy=-.08, roll=.1)), (.2, S(SIT, dy=-.092, roll=.14, nk=(.3, 0, 0))), (.6, S(SIT, roll=.12))], events=[(.5, "thump")], tag="pup")
 # 갓난 강아지 (0~2주): 눈 감고 꼬물거림
 hold("nb_squirm", NEWBORN, 2.4, mod=chain(osc("yaw", .12, .42), osc("hd", .35, .83, idx=1), osc("nk", .15, 1.25, idx=0), osc("roll", .06, .6, .3),
@@ -939,12 +952,12 @@ for nm, leg, sgn in (("paw_l", "FL", 1), ("paw_r", "FR", -1)):
     seq(nm, [(0, SIT), (.35, up), (1.2, S(up, hd=(.1, 0, 0))), (.35, SIT)], tag="trick")
     hi = S(BEG, roll=-sgn * .05, wag=.8, **{leg: ('a', -1.75, .35, .5, -.3)})
     seq("five_" + nm[-1], [(0, SIT), (.35, BEG), (.2, hi), (.5, hi), (.2, BEG), (.3, SIT)], events=[(.6, "pat")], tag="trick")
-hold("lean", S(SIT, roll=.2, dx=.015, nk=(.1, 0, .25), hd=(.1, 0, .2), lid=.5, wag=.5), 2.0, tag="pet")
+hold("lean", S(SIT, roll=.2, dx=.015, nk=(.1, 0, .25), hd=(.1, 0, .2), lid=.5, wag=.5, **(dict(HL=(.014, .012, .112, -1.3), HR=(.014, .012, .112, -1.3)) if CAT else {})), 2.0, tag="pet")   # 0.14.40b 몸을 기울인 앉기는 전 뒷발 자리 (비틀림)
 # ---------------- 엎드려·누워서 ----------------
 hold("chew", S(DOWN, nk=(.25, 0, 0), hd=(.4, 0, .25), FL=(-.012, .02, .085, -1.45), FR=(-.012, .02, .085, -1.45), wag=.3), 1.6, mod=chain(osc("jaw", .16, 2.5, .25), lambda s, t: dict(s, jaw=abs(s["jaw"])), osc("hd", .1, 1.25, idx=2), osc("hd", .04, 2.5, idx=0)),
      events=[(.0, "chew"), (.4, "chew"), (.8, "chew"), (1.2, "chew")], tag="act")
 hold("lick_paw", S(DOWN, nk=(.4, -.25, 0), hd=(.45, -.1, 0), FR=(-.01, .03, .075, -1.3), jaw=.1, wag=0), 1.2, mod=lambda s, t: dict(s, tongue=.5 + .5 * np.sin(2 * np.pi * t / .4), hd=(.45 + .08 * np.sin(2 * np.pi * t / .4), -.1, 0)), events=[(.1, "lick"), (.5, "lick"), (.9, "lick")], tag="act")
-seq("roll_over", [(0, DOWN), (.3, S(DOWN, roll=.9, dx=-.01)), (.25, S(SIDE)), (.3, S(BELLY, roll=3.14)), (.3, S(SIDE, roll=4.86, dx=.02)), (.25, S(DOWN, roll=5.5)), (.25, S(DOWN, roll=6.283))], events=[(.5, "thump")], tag="trick")
+seq("roll_over", [(0, DOWN), (.3, DOWNR(roll=.9, dx=-.01)), (.25, S(SIDE)), (.3, S(BELLY, roll=3.14)), (.3, S(SIDE, roll=4.86, dx=.02)), (.25, DOWNR(roll=5.5)), (.25, S(DOWN, roll=6.283))], events=[(.5, "thump")], tag="trick")
 hold("belly_wriggle", BELLY, 1.6, mod=chain(osc("sp", .22, 1.25, idx=1), osc("roll", .16, 1.25, .25), osc("hd", .12, 1.25, .5, idx=2),
      lambda s, t: dict(s, HL=('a', -.6 + .35 * np.sin(2 * np.pi * t / .8), .9, -.9, .9), HR=('a', -.45 + .35 * np.sin(2 * np.pi * t / .8 + 2), .7, -1.6, .8),
                        FL=('a', -1.15 + .2 * np.sin(2 * np.pi * t / .8 + 1), .25, 1.9, 1.3), jaw=.2, tongue=.4, wag=.8)), tag="act")
@@ -1046,7 +1059,7 @@ if CAT:
     seq("groom_face", [(0, SIT), (.45, lick_up), (1.2, lick_up), (.35, wipe_a), (.35, wipe_b), (.3, wipe_a), (.35, wipe_b), (.3, lick_up), (.8, lick_up), (.45, SIT)],
         mod=chain(lickmod(.45, 1.65), lickmod(3.15, 3.95)), events=[(.6, "lick"), (1.0, "lick"), (3.3, "lick")], tag="act")
     # 몸 핥기: 엎드려 고개를 뒤로 돌려 옆구리를 핥음
-    hold("groom_body", S(DOWN, roll=.25, FR=(.004, .012, .095, -1.45), sp=(.05, .35, 0), ch=(.05, .3, 0), nk=(.45, 1.0, .1), hd=(.5, .55, .35), lid=.75, jaw=.12, wag=0), 1.4,
+    hold("groom_body", DOWNR(roll=.25, FR=(.004, .012, .095, -1.45), sp=(.05, .35, 0), ch=(.05, .3, 0), nk=(.45, 1.0, .1), hd=(.5, .55, .35), lid=.75, jaw=.12, wag=0), 1.4,
          mod=lambda s, t: dict(s, tongue=.5 + .5 * np.sin(2 * np.pi * t / .35), nk=(.45 + .06 * np.sin(2 * np.pi * t / .7), 1.0, .1)), events=[(.1, "lick"), (.8, "lick")], tag="act")
     # 꾹꾹이: 선 채로 앞발을 번갈아 눌렀다 뗌 (눈은 반쯤 감고)
     hold("knead", S(dy=-.012, pitch=-.06, nk=(.05, 0, 0), hd=(.05, 0, 0), lid=.6, wag=.1, HL=(0, 0, .01, 0), HR=(0, 0, .01, 0)), 1.6,
