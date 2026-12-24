@@ -4,7 +4,7 @@ name: Screens
 on:
   workflow_dispatch:
     inputs:
-      shots: { description: '찍을 화면 (빈칸이면 전부): settings pet spaces space edit floor faces lids lidside lidages', default: '' }
+      shots: { description: '찍을 화면 (빈칸이면 전부): settings pet spaces space edit floor faces lid-<감은 정도>_<돌림>_<숙임>_<나이>_<늙음>', default: '' }
   push:
     branches: [main]
     paths: ['ios/AnotherFam/SettingsViews.swift', 'ios/AnotherFam/SpaceEditView.swift', 'ios/AnotherFam/ScreenDemo.swift']
@@ -67,9 +67,9 @@ jobs:
             xcrun simctl terminate "$UDID" com.blankishworks.another-fam 2>/dev/null || true
             sleep 2
             xcrun simctl launch --stdout="$RUNNER_TEMP/$n.out" --stderr="$RUNNER_TEMP/$n.err" "$UDID" com.blankishworks.another-fam -afScreens "$n"
-            # 0.14.46 얼굴 창(faces · lid*)은 몸 30개를 짓느라 25초엔 아직 빈 창(돌아가는 표시) — 다 지었다는 줄(FACEDEMO 다 지음)이 나올 때까지 3분까지 기다림
+            # 0.14.46 얼굴 창(faces · lid-…)은 몸을 짓느라 25초엔 아직 빈 창(돌아가는 표시) — 다 지었다는 줄(FACEDEMO 다 지음)이 나올 때까지 3분까지 기다림
             case "$n" in
-              faces|lid*) for k in $(seq 1 36); do sleep 5; grep -q "FACEDEMO 다 지음" "$RUNNER_TEMP/$n.out" 2>/dev/null && break; done; sleep 6 ;;
+              faces|lid-*) for k in $(seq 1 36); do sleep 5; cat "$RUNNER_TEMP/$n.out" "$RUNNER_TEMP/$n.err" 2>/dev/null | grep -q "FACEDEMO 다 지음" && break; done; sleep 8 ;;
               *) sleep 25 ;;
             esac
             xcrun simctl io "$UDID" screenshot "$OUT/$n.png" && echo "찍음 $n"

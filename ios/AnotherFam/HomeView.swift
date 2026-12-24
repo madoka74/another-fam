@@ -57,7 +57,7 @@ struct HomeView: View {
             model.session?.closeCard()
             model.wake()
             if ScreenDemo.opensEditor { ow(id: "spaceEdit", value: ScreenDemo.spaceId); dw(id: "main") }       // 0.14.38 화면 찍기만
-            if ["faces", "lids", "lidside", "lidages"].contains(ScreenDemo.name ?? "") { ow(id: "faces"); dw(id: "main") }                                 // 0.14.40 얼굴·입 화면 확인만
+            if ScreenDemo.name == "faces" || (ScreenDemo.name ?? "").hasPrefix("lid-") { ow(id: "faces"); dw(id: "main") }                                 // 0.14.40 얼굴·입 화면 확인만
         }
         .onDisappear { model.mainOpen = false }
         .task {
