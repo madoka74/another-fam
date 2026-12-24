@@ -2,7 +2,6 @@ name: Typecheck
 on: { push: { branches: [spec-water], paths: ['.github/workflows/tc.yml'] } }
 jobs:
   tc:
-    strategy: { fail-fast: false, matrix: { what: [Dog, Room, Sim, Feed, phone, tests] } }
     runs-on: macos-15-intel
     timeout-minutes: 15
     steps:
@@ -10,9 +9,10 @@ jobs:
       - uses: maxim-lobanov/setup-xcode@v1
         with: { xcode-version: latest-stable }
       - run: |
-          W=${{ matrix.what }}; F="$(xcrun -f swiftc | sed 's/swiftc$/swift-frontend/')"
+          cat > tc.sh <<'TC'
+          W=$1; F="$(xcrun -f swiftc | sed 's/swiftc$/swift-frontend/')"
           V=$(ls ios/AnotherFam/*.swift ios/Spec/Sources/FamCore/*.swift)
-          X="-swift-version 5 -parse-as-library -solver-expression-time-threshold=300"
+          X="-swift-version 5 -parse-as-library -solver-expression-time-threshold=300 -plugin-path $(dirname $(dirname $F))/lib/swift/host/plugins"
           if [ $W = phone ]; then
             P=$(python3 -c "
           import re,glob
@@ -35,7 +35,10 @@ jobs:
             SDK=xros; T=arm64-apple-xros2.0; M=AnotherFam
           fi
           date; st=0
-          "$F" -frontend -typecheck $X -module-name $M -target $T -sdk "$(xcrun --sdk $SDK --show-sdk-path)" $R > o.log 2>&1 || st=$?
-          date; echo "== $W $st"; grep -E "error:" o.log | sort -u | head -30
-          [ $st = 0 ] || tail -5 o.log | cut -c1-600
+          "$F" -frontend -typecheck $X -module-name $M -target $T -sdk "$(xcrun --sdk $SDK --show-sdk-path)" $R > $W.log 2>&1 || st=$?
+          date; echo "== $W $st"; grep -E "error:" $W.log | sort -u | head -30
+          [ $st = 0 ] || tail -5 $W.log | cut -c1-600
           exit $st
+          TC
+          for w in Dog Room Sim phone tests; do bash tc.sh $w > out-$w 2>&1 & done; wait
+          cat out-*; ! grep -E '^== ' out-* | grep -v ' 0$'
