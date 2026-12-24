@@ -1,0 +1,227 @@
+"""0.14.46 눈꺼풀 = 얼굴 피부 (형선님 12/24 398 기기 화면): 몸 만들기(*_build.py)·그림기(preview)·검사(lid_check.py)가 같이 씀.
+앱 DogSkin.swift 의 lidPos·lidDome·eyeFront 와 같은 식 — 고치면 둘 다"""
+import numpy as np
+
+
+def ss(x, a, b):
+    t = np.clip((np.asarray(x, float) - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+# ───────────────────────── 0.14.46 눈꺼풀 = 얼굴 피부 (형선님 12/24 398 기기 화면) ─────────────────────────
+# 눈을 감으면 눈 둘레 얼굴 그물(털·무늬 그대로)이 위아래에서 펴져 눈 앞을 덮고 가운데(조금 아래)에서 만남. 뜨면 그 살이 위아래로 접혀 물러남.
+# 쉬는 자세 그물 점을 감은 정도 t(0~1)에 따라 옮김 — 점마다 t = .5 · 1 자리·법선을 몸 파일에 적고 앱(DogSkin.compute)·그림기(preview)가 2차 곡선으로 이음.
+# 눈 받침(앱 DogSkin.buildFace 와 같은 자리·돌림·크기)을 기준으로 정규 좌표 (nx, ny = 눈알 테두리가 반지름 1, nz = 눈 반지름 단위 앞뒤)
+
+def eye_spec(eye, R, shape=(1, 1, 1), tilt=0., k=.78, yaw=.10, base=(.92, .9, .92), zshift=.0012, flat=True, warp=None):
+    """눈 받침 하나 꼴 (eye_carve 와 같은 값) — flat: 고양이 눈(앞뒤 .6 납작한 홍채 + 동공), 아니면 개 눈(공).
+    warp: 몸을 적을 때 옮기는 함수(dogrig warp_p — 샴·벵갈·닥스 몸 펴기·머리 크기). 주면 눈 가운데를 옮기고, 눈 구멍 가로·세로 반지름에
+    그 자리의 늘어남(앱 눈 크기는 그대로)을 곱함"""
+    eye = np.asarray(eye, float); kx = ky = float(k)
+    if warp is not None:
+        c0 = np.array([eye[0], eye[1], eye[2]]); h = 1e-4
+        f = lambda q: np.asarray(warp(np.array([q])), float)[0]
+        kx *= (f(c0 + [h, 0, 0])[0] - f(c0 - [h, 0, 0])[0]) / (2 * h)
+        ky *= (f(c0 + [0, h, 0])[1] - f(c0 - [0, h, 0])[1]) / (2 * h)
+        eye = f(c0)
+    return dict(eye=eye, R=float(R), es=np.asarray(base, float) * np.asarray(shape, float), tilt=float(tilt), k=float(k), kx=kx, ky=ky,
+                yaw=float(yaw), zshift=float(zshift), flat=bool(flat))
+
+
+def _eye_frame(sp, s):
+    c = np.array([s * sp['eye'][0], sp['eye'][1], sp['eye'][2] - sp['zshift']])
+    a1, a2 = s * sp['yaw'], s * sp['tilt']
+    Ry = np.array([[np.cos(a1), 0, np.sin(a1)], [0, 1, 0], [-np.sin(a1), 0, np.cos(a1)]])
+    Rz = np.array([[np.cos(a2), -np.sin(a2), 0], [np.sin(a2), np.cos(a2), 0], [0, 0, 1]])
+    return c, Ry @ Rz
+
+
+def _to_eye(P, sp, s):
+    c, M = _eye_frame(sp, s)
+    L = (P - c) @ M
+    R, es = sp['R'], sp['es']
+    return np.stack([L[:, 0] / (es[0] * R), L[:, 1] / (es[1] * R), L[:, 2] / R], 1)
+
+
+def _from_eye(Q, sp, s):
+    c, M = _eye_frame(sp, s)
+    R, es = sp['R'], sp['es']
+    L = np.stack([Q[:, 0] * es[0] * R, Q[:, 1] * es[1] * R, Q[:, 2] * R], 1)
+    return c + L @ M.T
+
+
+def eye_front(sp, nx, ny):
+    """앱 눈알 앞면 (정규 좌표 nz): 고양이 = 홍채(반지름 1, 앞뒤 .6)와 동공(z .52 에 .30·.62·.16), 개 = 공 — 받침 크기 es_z 곱함"""
+    ez = sp['es'][2]
+    r2 = nx ** 2 + ny ** 2
+    if sp['flat']:
+        f = .6 * np.sqrt(np.clip(1 - r2, 0, None))
+        pu = 1 - (nx / .30) ** 2 - (ny / .62) ** 2
+        f = np.where(pu > 0, np.maximum(f, .52 + .16 * np.sqrt(np.clip(pu, 0, None))), f)
+        f = np.where(r2 < 1, f, -9.)
+    else:
+        f = np.where(r2 < 1, np.sqrt(np.clip(1 - r2, 0, None)), -9.)
+    return f * ez
+
+
+def lid_dome(sp, nx, ny):
+    """감은 살이 지나는 매끈한 둥근 면 (정규 nz): 눈알 앞면(동공 볼록 포함)보다 늘 LID_GAP 넘게 앞 — 동공 둘레 좁은 볼록을 따라가면
+    그물 삼각형이 그 사이로 처져 동공 끝이 뚫고 나왔음"""
+    zmax = (.68 if sp['flat'] else 1.0) * sp['es'][2] + LID_GAP
+    return zmax * np.sqrt(np.clip(1 - (nx ** 2 + ny ** 2) / LID_DOME_R ** 2, 0, None))
+
+
+LID_DOME_R = 1.5       # 덮개면 둘레 (눈알 테두리 반지름 단위) — 눈알 옆이 얼굴 밖으로 나온 개(코카·닥스) 눈도 옆까지 덮게
+LID_OV = .14           # 다 감으면 윗눈꺼풀이 아랫눈꺼풀을 덮는 만큼 (틈 없게)
+LID_GAP = .10          # 감은 살이 눈알 앞면에서 떨어진 거리 (눈 반지름 단위, ≈ 1.2mm)
+LID_BAND = 1.4         # 눈 구멍 가장자리에서 펴지는 살의 폭 (눈알 반지름 단위) — 이 밖은 그대로
+
+
+def lid_pos(Q, sp, t):
+    """정규 좌표 점들 Q (nx, ny, nz, ye — ye: 그 점 쪽 눈꺼풀 가장자리 높이, 위 + · 아래 −)를 감은 정도 t 로 옮긴 자리 (정규 nx, ny, nz).
+    가장자리에서 LID_BAND 안의 살을 만나는 선(yc)까지 늘여 펴고, 지나는 자리의 매끈한 덮개면(lid_dome)보다 늘 앞에 둠"""
+    nx, ny, nz, ye = Q[:, 0], Q[:, 1], Q[:, 2], Q[:, 3]
+    kx, ky = sp['kx'], sp['ky']
+    wx = 1 - ss(np.abs(nx), kx * .95, max(kx, 1.) + .55)   # 눈꼬리 밖으로 갈수록 덜 움직임
+    yc = -.15 * ky                                        # 만나는 선: 가운데보다 조금 아래 (윗눈꺼풀이 더 많이 내려옴)
+    ov = LID_OV
+    up = ye > yc                                          # 위·아래 눈꺼풀 (lid_morph 가 가장자리를 yc 위·아래로 갈라 둠 — 눈꼬리 가까이 윗살 가장자리가 0 아래일 수 있음)
+    ym = ye + np.where(up, LID_BAND, -LID_BAND)
+    f = np.clip((ym - ny) / (ym - ye), 0, 1)              # 가장자리 1 → 띠 끝 0 (가장자리 안쪽 벽은 1)
+    tgt = np.where(up, yc - ov, yc + ov)
+    y1 = ny + f * (tgt - ye)
+    y1 = np.where(up, np.maximum(y1, tgt), np.minimum(y1, tgt))   # 가장자리보다 안쪽(구멍 벽·눈꼬리) 살은 만나는 선에 모임 — 넘어가지 않음
+    wz = 1 - ss(nz, 1.0, 1.6)                            # 눈알보다 한참 앞 살(주둥이 옆·볼)은 안 끌어옴
+    y1 = ny + wx * wz * (y1 - ny)
+    yt = ny + t * (y1 - ny)
+    cov = lid_dome(sp, nx, yt) + np.where(up, .03, 0) * t
+    bl = np.clip(np.abs(yt - ny) / .04, 0, 1)            # 조금 움직인 점은 조금만 앞으로 (뜬 눈에서 튀지 않게)
+    # 눈알 바로 둘레(눈알 테두리 반지름 1.12 안) 살은 감는 만큼 덮개면까지 — 코카처럼 눈알 옆이 얼굴 밖으로 나온 눈도 옆까지 덮이게
+    bl = np.maximum(bl, t * (1 - ss(np.hypot(nx, yt), 1.15, LID_DOME_R)))
+    zt = nz + bl * np.maximum(0, cov - nz)
+    return np.stack([nx, yt, zt], 1)
+
+
+def _vnormals(V, T):
+    fn = np.cross(V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]])
+    n = np.zeros_like(V)
+    for j in range(3): np.add.at(n, T[:, j], fn)
+    # 무늬 이음매로 갈린 같은 자리 점끼리 법선을 합침
+    key = np.round(V / 1e-6).astype(np.int64)
+    _, inv = np.unique(key, axis=0, return_inverse=True)
+    acc = np.zeros((inv.max() + 1, 3)); np.add.at(acc, inv, n)
+    n = acc[inv]
+    return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+
+
+def lid_morph(V, N, T, PT, sp):
+    """몸 그물(조각 0)의 눈 둘레 점 → 몸 파일 "lids": 눈 받침 꼴(spec)·점 번호(i)·쪽(s, 1 왼 −1 오)·정규 좌표와 가장자리 높이(q: nx ny nz ye)·
+    감은 정도 .5 · 1 의 법선(nm·n1). 자리는 앱(DogSkin)·그림기(preview)가 lid_pos 와 같은 식으로 매 화면 셈.
+    눈꺼풀 가장자리 높이(ye)는 그물에서 잼: 눈 구멍 바닥(앞을 보는 평평한 곳)을 뺀 위쪽 살 가운데 가장 낮은 곳·아래쪽 살 가운데 가장 높은 곳
+    (가로 칸마다) — 코카처럼 눈 위 살이 눈 가운데보다 뒤로 물러난 얼굴도 같은 식으로"""
+    idx, side, Qs = [], [], []
+    body = (PT == 0)
+    kx, ky = sp['kx'], sp['ky']
+    yc = -.15 * ky
+    for s in (1, -1):
+        c, M = _eye_frame(sp, s)
+        Q = _to_eye(V, sp, s)
+        nl = N @ M                                         # 받침 좌표 법선
+        rk = np.hypot(Q[:, 0] / kx, Q[:, 1] / ky)
+        floor = (rk < .93) & (Q[:, 2] > -.12) & (Q[:, 2] < .02)   # 눈 구멍 바닥 (눈알 뒤 — 그대로)
+        cand = body & (np.sign(V[:, 0]) == s) & ~floor & (np.hypot(Q[:, 0], Q[:, 1]) < max(kx, ky) + LID_BAND + .6) & (Q[:, 2] > -3.) & (Q[:, 2] < 1.6)
+        i = np.nonzero(cand)[0]; q = Q[i]
+        up = q[:, 1] > yc
+        # 가장자리 높이 = 구멍 꼴(타원) + 가로 칸마다 그물이 그보다 안쪽(가운데 쪽)에 있는 만큼 (코카: 눈 위 살이 눈 가운데 가까이서 뒤로 물러남)
+        ana = lambda x: ky * np.sqrt(np.clip(1 - (x / kx) ** 2, 0, None))
+        a0 = ana(q[:, 0])
+        ye = np.where(up, a0, -a0)                          # 가장자리 = 구멍 꼴(타원). 그보다 안쪽 살은 lid_pos 가 만나는 선에 모음
+        ye = np.where(up, np.maximum(ye, yc + .02), np.minimum(ye, yc - .02))
+        q4 = np.concatenate([q, ye[:, None]], 1)
+        q1 = lid_pos(q4, sp, 1.)
+        moved = np.abs(q1 - q).max(1) > 1e-5
+        idx.append(i[moved]); side.append(np.full(moved.sum(), s)); Qs.append(q4[moved])
+    idx = np.concatenate(idx); side = np.concatenate(side); Qs = np.concatenate(Qs)
+    n0 = _vnormals(V, T)[idx]
+    ns = []
+    for t in (.5, 1.):
+        W = V.copy()
+        for sd in (1, -1):
+            m = side == sd
+            W[idx[m]] = _from_eye(lid_pos(Qs[m], sp, t), sp, sd)
+        nk = N[idx] + (_vnormals(W, T)[idx] - n0)        # 갈린 같은 자리 점은 원래 법선의 갈림을 그대로, 바뀐 만큼만 더함
+        ns.append(nk / np.linalg.norm(nk, axis=1, keepdims=True))
+    r = lambda a, d=6: [round(float(x), d) for x in np.asarray(a).ravel()]
+    spec = {"eye": r(sp['eye']), "R": sp['R'], "es": r(sp['es']), "tilt": sp['tilt'], "kx": round(sp['kx'], 5), "ky": round(sp['ky'], 5), "yaw": sp['yaw'], "zshift": sp['zshift'],
+            "flat": int(sp['flat']), "gap": LID_GAP, "band": LID_BAND, "domeR": LID_DOME_R, "ov": LID_OV, "rigid": LID_RIGID}
+    return {"spec": spec, "i": [int(x) for x in idx], "s": [int(x) for x in side], "q": r(Qs, 5), "nm": r(ns[0], 4), "n1": r(ns[1], 4)}
+
+
+LID_RIGID = .30        # 감을 때 이만큼(눈 반지름 단위) 움직인 눈꺼풀 살은 머리 뼈만 따름 — 새끼는 목·머리 크기가 달라, 목 무게가 있는 눈 둘레 살이
+                       # 눈알(머리를 따름)보다 덜 커져 다 감아도 눈이 반쯤 보였음. 뜬 눈(움직임 0)은 원래 무게 그대로라 튀지 않음
+
+
+def lid_rigid(lids, V, W):
+    """눈꺼풀 점마다 머리 뼈만 따를 몫 (0 원래 무게 ~ 1 머리만): 쉬는 자리에서 움직인 거리 / (LID_RIGID × 눈 반지름) — 앱 DogSkin.compute 와 같은 셈"""
+    i = np.array(lids['i']); R = lids['spec']['R']
+    return np.clip(np.linalg.norm(W[i] - V[i], axis=1) / (LID_RIGID * R), 0, 1)
+
+
+def lid_apply(V, N, lids, t):
+    """몸 파일 "lids" 로 쉬는 자세 점·법선을 감은 정도 t 로 (그림기 — 앱 DogSkin.compute 와 같은 셈)"""
+    if not lids or t <= 1e-4: return V, N
+    sp = lids['spec']; sp = dict(eye=np.array(sp['eye']), R=sp['R'], es=np.array(sp['es']), tilt=sp['tilt'], kx=sp['kx'], ky=sp['ky'], yaw=sp['yaw'], zshift=sp['zshift'], flat=bool(sp['flat']))
+    i = np.array(lids['i']); s = np.array(lids['s']); Q = np.array(lids['q']).reshape(-1, 4)
+    nm = np.array(lids['nm']).reshape(-1, 3); n1 = np.array(lids['n1']).reshape(-1, 3)
+    V = V.copy(); N = N.copy()
+    for sd in (1, -1):
+        m = s == sd
+        V[i[m]] = _from_eye(lid_pos(Q[m], sp, t), sp, sd)
+    n0 = N[i]
+    n = n0 + t * (4 * nm - 3 * n0 - n1) + t * t * (2 * n1 + 2 * n0 - 4 * nm)
+    N[i] = n / np.linalg.norm(n, axis=1, keepdims=True)
+    return V, N
+
+
+def lid_dist(sp, P):
+    """눈꺼풀 가장자리(구멍 테)에서 바깥으로의 거리 (눈알 반지름 단위, 두 눈 중 가까운 것). 구멍 안(벽·바닥)은 0"""
+    out = np.full(len(P), 9.)
+    for s in (1, -1):
+        Q = _to_eye(P, sp, s)
+        d = (np.hypot(Q[:, 0] / sp['kx'], Q[:, 1] / sp['ky']) - 1) * min(sp['kx'], sp['ky'])
+        # 앞뒤로는 눈알 둘레 살만 (덮개면 높이 + .1 까지): 개 둘은 눈 구멍 둘레 바로 앞에 주둥이 옆·눈썹 살(눈알보다 1~3 반지름 앞)이 있어
+        # 가로 거리만 보면 그 넓은 살까지 짙게 칠해져 털 없는 맨살처럼 보였음 (말티즈 6.9cm² · 코카 2.8cm²)
+        ztop = (.68 if sp['flat'] else 1.0) * sp['es'][2] + LID_GAP + .1
+        d = np.where((Q[:, 2] > -.6) & (Q[:, 2] < ztop) & (np.sign(P[:, 0]) == s), np.maximum(d, 0), 9.)
+        out = np.minimum(out, d)
+    return out
+
+
+LID_BANDS = (.07, .15, .26)           # 눈꺼풀 가장자리 짙은 띠 (눈알 반지름 단위)
+LID_AMT = (.78, .42, .14)             # 띠마다 짙은 빛(lidRGB) 섞는 양 — 가장자리에서 바깥 털빛으로 옅어짐
+
+
+def lid_zones(sp, v, t, z, nxt, skip=None, keep=()):
+    """lip_zones 와 같은 식: 눈꺼풀 가장자리 둘레 삼각형을 새 구역으로 → (새 z, [[새 구역, 본래 구역, 섞는 양, 1], ...]) — 끝 1 = 눈꺼풀 빛(lidRGB)"""
+    c = v[t].mean(1)
+    d = lid_dist(sp, c)
+    b = np.select([d < LID_BANDS[0], d < LID_BANDS[1], d < LID_BANDS[2]], [1, 2, 3], 0)
+    for k_ in keep: b = np.where(z == k_, 0, b)
+    if skip is not None: b = np.where(skip, 0, b)
+    z = z.copy(); shade = []
+    for k in (1, 2, 3):
+        s = (b == k)
+        if not s.any(): continue
+        cnt = np.bincount(z[s]); top = np.argsort(-cnt)[:3]; top = top[cnt[top] > 0]
+        base_of = top[np.argmin(np.abs(z[s][:, None] - top[None, :]), 1)]
+        idx = np.nonzero(s)[0]
+        for base in top:
+            sel = idx[base_of == base]
+            z[sel] = nxt; shade.append([int(nxt), int(base), float(LID_AMT[k - 1]), 1]); nxt += 1
+    return z, shade
+
+
+def lid_amount(sp, P):
+    """빛깔 그림(샴·벵갈)용: 눈꺼풀 가장자리 짙은 빛 섞는 양"""
+    d = lid_dist(sp, P)
+    return np.interp(d, [0, LID_BANDS[0] * .6, LID_BANDS[1], LID_BANDS[2] * 1.1], [LID_AMT[0], LID_AMT[0], LID_AMT[1] * .9, 0])

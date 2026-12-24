@@ -291,6 +291,9 @@ MOUTH = (0.1705, 0.147, 0.225, 0.016, 0.035)      # 입 가르기 (0.14.37, DB.m
 LIP = (-.0008, .0008, .0015, .0018, .0025, .0090, .0180, .16)    # 0.14.40c 八 자와 원호 중간 (형선님 12/23 모든 팸 공통 — 개는 입이 커서 八 자와 원호 중간): 인중 밑을 올리고 옆으로 곧게 내려감. 전 (-.0016, .0008, .0005, .0018, .0040, .0090, .0190)          # 0.14.40 입술 선 굴곡 (DB.Mouth): 입꼬리 올림 · 수염 패드 밑 처짐 · 가운데 올림 · 둥글기 · 옆 위 입술 내려옴 · 아래턱 반너비 · 입꼬리 반너비
 
 
+EYE_SP = lambda warp=None: DB.eye_spec(EYE, EYE_R, (1, 1, 1), 0., k=.86, yaw=0., base=(.86, .86, .86), zshift=0., flat=False, warp=warp)   # 0.14.46 눈 받침
+
+
 def main():
     os.makedirs(OUT, exist_ok=True)
     rng = np.random.default_rng(37)
@@ -350,6 +353,7 @@ def main():
         if name == "body":
             z = np.where(DB.mouth_tris(M, v, t), NZ, z)         # 0.14.40 입 안 살빛 구역
             z, shade = DB.lip_zones(M, v, t, z, NZ)     # 0.14.42 입 둘레 짙은 빛 (구역 NZ+1~)
+            z, sh2 = DB.lid_zones(EYE_SP(), v, t, z, NZ + 1 + len(shade), keep=(NZ,)); shade += sh2     # 0.14.46 눈꺼풀 가장자리 흐린 짙은 띠 (몸 펴기 전 자리)
         V.append(v[src]); Nn.append(n[src]); UV.append(uv + pi * .37); T.append(t2 + off); TZ.append(z)
         BI.append(bi[src]); BW.append(bw[src]); FL.append(L[src]); LG.append(lg[src]); CB.append(cb[src]); PT.append(np.full(len(src), pi))
         off += len(src)
@@ -364,6 +368,7 @@ def main():
     ear = PT > 0                                                            # 귀 조각은 머리와 통째로 (고개 들 때 귀 아래끝만 남아 늘어나지 않게)
     V[ear] = RG.warp_p(V0[ear], rigid_head=True); Nn[ear] = RG.warp_dir(Nn[ear], V0[ear], True, rigid_head=True); CB[ear] = RG.warp_dir(CB[ear], V0[ear], False, rigid_head=True)
     nv, nt = len(V), len(T)
+    lids = DB.lid_morph(V, Nn, T, PT, EYE_SP(RG.warp_p))   # 0.14.46 눈꺼풀 = 얼굴 피부 (몸 편 뒤 자리 — 앱 눈 자리와 같게)
     meta = {"v": 1, "kind": "dog", "look": "dachshund", "nv": nv, "nt": nt,
             "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE),
@@ -374,9 +379,9 @@ def main():
             **bag,
             "fur": "dachshund_fur",
             # 빛깔 값 (0.14.16 DogPaint — 앱이 있으면 씀): 구역 빛깔(새끼도 같은 블랙 앤 탄), 털 뿌리 그늘
-            "zoneRGB": [list(c) for c in ZONE_RGB] + [list(DB.MOUTH_RGB)] + [list(ZONE_RGB[b]) for _, b, _ in shade],
-            "zoneRGBYoung": [list(c) for c in ZONE_RGB] + [list(DB.MOUTH_RGB)] + [list(ZONE_RGB[b]) for _, b, _ in shade], "rootK": .85,
-            "zoneShade": shade, "lipRGB": [.09, .07, .06],      # 0.14.42 입 둘레 (구역 빛깔은 본래 구역 그대로, 앱이 입술 빛 쪽으로 섞음)
+            "zoneRGB": [list(c) for c in ZONE_RGB] + [list(DB.MOUTH_RGB)] + [list(ZONE_RGB[e[1]]) for e in shade],
+            "zoneRGBYoung": [list(c) for c in ZONE_RGB] + [list(DB.MOUTH_RGB)] + [list(ZONE_RGB[e[1]]) for e in shade], "rootK": .85,
+            "zoneShade": shade, "lipRGB": [.09, .07, .06], "lids": lids, "lidRGB": [.05, .035, .03],      # 0.14.42 입 둘레 (구역 빛깔은 본래 구역 그대로, 앱이 입술 빛 쪽으로 섞음)
             "eyeRGB": [0.15, 0.080, 0.042],   # 짙은 밤색 눈 (사진 4·5: 검은 털 위에서도 갈색이 보임)
             # 0.14.28: 짧고 매끈한 털의 윤기 — 털 겉면을 덜 거칠게, 털 끝으로 갈수록 살짝 푸르스름한 빛 (형선님: 빛 받으면 푸르스름한 광택)
             "furRough": .58, "tipTint": [0.90, 0.97, 1.18]}
