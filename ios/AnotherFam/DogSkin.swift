@@ -74,6 +74,9 @@ private let skinQueue = DispatchQueue(label: "dog.skin", qos: .userInitiated, at
 @MainActor
 final class DogSkin {
     static let N = SkinK.N
+    /// 0.14.47 자동 시험(SimTests)만: 털 겹을 그리지 않음 — 뼈·자리·이상 감시는 그대로 셈. 앱에서는 늘 false.
+    /// 가상 맥의 그래픽이 실제보다 몇 배 빨리 도는 시험의 몸 그리기를 못 버티고 죽어(고양이 점프) 시험이 끝나지 못했음
+    static var noDraw = false
     let entity = Entity()
     private let D: DogData
     private var meshes: [LowLevelMesh] = []
@@ -700,7 +703,7 @@ final class DogSkin {
         if r.painted != shownPaint { shownPaint = r.painted; dress() }
         let nv = D.nv, stride = MemoryLayout<DogVert>.stride
         var on = [Bool](repeating: false, count: DogSkin.N)
-        for (i, k) in r.ks.enumerated() {
+        for (i, k) in r.ks.enumerated() where !DogSkin.noDraw {
             on[k] = true
             let lo = i * nv * stride, hi = (i + 1) * nv * stride
             let m = meshes[k]
