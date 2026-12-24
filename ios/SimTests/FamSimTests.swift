@@ -162,6 +162,27 @@ final class FamSimTests: XCTestCase {
         XCTAssertNotNil(root.scene, "RealityView 장면에 붙지 않음 (면 찾기·부딪힘이 안 됨)")
     }
 
+    /// 그리기만 90초: 여섯 종을 세워 놓고 실제 시간으로 — 5초마다 그린 수(살아 있는지·얼마나 느린지)
+    func testDrawHold() async throws {
+        let s = PlaySession()
+        let env = ProcessInfo.processInfo.environment
+        guard s.simBegin(Self.family(now: Date().timeIntervalSince1970), t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+        try await host(s.root)
+        for _ in 0..<150 where FurPaint.status == nil && env["AF_NOPAINT"] != "1" { try await Task.sleep(nanoseconds: 100_000_000) }
+        func say(_ t: String) { FileHandle.standardError.write(Data((t + "\n").utf8)); print(t) }
+        say("SIMDRAW 시작 재질 \(FurPaint.status ?? "없음")")
+        var frames = 0, worst = 0.0
+        let sub = s.root.scene?.subscribe(to: SceneEvents.Update.self, on: nil) { e in frames += 1; worst = max(worst, e.deltaTime) }
+        let t0 = Date(); var last = 0.0, next = 5.0
+        while last < 90 {
+            let t = Date().timeIntervalSince(t0)
+            s.simStep(Float(min(0.1, t - last))); last = t
+            if t >= next { say(String(format: "SIMDRAW %.0f초 그림 %.1f/초 가장 긴 틈 %.0fms", t, Double(frames) / 5, worst * 1000)); frames = 0; worst = 0; next += 5 }
+            try await Task.sleep(nanoseconds: 11_000_000)
+        }
+        sub?.cancel(); say("SIMDRAW 끝까지 삶"); s.simEnd()
+    }
+
     func testScenes() async throws {
         var out: [String: [String: Int]] = [:]
         var lines: [String] = []
