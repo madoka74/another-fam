@@ -93,6 +93,9 @@ jobs:
               print("  ", im, fr.get("symbol", hex(fr.get("imageOffset", 0))), fr.get("sourceFile", ""), fr.get("sourceLine", ""))
           PY
           done
+          # 앱이 아니라 시뮬레이터 바탕 프로그램이 죽어도 화면이 사라짐 (0.14.47 — backboardd 였음)
+          echo "--- 다른 프로그램 오류 기록:"
+          for f in $(ls -t ~/Library/Logs/DiagnosticReports/*.ips 2>/dev/null | grep -v -E "/(AnotherFam|RealityKeyboard|RealityWidgets)" | head -6); do python3 -I tools/ips_brief.py "$f"; done
           xcrun simctl spawn "$UDID" log show --last 6m --style compact --predicate 'process == "AnotherFam" AND (messageType == fault OR messageType == error)' 2>/dev/null | tail -n 40 || true
           ls -la "$OUT"
           # 결과물 내려받기가 막힌 곳에서도 볼 수 있게: 줄인 JPEG 를 기록에 base64 로 (SHOT-BEGIN/END 사이)

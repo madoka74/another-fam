@@ -10,7 +10,8 @@ on:
   push:
     branches: [main, 'spec-*']
     paths: ['ios/**', '!ios/SimTests/**', '!ios/sim-project.yml', 'version.json', '.github/workflows/ios.yml', 'tools/as/**', 'tools/walk_assets.sh']
-concurrency: { group: ios, cancel-in-progress: true }
+# 0.14.47: 가지마다 따로 — 다른 가지(spec-*)의 검사가 main 의 TestFlight 빌드를 취소시켰음 (303)
+concurrency: { group: 'ios-${{ github.ref }}', cancel-in-progress: true }
 jobs:
   # 0.13.90 자동 검사: 물건 정의서 × 모든 몸 크기(겹침·드나들기·면 오르내리기·그릇 곁 서기·길찾기 여유), 보관함 단추, 저장.
   # 실패하면 아래 두 빌드(TestFlight)를 하지 않음
@@ -46,6 +47,9 @@ jobs:
       - name: 눈꺼풀 검사 (tools/lid_check.py)
         run: |
           "$RUNNER_TEMP/pa/bin/python" tools/lid_check.py
+      # 0.14.47: 시스템 화면 프로그램(backboardd)을 죽이던 재질(셰이더 그래프로 털 가닥 오려 내기)이 다시 들어오면 빌드를 하지 않음
+      - name: 재질 검사 (tools/mat_check.py)
+        run: python3 tools/mat_check.py
   vision:
     needs: spec
     runs-on: macos-26
