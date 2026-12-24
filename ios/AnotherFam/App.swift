@@ -172,7 +172,7 @@ final class AppModel {
         else {
             // 0.14.45: 장소마다 저장해 둔 그 팸 물건 자리도
             let h = family.home
-            var ps = PlaceStore.load(FamPlaces.Bag(placed: h.placed, poops: h.poops, poopBy: h.poopBy, pets: family.pets.map { $0.key }), layout: h.layout)
+            var ps = PlaceStore.load(bag: FamPlaces.Bag(placed: h.placed, poops: h.poops, poopBy: h.poopBy, pets: family.pets.map { $0.key }), layout: h.layout)
             ps.forget(pet: p.key)
             if !ps.list.isEmpty { PlaceStore.save(ps) }
         }

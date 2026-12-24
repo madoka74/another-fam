@@ -27,7 +27,7 @@ final class PlacesTests: XCTestCase {
         let ud = UserDefaults(suiteName: suite)!
         ud.set(home.uuidString, forKey: "af.home")
         ud.set(pins.mapValues { $0.uuidString }, forKey: "af.anchors.home")
-        return (PlaceStore.load(ud, bag, layout: layout), ud, suite)
+        return (PlaceStore.load(ud, bag: bag, layout: layout), ud, suite)
     }
 
     /// 업데이트하면 지금 집 배치가 첫 장소로 그대로 옮겨지고, 저장했다 다시 읽어도 같음
@@ -44,12 +44,12 @@ final class PlacesTests: XCTestCase {
         XCTAssertEqual(q.enter(home, bag, owned: { _ in true }, t: 10), bag)
         XCTAssertEqual(q.place(home)?.layout, layout)
         PlaceStore.save(q, ud)
-        XCTAssertEqual(PlaceStore.load(ud, Bag(placed: [], poops: 0, poopBy: [], pets: []), layout: [:]), q, "다시 읽으면 새 저장을 씀")
+        XCTAssertEqual(PlaceStore.load(ud, bag: Bag(placed: [], poops: 0, poopBy: [], pets: []), layout: [:]), q, "다시 읽으면 새 저장을 씀")
         // 새 저장이 깨져도 예비(집 하나)로 되살아남
         ud.set(Foundation.Data([1, 2, 3]), forKey: PlaceStore.key)
-        XCTAssertEqual(PlaceStore.load(ud, bag, layout: layout).place(home)?.pins, pins)
+        XCTAssertEqual(PlaceStore.load(ud, bag: bag, layout: layout).place(home)?.pins, pins)
         PlaceStore.wipe(ud)
-        XCTAssertTrue(PlaceStore.load(ud, bag, layout: layout).list.isEmpty)
+        XCTAssertTrue(PlaceStore.load(ud, bag: bag, layout: layout).list.isEmpty)
     }
 
     /// 처음 쓰는 사람: 저장이 없으면 빈 목록 (앱이 처음 자리를 만듦), 첫 장소에선 살림이 그대로

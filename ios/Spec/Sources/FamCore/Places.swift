@@ -229,7 +229,7 @@ enum PlaceStore {
     static let homeKey = "af.home", pinsKey = "af.anchors.home"
 
     /// 읽기. af.places 가 없으면 예전 저장(집 하나)을 첫 장소로 옮김 — 고정점·자리·꺼내 둔 물건 모두 그대로
-    static func load(_ ud: UserDefaults = .standard, _ g: FamPlaces.Bag, layout: [String: [Float]]) -> FamPlaces {
+    static func load(_ ud: UserDefaults = .standard, bag g: FamPlaces.Bag, layout: [String: [Float]]) -> FamPlaces {
         if let d = ud.data(forKey: key), let p = try? JSONDecoder().decode(FamPlaces.self, from: d), !p.list.isEmpty { return p }
         guard let s = ud.string(forKey: homeKey), let id = UUID(uuidString: s) else { return FamPlaces() }
         var p = FamPlace(id: id)

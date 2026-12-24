@@ -174,7 +174,7 @@ final class PlaySession {
         root.components.set(PhysicsSimulationComponent())      // 물리 기준을 공간 하나로 (중력 9.8m/s²)
         room.onAnchor = { [weak self] a, removed in self?.anchor(a, removed) }
         // 0.14.45: 자리 잡은 곳들. 어느 곳인지는 고정점이 보일 때 정함 (pickHome). 0.14.43 까지의 집 하나는 첫 장소로 옮겨 읽음
-        places = PlaceStore.load(placeBag(), layout: home.layout)
+        places = PlaceStore.load(bag: placeBag(), layout: home.layout)
         PlaceStore.save(places)
         // 함께 있는 동안은 아이폰 알림을 멈추게 알림 (폰은 이 표시가 있는 동안 알림을 예약하지 않음)
         Store.save(family: fam, force: true)
