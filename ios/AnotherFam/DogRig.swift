@@ -311,7 +311,7 @@ final class DogData: @unchecked Sendable {
     /// 입바닥 (0.14.37, 턱 뼈): 입을 가른 몸 파일에만 — 벌리면 턱 조각 윗면을 짙은 붉은색으로 덮음
     var mouthLow: (p: SIMD3<Float>, s: SIMD3<Float>)? = nil
     /// 0.14.40 빛깔 그림 (샴·벵갈): 몸을 펼친 두 번째 무늬 좌표(uv1, 점마다)와 그림 이름 (Model/<이름>.png · <이름>_young.png).
-    /// 있으면 털 빛깔을 구역(삼각형마다 한 빛깔) 대신 이 그림으로 칠함 (DogSkin · FurPaint.usda). 없거나 재질을 못 읽으면 구역 빛깔
+    /// 있으면 털 빛깔을 구역(삼각형마다 한 빛깔) 대신 이 그림으로 칠함 (DogSkin · FurPaint). 없거나 그림을 못 구우면 구역 빛깔
     var uv1: [SIMD2<Float>]? = nil
     var paintTex: String? = nil
     /// 0.14.40 입 안 살빛 구역 (구역 번호, 없으면 -1): 털 없이 분홍 살빛 — 벌린 입 안(입천장·입바닥)이 털빛(짙은 갈색·흰색)으로 보였음
@@ -646,9 +646,9 @@ final class DogData: @unchecked Sendable {
             u1.reserveCapacity(nv)
             body.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
                 func f(_ o: Int) -> Float { Float(bitPattern: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: o, as: UInt32.self))) }
-                // 0.14.40b 세로 뒤집음: 그림(tools dog_build.bake)은 v 가 위로(그림 줄 = (1 − v) × 높이), RealityKit 은 그림 좌표 v 가 아래로 —
-                // 383 에서 그림 조각(펼친 섬)이 엉뚱한 몸 자리에 붙어 샴·벵갈이 위장 무늬처럼 보였음 (도구 그림을 v 를 뒤집어 그리면 폰 화면과 같은 꼴)
-                for v in 0..<nv { u1.append(SIMD2<Float>(f(o1 + v * 8), 1 - f(o1 + v * 8 + 4))) }
+                // 0.14.47 파일 값 그대로 (v 가 위로): 기본 재질은 그림 줄 = (1 − v) × 높이 로 읽음 (도구 그림·털 무늬와 같음).
+                // 0.14.40b~0.14.46 의 셰이더 그래프 재질은 거꾸로 v 가 아래로라 1 − v 로 뒤집어 넣었음 — 재질을 바꾸고 뒤집은 채 두면 샴·벵갈이 383 처럼 위장 무늬가 됨 (화면 찍기로 확인)
+                for v in 0..<nv { u1.append(SIMD2<Float>(f(o1 + v * 8), f(o1 + v * 8 + 4))) }
             }
             data.uv1 = u1
             data.paintTex = m["paint"] as? String

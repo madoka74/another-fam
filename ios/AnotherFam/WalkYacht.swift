@@ -121,7 +121,9 @@ enum WalkYacht {
                 // 아래 변(a→clew)에서 꼭대기로 좁아짐
                 let l0 = a + (top - a) * v0, l1 = a + (top - a) * v1
                 let e0 = clew + (top - clew) * v0, e1 = clew + (top - clew) * v1
-                let m0 = (l0 + e0) / 2 + belly * (1 - v0) * 0.9, m1 = (l1 + e1) / 2 + belly * (1 - v1) * 0.9
+                let w0: Float = (1 - v0) * 0.9, w1: Float = (1 - v1) * 0.9
+                let c0: SIMD3<Float> = (l0 + e0) * Float(0.5), c1: SIMD3<Float> = (l1 + e1) * Float(0.5)
+                let m0: SIMD3<Float> = c0 + belly * w0, m1: SIMD3<Float> = c1 + belly * w1
                 s2.quad(l0, m0, m1, l1, .zero, .zero, .zero, .zero)
                 s2.quad(m0, e0, e1, m1, .zero, .zero, .zero, .zero)
             }
@@ -130,8 +132,10 @@ enum WalkYacht {
         let side = SIMD3<Float>(cos(tack), 0, sin(tack)) * (tack >= 0 ? -1 : 1)
         let main = sail(SIMD3<Float>(0, boomY + 0.05, mz), SIMD3<Float>(0, deckY + mastH * 0.95, mz - L * 0.02), boomEnd + SIMD3<Float>(0, 0.05, 0),
                         belly: side * L * 0.06)
-        let jib = sail(bow + SIMD3<Float>(0, L * 0.02, -L * 0.03), headT - SIMD3<Float>(0, mastH * 0.18, -L * 0.01),
-                       SIMD3<Float>(side.x * B * 0.9, deckY + L * 0.06, mz - L * 0.12), belly: side * L * 0.05)
+        let jA: SIMD3<Float> = bow + SIMD3<Float>(Float(0), L * Float(0.02), -L * Float(0.03))
+        let jT: SIMD3<Float> = headT - SIMD3<Float>(Float(0), mastH * Float(0.18), -L * Float(0.01))
+        let jx: Float = side.x * B * 0.9, jy: Float = deckY + L * 0.06, jz: Float = mz - L * 0.12
+        let jib = sail(jA, jT, SIMD3<Float>(jx, jy, jz), belly: side * Float(L * 0.05))
         if let e = main.entity("yachtMain", sailM) { root.addChild(e) }
         if let e = jib.entity("yachtJib", sailM) { root.addChild(e) }
         // 돛 이음매 (가로 천 조각 선) — 실제 돛처럼
@@ -139,8 +143,12 @@ enum WalkYacht {
         let mainTop = SIMD3<Float>(0, deckY + mastH * 0.95, mz - L * 0.02), tackP = SIMD3<Float>(0, boomY + 0.05, mz)
         for k in 1..<6 {
             let v = Float(k) / 6
-            let a2 = tackP + (mainTop - tackP) * v, b2 = (boomEnd + SIMD3<Float>(0, 0.05, 0)) + (mainTop - boomEnd) * v
-            let m2 = (a2 + b2) / 2 + side * L * 0.06 * (1 - v) * 0.9
+            let a2: SIMD3<Float> = tackP + (mainTop - tackP) * v
+            let be2: SIMD3<Float> = boomEnd + SIMD3<Float>(0, 0.05, 0), bd2: SIMD3<Float> = (mainTop - boomEnd) * v
+            let b2: SIMD3<Float> = be2 + bd2
+            let bw2: Float = L * 0.06 * (1 - v) * 0.9
+            let mc2: SIMD3<Float> = (a2 + b2) * Float(0.5)
+            let m2: SIMD3<Float> = mc2 + side * bw2
             seams.stroke(a2 + side * 0.01, m2 + side * 0.012, width: L * 0.002)
             seams.stroke(m2 + side * 0.012, b2 + side * 0.01, width: L * 0.002)
         }

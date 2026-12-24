@@ -12,9 +12,8 @@ import ImageIO
 struct DogVert {
     var p: SIMD3<Float>
     var n: SIMD3<Float>
+    /// 털 가닥 무늬 좌표 — 0.14.47 빛깔 그림으로 칠한 몸(샴·벵갈)은 몸을 펼친 그림 좌표(uv1)
     var uv: SIMD2<Float>
-    /// 0.14.40 빛깔 그림 좌표 (몸을 펼친 uv1 — 그림이 있는 몸만). 크기는 그대로 48바이트 (uv 뒤 빈자리)
-    var uv1: SIMD2<Float> = .zero
 }
 
 struct SkinJob: Sendable {
@@ -57,8 +56,9 @@ private final class SkinResult: @unchecked Sendable {
     let R: [simd_float3x3], T: [SIMD3<Float>], S: [SIMD3<Float>]
     let job: SkinJob
     let lo: SIMD3<Float>, hi: SIMD3<Float>
-    init(_ v: SkinBuf, _ ks: [Int], _ R: [simd_float3x3], _ T: [SIMD3<Float>], _ S: [SIMD3<Float>], _ j: SkinJob, _ lo: SIMD3<Float>, _ hi: SIMD3<Float>) {
-        buf = v; self.ks = ks; self.R = R; self.T = T; self.S = S; job = j; self.lo = lo; self.hi = hi
+    let painted: Bool                              // 0.14.47 점 좌표가 빛깔 그림 좌표인지 (재질과 같은 때에 바꿈)
+    init(_ v: SkinBuf, _ ks: [Int], _ R: [simd_float3x3], _ T: [SIMD3<Float>], _ S: [SIMD3<Float>], _ j: SkinJob, _ lo: SIMD3<Float>, _ hi: SIMD3<Float>, _ painted: Bool) {
+        self.painted = painted; buf = v; self.ks = ks; self.R = R; self.T = T; self.S = S; job = j; self.lo = lo; self.hi = hi
     }
 }
 
@@ -74,6 +74,9 @@ private let skinQueue = DispatchQueue(label: "dog.skin", qos: .userInitiated, at
 @MainActor
 final class DogSkin {
     static let N = SkinK.N
+    /// 0.14.47 자동 시험(SimTests)만: 털 겹을 그리지 않음 — 뼈·자리·이상 감시는 그대로 셈. 앱에서는 늘 false.
+    /// 가상 맥의 그래픽이 실제보다 몇 배 빨리 도는 시험의 몸 그리기를 못 버티고 죽어(고양이 점프) 시험이 끝나지 못했음
+    static var noDraw = false
     let entity = Entity()
     private let D: DogData
     private var meshes: [LowLevelMesh] = []
@@ -265,9 +268,9 @@ final class DogSkin {
     }
 
     /// 이 몸의 재질 (겹마다 구역 수만큼)
-    /// 0.14.40: 입 안 구역은 털 없는 살빛 · 빛깔 그림이 있는 몸(샴·벵갈)은 그림 재질(FurPaint) 하나를 모든 구역에 — 그림 재질을 아직 못 읽었거나 못 쓰면 구역 빛깔
+    /// 0.14.40: 입 안 구역은 털 없는 살빛 · 빛깔 그림이 있는 몸(샴·벵갈)은 그림 재질 하나를 모든 구역에 — 그림이 아직 안 구워졌거나 못 쓰면 구역 빛깔
     private func mats(_ k: Int, clean: Float, thin: Float) -> [RealityKit.Material] {
-        let painted = paintMat(k, clean: clean, thin: thin)
+        let painted = paintMat(k, thin: thin)
         return (0..<max(1, D.zones.count)).map { z in
             if z == D.mouthZone { return DogSkin.mouthMat(k, clean: clean) }
             if let pm = painted { return pm }
@@ -287,36 +290,56 @@ final class DogSkin {
         return m
     }
 
-    /// 빛깔 그림 재질 (겹 k): 털 가닥(높이 무늬 문턱)·뿌리 그늘·털끝 빛·더러움은 구역 재질(shellMat)과 같은 식, 빛깔만 그림에서 (나이로 새끼 그림과 섞음)
-    private func paintMat(_ k: Int, clean: Float, thin: Float) -> RealityKit.Material? {
-        guard let name = D.paintTex, D.uv1 != nil, let base = FurPaint.material,
-              let pa = FurPaint.texture(name), let py = FurPaint.texture(name + "_young") ?? FurPaint.texture(name),
-              let th = DogSkin.texH[D.furTex] else { return nil }
+    /// 빛깔 그림 재질 (겹 k): 털 가닥(높이 무늬 문턱)·뿌리 그늘·털끝 빛은 구역 재질(shellMat)과 같은 식, 빛깔만 그림에서.
+    /// 0.14.47: 셰이더 그래프(FurPaint.usda) 대신 구역 재질과 같은 기본 재질(PhysicallyBasedMaterial) — 셰이더 그래프로 칠한 털 겹을
+    /// 시스템이 창 유리 흐림 단계에서 그리다 화면 그리기 프로그램(backboardd)이 죽었음. 기본 재질은 무늬 좌표가 하나라, 털 가닥 높이 무늬를 몸을 펼친 좌표에 미리 깔아 둠(FurPaint)
+    private func paintMat(_ k: Int, thin: Float) -> RealityKit.Material? {
+        guard shownPaint, let pc = paintC, let ph = paintH else { return nil }
         let t = Float(k) / Float(DogSkin.N - 1)
-        let grimeA = Q.interp(clean, [0, 0.25, 0.5, 0.75, 1], [0.86, 0.64, 0.34, 0.06, 0])
+        let g = FurPaint.grime(lastPaintClean)
         let rk = D.paint.rootK
         var mul = SIMD3<Float>(repeating: rk + (1 - rk) * t)
         if let tt = D.paint.tipTint { mul = mul * (SIMD3<Float>(1, 1, 1) + (tt - SIMD3<Float>(1, 1, 1)) * (t * t)) }
-        if k == 0 { mul = SIMD3<Float>(repeating: rk) }
-        let thr: Float = k == 0 ? 0 : min(0.95, 0.08 + 0.84 * t * t + thin * 0.12 * t + grimeA * grimeA * 0.22 * t)
         let rough: Float = D.paint.furRough.map { 0.92 + ($0 - 0.92) * t } ?? 0.92
-        var m = base
-        do {
-            try m.setParameter(name: "Paint", value: .textureResource(pa))
-            try m.setParameter(name: "PaintYoung", value: .textureResource(py))
-            try m.setParameter(name: "Strand", value: .textureResource(th))
-            try m.setParameter(name: "Dark", value: .float(dark))
-            try m.setParameter(name: "Thr", value: .float(thr))
-            try m.setParameter(name: "Mul", value: .color(DogSkin.color(mul).cgColor))
-            try m.setParameter(name: "StrandAmt", value: .float(k == 0 ? 0 : 1))
-            try m.setParameter(name: "Lum0", value: .float(FurPaint.lum0[D.furTex] ?? 0.9))
-            try m.setParameter(name: "Grime", value: .float(grimeA * (0.85 + 0.15 * t)))
-            try m.setParameter(name: "Rough", value: .float(rough))
-        } catch {
-            FurPaint.fail("매개변수 \(error)")
-            return nil
+        var m = PhysicallyBasedMaterial()
+        var bc = MaterialParameters.Texture(pc)
+        bc.sampler = DogSkin.repeatSampler
+        m.baseColor = .init(tint: DogSkin.color(mul), texture: bc)
+        m.roughness = .init(floatLiteral: rough)
+        m.metallic = .init(floatLiteral: 0)
+        if k > 0 {
+            var op = MaterialParameters.Texture(ph)
+            op.sampler = DogSkin.repeatSampler
+            m.blending = .transparent(opacity: .init(scale: 1, texture: op))
+            let loose: Float = thin * 0.12 * t + g * g * 0.22 * t
+            m.opacityThreshold = min(0.95, 0.08 + 0.84 * t * t + loose)
         }
         return m
+    }
+
+    /// 0.14.47 빛깔 그림 (구운 것): 높이 무늬 paintH · 빛깔 paintC. 아직 없으면 구역 빛깔로 그리다가 다 구워지면 바꿈
+    private var paintH: TextureResource?, paintC: TextureResource?
+    private var paintKey = ""
+    private var lastPaintClean: Float = 1
+    private var shownPaint = false
+    private var paintReady: Bool { paintH != nil && paintC != nil }
+    private var lastJob: SkinJob?
+
+    /// 이 깨끗함·나이의 빛깔 그림을 부탁함 — 구워 둔 것이 있으면 바로, 없으면 다 구워진 뒤 다시 그림
+    private func askPaint(clean: Float) {
+        guard D.paintTex != nil, let p = FurPaint.Ask(D, dark: dark, clean: clean), p.key != paintKey else { return }
+        paintKey = p.key
+        if let h = FurPaint.heights[p.hKey], let c = FurPaint.cached(p.key) { paintH = h; paintC = c; lastPaintClean = clean; return }
+        Task { [weak self] in
+            guard let t = await FurPaint.bake(p), let self, self.paintKey == p.key else { return }
+            self.paintH = t.h; self.paintC = t.c; self.lastPaintClean = clean
+            if self.shownPaint { self.dress() } else if let j = self.lastJob { self.update(j) }
+        }
+    }
+
+    /// 겹마다 지금 빛깔의 재질을 입힘
+    private func dress() {
+        for k in 0..<DogSkin.N { shells[k].model?.materials = mats(k, clean: lastClean, thin: lastThin) }
     }
     /// 아기 고양이 끝털 짙음 (0 ~ 1)
     private var dark: Float = 0
@@ -325,11 +348,9 @@ final class DogSkin {
         D = d
         if DogSkin.texC[d.furTex] == nil { DogSkin.texC[d.furTex] = DogSkin.texture(d.furTex + "_c", raw: false) }
         if DogSkin.texH[d.furTex] == nil { DogSkin.texH[d.furTex] = DogSkin.texture(d.furTex + "_h", raw: true) }
-        if d.paintTex != nil { FurPaint.load() }
         let attrs = [LowLevelMesh.Attribute(semantic: .position, format: .float3, offset: MemoryLayout<DogVert>.offset(of: \DogVert.p) ?? 0),
                      LowLevelMesh.Attribute(semantic: .normal, format: .float3, offset: MemoryLayout<DogVert>.offset(of: \DogVert.n) ?? 16),
-                     LowLevelMesh.Attribute(semantic: .uv0, format: .float2, offset: MemoryLayout<DogVert>.offset(of: \DogVert.uv) ?? 32),
-                     LowLevelMesh.Attribute(semantic: .uv1, format: .float2, offset: MemoryLayout<DogVert>.offset(of: \DogVert.uv1) ?? 40)]
+                     LowLevelMesh.Attribute(semantic: .uv0, format: .float2, offset: MemoryLayout<DogVert>.offset(of: \DogVert.uv) ?? 32)]
         let desc = LowLevelMesh.Descriptor(vertexCapacity: d.nv, vertexAttributes: attrs,
                                            vertexLayouts: [LowLevelMesh.Layout(bufferIndex: 0, bufferStride: MemoryLayout<DogVert>.stride)],
                                            indexCapacity: d.idx.count)
@@ -402,10 +423,8 @@ final class DogSkin {
     }
 
     /// 털 빛깔 (깨끗함·노견 성김·아기 고양이 끝털 짙음)
-    private var paintGen = 0
-    private var lastClean: Float = 1, lastThin: Float = 0, lastAge: Double = 400
+    private var lastClean: Float = 1, lastThin: Float = 0
     func setTone(clean: Float, thin: Float, age: Double = 400) {
-        lastClean = clean; lastThin = thin; lastAge = age
         let dk: Float = D.kind == .cat ? (Q.interp(Float(age), [0, 90, 365], [1, 0.5, 0]) * 4).rounded() / 4 : 0
         let step = Float(PetState.cleanStep(clean))                 // 0.13.85: 게이지와 같은 20단계 (전엔 10단계)
         let key = step + (thin * 4).rounded() * 100 + dk * 10000
@@ -413,7 +432,9 @@ final class DogSkin {
         let cq = step / 20
         tone = key
         dark = dk
-        for k in 0..<DogSkin.N { shells[k].model?.materials = mats(k, clean: cq, thin: thin) }
+        lastClean = cq; lastThin = thin
+        askPaint(clean: cq)
+        dress()
     }
 
     /// 0.14.42 수염 선 (한쪽 s = ±1): 세 줄 × 네 가닥 — 줄마다 위아래 각(.35 · .08 · −.22 rad), 앞 가닥일수록 앞을 봄(바깥으로 .85 → 1.25 rad),
@@ -644,14 +665,16 @@ final class DogSkin {
     func update(_ job: SkinJob) {
         if first {
             first = false
-            apply(Self.compute(D, job, buf))
+            lastJob = job
+            apply(Self.compute(D, job, buf, paintReady))
             return
         }
         if busy { pending = job; return }
         busy = true
-        let d = D, b = buf
+        lastJob = job
+        let d = D, b = buf, pr = paintReady
         skinQueue.async { [weak self] in
-            let r = Self.compute(d, job, b)
+            let r = Self.compute(d, job, b, pr)
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
@@ -676,16 +699,11 @@ final class DogSkin {
 
     private func apply(_ r: SkinResult) {
         T = r.T; R = r.R; S = r.S
-        // 0.14.40 빛깔 그림 재질을 늦게 읽었으면 (앱을 켜고 처음 몇 장면) 그때 재질을 다시 만듦
-        if D.paintTex != nil, paintGen != FurPaint.gen, tone >= 0 {
-            paintGen = FurPaint.gen
-            let key = tone; tone = -1
-            setTone(clean: lastClean, thin: lastThin, age: lastAge)
-            if tone < 0 { tone = key }
-        }
+        // 0.14.47 빛깔 그림이 다 구워졌으면(앱을 켜고 처음 잠깐) 점 좌표가 그림 좌표로 바뀐 이 그림에서 재질도 함께 바꿈
+        if r.painted != shownPaint { shownPaint = r.painted; dress() }
         let nv = D.nv, stride = MemoryLayout<DogVert>.stride
         var on = [Bool](repeating: false, count: DogSkin.N)
-        for (i, k) in r.ks.enumerated() {
+        for (i, k) in r.ks.enumerated() where !DogSkin.noDraw {
             on[k] = true
             let lo = i * nv * stride, hi = (i + 1) * nv * stride
             let m = meshes[k]
@@ -767,7 +785,7 @@ final class DogSkin {
         }
     }
 
-    private nonisolated static func compute(_ D: DogData, _ job: SkinJob, _ buf: SkinBuf) -> SkinResult {
+    private nonisolated static func compute(_ D: DogData, _ job: SkinJob, _ buf: SkinBuf, _ painted: Bool) -> SkinResult {
         let (R, T, S) = D.fkAll(job.pose, job.growth, lift: job.lift)      // 0.14.28: 덧뼈(닥스훈트 등뼈 7마디·귀 3마디)까지
         let nj = R.count
         var A = [simd_float3x3](repeating: matrix_identity_float3x3, count: nj)
@@ -863,8 +881,7 @@ final class DogSkin {
             let lg = D.lng[v]
             let L: Float = D.fur[v] * (cb + (cl - cb) * lg) / g
             let droop: SIMD3<Float> = job.gravity * (0.20 + 0.12 * lg) + job.sway * (0.25 + 0.75 * lg)
-            let uv = D.uv[v]
-            let uv1 = D.uv1?[v] ?? .zero
+            let uv = painted ? (D.uv1?[v] ?? D.uv[v]) : D.uv[v]
             var onFloor = true
             if fh.x > 0 {
                 let dv = SIMD2<Float>(p.x, p.z) - fc
@@ -886,61 +903,200 @@ final class DogSkin {
                         }
                     }
                 }
-                out[i * n + v] = DogVert(p: q, n: nn, uv: uv, uv1: uv1)
+                out[i * n + v] = DogVert(p: q, n: nn, uv: uv)
                 lo = simd_min(lo, q); hi = simd_max(hi, q)
             }
         }
         }
-        return SkinResult(buf, ks, R, T, S, job, lo, hi)
+        return SkinResult(buf, ks, R, T, S, job, lo, hi, painted)
     }
 }
 
 
-/// 0.14.40 빛깔 그림 재질 (Model/FurPaint.usda — 셰이더 그래프): 털 겹마다 빛깔을 몸을 펼친 그림(uv1)에서, 털 가닥은 높이 무늬(uv0)의 문턱으로.
-/// 구역 재질(PhysicallyBasedMaterial)은 한 재질에 무늬 좌표가 하나라 '털 가닥 무늬(되풀이)'와 '몸 전체 그림'을 같이 쓸 수 없어 이 재질을 씀.
-/// 앱을 켤 때 한 번 읽음(비동기). 못 읽거나 매개변수가 맞지 않으면 구역 빛깔로 (그 까닭은 콘솔에 'FurPaint:' 로)
+/// 0.14.47 빛깔 그림 굽기 (샴·벵갈). 기본 재질은 무늬 좌표가 하나뿐이라 '털 가닥 무늬(6cm 마다 되풀이)'와 '몸 전체 그림'을 같은 좌표(uv1)에 맞춰 두 장을 만듦:
+/// · 높이 무늬: 털 가닥 무늬(<털>_h)를 몸을 펼친 좌표에 깔음 (4096², 종마다 한 장 — 나이·깨끗함과 상관없음)
+/// · 빛깔: 다 자란 그림과 새끼 그림을 나이로 섞고 더러움을 얹은 뒤 털 가닥 사이 그늘을 곱함 (2048²)
+/// 셈은 앞 셰이더 그래프와 같음 (섞기는 선형 빛깔에서). 굽는 일은 메인 스레드 밖에서, 다 될 때까지는 구역 빛깔.
+/// **팸 몸을 셰이더 그래프 재질(.usda)로 칠하지 말 것** — 시스템 화면 프로그램이 죽음 (docs/WORKLOG-0.14.md 0.14.47, tools/mat_check.py 가 막음)
 @MainActor enum FurPaint {
-    private(set) static var material: ShaderGraphMaterial?
-    /// 재질을 읽을 때마다 하나씩 (DogSkin 이 보고 재질을 다시 만듦)
-    private(set) static var gen = 0
-    /// 읽은 결과 한 줄 (화면 찍기 FaceDemo 가 보여 줌)
+    static let hSize = 4096, cSize = 2048
+    static var heights: [String: TextureResource] = [:]
+    private static var hTask: [String: Task<TextureResource?, Never>] = [:]
+    private static var cTask: [String: Task<TextureResource?, Never>] = [:]
+    private struct Weak { weak var t: TextureResource? }
+    private static var colors: [String: Weak] = [:]
+    private static var recent: [TextureResource] = []
+    /// 화면 찍기(FaceDemo)가 보여 주는 한 줄
     private(set) static var status: String?
-    private static var loading = false, failed = false
-    private static var tex: [String: TextureResource] = [:]
     /// 털 가닥 밝기 바닥 (tools/*_build.py fur_texture 의 lum0 — 가닥 사이 그늘)
-    static let lum0: [String: Float] = ["siamese_fur": 0.93, "bengal_fur": 0.92]
+    nonisolated static let lum0: [String: Float] = ["siamese_fur": 0.93, "bengal_fur": 0.92]
 
-    static func load() {
-        guard material == nil, !loading, !failed else { return }
-        loading = true
-        Task { @MainActor in
-            defer { loading = false }
-            guard let url = Bundle.main.url(forResource: "FurPaint", withExtension: "usda", subdirectory: "Model") else { fail("파일 없음"); return }
-            do {
-                let m = try await ShaderGraphMaterial(named: "/Root/FurPaint", from: url)
-                material = m
-                gen += 1
-                status = "빛깔 그림 재질 읽음"
-                print("FurPaint: 빛깔 그림 재질 읽음")
-            } catch {
-                fail("\(error)")
-            }
+    nonisolated static func grime(_ clean: Float) -> Float { Q.interp(clean, [0, 0.25, 0.5, 0.75, 1], [0.86, 0.64, 0.34, 0.06, 0]) }
+
+    /// 굽기 부탁: 그림 이름 · 털 무늬 · 되풀이 수(uv0 = rep × uv1 — tools/dog_build.paint_step) · 새끼 섞는 양 · 더러움
+    struct Ask: Sendable {
+        let paint: String, fur: String, rep: Float, dark: Float, grime: Float, mid: SIMD3<Float>
+        var hKey: String { "\(fur)|\(Int(rep * 1000))" }
+        var key: String { "\(paint)|\(Int(dark * 100))|\(Int(grime * 1000))" }
+        init?(_ d: DogData, dark: Float, clean: Float) {
+            guard let p = d.paintTex, let u1 = d.uv1, u1.count == d.uv.count else { return nil }
+            var a: Float = 0, b: Float = 0
+            for v in 0..<u1.count { a += d.uv[v].x; b += u1[v].x }
+            guard b > 0, a / b > 1, a / b < 32 else { return nil }
+            paint = p; fur = d.furTex; rep = a / b; self.dark = dark
+            // 겹마다 조금 다른 더러움(뿌리 .85 ~ 끝 1)과 뿌리 그늘은 가운데 겹 값으로 한 번만 구움 (그늘은 겹마다 다시 곱함)
+            grime = FurPaint.grime(clean) * 0.925
+            var m = SIMD3<Float>(repeating: d.paint.rootK + (1 - d.paint.rootK) * 0.5)
+            if let tt = d.paint.tipTint { m = m * (SIMD3<Float>(1, 1, 1) + (tt - SIMD3<Float>(1, 1, 1)) * 0.25) }
+            mid = simd_min(m, SIMD3<Float>(1, 1, 1))
         }
     }
 
-    static func fail(_ why: String) {
-        guard !failed else { return }
-        failed = true
-        material = nil
-        gen += 1
-        status = "빛깔 그림 재질 못 씀: \(why)"
-        print("FurPaint: 못 씀 (구역 빛깔로) — \(why)")
+    static func cached(_ key: String) -> TextureResource? { colors[key]?.t }
+
+    static func bake(_ a: Ask) async -> (h: TextureResource, c: TextureResource)? {
+        let ht = hTask[a.hKey] ?? Task { await make(raw: true) { heightImage(a) } }
+        hTask[a.hKey] = ht
+        guard let h = await ht.value else { status = "빛깔 그림 못 씀: 높이 무늬"; return nil }
+        heights[a.hKey] = h
+        if let c = cached(a.key) { return (h, c) }
+        let ct = cTask[a.key] ?? Task { await make(raw: false) { colorImage(a) } }
+        cTask[a.key] = ct
+        let c = await ct.value
+        cTask[a.key] = nil
+        guard let c else { status = "빛깔 그림 못 씀: 빛깔"; return nil }
+        colors[a.key] = Weak(t: c)
+        recent.append(c)
+        if recent.count > 3 { recent.removeFirst() }
+        status = "빛깔 그림 구움"
+        return (h, c)
     }
 
-    static func texture(_ name: String) -> TextureResource? {
-        if let t = tex[name] { return t }
-        guard let t = DogSkin.texture(name, raw: false) else { return nil }
-        tex[name] = t
-        return t
+    /// 여섯 종 다 자란·새끼 빛깔을 미리 (화면 찍기·시험)
+    static func warm() async {
+        for b in Breeds.all { if let d = DogData.of(b), let a = Ask(d, dark: 0, clean: 1) { _ = await bake(a) } }
+    }
+
+    private static func make(raw: Bool, _ f: @escaping @Sendable () -> CGImage?) async -> TextureResource? {
+        guard let img = await Task.detached(priority: .userInitiated, operation: f).value else { return nil }
+        return try? await TextureResource(image: img, options: .init(semantic: raw ? .raw : .color))
+    }
+
+    /// 그림 파일의 값 그대로 (빛깔 공간을 바꾸지 않음) — RGBA 8비트
+    nonisolated private static func pixels(_ name: String) -> (p: [UInt8], w: Int, h: Int)? {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Model"),
+              let src = CGImageSourceCreateWithURL(url as CFURL, nil), let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+        let w = cg.width, h = cg.height
+        var p = [UInt8](repeating: 255, count: w * h * 4)
+        let sp = cg.colorSpace?.model == .rgb ? cg.colorSpace! : CGColorSpaceCreateDeviceRGB()
+        let ok = p.withUnsafeMutableBytes { raw -> Bool in
+            guard let c = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: sp,
+                                    bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            c.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        return ok ? (p, w, h) : nil
+    }
+
+    nonisolated private static func image(_ p: [UInt8], _ w: Int, _ h: Int, gray: Bool) -> CGImage? {
+        guard let prov = CGDataProvider(data: Data(p) as CFData) else { return nil }
+        return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: gray ? 8 : 32, bytesPerRow: gray ? w : w * 4,
+                       space: gray ? CGColorSpaceCreateDeviceGray() : (CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB()),
+                       bitmapInfo: CGBitmapInfo(rawValue: gray ? CGImageAlphaInfo.none.rawValue : CGImageAlphaInfo.noneSkipLast.rawValue),
+                       provider: prov, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
+    /// 털 가닥 높이 무늬를 몸을 펼친 좌표(uv1)에 깐 흑백 값 (size²). uv0 = rep × uv1(세로 뒤집기 전) 이라, 무늬 줄 0 이 그림 맨 아래에서 시작해 위로 되풀이
+    nonisolated private static func strands(_ fur: String, _ rep: Float, _ size: Int) -> [UInt8]? {
+        guard let t = pixels(fur + "_h") else { return nil }
+        let n = Int(rep.rounded(.up)), W = t.w * n, H = t.h * n
+        var big = [UInt8](repeating: 0, count: W * H)
+        var one = [UInt8](repeating: 0, count: t.w * t.h)
+        t.p.withUnsafeBufferPointer { s in one.withUnsafeMutableBufferPointer { d in for i in 0..<d.count { d[i] = s[i * 4] } } }
+        big.withUnsafeMutableBytes { b in one.withUnsafeBytes { o in
+            for y in 0..<H {
+                let row = (H - 1 - y) % t.h
+                for k in 0..<n { memcpy(b.baseAddress! + y * W + k * t.w, o.baseAddress! + row * t.w, t.w) }
+            }
+        } }
+        guard let img = image(big, W, H, gray: true) else { return nil }
+        var out = [UInt8](repeating: 0, count: size * size)
+        let f = CGFloat(size) / (CGFloat(rep) * CGFloat(t.w))
+        let ok = out.withUnsafeMutableBytes { raw -> Bool in
+            guard let c = CGContext(data: raw.baseAddress, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size,
+                                    space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            c.interpolationQuality = .high
+            c.draw(img, in: CGRect(x: 0, y: 0, width: CGFloat(W) * f, height: CGFloat(H) * f))
+            return true
+        }
+        return ok ? out : nil
+    }
+
+    nonisolated private static func heightImage(_ a: Ask) -> CGImage? {
+        guard let g = strands(a.fur, a.rep, hSize) else { return nil }
+        return image(g, hSize, hSize, gray: true)
+    }
+
+    nonisolated private static func colorImage(_ a: Ask) -> CGImage? {
+        guard var p = pixels(a.paint) else { return nil }
+        let y = a.dark > 0 ? pixels(a.paint + "_young") : nil
+        if let y, y.p.count != p.p.count { return nil }
+        // 0~255 sRGB ↔ 선형
+        func ln(_ v: Float) -> Float { v <= 0.04045 ? v / 12.92 : powf((v + 0.055) / 1.055, 2.4) }
+        func un(_ c: Float) -> UInt8 {
+            let v: Float = c <= 0.0031308 ? c * 12.92 : 1.055 * powf(c, 1 / 2.4) - 0.055
+            return UInt8(max(0, min(255, v * 255 + 0.5)))
+        }
+        var lin = [Float](repeating: 0, count: 256), enc = [UInt8](repeating: 0, count: 4097)
+        for i in 0..<256 { lin[i] = ln(Float(i) / 255) }
+        for i in 0...4096 { enc[i] = un(Float(i) / 4096) }
+        let mid = SIMD3<Float>(ln(a.mid.x), ln(a.mid.y), ln(a.mid.z))
+        let gl: SIMD3<Float> = SIMD3<Float>(0.47, 0.40, 0.31) / mid
+        let gd: SIMD3<Float> = SIMD3<Float>(0.36, 0.31, 0.26) / mid
+        if a.dark > 0 || a.grime > 0 {
+            let dk = a.dark, gr = a.grime
+            p.p.withUnsafeMutableBufferPointer { d in
+                for i in stride(from: 0, to: d.count, by: 4) {
+                    var c = SIMD3<Float>(lin[Int(d[i])], lin[Int(d[i + 1])], lin[Int(d[i + 2])])
+                    if let y {
+                        let yc = SIMD3<Float>(lin[Int(y.p[i])], lin[Int(y.p[i + 1])], lin[Int(y.p[i + 2])])
+                        c += (yc - c) * dk
+                    }
+                    if gr > 0 {
+                        let b = c * mid
+                        let lum: Float = simd_dot(b, SIMD3<Float>(0.2126, 0.7152, 0.0722))
+                        let g: SIMD3<Float> = lum > 0.214 ? gl : gd
+                        c += (g - c) * gr
+                    }
+                    let q: SIMD3<Float> = simd_clamp(c, SIMD3<Float>(repeating: 0), SIMD3<Float>(repeating: 1)) * Float(4096)
+                    d[i] = enc[Int(q.x)]; d[i + 1] = enc[Int(q.y)]; d[i + 2] = enc[Int(q.z)]
+                }
+            }
+        }
+        guard let small = image(p.p, p.w, p.h, gray: false), let g = strands(a.fur, a.rep, cSize) else { return nil }
+        let n = cSize
+        var out = [UInt8](repeating: 255, count: n * n * 4)
+        let ok = out.withUnsafeMutableBytes { raw -> Bool in
+            guard let c = CGContext(data: raw.baseAddress, width: n, height: n, bitsPerComponent: 8, bytesPerRow: n * 4,
+                                    space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            c.interpolationQuality = .high
+            c.draw(small, in: CGRect(x: 0, y: 0, width: n, height: n))
+            return true
+        }
+        guard ok else { return nil }
+        // 털 가닥 사이 그늘: 1 − (1 − 높이) × (1 − lum0) 을 sRGB 값에 곱함 (선형에서 2.2 제곱을 곱하는 것과 거의 같음)
+        let l0 = lum0[a.fur] ?? 0.9
+        var sh = [Int](repeating: 256, count: 256)
+        for i in 0..<256 {
+            let gap: Float = (1 - Float(i) / 255) * (1 - l0)
+            sh[i] = Int(((1 - gap) * 256).rounded())
+        }
+        out.withUnsafeMutableBufferPointer { d in g.withUnsafeBufferPointer { h in
+            for i in 0..<h.count {
+                let k = sh[Int(h[i])], o = i * 4
+                d[o] = UInt8((Int(d[o]) * k) >> 8); d[o + 1] = UInt8((Int(d[o + 1]) * k) >> 8); d[o + 2] = UInt8((Int(d[o + 2]) * k) >> 8)
+            }
+        } }
+        return image(out, n, n, gray: false)
     }
 }

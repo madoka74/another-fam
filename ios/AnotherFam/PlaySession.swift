@@ -377,7 +377,10 @@ final class PlaySession {
     private func seatUnder(_ head: SIMD2<Float>, _ hy: Float, _ fy: Float, eye: Float, sitEye: Float) -> Float? {
         let f = SIMD2<Float>(sin(hy), cos(hy)), sd = SIMD2<Float>(f.y, -f.x)
         var best: Float?
-        for q in [head - f * 0.05, head - f * 0.18, head - f * 0.12 + sd * 0.12, head - f * 0.12 - sd * 0.12, head + f * 0.08] {
+        let mid: SIMD2<Float> = head - f * Float(0.12), side: SIMD2<Float> = sd * Float(0.12)
+        var qs: [SIMD2<Float>] = [head - f * Float(0.05)]
+        qs.append(head - f * Float(0.18)); qs.append(mid + side); qs.append(mid - side); qs.append(head + f * Float(0.08))
+        for q in qs {
             guard let y = surfaceBelow(SIMD3<Float>(q.x, fy, q.y), from: fy + eye - 0.25, roomOnly: true) else { continue }
             let h = y - fy, up = eye - h
             if h > 0.28 && h < 0.85 && up > sitEye - 0.30 && up < sitEye + 0.20 { best = max(best ?? y, y) }
