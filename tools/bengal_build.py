@@ -116,6 +116,9 @@ def sdf_body(p):
     d = sdf_core(p)
     d = smin(d, sd_cone(p, (0, .172, .058), (0, .198, .098), .0295, .0240), .016)  # 목
     d = smin(d, sdf_head(p), .012)
+    # 0.14.44 (형선님 12/24 394 샴 옆·뒤집어 누운 모습 '턱 아래가 왜 각이 꺾여 있어 — 측면 사진과 비교해 자연스럽게, 다른 팸도 공통인지'): 턱 조각 뒤끝과
+    # 머리 밑·목 앞 사이가 위로 파여(옆에서 본 아랫선이 턱 뒤에서 1cm 올라갔다 목으로 꺾여 내려감) 오목한 각이 생겼음 → 턱 밑 살로 메워 턱 → 목이 둥글게 이어지게
+    d = smin(d, sd_ell(p, (0, .1875, .128), (.0090, .0045, .0130)), .007)
     if CARVE: d = DB.eye_carve(p, d, EYE, EYE_R, EYE_SHAPE, EYE_TILT, k=EYE_K)        # 0.14.40c 눈꺼풀 사이로 홍채가 통째로
     for s in (1, -1):
         # 앞다리: 굵은 어깨 → 팔꿈치 → 손목 → 크고 둥근 발
@@ -147,31 +150,87 @@ def sdf_jaw(p):
     return sd_cone(unfz(p), (0, .1935, .134), (0, .1920, .1580), .0098, .0070)   # 0.14.42 턱을 4mm 올리고 좁게 (전 y .1895/.1875, 반지름 .0118/.0086)
 
 
+# 0.14.44 귀 (형선님 12/24 394 '낙엽 같은 모양 — 밑보다 가운데가 넓어졌다 올라감, 자연스럽게 일자로 세모꼴로'):
+# 전엔 타원 세 개를 이어 붙인 잎 모양이라 밑에서 8mm 위가 가장 넓고(반폭 1.45cm) 밑은 머리 둥근 윤곽에 가려 좁아 보였고,
+# 바깥 밑이 머리 옆선보다 6mm 바깥에 있는데 끝은 그보다 안쪽이라 바깥 테두리가 불룩했음.
+# 이제 샴과 같은 밑이 넓은 세모(모서리·끝만 둥글게): 바깥 밑은 머리 옆선 위(머리가 가장 넓은 높이 바로 위), 안쪽 밑은 정수리,
+# 끝은 바깥 밑보다 조금 바깥 — 머리 옆선 → 귀 바깥 테두리가 거의 곧게 이어짐. 크기는 전과 비슷(밑 2.7cm, 높이 2.9cm)
+EAR_IN = (.0100, .2405, .1040)       # 안쪽 밑 (정수리)
+EAR_OUT = (.0282, .2200, .1060)      # 바깥 밑 (머리 옆선 위 — 머리 반폭 .028)
+EAR_TIP = (.0322, .2560, .1055)      # 끝 (조금 바깥, 둥글게)
+
+
+def ear_pts(s):
+    sx = np.array([s, 1, 1])
+    A, B, C = np.array(EAR_IN) * sx, np.array(EAR_OUT) * sx, np.array(EAR_TIP) * sx
+    return A, B, C
+
+
 def ear_frame(s):
-    # 0.14.42 (형선님 12/23 391 '귀가 바깥쪽으로 각이 꺾여 — 실제는 바로 완만하게 안쪽으로 올라감'): 밑을 머리 겉에 더 묻고(2.5mm 아래),
-    # 끝을 덜 바깥으로(기울기 25° → 14°) — 바깥 테두리가 머리 옆선에서 곧게 이어져 끝 쪽으로 살짝 안으로 듦
-    base = np.array([s * .0210, .2262, .1045]); tip = np.array([s * .0292, .2600, .1075])   # 0.14.40c 머리에서 곧게 올라가게 (형선님 12/23 '바깥쪽으로 한 번 꺾여 올라가 넓적' — 끝이 바깥으로 35° → 25°)
-    u = tip - base; u /= np.linalg.norm(u)
-    n = np.array([s * .25, .05, 1.0]); n -= n.dot(u) * u; n /= np.linalg.norm(n)     # 귀 앞면: 앞·조금 바깥
+    """밑 가운데·끝 쪽 축 u·앞면 n·폭 축 b (빛깔 칠하기가 씀)"""
+    A, B, C = ear_pts(s)
+    base = (A + B) / 2
+    u = C - base; u /= np.linalg.norm(u)
+    n = np.cross(B - A, C - A); n /= np.linalg.norm(n)
+    if n[2] < 0: n = -n
+    n -= n.dot(u) * u; n /= np.linalg.norm(n)
     b = np.cross(u, n)
     return base, u, n, b
 
 
+def ear_size(s):
+    A, B, C = ear_pts(s)
+    return np.linalg.norm(B - A) / 2, np.linalg.norm(C - (A + B) / 2)
+
+
+def _sd_tri2(q, p0, p1, p2):
+    e0, e1, e2 = p1 - p0, p2 - p1, p0 - p2
+    v0, v1, v2 = q - p0, q - p1, q - p2
+    def pq(v, e):
+        return v - np.outer(np.clip((v @ e) / (e @ e), 0, 1), e)
+    sg = np.sign(e0[0] * e2[1] - e0[1] * e2[0])
+    q0, q1, q2 = pq(v0, e0), pq(v1, e1), pq(v2, e2)
+    dx = np.minimum.reduce([(q0 * q0).sum(1), (q1 * q1).sum(1), (q2 * q2).sum(1)])
+    dy = np.minimum.reduce([sg * (v0[:, 0] * e0[1] - v0[:, 1] * e0[0]), sg * (v1[:, 0] * e1[1] - v1[:, 1] * e1[0]), sg * (v2[:, 0] * e2[1] - v2[:, 1] * e2[0])])
+    return -np.sqrt(dx) * np.sign(dy)
+
+
 def sdf_ear(s):
-    base, u, n, b = ear_frame(s)
+    """밑이 넓은 세모 판(모서리·끝 둥글게), 앞면 가운데가 뒤로 오목 (귓속) — siamese_build.sdf_ear 와 같은 꼴"""
+    A, B, C = ear_pts(s)
+    u = (B - A) / np.linalg.norm(B - A)
+    n = np.cross(u, C - A); n /= np.linalg.norm(n)
+    if n[2] < 0: n = -n
+    v = np.cross(n, u)
+    if (C - A) @ v < 0: v = -v
+    a2 = np.zeros(2); b2 = np.array([np.linalg.norm(B - A), 0]); c2 = np.array([(C - A) @ u, (C - A) @ v])
+    R = .0050                                            # 끝·모서리 둥글게 (벵갈 귀 끝은 둥긂)
+    g = (a2 + b2 + c2) / 3
+    sh = lambda q: g + (q - g) * .82
+    m2 = (a2 + b2) / 2; L = np.linalg.norm(c2 - m2); ax = (c2 - m2) / L
     def f(p):
-        q = p - base
-        a, w, c = q @ u, q @ b, q @ n
-        loc = np.stack([w, a, c], 1)
-        # 밑이 넓고(2cm) 끝이 둥근 귀. 얇은 판, 앞면은 오목(귓속)
-        # 0.14.40c 조금 작게 (.85배 — '조금 작고, 지금은 너무 큼')
-        d1 = sd_ell(loc, (0, .0077, -.0004), (.0145, .0115, .0040))
-        d2 = sd_ell(loc, (0, .0179, -.0008), (.0092, .0106, .0034))
-        d3 = sd_ell(loc, (0, .0264, -.0010), (.0053, .0053, .0028))
-        d = smin(smin(d1, d2, .005), d3, .0045)
-        cup = sd_ell(loc, (0, .0145, .0034), (.0109, .0149, .0030))             # 귓속 오목
-        return np.maximum(d, -cup)
+        r = p - A
+        q = np.stack([r @ u, r @ v], 1)
+        e = _sd_tri2(q, sh(a2), sh(b2), sh(c2)) - R
+        t = np.clip(((q - m2) @ ax) / L, 0, 1)
+        lat = np.abs((q - m2) @ np.array([-ax[1], ax[0]]))
+        hw = (1 - t) * b2[0] / 2 + t * R + 1e-6
+        bump = np.clip(1 - (lat / hw) ** 2, 0, 1) * (1 - .5 * t)
+        h = r @ n + .0040 * bump                         # 귓속 4mm 오목
+        th = .0021 - .0009 * t
+        k = np.abs(h) - th
+        return np.sqrt(np.maximum(e, 0) ** 2 + np.maximum(k, 0) ** 2) + np.minimum(np.maximum(e, k), 0)
     return f
+
+
+def ear_weight(v, s):
+    """0.14.44 귀 뼈 무게: 밑 줄에서 4mm 안에 다 귀 뼈 — 전엔 밑 위 y .231 ~ .245 (귀 아래 절반)를 머리와 섞어, 어린 팸처럼 귀를 머리보다 작게
+    줄이거나 귀를 돌리면 그 띠에서 귀 테두리가 꺾였음 (형선님 '중간에 한 번 꺾여 좁아져 올라감'). 밑은 머리 속이라 거기서 꺾여도 안 보임"""
+    A, B, C = ear_pts(s)
+    e = B - A
+    t = np.clip(((v - A) @ e) / (e @ e), 0, 1)
+    dist = np.linalg.norm(v - (A + np.outer(t, e)), axis=1)
+    return ss(dist, .0, .004)
 
 
 def bone_segs():
@@ -519,7 +578,8 @@ def darkness(v, n, part, spots=None, lines=None):
             q = v[sel] - base
             a, w, c = q @ u, q @ b, q @ nf
             fw = ss(n[sel] @ nf, -.05, .35)                                 # 귀 앞(귓속) 1, 뒤 0
-            half = np.maximum(.0145 * (1 - a / .034), .002)
+            hb, La = ear_size(s)
+            half = np.maximum(hb * (1 - a / La), .002)
             r = np.clip(np.abs(w) / half, 0, 1.2)
             edge = ss(r, .72, .92)
             thumb = 1 - ss(np.sqrt(((a - .0136) / .0064) ** 2 + (w / .0051) ** 2), .7, 1.1)
@@ -693,7 +753,7 @@ def paint_rgb(P, N, tri, young, M, T, PT, JK, spots, lines):
     inside = ss(-d, .0005, .0011) * (M.out(P) < .002) * (part != 2)
     out = out + (np.array(DB.MOUTH_RGB) - out) * inside[:, None]
     lip = np.maximum(DB.lip_line(M, P), DB.lip_amount(M, P)) * (part != 2)  # 0.14.42 입술 선·인중이 짙고 바깥으로 옅어짐 (형선님 12/23 391)
-    return out + (np.array([.16, .10, .07]) - out) * lip[:, None]
+    return out + (np.array([.34, .22, .15]) - out) * (lip[:, None] * .80)      # 0.14.44 입 빛 연하게 (형선님 12/24) — 전 .16·.10·.07 를 그대로 섞음
 
 
 def main():
@@ -760,7 +820,7 @@ def main():
         else:
             e = IDX[bones[0]]
             bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = e; bi[:, 1] = IDX["head"]
-            k = ss(v[:, 1], .231, .245); bw[:, 0] = k; bw[:, 1] = 1 - k
+            k = ear_weight(v, 1 if name == "earL" else -1); bw[:, 0] = k; bw[:, 1] = 1 - k
         L, lg, cb = DB.by_kind(fur_fields, v, n, kind, jk)
         if name == "body":
             L = DB.mouth_fur2(M, v, L, low)
@@ -800,7 +860,7 @@ def main():
             "eyeShape": list(EYE_SHAPE), "eyeTilt": EYE_TILT,
             # 0.14.28: 털끝 은은한 금빛 광택(글리터) — 털 끝으로 갈수록 금빛을 곱하고 겉을 덜 거칠게
             "furRough": .62, "tipTint": [1.12, 1.03, 0.84],
-            "whiskers": DB.whisker_pad(M.closed, (.0074, .1998, float(fz(.1590))), ln=.058)}     # 0.14.42 흰 수염 (형선님 12/23 '수염 어딨어?')
+            "whiskers": DB.whisker_pad(M.closed, (.0074, .1998, float(fz(.1590))), ln=.048)}     # 0.14.44 조금 짧게 (형선님 12/24 — 전 .058; 어린 팸은 앱이 머리 배율만큼 더 늘리지 않음) ·     # 0.14.42 흰 수염 (형선님 12/23 '수염 어딨어?')
     meta = RG.warp_meta(meta)
     js = json.dumps(meta).encode()
     js += b' ' * ((4 - len(js) % 4) % 4)

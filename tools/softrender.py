@@ -235,6 +235,10 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
         if J.get('whisk'):                     # 0.14.42 수염 (머리 뼈를 따라 — preview 가 머리 돌림·자리를 넘김)
             wp, wn, wt = whisker_mesh(J['whisk']['pad'], J['whisk']['len'])
             Rh = np.array(J['whisk']['R']); Th = np.array(J['whisk']['T']); Sh = np.array(J['whisk']['S']); Hr = np.array(J['whisk']['hr'])
+            # 0.14.44 앱과 같게: 어린 팸은 머리 배율의 제곱근만큼 수염을 패드 둘레로 줄임 (DogSkin whiskerEnts)
+            pad = np.array(J['whisk']['pad']); side = np.where(wp[:, :1] > 0, 1., -1.)
+            o = np.concatenate([side * pad[0], np.full((len(wp), 1), pad[1]), np.full((len(wp), 1), pad[2])], 1)
+            wp = o + (wp - o) / np.sqrt(max(.6, float(np.ravel(Sh)[0])))
             pw = (Th + ((wp - Hr) * Sh) @ Rh.T) * g; nw = wn @ Rh.T
             parts.append((pw, nw, wt, J['whisk']['rgb']))
         for c0, rr, M0, col in J.get('mouthParts', []):

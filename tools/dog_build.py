@@ -424,12 +424,19 @@ def mouth_fit(bag, inside_f, keep=.0006):
     out = dict(bag)
     for key in ("mouth", "mouthLow", "tongue"):
         c = np.array(bag[key]); r0 = np.array(bag[key + "S"] if key != "mouthLow" else bag["mouthLowS"])
+        # 0.14.44 (형선님 12/24 394 '혀가 위아래로 통통해 세로로 긴 느낌 — 납작하고 가로로 넓게'): 입천장·입바닥 덩어리는 두께를 늘 4mm 로 두고
+        # 가로만 줄여, 작은 입(고양이 반너비 3~5mm, 벵갈 입바닥 0.6mm)은 폭보다 두께가 큰 세로 알이 됐음 — 입천장 아래 절반이 윗입술 밑으로
+        # 2mm 내려와 벌린 입 가운데 둥근 공으로 보였음. 두께를 폭의 .45 이하로 (납작한 판), 줄일 때 같이 줄임
+        def fr(k):
+            r = r0 * np.array([k, 1, k])
+            if key != "tongue": r[1] = min(r0[1], max(.0010, r[0] * .45))
+            return r
         k = 1.0
         while k > .2:
-            r = r0 * np.array([k, 1, k])
-            if (inside_f(_ell_pts(c, r)) < -keep).all(): break
+            if (inside_f(_ell_pts(c, fr(k))) < -keep).all(): break
             k -= .04
-        out[key + "S" if key != "mouthLow" else "mouthLowS"] = [float(x) for x in r0 * np.array([k, 1, k])]
+        out[key + "S" if key != "mouthLow" else "mouthLowS"] = [float(x) for x in fr(k)]
+    t = out["tongueS"]; out["tongueS"] = [t[0], float(max(.0007, min(t[1], t[0] * .38))), t[2]]     # 0.14.44 혀 두께 ≤ 폭의 .38 (납작한 혀)
     return out
 
 
@@ -706,7 +713,9 @@ def mouth_bag2(M, q, w, low, margin=.0016):
     rx = max(.002, hw * .80 - margin); rz = max(.003, (z1 - z0) / 2 - margin)
     mouth = [0., yl + .0020, float(zc)]; mouthS = [float(rx), .0040, float(rz)]
     lowp = [0., yl - .0020, float(zc)]
-    tongue = [0., yl - .0012, float(zc + rz * .1)]; tongueS = [float(rx * .60), float(min(.0035, rz * .80 * .45)), float(rz * .80)]
+    # 0.14.44 (형선님 12/24 394 '혀가 위아래로 통통해 세로로 긴 느낌 — 납작하고 가로로 넓은 형태여야'): 혀 폭을 입 폭의 .60 → .74, 두께는 폭의 .38 까지
+    # (전엔 두께 .0035 가 고양이 혀 반폭 .0023 보다 커서 앞에서 세로로 긴 알처럼 보였음). mouth_fit 이 폭을 줄이면 두께도 같이 줄임
+    tongue = [0., yl - .0012, float(zc + rz * .1)]; tongueS = [float(rx * .74), float(min(.0030, rx * .74 * .38)), float(rz * .80)]
     return {"mouth": mouth, "mouthS": mouthS, "mouthLow": lowp, "mouthLowS": mouthS, "tongue": tongue, "tongueS": tongueS}
 
 
@@ -964,7 +973,7 @@ def eye_lmax(q, eye, R, fine=.0016, rad=1.2):
 # ---------------- 0.14.42 입 둘레 짙은 빛 (형선님 12/23 391 기기: '입 모양은 괜찮아졌는데 컬러 때문에 안 보여 — 사진을 보면 입 자체는 약간 어둡고
 # 입에서 바깥으로 살짝 그라데이션이 있어 구분이 됨') ----------------
 LIP_BANDS = (.0011, .0024, .0040)          # 입술 선(·인중)에서 거리: 이 안이면 1 · 2 · 3 단계
-LIP_AMT = (.88, .62, .30)                  # 단계마다 입술 빛 쪽으로 섞는 양 (가장 짙은 1 단계가 입술 선, 바깥으로 옅어짐)
+LIP_AMT = (.62, .36, .14)                  # 단계마다 입술 빛 쪽으로 섞는 양 (가장 짙은 1 단계가 입술 선, 바깥으로 옅어짐). 0.14.44 (형선님 12/24 394 '입과 코에서 내려오는 선이 너무 진해 — 조금 더 옅게'): .88·.62·.30 → .62·.36·.14
 
 
 def lip_dist(M, P, top=None):
@@ -973,7 +982,7 @@ def lip_dist(M, P, top=None):
     d = e + np.maximum(M.out(P) + .0008, 0) * 1.6
     if top is not None:
         yc = M.ylip(np.zeros(len(P)), P[:, 2])
-        ph = np.abs(P[:, 0]) * 2.2 + np.maximum(P[:, 1] - top, 0) * 2 + np.maximum(yc - P[:, 1], 0) * 2
+        ph = np.abs(P[:, 0]) * 3.0 + np.maximum(P[:, 1] - top, 0) * 2 + np.maximum(yc - P[:, 1], 0) * 2 + .0006   # 0.14.44 인중 줄을 가늘고 옅게 (|x|·2.2 → 3.0, +0.6mm — 가장 짙은 단계가 인중엔 거의 안 닿음)
         front = P[:, 2] > M.z_c + .55 * (M.z_f - M.z_c)              # 주둥이 앞면만 (y·|x| 조건과 함께 — 입 안은 구역에서 뺌)
         d = np.minimum(d, np.where(front, ph, 1.))
     return d
@@ -982,12 +991,13 @@ def lip_dist(M, P, top=None):
 def lip_amount(M, P, top=None):
     """빛깔 그림(샴·벵갈)용: 입술 선에서 바깥으로 이어지는 섞는 양 (0 ~ LIP_AMT[0])"""
     top = M.top if top is None else top
-    d = lip_dist(M, P, top)
-    return np.interp(d, [0, LIP_BANDS[0] * .5, LIP_BANDS[1], LIP_BANDS[2] * 1.15], [LIP_AMT[0], LIP_AMT[0], LIP_AMT[1] * .9, 0])
+    f = lambda d: np.interp(d, [0, LIP_BANDS[0] * .5, LIP_BANDS[1], LIP_BANDS[2] * 1.15], [LIP_AMT[0], LIP_AMT[0], LIP_AMT[1] * .9, 0])
+    # 0.14.44 인중(코 ~ 입 세로 줄)은 가장 옅은 단계까지만 (lip_zones 와 같게) — 입술 선 둘레는 그대로
+    return np.maximum(f(lip_dist(M, P, None)), np.minimum(f(lip_dist(M, P, top)), LIP_AMT[2]))
 
 
-def lip_zones(M, v, t, z, mouth_z, top=None, skip=None):
-    top = M.top if top is None else top
+def lip_zones(M, v, t, z, mouth_z, top=None, skip=None, phil=True):
+    top = (M.top if top is None else top) if phil else None             # 0.14.44 phil=False: 인중(코 ~ 입 세로 줄) 없이 입술 선만 (코카 — 형선님 '코에서 입까지 내려오는 선은 없애고')
     """삼각형 구역 z (다문 자리 v) → 입 둘레 삼각형을 새 구역으로 옮김. 새 구역 = mouth_z + 1 부터, (본래 구역, 단계)마다 하나.
     → (새 z, [[새 구역, 본래 구역, 섞는 양], ...]). skip: 옮기지 않을 삼각형 (귀 등)"""
     c = v[t].mean(1)
@@ -996,6 +1006,12 @@ def lip_zones(M, v, t, z, mouth_z, top=None, skip=None):
     rad = np.stack([c[:, 0], np.zeros(len(c)), c[:, 2] - (M.z_c - .010)], 1); rad /= np.linalg.norm(rad, axis=1, keepdims=True) + 1e-12
     d = np.where((nt_ * rad).sum(1) > .2, d, 1.)                       # 겉을 보는 삼각형만 (입술 틈 안쪽 벽은 그대로)
     b = np.select([d < LIP_BANDS[0], d < LIP_BANDS[1], d < LIP_BANDS[2]], [1, 2, 3], 0)
+    if top is not None:
+        # 0.14.44 (형선님 12/24 '코에서 내려오는 선이 너무 진해 — 옅게'): 인중(코 ~ 입 세로 줄) 자리는 입술 선과 같은 진한 단계로 칠해져
+        # 페르시안·말티즈에서 코 밑에 굵은 줄로 보였음 → 인중 때문에만 띠에 든 삼각형은 가장 옅은 단계로
+        d0 = lip_dist(M, c, None)
+        only = (d0 >= LIP_BANDS[2]) & (b > 0)
+        b = np.where(only, 3, b)
     b = np.where(z == mouth_z, 0, b)
     if skip is not None: b = np.where(skip, 0, b)
     z = z.copy(); shade = []; nxt = mouth_z + 1

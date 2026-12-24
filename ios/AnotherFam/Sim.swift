@@ -280,14 +280,18 @@ enum Breeds {
 enum BabyShape {
     /// look → (머리·주둥이 앞뒤 길이 / 머리 폭, 귀 높이 / 머리 폭) — 다 자란 품종 그물
     static let adult: [String: (lw: Float, ear: Float)] = [
-        "dog": (0.960, 0.415), "cocker": (1.141, 0.478), "dachshund": (1.485, 0.549),      // 0.14.43 몸 비율 변형(고개 들기·머리 .95배)으로 다시 잼 · 0.14.42 닥스 머리 아래를 좁히고 귀 판을 앞으로 기울임 (머리 폭이 넓어 보이던 것 · 0.14.41 말티즈 귀 .535 → .415)
-        "cat": (0.721, 0.247), "siamese": (1.291, 0.588), "bengal": (1.075, 0.269),       // 0.14.43 몸 비율 변형(고개 들기·머리 크기)으로 다시 잼 · 0.14.42 샴 귀를 크게·앞으로, 볼을 안으로 · 벵갈 얼굴을 짧게·귀를 곧게
+        "dog": (0.960, 0.415), "cocker": (1.141, 0.478), "dachshund": (1.3468, 0.4937),      // 0.14.44 다시 잼 (귀가 밑에서부터 귀 뼈를 따름 · 닥스 귀 각도)      // 0.14.43 몸 비율 변형(고개 들기·머리 .95배)으로 다시 잼 · 0.14.42 닥스 머리 아래를 좁히고 귀 판을 앞으로 기울임 (머리 폭이 넓어 보이던 것 · 0.14.41 말티즈 귀 .535 → .415)
+        "cat": (0.7209, 0.3248), "siamese": (1.4436, 0.8937), "bengal": (1.3535, 0.6488),     // 0.14.44 다시 잼 (귀가 밑에서부터 귀 뼈를 따라 귀 높이가 커지고, 귀 밑동이 머리 폭에서 빠짐)       // 0.14.43 몸 비율 변형(고개 들기·머리 크기)으로 다시 잼 · 0.14.42 샴 귀를 크게·앞으로, 볼을 안으로 · 벵갈 얼굴을 짧게·귀를 곧게
+    ]
+    /// 0.14.44 갓난 아기 목표 비율 — 귀 무게를 고치며 잰 값(adult)이 바뀌어도 아기 얼굴·귀는 394 와 같게 (전엔 기준 품종 값). 없는 종은 기준 품종 값
+    static let born: [String: (lw: Float, ear: Float)] = [
+        "dachshund": (0.8706, 0.3732), "siamese": (0.8062, 0.3754), "bengal": (0.9078, 0.5957),
     ]
     static func ref(_ cat: Bool) -> String { cat ? "cat" : "dog" }
     /// head: 지금 머리 배율(곡선), head0: 태어날 때 머리 배율, ear: 지금 귀 곡선 값(머리 배율 곱하기 전)
     /// 반환: 머리 앞뒤 배율, 귀 배율 (머리 배율 곱한 값). 기준 품종·표에 없는 종은 그대로 (head, ear·head)
     static func scale(look: String, cat: Bool, head h: Float, head0 h0: Float, ear e: Float) -> (headZ: Float, ear: Float) {
-        guard let b = adult[look], let r = adult[ref(cat)], look != ref(cat), h0 > 1 else { return (h, e * h) }
+        guard let b = adult[look], let r = born[look] ?? adult[ref(cat)], look != ref(cat), h0 > 1 else { return (h, e * h) }
         let beta = max(0, min(1, (h - 1) / (h0 - 1)))          // 아기 정도 1 → 0
         let headZ = h * (r.lw + (b.lw - r.lw) * (1 - beta)) / b.lw
         let ear = h * (r.ear * e + (b.ear - r.ear) * (1 - beta)) / b.ear
