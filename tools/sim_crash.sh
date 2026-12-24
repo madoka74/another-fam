@@ -21,6 +21,7 @@ for C in "$@"; do
   echo "RESULT $NAME exit=$? $(( $(date +%s) - S0 ))s"
   kill $SP 2>/dev/null
   grep -E "Test Case|FurPaint|SIMDRAW|SIMLEAP|SIMTRICK.*됨|TEST (SUCC|FAIL)|probably crashed|Restarting|IOHID|\*\* " "$L" | cut -c1-260 | awk '!a[$0]++' | head -40
+  if [ -n "${SHOWALL:-}" ]; then grep -E "SIMRESULT|SIMLINE|TIMELAPSE|SIMTRICK|SIMCARE|SIMPOTTY|SIMAGE|SIMLEAP|error:|Executed" "$L" | head -2500; grep SIMSCENE "$L" | head -5000; fi
   awk 'NR<=6 || NR%3==0' "$RUNNER_TEMP/ps.txt" | head -70; echo "PS-끝:"; tail -4 "$RUNNER_TEMP/ps.txt"
   sleep 8
   echo "-- 새 오류 보고:"

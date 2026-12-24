@@ -22,9 +22,9 @@ jobs:
   sim:
     # 빌드가 잘 끝났을 때만 (취소·실패한 빌드 뒤에 돌면 맥만 잡음)
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
-    strategy: { fail-fast: false, matrix: { os: [macos-15] } }
+    strategy: { fail-fast: false, matrix: { include: [ { os: macos-26, what: cond }, { os: macos-26, what: six }, { os: macos-15, what: cond } ] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 170
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
@@ -60,6 +60,13 @@ jobs:
         run: |
           sysctl hw.memsize hw.ncpu
           # A 그대로 · B 빛깔 그림 재질 없이 · C 털 겹 없이(몸을 그리지 않음)
+          if [ "${{ matrix.what }}" = six ]; then
+            export LIMIT=3000 TEST_RUNNER_SIM_SCALE=1 TEST_RUNNER_SWIFT_DETERMINISTIC_HASHING=1 TEST_RUNNER_SIM_OUT="$RUNNER_TEMP/sim" SHOWALL=1
+            mkdir -p "$RUNNER_TEMP/sim"
+            for T in testTricksAllBreeds testPottyAlone testCatLeap testCareAllBreeds testAgeAndBodyBehaviour testScenes; do bash tools/sim_crash.sh "$T|AF_NOPAINT=1|$T"; done
+            python3 tools/sim_compare.py "$RUNNER_TEMP/sim/fam-sim.json" ios/SimTests/baseline.json || true
+            exit 0
+          fi
           export LIMIT=330
           bash tools/sim_crash.sh "base||testDrawHold" "nopaint|AF_NOPAINT=1|testDrawHold" "cut|AF_PAINT=FurPaintCut|testDrawHold" \
             "opaque|AF_PAINT=FurPaintOpaque|testDrawHold" "noshadow|AF_NOSHADOW=1|testDrawHold" "nodraw|AF_SHELLS=0|testDrawHold" \
