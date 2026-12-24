@@ -608,10 +608,10 @@ struct PetState: Codable, Equatable {
                 // 전엔 안 켠 동안 흐르는 물그릇은 전혀 줄지 않았고, 보관함에 넣어 둔 물그릇에서도 마셨음
                 let ft = placed.contains("fountain") && fountain > 0.05
                 if ft, water < (sleeping ? 0.3 : (kd == .cat ? 0.62 : 0.55)) {
-                    let take = min(fountain, 0.34)
+                    let take = Feed.sip(water: water, left: fountain)
                     water = PetState.clamp(water + 0.6 * take / 0.34); fountain = max(0, fountain - take)
                 } else if water < (sleeping ? 0.3 : 0.5), placed.contains("bowl_water"), waterBowl > 0.05 {
-                    let take = min(waterBowl, 0.34)
+                    let take = Feed.sip(water: water, left: waterBowl)
                     water = PetState.clamp(water + 0.6 * take / 0.34); waterBowl = max(0, waterBowl - take)
                 }
             }
@@ -750,6 +750,7 @@ struct Family: Codable, Equatable {
             let before = home.poops
             let hours = (now - pets[i].lastSim) / 3600
             let lit0 = home.litterUses, pad0 = home.padUses, pads0 = home.count("pad")
+            let ft0 = home.fountain, wb0 = pets[i].waterBowl
             let aw = v.catchUp(now, risk: risk)
             // 0.14.27 안 켠 동안 누가 어디에 볼일을 봤는지 (이상 동작 기록 '돌봄·배변'에 한 줄 — 형선님 6번)
             if hours >= 0.25 {
@@ -758,6 +759,9 @@ struct Family: Codable, Equatable {
                 let padUsed = (pad0 - v.padUses) + 3 * (pads0 - (v.inv["pad"] ?? 0))
                 if padUsed > 0 { w.append("패드 \(padUsed)번") }
                 if aw.floorPee + aw.floorPoop > 0 { w.append("바닥 소변 \(aw.floorPee)번·대변 \(aw.floorPoop)번 (\(aw.why.joined(separator: ", ")))") }
+                // 0.14.48: 어느 그릇 물을 마셨는지
+                if ft0 - v.fountain > 0.01 { w.append("흐르는 물그릇 물 \(Int(((ft0 - v.fountain) * 100).rounded()))%") }
+                if wb0 - v.waterBowl > 0.01 { w.append("제 물그릇 물 \(Int(((wb0 - v.waterBowl) * 100).rounded()))%") }
                 if !w.isEmpty { notes.append(String(format: "%@ · 안 켠 동안(%.1f시간) %@", v.name, hours, w.joined(separator: ", "))) }
             }
             home.padUses = v.padUses
