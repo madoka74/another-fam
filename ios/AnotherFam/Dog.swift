@@ -8018,7 +8018,8 @@ extension Dog {
            let hm = s.propPerches.first(where: { $0.prop && $0.stair == 0 && abs($0.center.y - (s.room.floorY ?? 0) - Prop.hammockBed) < 0.05 }),
            simd_distance(hm.center, pos) < 8, !others.contains(where: { $0.onPerch.map { simd_distance($0.center, hm.center) < 0.1 } ?? false }) {
             let day = (9..<17).contains(Int(s.hour))
-            add(0.1 * (hm.window ? 1.5 : 1) * (day ? 1.4 : 1) * (p.energy < 0.6 ? 1.3 : 1), "hammock", hm.center) { self.onPerch = nil; self.perchAim = nil; self.perchGoal = hm; self.begin(.perch) }
+            let want: Float = 0.1 * (hm.window ? Float(1.5) : 1) * (day ? Float(1.4) : 1) * (p.energy < 0.6 ? Float(1.3) : 1)
+            add(want, "hammock", hm.center) { self.onPerch = nil; self.perchAim = nil; self.perchGoal = hm; self.begin(.perch) }
         }
         // 캣닢 쿠션 (고양이): 6개월 넘고 반응하는 고양이만, 한 번 하면 5~10분 쉼
         if cat, s.now > nipNext, let n = s.props.first(where: { $0.base == "catnip" && free($0) }) {

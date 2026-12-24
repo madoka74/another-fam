@@ -37,7 +37,7 @@ jobs:
           import json,sys
           d=json.load(sys.stdin)["devices"]
           for rt,devs in d.items():
-              if "xrOS" in rt or "visionOS" in rt:
+              if "xrOS-26" in rt and "26-1" not in rt:
                   for x in devs:
                       print(x["udid"]); sys.exit()
           ')
