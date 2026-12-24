@@ -770,6 +770,61 @@ final class FamSimTests: XCTestCase {
         XCTAssertTrue(fails.isEmpty, "혼자 볼일 시험: " + fails.joined(separator: " / "))
     }
 
+    /// 0.14.48 형선님 12/25 4번 '제 물그릇에서 마셔도 분수 물이 줄어듦': 기기 장면(device-20261225-02) 그대로 — 제 그릇·쿠션·도카 사이에 낀 타샤가 목마름.
+    /// 매 화면, 물이 줄어든 그릇마다 그 곁(설 자리 + 17cm)에서 마시는 팸이 있어야 함. 다른 팸도 모두 목마르게 두어 분수·제 그릇을 같이 씀
+    func testWaterOnlyFromTouchedBowl() async throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("replays/device-20261225-02-sink.txt")
+        guard let rc = ReplayCase.parse(try String(contentsOf: url, encoding: .utf8)).first else { XCTFail("장면을 못 읽음"); return }
+        var fails: [String] = [], drank = 0, tashaDrank = 0
+        for k in 1...4 {
+            Rng.seed(UInt64(k) &* 7919)
+            let s = PlaySession()
+            guard s.simBeginReplay(rc) else { XCTFail("팸 몸을 만들지 못함"); return }
+            try await host(s.root)
+            try await Task.sleep(nanoseconds: 300_000_000)
+            // 장면의 물그릇엔 주인이 적혀 있지 않음 — 팸마다 가장 가까운 물그릇을 제 것으로 바꿔 놓음
+            for d in s.dogs {
+                guard let p = s.fam.pet(d.pid), let b = s.props.filter({ $0.id == "bowl_water" }).min(by: { simd_distance($0.pos, d.pos) < simd_distance($1.pos, d.pos) }) else { continue }
+                let at = b.pos
+                s.removeProp(b)
+                s.simAdd(Own.key("bowl_water", p.key), at: at, yaw: 0)
+            }
+            for i in s.fam.pets.indices { s.fam.pets[i].water = 0.45; s.fam.pets[i].waterBowl = 1 }
+            s.home.fountain = 1
+            let bowls = s.props.filter { $0.base == "bowl_water" || $0.base == "fountain" }
+            for b in bowls { b.fill = 1 }
+            var last = bowls.map(\.fill)
+            let doka = s.dogs.first { s.fam.pet($0.pid)?.name == "도카" }, at = doka?.pos ?? .zero
+            let dt: Float = 1.0 / 60
+            for n in 0..<(60 * 60) {
+                if n < 20 * 60, n % 60 == 0 { doka?.simDrop(at: at) }          // 도카가 20초 동안 곁을 막고 있음 (기기 장면처럼)
+                s.simStep(dt)
+                for (i, b) in bowls.enumerated() {
+                    if b.fill < last[i] - 1e-6 {
+                        drank += 1
+                        let xz = SIMD2<Float>(b.pos.x, b.pos.z)
+                        let by = s.dogs.filter { $0.drinkingFrom === b }
+                        if by.contains(where: { s.fam.pet($0.pid)?.name == "타샤" }) { tashaDrank += 1 }
+                        let near = by.contains { d in Feed.reaches(simd_distance(SIMD2<Float>(d.pos.x, d.pos.z), xz), stand: b.placed?.spec.feedStand(d.petBody) ?? 0.2) }
+                        if !near && fails.count < 5 {
+                            fails.append("씨앗 \(k) \(n / 60)초: \(b.item) 물이 줄었는데 곁에서 마시는 팸이 없음 (" + by.map { String(format: "%@ %.2fm", s.fam.pet($0.pid)?.name ?? "?", simd_distance($0.pos, b.pos)) }.joined(separator: ", ") + ")")
+                        }
+                    }
+                    last[i] = b.fill
+                }
+                if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+            }
+            print("SIMWATER 씨앗 \(k) " + bowls.map { "\($0.item) \(Int($0.fill * 100))%" }.joined(separator: " · "))
+            for l in (s.simLog ?? []) where l.hasPrefix("돌봄 ") { print("SIMWATER   " + l) }
+            s.simEnd()
+        }
+        Rng.unseed()
+        print("SIMWATER 물이 줄어든 화면 \(drank) · 타샤가 마신 화면 \(tashaDrank)")
+        for l in fails { print("SIMWATER 실패 " + l) }
+        XCTAssertGreaterThan(drank, 0, "아무도 마시지 않음")
+        XCTAssertTrue(fails.isEmpty, fails.joined(separator: " / "))
+    }
+
     /// 0.14.23 재주 시험 (도카 '낮은포복' — 말은 알아들었는데 여러 번에 한 번도 기지 않음): 여섯 종 모두, 그 종이 배우는 재주마다
     /// 말로 시킨 것과 같은 길(simCommand → obey)로 시키고 10초 안에 그 재주가 실제로 됐는지(Dog.trickDone) 봄.
     /// 기어는 앞이 트인 바닥과, 코앞에 물건(모래 화장실)이 있어 곧장 기면 막히는 자리 둘 다 — 막히면 트인 쪽으로 돌아 기어야 함

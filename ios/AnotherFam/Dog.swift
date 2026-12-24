@@ -29,6 +29,7 @@ final class Dog {
     private var stuckN = 0
     private var pathFailAt: Double = -9, pathFailFrom = SIMD2<Float>(0, 0), pathFailTo = SIMD2<Float>(0, 0)
     private var pathShort = false                    // 길이 목표에 못 미쳐 끝남 (목표 자리가 막힘)
+    private var pathOut = false                      // 0.14.48: 막힌 칸에서 빠져나오기만 하는 길 (목표로 가는 길이 아님)
     private var goalRef = SIMD2<Float>(9e9, 9e9), bestD: Float = 0, bestAt: Double = 0   // 다가가는지 감시
     private var clipName = "", clipSince: Double = 0                                       // 같은 되풀이 동작 감시
     private var turnSince: Double = 0, travelSeen: Double = 0
@@ -57,7 +58,10 @@ final class Dog {
     var perchedAt: SIMD3<Float>? { onPerch?.center }
     private var vy: Float = 0
     private var nextVoice: Double = 0
-    private var mealFailUntil: Double = 0         // 0.14.12: 그릇 곁까지 못 간 뒤 스스로 다시 안 가는 때까지
+    private var mealFail: [String: Double] = [:]  // 0.14.12: 그릇 곁까지 못 간 뒤 스스로 다시 안 가는 때까지 · 0.14.48: 그릇마다 따로 (분수에 못 가면 제 물그릇으로)
+    private func mealOK(_ b: Prop) -> Bool { s.now > (mealFail[b.uid] ?? 0) }
+    private var mealFrom: (b: Prop, fill: Float)?  // 0.14.48 기록: 입을 댄 그릇과 그때 양
+    private var pottyHoldUntil: Double = 0, pottyMiss = 0   // 0.14.48: 패드·화장실이 있는데 길이 막혀 못 갔을 때 참는 때까지·못 간 번 수
     private var nextFidget: Double = 0
     private var nextChat: Double = 0                 // 혼잣소리 (가만있을 때도 소리를 냄)
     private var idleFidgetAt: Double = 0
@@ -815,11 +819,11 @@ final class Dog {
             // 화면마다 1씩 늘어 200 넘게, 끊김 18/5초 — 그동안 제자리에 서 있었음 = '렉 걸린 듯')
             let failFresh = s.now - pathFailAt < 0.6 && simd_distance(pathFailFrom, xz) < 0.05 && simd_distance(pathFailTo, t) < 0.2
             var found = nav.ready && !failFresh ? nav.path(from: xz, to: t) : nil
-            var tail = Int.max
+            var tail = Int.max, out = false
             if found == nil && nav.ready && !nav.open && !failFresh, let r = retrace(to: t) { found = r.path; tail = r.tail }
             // 0.13.42: 이미 갈 수 없는 칸 안에 서 있으면(가구 기둥·저장 공간 밖으로 잡힌 자리 등) 길찾기 시작점(48cm 안)이 없어 늘 실패했음 —
             // 가장 가까운 갈 수 있는 칸(1.2m 안)으로 먼저 걸어 나옴 (어나더 스페이스 3-2: 이미 안에 들어간 경우 빠져나오는 길)
-            if found == nil && nav.ready && !nav.open && !nav.walkable(pos.x, pos.z), let c = nav.nearest(pos.x, pos.z, r: 15) { found = [nav.center(c)] }
+            if found == nil && nav.ready && !nav.open && !nav.walkable(pos.x, pos.z), let c = nav.nearest(pos.x, pos.z, r: 15) { found = [nav.center(c)]; out = true }
             // 0.14.3: 산책 따라가기는 사람 곁 자리에 이어진 길이 없으면(사람이 저장 공간의 가구 자리·벽 너머에 섬) 가장 가까이 갈 수 있는 데까지 감 —
             // 전엔 길 없음만 되풀이하며 그 자리에 서 있었음
             if found == nil && nav.ready && !failFresh && act == .heel { found = nav.path(from: xz, to: t, partial: true) }
@@ -832,10 +836,12 @@ final class Dog {
                 return stuckN > 2 ? -1 : 0
             }
             path = p; pathGoal = t; repathAt = s.now + 1.5; crumbTail = tail
-            pathShort = (p.last.map { simd_distance($0, t) } ?? 0) > reach + 0.05
+            pathOut = out
+            pathShort = !out && (p.last.map { simd_distance($0, t) } ?? 0) > reach + 0.05
         }
         // 이미 지나친 길 점은 건너뜀 (다음 점 쪽으로 넘어섰으면 되돌아가 맴돌지 않게)
-        if path.count > 1, simd_dot(path[1] - path[0], xz - path[0]) > 0, simd_distance(xz, path[0]) < 0.3 { path.removeFirst() }
+        // 0.14.48: 다음 점까지 곧게 갈 수 있을 때만 — 막힌 칸에 걸쳐 섰으면 첫 점(가장 가까운 빈 칸)으로 먼저 나와야 함
+        if path.count > 1, simd_dot(path[1] - path[0], xz - path[0]) > 0, simd_distance(xz, path[0]) < 0.3, nav.open || nav.clearStart(xz, path[1]) { path.removeFirst() }
         guard let wp = path.first else { return 1 }
         let dv = wp - xz
         let dw = simd_length(dv)
@@ -843,7 +849,10 @@ final class Dog {
             path.removeFirst()
             // 목표 자리가 막혀 있으면(사람 몸·다리 둘레 등) 갈 수 있는 가장 가까운 곳에 닿은 것으로 끝냄 —
             // 0.10.6 까지: 그 자리에서 길을 다시 찾고 또 닿기를 되풀이하며 발만 움직이고 자리는 그대로였음
-            if path.isEmpty { stopMoving(); return simd_distance(xz, t) <= reach + 0.12 || (pathShort && simd_distance(xz, t) < 1.4) ? 1 : -1 }
+            // 0.14.48 (형선님 12/25 4번 '제 물그릇에서 마셔도 분수 물이 줄어듦'): 막힌 칸에서 빠져나오기만 한 길은 도착이 아님 — 목표로 가는 길을 다시 찾음.
+            // 전엔 목표까지 1.4m 안이면 '도착'으로 쳐, 물건·다른 팸 사이에 낀 타샤가 5cm 나온 자리에서 1.2m 떨어진 분수 물을 마셨음
+            if path.isEmpty && pathOut { pathOut = false; stopMoving(); stuckN += 1; return stuckN > 4 ? -1 : 0 }
+            if path.isEmpty { stopMoving(); return Feed.arrived(simd_distance(xz, t), reach: reach, short: pathShort) ? 1 : -1 }
             return 0
         }
         // 0.13.66 앞 길 보며 가기: 다음 길 점이 도는 반경 안으로 들어오면 그 너머 점 쪽으로 미리 휘어 듦 (사이가 막히지 않았을 때만).
@@ -1943,6 +1952,7 @@ final class Dog {
         }
         if act == .tug || act == .toy || act == .fetch { if a != .toy && a != .fetch && a != .tug { dropCarry() } }
         if act == .eat || act == .drink || act == .nurse { anim.stop() }
+        noteMeal()
         // 0.13.66: 붙든 되풀이 동작(조르기 엉덩이 들기·꾹꾹이·배 비비기 등)은 그 일이 끝나면 함께 끝냄 — 전엔 다음 일로 넘어가도 계속 붙들고 있어
         // 걸음이 '바쁨'으로 막혔음: 공을 든 손을 보며 엉덩이를 들고 조르던 강아지는 공을 던져도 14초 동안 그 자세로 꼼짝 않다가 그만뒀음
         // (던진 공에 아무도 반응하지 않던 까닭 — 조르던 팸이 가장 하고 싶어 하니 늘 그 팸이 맡았음)
@@ -3747,21 +3757,21 @@ final class Dog {
             let wantG = byD(breed.romp, 0.85, 0.65) * (0.5 + 0.5 * Double(p.bond)) * (stage == .senior ? 0.6 : 1) * (p.energy < 0.35 ? 0.5 : 1) * (0.75 + 0.5 * nature) * Double(0.35 + 0.65 * (1 - aloof))
             if simd_distance(pos, s.userPos) < 6 && p.bond > 0.03 && Double.random(in: 0...1, using: &Rng.g) < wantG { didNow("greet"); begin(.greet); return }
         }
-        if p.potty < 0.22 || (needPoop && p.potty < 0.6) { begin(.potty); return }
+        if p.potty < 0.22 || (needPoop && p.potty < 0.6), now > pottyHoldUntil { begin(.potty); return }
         // 배고프거나 목마른데 그릇에 있으면 먹고 나서 잠 (0.9: 밤엔 그릇에 사료가 가득해도 굶은 채 계속 잤음)
         let foodThere = (s.own("bowl_food", pid)?.fill ?? 0) > 0.05, waterThere = (s.own("bowl_water", pid)?.fill ?? 0) > 0.05 && age >= 21
         if sleepy && !(p.food < 0.45 && foodThere) && !(p.water < 0.45 && waterThere) { p.asleep = true; pet = p; sleepTries = 0; begin(.sleep); return }
-        if p.food < 0.5, now > mealFailUntil, let b = s.own("bowl_food", pid) {
+        if p.food < 0.5, let b = s.own("bowl_food", pid), mealOK(b) {
             if b.fill > 0.05 { target = b; begin(.eat); return }
             if p.food < 0.3 && now > nextVoice { nextVoice = now + 25; target = b; begin(.eat); return }       // 빈 그릇 앞에서 조름
         }
         // 흐르는 물그릇 (0.13.84): 있으면 거기서 — 흐르는 물을 좋아해 더 일찍(고양이 62%·강아지 55%) 마시러 감 (고양이가 물을 더 마시게 하는 까닭)
-        if p.water < (cat ? 0.62 : 0.55), age >= 21, let f = s.props.first(where: { $0.base == "fountain" && $0.heldBy == nil && $0.fill > 0.05 }),
+        if p.water < (cat ? 0.62 : 0.55), age >= 21, let f = s.props.first(where: { $0.base == "fountain" && $0.heldBy == nil && $0.fill > 0.05 }), mealOK(f),
            simd_distance(f.pos, pos) < 8, !others.contains(where: { $0.act == .drink && $0.drinkingFrom === f }) { target = f; begin(.drink); return }
-        if p.water < 0.5, now > mealFailUntil, let b = s.own("bowl_water", pid), b.fill > 0.05, age >= 21 { target = b; begin(.drink); return }
+        if p.water < 0.5, let b = s.own("bowl_water", pid), mealOK(b), b.fill > 0.05, age >= 21 { target = b; begin(.drink); return }
         // 0.13.85: 목마른데 물그릇이 비었으면 밥그릇처럼 빈 그릇 앞에 가서 코로 밀고 사람을 보며 조름 (전엔 그냥 사람에게 와서 낑낑만)
         if p.water < 0.3, age >= 21, now > nextVoice, let b = s.own("bowl_water", pid), b.fill <= 0.05,
-           !s.props.contains(where: { $0.base == "fountain" && $0.fill > 0.05 }) { nextVoice = now + 25; target = b; begin(.drink); return }
+           !s.props.contains(where: { $0.base == "fountain" && $0.fill > 0.05 && mealOK($0) }) { nextVoice = now + 25; target = b; begin(.drink); return }
         // 0.13.50: 사랑이 모자라 오는 문턱을 팸마다 다르게 (0.22~0.38) — 게이지가 같은 빠르기로 줄어 여럿이 같은 때 몰려왔음
         // 0.13.99 사랑이 모자라면 오지 않음 (전엔 사랑이 낮을수록 와서 조름 — 사랑은 산책·탐험·안기·쓰다듬기로만 차고, 낮으면 덜 다가오고 거리를 둠)
         if (p.food < 0.25 || (p.water < 0.25 && age >= 21)) && simd_distance(pos, s.userPos) > 0.9 { begin(.come); return }
@@ -4513,16 +4523,21 @@ final class Dog {
             // 0.13.86: 둘레에서 몸이 다른 것과 겹치지 않는 쪽을 골라 (approachSpot) — 내 쪽이 막혔으면 비어 있는 쪽으로 돌아감
             // 0.13.90: 설 거리는 정의서(feedStand — 검사가 입이 그릇 안에 닿는지 봄). 둘레 어디에도 설 자리가 없으면(그릇이 살림 틈에 끼임)
             // 그릇을 코로 밀어 빈 쪽으로 옮긴 뒤(nudgeBowl) 다시
-            let rim: Float = b.placed?.spec.feedStand(petBody) ?? ((b.base == "fountain" ? 0.125 : 0.085) + 0.10 * g)
+            let rim = feedRim(b)
             let found = approachSpot(b, dist: { _ in rim })
             if found == nil, nudgeBowl(b, rim) != nil { return }
             let stand = found ?? (bc - SIMD2<Float>(d.x, d.z) / l * rim)
             let r = travel(dt, to: stand, reach: 0.05, fast: pet.food < 0.3 ? 1 : 0)
             // 0.14.12: 그릇 곁까지 못 가면 20초 동안은 스스로 다시 그 그릇에 가지 않음 — 전엔 3초 쉬고 곧 다시 가다 막히길 되풀이
             // (0.14.11 로그: 도카 'eat 0→idle 0 8번/60초', 48초). 사람이 부어 주면(foodComing) 그대로 다시 감
-            if r == -1 { mealFailUntil = s.now + 20; begin(.idle, for: 3); return }
+            // 0.14.48: 걷기가 '도착'이라 해도(내 몸·다른 팸 앞에서 멈춤 등) 입이 닿을 거리가 아니면 못 간 것 — 그 그릇만 20초 쉬고 다른 그릇은 바로 감
+            if r == -1 || (r == 1 && !Feed.reaches(simd_distance(xz, bc), stand: rim)) {
+                if r == 1 { dbg(String(format: "그릇까지 못 미침 %.0fcm", simd_distance(xz, bc) * 100)) }
+                mealFail[b.uid] = s.now + 20; begin(.idle, for: 3); return
+            }
             if r == 1 { phase = 1 }
         case 1:
+            if mealAway(b, bc) { return }
             if !face(b.pos, dt, rate: 3) { return }
             if b.fill <= 0.05 {
                 // 빈 그릇: 사람이 붓고 있으면 앉아 기다리고, 아니면 냄새 맡고 밀어 보고 사람을 보며 낑낑
@@ -4542,7 +4557,9 @@ final class Dog {
             anim.hold(eat ? "eat" : "drink")
             nextChewAt = s.now + Double.random(in: 2.5...5, using: &Rng.g)
             phase = 2
+            mealFrom = (b, b.fill)
         case 2, 3:
+            if mealAway(b, bc) { return }
             tallyUp(eat ? "eat_frames" : "drink_frames")
             if anim.current == (eat ? "eat" : "drink") || anim.current == (eat ? "eat_lift" : "drink_lift") { tallyUp(eat ? "eat_moving" : "drink_moving") }
             // 입을 그릇 가운데(조금 앞쪽) 위로: 몸을 살짝씩 당기거나 물림
@@ -4607,6 +4624,24 @@ final class Dog {
         }
     }
     private var nextChewAt: Double = 0
+    /// 그릇 가운데에서 설 자리까지 거리 (정의서 feedStand)
+    private func feedRim(_ b: Prop) -> Float { b.placed?.spec.feedStand(petBody) ?? ((b.base == "fountain" ? 0.125 : 0.085) + 0.10 * g) }
+    /// 0.14.48: 먹고 마시는 중에 그릇과 멀어졌으면(그릇을 옮김·몸이 밀림) 그만 먹고 다시 다가감, 손에 들렸으면 그만둠 — 입이 닿은 그릇만 줄어듦
+    private func mealAway(_ b: Prop, _ bc: SIMD2<Float>) -> Bool {
+        if b.heldBy == nil && Feed.reaches(simd_distance(xz, bc), stand: feedRim(b)) { return false }
+        noteMeal()
+        anim.stop()
+        if b.heldBy != nil { begin(.idle, for: 2) } else { phase = 0; apSpot = nil }
+        return true
+    }
+    /// 0.14.48 기록 (돌봄·배변 칸): 누가 어느 그릇에서 얼마나 먹고 마셨는지 — 줄어든 그릇이 마신 그릇인지 다음 기록에서 바로 보이게
+    private func noteMeal() {
+        guard let m = mealFrom else { return }
+        mealFrom = nil
+        guard m.fill - m.b.fill > 0.02 else { return }
+        let what = m.b.base == "fountain" ? "물 · 흐르는 물그릇" : (m.b.base == "bowl_water" ? "물 · 제 물그릇" : "밥 · 제 밥그릇")
+        s.noteCare(String(format: "%@ · %@ %ld%% → %ld%%", pet.name, what, Int((m.fill * 100).rounded()), Int((m.b.fill * 100).rounded())))
+    }
 
     // MARK: 배변
     /// 실수로 볼일 볼 바닥 (0.13.91): 위가 트인 빈 바닥 중 쉬는 곳·먹는 곳(잠자리·쿠션·담요·하우스·캣타워·해먹·그릇·노즈워크) 둘레 밖.
@@ -4652,6 +4687,19 @@ final class Dog {
         guard let ok = s.pottySpot(near: q, margin: 0.04, maxR: 0.5) else { return back }
         return SIMD3<Float>(ok.x, back.y, ok.y)
     }
+    /// 0.14.48 (400 기록: 도카·스타가 바닥에 봄): 쓸 수 있는 패드·화장실이 있는데 길이 막혀 못 갔으면 바로 바닥에 보지 않고 참았다가 25초 뒤 다시 —
+    /// 네 번 못 가거나 더 못 참으면(게이지 4% 아래) 바닥. 켠 직후 방을 아직 덜 훑었거나 다른 팸·물건에 잠깐 막힌 때가 많았음.
+    /// 전엔 한 번 막히면 그 자리에서 봤음 (고양이는 0.1초 사이에 네 쪽을 다 '못 감'으로 침)
+    private func pottyHold(_ why: String) -> Bool {
+        pottyMiss += 1
+        guard pottyMiss < 4, pet.potty > 0.04 else { return false }
+        pottyHoldUntil = s.now + 25
+        s.noteCare("\(pet.name) · \(cat ? "화장실" : "패드")까지 못 감(\(why)) → 참았다 다시 (\(pottyMiss)번째)")
+        target = nil
+        stopMoving()
+        begin(.idle, for: 3)
+        return true
+    }
     private func pottyStep(_ dt: Float) {
         if cat { pottyCatStep(dt); return }
         let now = s.now
@@ -4684,9 +4732,14 @@ final class Dog {
             pottyRetry = 0
             phase = 1
         case 1:
-            let r = travel(dt, to: spot, reach: target != nil ? 0.05 : 0.09, fast: 1)
+            var r = travel(dt, to: spot, reach: target != nil ? 0.05 : 0.09, fast: 1)
             if r == 0 { return }
-            if target != nil && r != 1 { pottyPlan += " · 패드까지 못 감(\(travWhy))" }
+            // 0.14.48: '도착'이라 해도 패드 위가 아니면 못 간 것 (전엔 패드 밖에서 패드에 온 줄 알고 봐, 까닭도 안 적힘 — 400 기록 도카)
+            if r == 1, let pad = target, simd_distance(SIMD2<Float>(pad.pos.x, pad.pos.z), xz) >= 0.24 { r = -1; travWhy = "못 미침" }
+            if target != nil && r != 1 {
+                if pottyHold(travWhy) { return }
+                pottyPlan += " · 패드까지 못 감(\(travWhy))"
+            }
             // 다다른 곳이 쉬는 곳·먹는 곳 위·곁이면(길이 막혀 못 미침 등) 다른 빈 바닥으로 다시 (세 번까지)
             if !(target != nil && r == 1), !s.pottyOK(pottyRear, margin: 0.04) { _ = pottyRepick(); return }
             anim.play("sniff_ground", then: "stand")
@@ -4731,6 +4784,7 @@ final class Dog {
             }
             let onPad = target != nil && simd_distance(SIMD2<Float>(target!.pos.x, target!.pos.z), xz) < 0.24
             s.noteCare("\(pet.name) · \(poop ? "똥" : "쉬") · \(onPad ? "패드" : "바닥") · \(pottyPlan)")
+            pottyMiss = 0
             if poop { needPoop = false; p.potty = max(p.potty, 0.6) } else { p.potty = 1 }
             pet = p
             phase = 4
@@ -9301,20 +9355,20 @@ extension Dog {
             // 반기기: 고양이는 늘 달려오지 않음 — 친할수록 와서 몸을 비빔
             if simd_distance(pos, s.userPos) < 6 && p.bond > 0.05 && Float.random(in: 0...1, using: &Rng.g) < (0.3 + 0.6 * p.bond) * (0.35 + 0.65 * (1 - aloof)) { didNow("greet"); begin(.greet); return }
         }
-        if p.potty < 0.22 || (needPoop && p.potty < 0.6) { begin(.potty); return }
+        if p.potty < 0.22 || (needPoop && p.potty < 0.6), now > pottyHoldUntil { begin(.potty); return }
         let foodThere = (s.own("bowl_food", pid)?.fill ?? 0) > 0.05, waterThere = (s.own("bowl_water", pid)?.fill ?? 0) > 0.05 && age >= 21
         if sleepy && !(p.food < 0.45 && foodThere) && !(p.water < 0.45 && waterThere) { p.asleep = true; pet = p; sleepTries = 0; begin(.sleep); return }
-        if p.food < 0.5, now > mealFailUntil, let b = s.own("bowl_food", pid) {
+        if p.food < 0.5, let b = s.own("bowl_food", pid), mealOK(b) {
             if b.fill > 0.05 { target = b; begin(.eat); return }
             if p.food < 0.3 && now > nextVoice { nextVoice = now + 25; target = b; begin(.eat); return }
         }
         // 흐르는 물그릇 (0.13.84): 있으면 거기서 — 흐르는 물을 좋아해 더 일찍(고양이 62%·강아지 55%) 마시러 감 (고양이가 물을 더 마시게 하는 까닭)
-        if p.water < (cat ? 0.62 : 0.55), age >= 21, let f = s.props.first(where: { $0.base == "fountain" && $0.heldBy == nil && $0.fill > 0.05 }),
+        if p.water < (cat ? 0.62 : 0.55), age >= 21, let f = s.props.first(where: { $0.base == "fountain" && $0.heldBy == nil && $0.fill > 0.05 }), mealOK(f),
            simd_distance(f.pos, pos) < 8, !others.contains(where: { $0.act == .drink && $0.drinkingFrom === f }) { target = f; begin(.drink); return }
-        if p.water < 0.5, now > mealFailUntil, let b = s.own("bowl_water", pid), b.fill > 0.05, age >= 21 { target = b; begin(.drink); return }
+        if p.water < 0.5, let b = s.own("bowl_water", pid), mealOK(b), b.fill > 0.05, age >= 21 { target = b; begin(.drink); return }
         // 0.13.85: 목마른데 물그릇이 비었으면 밥그릇처럼 빈 그릇 앞에 가서 코로 밀고 사람을 보며 조름 (전엔 그냥 사람에게 와서 낑낑만)
         if p.water < 0.3, age >= 21, now > nextVoice, let b = s.own("bowl_water", pid), b.fill <= 0.05,
-           !s.props.contains(where: { $0.base == "fountain" && $0.fill > 0.05 }) { nextVoice = now + 25; target = b; begin(.drink); return }
+           !s.props.contains(where: { $0.base == "fountain" && $0.fill > 0.05 && mealOK($0) }) { nextVoice = now + 25; target = b; begin(.drink); return }
         let dUser = simd_distance(pos, s.userPos)
         if (p.food < 0.25 || (p.water < 0.25 && age >= 21)) && dUser > 0.9 { begin(.come); return }
         if useHomeThings(p) { return }
@@ -9480,8 +9534,9 @@ extension Dog {
             pottyRetry = 0
             phase = 1
         case 1:
-            let r = travel(dt, to: spot, reach: target != nil ? 0.04 : 0.09, fast: pet.potty < 0.1 ? 1 : 0)
+            var r = travel(dt, to: spot, reach: target != nil ? 0.04 : 0.09, fast: pet.potty < 0.1 ? 1 : 0)
             if r == 0 { return }
+            if r == 1 && target != nil && simd_distance(xz, spot) > 0.17 { r = -1; travWhy = "못 미침" }      // 0.14.48: 화장실 앞이 아니면 못 간 것
             // 0.14.36 (시뮬레이션 testPottyAlone: 벵갈이 화장실 앞이 막히자 바닥에 봄): 화장실 쪽을 바꿔 보기를 '지금 선 자리가 볼일 봐도 되는 곳인가'보다
             // 먼저 함. 전엔 이 순서가 반대라, 막힌 앞자리 곁(장난감 상자·화장실 곁 — 볼일 보면 안 되는 곳)에서 길이 끊기면 다른 쪽을 보지 않고
             // 바로 바닥 볼일 자리 고르기(pottyRepick, 화장실을 잊음)로 갔음. 몸이 작은 샴은 끊긴 자리가 물건에서 조금 떨어져 다른 쪽으로 갔고,
@@ -9490,12 +9545,13 @@ extension Dog {
                 litterMiss = "길 \(r) · \(travWhy)"      // 0.14.28: 화장실까지 못 간 까닭 (기록용)
                 // 0.14.29: 이 쪽으로 못 가면 다음 쪽으로 (앞 → 왼쪽 → 오른쪽 → 뒤). 네 쪽 다 못 가면 그때 바닥에
                 if litterSide < 3 {
-                    litterSide += 1
+                    litterSide += 1; stuckN = 0      // 0.14.48: 앞쪽에서 막힌 수를 다음 쪽에 넘기지 않음
                     let e = entry(b); spot = SIMD2<Float>(e.x, e.z)
                     s.noteCare("\(pet.name) · 화장실 앞으로 못 감(\(travWhy)) → \(["앞", "왼쪽", "오른쪽", "뒤"][litterSide])으로")
                     return
                 }
                 litterMiss += " · 네 쪽 다"
+                if pottyHold(travWhy) { return }
             }
             if !(target != nil && r == 1), !s.pottyOK(pottyRear, margin: 0.04) { _ = pottyRepick(); return }
             if let b = target, r == 1 {
@@ -9540,6 +9596,7 @@ extension Dog {
                 s.noteCare("\(pet.name) · \(poop ? "똥" : "쉬") · 바닥 · " + (s.propBase("litterbox") == nil ? "화장실 없음" : (s.home.litterUses <= 0 ? "모래 더러움" : "화장실까지 못 감" + (litterMiss.isEmpty ? "" : " (\(litterMiss))"))))
                 litterMiss = ""
             }
+            pottyMiss = 0
             if poop { needPoop = false; p.potty = max(p.potty, 0.6) } else { p.potty = 1 }
             pet = p
             phase = 4
