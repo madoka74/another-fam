@@ -168,7 +168,14 @@ final class AppModel {
         let lost = before - family.home.points
         notice = "\(p.name)\(Josa.wa(p.name)) 헤어졌어요 · 입양 선물(\(lost)P·물그릇·담요)은 사라졌어요"
             + (kept.isEmpty ? "" : " · 따로 산 물건(\(kept.joined(separator: ", ")))은 '\(p.breed.name)' 몫으로 보관함에 남겨 두었어요")
-        if family.pets.isEmpty { UserDefaults.standard.removeObject(forKey: "af.home"); tab = 4 }
+        if family.pets.isEmpty { PlaceStore.wipe(); tab = 4 }
+        else {
+            // 0.14.45: 장소마다 저장해 둔 그 팸 물건 자리도
+            let h = family.home
+            var ps = PlaceStore.load(FamPlaces.Bag(placed: h.placed, poops: h.poops, poopBy: h.poopBy, pets: family.pets.map { $0.key }), layout: h.layout)
+            ps.forget(pet: p.key)
+            if !ps.list.isEmpty { PlaceStore.save(ps) }
+        }
     }
 
     // MARK: 상점·보관함 (가족 살림)

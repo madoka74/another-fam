@@ -66,6 +66,12 @@ final class PlaySession {
     @ObservationIgnored private var toastUntil: Double = 0
     @ObservationIgnored private var publishAt: Double = 0
     @ObservationIgnored private var saveAt: Double = 0
+    /// 0.14.45 자리 잡은 곳들 (FamCore Places — 곳마다 집 고정점·물건 고정점·자리·꺼내 둔 물건 한 벌). homeId 는 이번에 쓰는 곳
+    @ObservationIgnored private var places = FamPlaces()
+    @ObservationIgnored private var placeM: [UUID: simd_float4x4] = [:]          // 지금 보이는(추적되는) 곳들의 집 고정점
+    @ObservationIgnored private var placeFirst: [UUID: Double] = [:]
+    @ObservationIgnored private var placeMoved: [UUID: Double] = [:]
+    @ObservationIgnored private var mergeAt: Double = 0
     @ObservationIgnored private var homeId: UUID?
     @ObservationIgnored private var homeM: simd_float4x4?
     @ObservationIgnored private var homeWaitUntil: Double = 0
@@ -81,8 +87,7 @@ final class PlaySession {
     @ObservationIgnored private var beatAt: Double = 0
     @ObservationIgnored private var tools = ToolWork()
     @ObservationIgnored let ear = VoiceEar()                    // 사람 목소리 (말로 부르기·시키기)
-    @ObservationIgnored private var homeLost = false             // 저장된 집 고정점이 기기에 없음 → 기다리지 않고 새로 만들어 확정
-    @ObservationIgnored private var oldHomeId: UUID?           // 지난 집을 제때 못 찾아 임시 집을 만든 동안: 늦게라도 찾으면 원래 자리로
+    @ObservationIgnored private var homeLost = false             // 아는 곳의 집 고정점이 하나도 기기에 없음 → 기다리지 않고 '새로 자리 잡기'를 보여 줌
     @ObservationIgnored private var spawned = false { didSet { if spawned && !oldValue { spawnedAt = CACurrentMediaTime() } } }
     @ObservationIgnored private var spawnedAt: Double = 0
     /// 고정점 고침을 따를지 (0.13.60): 켠 뒤 25초 안(저장한 자리를 집 고정점 어림으로 처음 놓은 뒤 방을 알아보며 고침이 오는 동안)엔 1.5cm·0.7° 넘으면 따름.
@@ -131,8 +136,6 @@ final class PlaySession {
     @ObservationIgnored private var startAt: Double = 0
     @ObservationIgnored private var lastFloor: Float = -999
     @ObservationIgnored private var begun = false
-    /// 물건 고정점 목록 (가족 하나 — 0.11.0. 예전 목록은 Family.migrate 가 옮김)
-    private let pinKey = "af.anchors.home"
     @ObservationIgnored private var lastHeard: (pid: String, at: Double)?
 
     // MARK: 팸 찾기
@@ -170,10 +173,9 @@ final class PlaySession {
         root.addChild(room.root)
         root.components.set(PhysicsSimulationComponent())      // 물리 기준을 공간 하나로 (중력 9.8m/s²)
         room.onAnchor = { [weak self] a, removed in self?.anchor(a, removed) }
-        if let s = UserDefaults.standard.string(forKey: "af.home"), let id = UUID(uuidString: s) { homeId = id }
-        if let m = UserDefaults.standard.dictionary(forKey: pinKey) as? [String: String] {
-            for (k, v) in m { if let id = UUID(uuidString: v) { propAnchor[k] = id } }
-        }
+        // 0.14.45: 자리 잡은 곳들. 어느 곳인지는 고정점이 보일 때 정함 (pickHome). 0.14.43 까지의 집 하나는 첫 장소로 옮겨 읽음
+        places = PlaceStore.load(placeBag(), layout: home.layout)
+        PlaceStore.save(places)
         // 함께 있는 동안은 아이폰 알림을 멈추게 알림 (폰은 이 표시가 있는 동안 알림을 예약하지 않음)
         Store.save(family: fam, force: true)
         beatAt = CACurrentMediaTime() + 1200
@@ -189,10 +191,11 @@ final class PlaySession {
         // 지난 자리(공간 고정점)는 절대 저절로 바꾸지 않음. 찾을 때까지 기다리고, 15초가 지나면 '여기에 새로 자리 잡기'를 보여 줌.
         // (0.4~0.7: 몇 초 안에 못 찾으면 시선 앞에 새 자리를 만들어, 같은 자리에서 다시 켜도 점점 옆으로 밀리고 가구 밑에도 생겼음.
         //  0.6 의 allAnchors 확인은 방을 다시 알아보기 전엔 빈 목록이라 '없어짐'으로 잘못 판단해 매번 새 자리를 만들었음)
-        if let h = homeId {
+        if !places.list.isEmpty {
+            let known = Set(places.list.map { $0.id })
             Task {
-                // 방을 알아본 뒤(목록이 비어 있지 않음)에도 없을 때만 '없어짐'
-                guard let ids = await room.savedAnchorIds(), !ids.isEmpty, !ids.contains(h) else { return }
+                // 방을 알아본 뒤(목록이 비어 있지 않음)에도 아는 곳이 하나도 없을 때만 '없어짐'
+                guard let ids = await room.savedAnchorIds(), !ids.isEmpty, ids.isDisjoint(with: known) else { return }
                 homeLost = true
             }
         }
@@ -860,17 +863,17 @@ final class PlaySession {
     // 저장할 때는 고친 자리를 기준으로 셈 → 어긋남이 저장에 그대로 들어가 켤 때마다 쌓이고(점점 한쪽으로), 시작한 곳·시선에 따라 달라졌음.
     // 이제: 고정점이 움직이면 그 차이만큼 물건·강아지를 함께 옮기고, 자리가 멈춘 뒤에 보여 주며, 바닥 물건은 저마다 자기 고정점에 붙임
     private func anchor(_ a: WorldAnchor, _ removed: Bool) {
-        if removed { anchorM[a.id] = nil; return }
+        if removed { anchorM[a.id] = nil; placeM[a.id] = nil; return }
         let pinned = propAnchor.values.contains(a.id)
-        if a.id == homeId {
-            guard a.isTracked else { return }
+        if a.id == homeId || places.has(a.id) {
+            guard a.isTracked else { placeM[a.id] = nil; return }
             let m = a.originFromAnchorTransform
             let t = CACurrentMediaTime()
-            if homeM == nil { homeFirstAt = t; homeMovedAt = t }
-            else if let o = homeM, PlaySession.moved(m * o.inverse, 0.01) { homeMovedAt = t }
-            homeM = m
-            canRehome = false
-            if spawned { followHome() }
+            if let o = placeM[a.id] { if PlaySession.moved(m * o.inverse, 0.01) { placeMoved[a.id] = t } }
+            else { placeFirst[a.id] = t; placeMoved[a.id] = t }
+            placeM[a.id] = m
+            if !spawned { pickHome() }
+            else if a.id == homeId { homeM = m; followHome() }
         } else if pinned {
             guard a.isTracked else {
                 // 0.14.30: 물건 고정점 소식은 왔지만 '추적 안 됨' — 이 때문에 못 찾은 것인지 가리려고 한 번 기록
@@ -882,8 +885,9 @@ final class PlaySession {
             }
             anchorM[a.id] = a.originFromAnchorTransform
             if spawned, let k = propAnchor.first(where: { $0.value == a.id })?.key, let p = prop(k) { followAnchor(p, a.id) }
-        } else if a.id == oldHomeId {
-            if a.isTracked { restoreHome(a) }
+        } else if places.ownsPin(a.id) {
+            // 0.14.45: 다른 곳(또는 아직 어느 곳인지 정하기 전)의 물건 고정점 — 지우지 않고 자리만 받아 둠
+            if a.isTracked { anchorM[a.id] = a.originFromAnchorTransform }
         } else if WalkStore.shared.pinIds.contains(a.id) || pendingPins.contains(a.id) {
             // 직접 스캔한 산책 공간의 고정점 (0.13.0) — 지우지 않고 자리만 받아 둠
             if a.isTracked { walkAnchorM[a.id] = a.originFromAnchorTransform }
@@ -1073,45 +1077,144 @@ final class PlaySession {
         Task { await room.removeAnchor(id) }
     }
 
-    private func savePins() {
-        var d: [String: String] = [:]
-        for (k, v) in propAnchor { d[k] = v.uuidString }
-        UserDefaults.standard.set(d, forKey: pinKey)
-    }
+    private func savePins() { savePlace() }
 
-    /// 임시 집 → 늦게 찾은 지난 집. 꺼내 둔 것들을 저장된 자리로 옮기고 강아지도 잠자리로
-    private func restoreHome(_ a: WorldAnchor) {
-        guard let old = oldHomeId else { return }
-        let temp = homeId
-        oldHomeId = nil
-        homeId = old
-        homeM = a.originFromAnchorTransform
+    // MARK: 0.14.45 장소마다 배치 (규칙은 FamCore Places)
+    private func placeBag() -> FamPlaces.Bag {
+        FamPlaces.Bag(placed: home.placed, poops: home.poops, poopBy: home.poopBy, pets: fam.pets.map { $0.key })
+    }
+    private func applyBag(_ b: FamPlaces.Bag) {
+        var h = home
+        h.placed = b.placed
+        h.poops = b.poops
+        h.poopBy = b.poopBy
+        home = h
+    }
+    /// 지금 있는 곳의 기록 저장 (물건을 다 놓은 뒤에만 — 그 전엔 가족 살림이 아직 다른 곳 것일 수 있음)
+    private func savePlace() {
+        guard spawned, let h = homeId, places.now == h else { return }
+        places.update(h, pins: propAnchor, layout: home.layout, placeBag(), t: Date().timeIntervalSince1970)
+        PlaceStore.save(places)
+    }
+    /// 사람이 이 물건을 놓거나 치움 (갈라진 곳을 합칠 때 어느 쪽 자리를 쓸지)
+    private func touchPlace(_ key: String) {
+        guard let h = homeId else { return }
+        places.touched(h, key, t: Date().timeIntervalSince1970)
+    }
+    /// 고정점이 보이는 곳 가운데 이번에 쓸 곳
+    private func pickHome() {
+        guard !spawned, !makingHome, !homeNew, let h = places.choose(Set(placeM.keys)), let m = placeM[h] else { return }
+        homeId = h
+        homeM = m
+        homeFirstAt = placeFirst[h] ?? CACurrentMediaTime()
+        homeMovedAt = placeMoved[h] ?? homeFirstAt
+        propAnchor = places.place(h)?.pins ?? [:]
+        canRehome = false
+    }
+    /// 물건을 놓기 직전: 이 곳의 꺼내 둔 물건·자리·똥을 가족 살림에 넣음
+    private func enterPlace() {
+        guard let h = homeId, places.has(h) else { return }
+        let last = places.now
+        applyBag(places.enter(h, placeBag(), owned: { home.has($0) }, t: Date().timeIntervalSince1970))
+        propAnchor = places.place(h)?.pins ?? [:]
+        home.layout = places.place(h)?.layout ?? [:]
+        var which = "지난번과 같은 곳"
+        if homeNew { which = "새로 자리 잡은 곳" } else if last != h { which = "지난번과 다른, 전에 와 본 곳" }
+        placeLines.append("기억한 장소 \(places.list.count)곳 · 이번엔 \(which) · 꺼내 둔 물건 \(home.placed.count)개")
+        if last != h { PlaceStore.save(places); Store.save(family: fam, force: true) }
+    }
+    /// 기록 '물건 자리' 칸에 남길 줄 (기록은 물건을 다 놓은 뒤에 시작하므로 모아 두었다가)
+    @ObservationIgnored private var placeLines: [String] = []
+    private func notePlaces() {
+        for l in placeLines { AnomalyLog.shared.note(AnomalyLog.place, l) }
+        placeLines = []
+    }
+    private func placeSettled(_ id: UUID, _ hold: Double) -> Bool { placeM[id] != nil && now - (placeMoved[id] ?? now) > hold }
+
+    /// 두 곳의 집 고정점이 함께 보이면 같은 곳이 둘로 갈라진 것(잠깐 못 찾은 사이 새로 자리 잡음) → 먼저 만든 쪽으로 합침
+    @discardableResult
+    private func mergeSeen(_ hold: Double) -> Bool {
+        guard let h = homeId, places.has(h), placeSettled(h, hold),
+              let o = placeM.keys.first(where: { $0 != h && places.has($0) && placeSettled($0, hold) }),
+              let om = placeM[o], let hm = (spawned ? homeApplied : nil) ?? homeM else { return false }
+        if spawned { saveLayout() }
+        let spots: [UUID: FamPlaces.Spot] = [h: .init(pose: PlaySession.placePose(hm), y: hm.columns.3.y), o: .init(pose: PlaySession.placePose(om), y: om.columns.3.y)]
+        guard let r = places.merge(h, o, spots: spots, placeBag(), t: Date().timeIntervalSince1970) else { return false }
+        let moved = r.newer == h ? r.keys.subtracting(r.fromNewer) : r.fromNewer       // 지금 곳이 아닌 쪽 자리를 쓰게 된 물건
+        if r.keep != h {
+            homeId = r.keep
+            homeM = om
+            homeFirstAt = placeFirst[o] ?? now
+            homeMovedAt = placeMoved[o] ?? now
+            if spawned { homeApplied = om }
+        }
         homeNew = false
-        if let t = temp, t != old { Task { await room.removeAnchor(t) } }
-        guard spawned, let fy = room.floorY else { return }
-        for p in props where p.kind == .fixed || p.kind == .toy {
-            // 0.14.27: 제 고정점을 찾은 바닥 물건은 그 자리 그대로 (전엔 이것도 집 기준 저장 자리로 옮겨, 늦게 찾은 지난 집이 조금 틀어져 있으면 함께 어긋났음)
-            if p.kind == .fixed, let aid = propAnchor[p.id], anchorM[aid] != nil { continue }
-            if p.kind == .fixed, case .neighbor(_)? = placeSrc[p.id] { continue }      // 0.14.30: 곁 물건 기준 자리 그대로
-            guard p.heldBy == nil, !p.inMouth, let l = home.layout[p.id], let w = toWorld(l) else { continue }
-            var at = w.0
-            at.y = p.kind == .fixed ? fy : max(at.y, fy) + 0.03
-            if p.kind == .toy { p.setVelocity(.zero) }
-            p.entity.setPosition(at, relativeTo: nil)
-            p.entity.setOrientation(Q.ry(w.1), relativeTo: nil)
+        propAnchor = places.place(r.keep)?.pins ?? [:]
+        home.layout = places.place(r.keep)?.layout ?? [:]
+        if places.now == r.keep { applyBag(r.bag) }
+        for d in r.drop {
+            anchorM[d] = nil; anchorApplied[d] = nil; placeM[d] = nil
+            Task { await room.removeAnchor(d) }
         }
-        settleFixed()
-        for d in dogs where d.entity.isEnabled && !d.holding {
-            if let b = bed(d.pid) { d.place(at: SIMD3<Float>(b.pos.x, fy, b.pos.z), yaw: d.yaw) }
-        }
+        PlaceStore.save(places)
+        placeLines.append("같은 곳이 둘로 갈라져 있어 합침 · 다른 쪽 자리로 간 물건 \(moved.count)개 · 남은 장소 \(places.list.count)곳")
+        if spawned { putMerged(moved); notePlaces() }
+        Store.save(family: fam, force: true)
+        return true
     }
 
-    /// 임시 집을 그대로 집으로 삼음 (임시 집에서 내가 물건을 옮기거나 꺼냈을 때)
-    private func commitHome() {
-        guard let old = oldHomeId, let id = homeId else { return }
-        oldHomeId = nil
-        UserDefaults.standard.set(id.uuidString, forKey: "af.home")
-        Task { await room.removeAnchor(old) }
+    /// 함께하는 중에 합쳤을 때: 다른 쪽 자리를 쓰게 된 물건만 옮김 (장난감은 있는 자리 그대로, 옮기는 물건 위의 팸은 함께)
+    private func putMerged(_ moved: Set<String>) {
+        guard let fy = room.floorY else { return }
+        for p in props where moved.contains(p.id) && !home.placed.contains(p.id) { removeProp(p) }
+        // 제 고정점을 찾은 것부터 (나머지는 그 곁 물건 기준으로)
+        let ids = home.placed.filter { moved.contains($0) }
+        let found = ids.filter { k in propAnchor[k].flatMap { anchorM[$0] } != nil }
+        var repin: [Prop] = []
+        for id in found + ids.filter({ !found.contains($0) }) {
+            let here = prop(id)
+            let p = here ?? Prop(id)
+            if here != nil && p.kind != .fixed { continue }
+            let pin = propAnchor[id].flatMap { anchorM[$0] }
+            let saved = home.layout[id].flatMap { toWorld($0) }.map { ItemPlace.Pose($0.0.x, $0.0.z, $0.1) }
+            let rel = p.kind == .fixed ? savedRel(id) : nil
+            guard let got = ItemPlace.resolve(anchor: pin.map { PlaySession.placePose($0) }, rel: rel, found: foundFixed(), home: saved) else {
+                if here == nil { placeNew(id) }
+                continue
+            }
+            let at = SIMD3<Float>(got.0.x, fy, got.0.z)
+            if here == nil {
+                add(p, at: p.kind == .fixed ? at : at + SIMD3<Float>(0, 0.05, 0), yaw: got.0.yaw)
+                fillFromState(p)
+            } else {
+                let before = PlaySession.pose(p.pos, yaw: PlaySession.yawOf(p.entity.transformMatrix(relativeTo: nil)))
+                let on = dogs.filter { $0.entity.isEnabled && $0.isOn(p) }
+                p.entity.setPosition(at, relativeTo: nil)
+                p.entity.setOrientation(Q.ry(got.0.yaw), relativeTo: nil)
+                for d in on { d.shift(PlaySession.pose(at, yaw: got.0.yaw) * before.inverse) }
+            }
+            guard p.kind == .fixed else { continue }
+            if let aid = propAnchor[id] {
+                placeSrc[id] = got.1
+                if let m = anchorM[aid] { anchorApplied[aid] = m }
+            } else { placeSrc[id] = .fresh; repin.append(p) }
+        }
+        for p in props.filter({ $0.id == "poop" }) { removeProp(p) }
+        spawnPoops(base: homeM.map { SIMD3<Float>($0.columns.3.x, fy, $0.columns.3.z) } ?? userPos)
+        settleFixed()
+        for p in repin { pinProp(p) }
+        if !moved.isEmpty { toast("전에 맞춰 둔 자리를 찾아 그 자리로 되돌렸어요") }
+        saveLayout()
+        publish()
+    }
+
+    /// 1초마다: 뒤늦게 다른 곳의 고정점이 보이는지. 손에 들고 있거나 산책·탐험·스캔 중엔 미룸
+    private func mergeTick() {
+        guard placeM.count > 1, now > mergeAt else { return }
+        mergeAt = now + 1
+        guard spawned, !makingHome, adding == 0, outPid == nil, !hiddenForWalk, scan == nil, scoops.isEmpty,
+              !props.contains(where: { $0.heldBy != nil || $0.inMouth }) else { return }
+        mergeSeen(3)
     }
 
     private func makeHome() {
@@ -1124,23 +1227,37 @@ final class PlaySession {
         let q = clearSpot(near: want, half: 0.35, within: 1.4) ?? want
         var m = matrix_identity_float4x4
         m.columns.3 = SIMD4<Float>(q.x, fy, q.y, 1)
-        let old = homeId
-        oldHomeId = nil
         Task {
-            if let id = await room.addAnchor(m) {
-                homeId = id
-                UserDefaults.standard.set(id.uuidString, forKey: "af.home")
-                if let o = old, o != id { await room.removeAnchor(o) }
+            let id = await room.addAnchor(m)
+            makingHome = false
+            guard !ended else { return }
+            // 0.14.45: 만드는 사이 전에 있던 곳을 찾았으면 새로 잡지 않고 그 곳으로
+            pickHome()
+            if homeM != nil {
+                if let id { await room.removeAnchor(id) }
+                return
             }
+            // 고정점을 못 만들면 아무것도 바꾸지 않고 다시 누르게 함 (공간 인식을 허락하지 않은 때와 맨 처음은 저장 없이 그냥 놓음)
+            if id == nil && room.sensingOK && !places.list.isEmpty {
+                toast("자리를 잡지 못했어요 · 잠시 뒤 다시 눌러 주세요")
+                return
+            }
+            let t = CACurrentMediaTime()
+            homeId = id
+            if let id {
+                applyBag(places.make(id, placeBag(), t: Date().timeIntervalSince1970))
+                placeM[id] = m; placeFirst[id] = t; placeMoved[id] = t
+                PlaceStore.save(places)
+                Store.save(family: fam, force: true)
+            }
+            // 물건은 이 자리에 새로 놓음. 다른 곳의 자리와 고정점은 places 에 그대로 남아 있음
+            propAnchor = [:]
+            home.layout = [:]
             homeM = m
             homeApplied = nil
-            homeFirstAt = CACurrentMediaTime()
-            homeMovedAt = homeFirstAt
+            homeFirstAt = t
+            homeMovedAt = t
             homeNew = true
-            makingHome = false
-            // 새 자리: 예전 물건 고정점은 버림 (다른 곳에 새로 놓으므로)
-            for k in Array(propAnchor.keys) { unpinProp(k) }
-            home.layout = [:]
         }
     }
 
@@ -1214,20 +1331,20 @@ final class PlaySession {
         toastUntil = now + 1
     }
 
-    /// 시작 순서: 머리 자리 → 바닥(바닥 면을 알아볼 때까지, 8초 넘으면 어림) → 집 자리(지난번 것을 10초 기다림, 없으면 새로) → 놓기
+    /// 시작 순서: 머리 자리 → 바닥(바닥 면을 알아볼 때까지, 8초 넘으면 어림) → 집 자리(아는 곳을 기다림, 처음이면 새로) → 놓기
     private func stepStart() {
         guard headOK else { return }
         // 시작 안내는 한 가지 말로 (0.13.16: '바닥을 찾는 중' → '지난번 자리를 찾는 중' → '지난 자리를 맞추는 중'이 1~2초씩 바뀌며 떠
         // 무엇인지 읽을 수도 없었음). 1.5초 안에 끝나면 아무것도 띄우지 않음. 지난 자리를 못 찾아 내가 정해야 할 때만 따로 알림
         guard room.floorY != nil, room.floorFromPlane || now - startAt > 8 || !room.sensingOK else { startNote(); return }
         if homeM == nil {
-            if homeId != nil {
-                // 지난 자리: 찾을 때까지 기다림 (저절로 옮기지 않음)
-                if homeLost { note("지난 자리를 찾지 못했어요"); canRehome = true }
-                else {
-                    startNote()
-                    if now > homeWaitUntil { canRehome = true }
-                }
+            guard !makingHome else { return }
+            if !places.list.isEmpty {
+                // 아는 곳: 찾을 때까지 기다림 (저절로 새로 잡지 않음)
+                if homeLost || now > homeWaitUntil {
+                    canRehome = true
+                    note("맞춰 둔 자리를 찾고 있어요 · 주변을 천천히 둘러봐 주세요\n처음 온 곳이면 새로 자리를 잡아 주세요. 다른 곳의 배치는 그대로 남아요")
+                } else { startNote() }
                 return
             }
             if !(room.nav.ready || now - startAt > 12) { startNote(); return }
@@ -1236,6 +1353,7 @@ final class PlaySession {
         }
         // 지난 자리: 비전프로가 방을 다시 알아보며 고정점을 고치는 동안은 기다림 (1.5초 동안 1cm 넘게 안 움직이면, 길어도 10초)
         if !homeNew && !(now - homeMovedAt > 1.5 || now - homeFirstAt > 10) { startNote(); return }
+        if !homeNew { while mergeSeen(1.5) {} }          // 0.14.45: 같은 곳이 둘로 갈라져 있으면 놓기 전에 합침
         spawnAll()
     }
     private func startNote() { if now - startAt > 1.5 { note("공간을 알아보는 중 · 주변을 천천히 둘러봐 주세요") } }
@@ -1298,17 +1416,8 @@ final class PlaySession {
     private func saveLayout() {
         guard spawned else { return }
         let rel = relLayout()
-        // 임시 집인 동안은 집 기준 자리는 저장하지 않음 (지난 집 기준 자리를 덮어쓰지 않게) — 바닥 물건 기준 장난감 자리만 갱신
         let kept = keptLayout()
-        guard let m = homeApplied ?? homeM, oldHomeId == nil else {
-            if !rel.isEmpty {
-                var lay = home.layout.filter { !$0.key.hasPrefix("_rel:") }
-                for (k, v) in rel { lay[k] = v }
-                for (k, v) in kept { lay[k] = v }
-                home.layout = lay
-            }
-            return
-        }
+        guard let m = homeApplied ?? homeM else { return }
         let inv = m.inverse
         let hy = atan2(m.columns.2.x, m.columns.2.z)
         var lay: [String: [Float]] = [:]
@@ -1332,11 +1441,13 @@ final class PlaySession {
         // 바뀐 그 자리'에 놓이던 것 (12/19 캣타워·계단)
         for (k, v) in kept { lay[k] = v }
         home.layout = lay
+        savePlace()
     }
 
     /// 꺼내 둔 물건·팸들을 제자리에
     private func spawnAll() {
         guard let fy = room.floorY, homeM != nil else { return }
+        enterPlace()
         spawned = true
         lastFloor = fy
         let f = userFwd, side = SIMD3<Float>(-f.z, 0, f.x)
@@ -1417,19 +1528,7 @@ final class PlaySession {
             fillFromState(p)
             if p.kind == .fixed && propAnchor[id] == nil && !repin.contains(where: { $0 === p }) { repin.append(p) }
         }
-        // 치우지 않은 똥: 저장된 자리 그대로. 자리가 없는 것(앱을 끈 동안 생긴 것)은 잠자리 곁의 위가 트인 빈 바닥에 한 번 정해 저장
-        // (0.7.0 까지: 켤 때마다 '내 앞 1.4m' 둘레 아무 곳에 새로 놓아 매번 자리가 바뀌고 가구 밑에도 생겼음)
-        for i in 0..<min(6, home.poops) {
-            if let l = home.layout["_poop\(i)"], let w = toWorld(l) { addMessProp("poop", at: SIMD3<Float>(w.0.x, fy, w.0.z)); continue }
-            let c = propBase("bed")?.pos ?? propBase("blanket")?.pos ?? base
-            let a = Float(i) * 2.1 + 0.7
-            let want = SIMD2<Float>(c.x + cos(a) * 0.55, c.z + sin(a) * 0.55)
-            let q = clearSpot(near: want, half: 0.06, within: 0.8) ?? want
-            addMessProp("poop", at: SIMD3<Float>(q.x, fy, q.y))
-        }
-        // 똥마다 누구 것인지 (0.13.55): 생긴 차례대로
-        let poopProps = props.filter { $0.id == "poop" }
-        for (i, q) in poopProps.enumerated() where i < home.poopBy.count { q.messBy = home.poopBy[i] }
+        spawnPoops(base: base)
         // 팸들: 저마다 자기 잠자리에서 (잠자리가 없으면 지난 자리, 그것도 없으면 집 자리 둘레에 몸이 겹치지 않게)
         for (n, d) in dogs.enumerated() {
             let pk = petKey(d.pid)
@@ -1451,6 +1550,7 @@ final class PlaySession {
         let found = fixedNow.filter { q in propAnchor[q.id].flatMap { anchorM[$0] } != nil }.count
         let waiting = fixedNow.filter { q in propAnchor[q.id] != nil && propAnchor[q.id].flatMap { anchorM[$0] } == nil }.map { placeName($0) }
         AnomalyLog.shared.note(AnomalyLog.place, "켤 때 바닥 물건 \(fixedNow.count)개 · 제 고정점 찾음 \(found) · 아직 못 찾음 \(waiting.count)" + (waiting.isEmpty ? "" : " (" + waiting.joined(separator: ", ") + ")") + " · 고정점 없음 \(placeNotes.count)")
+        notePlaces()
         for l in placeNotes { AnomalyLog.shared.note(AnomalyLog.place, l) }
         placeNotes = []
         let waitIds = fixedNow.compactMap { q -> (String, UUID)? in
@@ -1467,6 +1567,23 @@ final class PlaySession {
         for p in repin { pinProp(p) }
         if homeNew { toast("새 자리에 놓았어요") }
         saveLayout()
+    }
+
+    private func spawnPoops(base: SIMD3<Float>) {
+        guard let fy = room.floorY else { return }
+        // 치우지 않은 똥: 저장된 자리 그대로. 자리가 없는 것(앱을 끈 동안 생긴 것)은 잠자리 곁의 위가 트인 빈 바닥에 한 번 정해 저장
+        // (0.7.0 까지: 켤 때마다 '내 앞 1.4m' 둘레 아무 곳에 새로 놓아 매번 자리가 바뀌고 가구 밑에도 생겼음)
+        for i in 0..<min(6, home.poops) {
+            if let l = home.layout["_poop\(i)"], let w = toWorld(l) { addMessProp("poop", at: SIMD3<Float>(w.0.x, fy, w.0.z)); continue }
+            let c = propBase("bed")?.pos ?? propBase("blanket")?.pos ?? base
+            let a = Float(i) * 2.1 + 0.7
+            let want = SIMD2<Float>(c.x + cos(a) * 0.55, c.z + sin(a) * 0.55)
+            let q = clearSpot(near: want, half: 0.06, within: 0.8) ?? want
+            addMessProp("poop", at: SIMD3<Float>(q.x, fy, q.y))
+        }
+        // 똥마다 누구 것인지 (0.13.55): 생긴 차례대로
+        let poopProps = props.filter { $0.id == "poop" }
+        for (i, q) in poopProps.enumerated() where i < home.poopBy.count { q.messBy = home.poopBy[i] }
     }
 
     /// 그릇의 사료·물, 패드 쓴 횟수를 저장된 값으로
@@ -1655,7 +1772,6 @@ final class PlaySession {
     /// 반환: 안 될 때 까닭. id = 보관함 열쇠 (공용 물건 이름 · 따로 쓰는 물건은 '물건:팸')
     func takeOut(_ id: String) -> String? {
         guard spawned, let fy = room.floorY else { return "공간을 알아보는 중이에요" }
-        commitHome()
         let f = userFwd
         var key = id
         var foodId = ""
@@ -1696,6 +1812,7 @@ final class PlaySession {
             // 낚싯대(0.13.26): 손에 드는 것이지만 장난감 — 다른 장난감처럼 꺼내 둔 채로 남음 (예전엔 앱을 다시 켜면 보관함에 들어가 있었음)
             if home.placed.contains(id) { return "이미 꺼내 두었어요" }
             home.placed.append(id)
+            touchPlace(id)
         } else if Catalog.isTreat(item) {
             guard home.use(item) else { return "남은 것이 없어요" }
         } else if Prop.careItems.contains(item) {
@@ -1776,7 +1893,7 @@ final class PlaySession {
     var virtualOut: Bool { (walkPid != nil && walkPlace != .real) || explorePid != nil }
 
     func putBack(_ id: String) {
-        commitHome()
+        guard spawned else { return }                // 0.14.45: 어느 곳인지 정하기 전엔 다른 곳의 물건을 치우게 될 수 있음
         let item = Own.item(id)
         var keys = [id]
         if Catalog.item(item)?.cat == .food && !Catalog.isTreat(item) { keys = ["foodbag"] }
@@ -1794,6 +1911,7 @@ final class PlaySession {
         }
         if keys.contains("pad") || Catalog.placeable.contains(item) {
             home.placed.removeAll { $0 == id }
+            touchPlace(id)
             unpinProp(id)
         }
         if item == "pad" { home.padUses = 0 }
@@ -2391,6 +2509,7 @@ final class PlaySession {
         if now > publishAt { publish() }
         if now > saveAt { saveAt = now + 15; saveLayout(); Store.save(family: fam) }
         retryPins()
+        mergeTick()
     }
 
     /// 강아지 메뉴 카드: 강아지 위에서 나를 봄. 강아지가 아직 없으면(준비 중) 내 앞에
@@ -2744,7 +2863,7 @@ final class PlaySession {
                 p.entity.setPosition(SIMD3<Float>(q.x, fy, q.y), relativeTo: nil)
                 settleFixed()
                 SoundBank.shared.play("thump", on: p.entity, gain: -22)
-                commitHome()
+                touchPlace(p.id)
                 AnomalyLog.shared.note(AnomalyLog.place, String(format: "%@ 옮겨 놓음 (%.0fcm) → 새 고정점", placeName(p), moved * 100))
                 pinProp(p)                   // 옮겨 놓은 자리에 새로 고정 (다음에도 그 자리 그대로)
                 saveLayout()
@@ -3570,6 +3689,7 @@ final class PlaySession {
         home.padTears = 0
         home.padLaidAt = Date().timeIntervalSince1970
         settleFixed()
+        touchPlace("pad")
         pinProp(pad)
         SoundBank.shared.play("rustle", on: pad.entity, gain: -12)
         saveLayout()
