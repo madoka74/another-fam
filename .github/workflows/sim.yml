@@ -55,7 +55,7 @@ jobs:
       - name: 시험 빌드
         run: |
           xcodebuild build-for-testing -project ios/AnotherFamSim.xcodeproj -scheme FamSim -configuration Debug \
-            -destination "id=$UDID" -IDEBuildingContinueBuildingAfterErrors=YES CODE_SIGNING_ALLOWED=NO OTHER_SWIFT_FLAGS='$(inherited) -Xfrontend -solver-expression-time-threshold=1200 -Xfrontend -solver-scope-threshold=200000000 -Xfrontend -solver-memory-threshold=4000000000' > "$RUNNER_TEMP/b.log" 2>&1 || { grep -E "error:" "$RUNNER_TEMP/b.log" | head -30; exit 1; }
+            -destination "id=$UDID" -IDEBuildingContinueBuildingAfterErrors=YES CODE_SIGNING_ALLOWED=NO OTHER_SWIFT_FLAGS='$(inherited) -Xfrontend -solver-expression-time-threshold=1200 -Xfrontend -solver-scope-threshold=200000000' > "$RUNNER_TEMP/b.log" 2>&1 || { grep -E "error:" "$RUNNER_TEMP/b.log" | head -30; exit 1; }
       - name: 조건 견주기
         run: |
           sysctl hw.memsize hw.ncpu
