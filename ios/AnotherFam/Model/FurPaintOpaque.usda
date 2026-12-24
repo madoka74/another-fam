@@ -1,0 +1,185 @@
+#usda 1.0
+(
+    defaultPrim = "Root"
+)
+
+# 0.14.40 어나더 팸 털 빛깔 그림 재질 — tools 밖에서 손으로 고치지 말고 만들기 스크립트(docs/WORKLOG-0.14.md 0.14.40)와 함께 고칠 것
+# 털 겹마다: 빛깔 = 그림(uv1, 다 자란·새끼를 Dark 로 섞음) × Mul(뿌리 그늘·털끝 빛) → 더러움(Grime) → × 털 가닥 밝기(높이 무늬, uv0)
+#           불투명 = 높이 무늬 ≥ Thr (겹마다 문턱 — 위 겹일수록 가늘어지는 털 가닥)
+
+def Scope "Root"
+{
+    def Material "FurPaint"
+    {
+        asset inputs:Paint = @siamese_paint.png@
+        asset inputs:PaintYoung = @siamese_paint_young.png@
+        asset inputs:Strand = @siamese_fur_h.png@
+        float inputs:Dark = 0
+        float inputs:Thr = 0
+        color3f inputs:Mul = (1, 1, 1)
+        float inputs:StrandAmt = 1
+        float inputs:Lum0 = 0.9
+        float inputs:Grime = 0
+        color3f inputs:GrimeLight = (0.47, 0.4, 0.31)
+        color3f inputs:GrimeDark = (0.36, 0.31, 0.26)
+        float inputs:Rough = 0.92
+        token outputs:mtlx:surface.connect = </Root/FurPaint/Surface.outputs:out>
+
+        def Shader "UV0"
+        {
+            uniform token info:id = "ND_texcoord_vector2"
+            int inputs:index = 0
+            float2 outputs:out
+        }
+        def Shader "UV1"
+        {
+            uniform token info:id = "ND_texcoord_vector2"
+            int inputs:index = 1
+            float2 outputs:out
+        }
+        def Shader "StrandS"
+        {
+            uniform token info:id = "ND_RealityKitTexture2D_color3"
+            asset inputs:file.connect = </Root/FurPaint.inputs:Strand>
+            float2 inputs:texcoord.connect = </Root/FurPaint/UV0.outputs:out>
+            uniform string inputs:u_wrap_mode = "repeat"
+            uniform string inputs:v_wrap_mode = "repeat"
+            uniform int inputs:max_anisotropy = 4
+            color3f outputs:out
+        }
+        def Shader "H"
+        {
+            uniform token info:id = "ND_extract_color3"
+            color3f inputs:in.connect = </Root/FurPaint/StrandS.outputs:out>
+            int inputs:index = 0
+            float outputs:out
+        }
+        def Shader "PaintA"
+        {
+            uniform token info:id = "ND_RealityKitTexture2D_color3"
+            asset inputs:file.connect = </Root/FurPaint.inputs:Paint>
+            float2 inputs:texcoord.connect = </Root/FurPaint/UV1.outputs:out>
+            uniform int inputs:max_anisotropy = 4
+            color3f outputs:out
+        }
+        def Shader "PaintY"
+        {
+            uniform token info:id = "ND_RealityKitTexture2D_color3"
+            asset inputs:file.connect = </Root/FurPaint.inputs:PaintYoung>
+            float2 inputs:texcoord.connect = </Root/FurPaint/UV1.outputs:out>
+            uniform int inputs:max_anisotropy = 4
+            color3f outputs:out
+        }
+        def Shader "Painted"
+        {
+            uniform token info:id = "ND_mix_color3"
+            color3f inputs:fg.connect = </Root/FurPaint/PaintY.outputs:out>
+            color3f inputs:bg.connect = </Root/FurPaint/PaintA.outputs:out>
+            float inputs:mix.connect = </Root/FurPaint.inputs:Dark>
+            color3f outputs:out
+        }
+        def Shader "Base"
+        {
+            uniform token info:id = "ND_multiply_color3"
+            color3f inputs:in1.connect = </Root/FurPaint/Painted.outputs:out>
+            color3f inputs:in2.connect = </Root/FurPaint.inputs:Mul>
+            color3f outputs:out
+        }
+        def Shader "BaseV"
+        {
+            uniform token info:id = "ND_convert_color3_vector3"
+            color3f inputs:in.connect = </Root/FurPaint/Base.outputs:out>
+            float3 outputs:out
+        }
+        def Shader "Lum"
+        {
+            uniform token info:id = "ND_dotproduct_vector3"
+            float3 inputs:in1.connect = </Root/FurPaint/BaseV.outputs:out>
+            float3 inputs:in2 = (0.2126, 0.7152, 0.0722)
+            float outputs:out
+        }
+        def Shader "GrimeC"
+        {
+            uniform token info:id = "ND_ifgreater_color3"
+            float inputs:value1.connect = </Root/FurPaint/Lum.outputs:out>
+            float inputs:value2 = 0.214
+            color3f inputs:in1.connect = </Root/FurPaint.inputs:GrimeLight>
+            color3f inputs:in2.connect = </Root/FurPaint.inputs:GrimeDark>
+            color3f outputs:out
+        }
+        def Shader "Grimed"
+        {
+            uniform token info:id = "ND_mix_color3"
+            color3f inputs:fg.connect = </Root/FurPaint/GrimeC.outputs:out>
+            color3f inputs:bg.connect = </Root/FurPaint/Base.outputs:out>
+            float inputs:mix.connect = </Root/FurPaint.inputs:Grime>
+            color3f outputs:out
+        }
+        def Shader "OneMinusH"
+        {
+            uniform token info:id = "ND_subtract_float"
+            float inputs:in1 = 1.0
+            float inputs:in2.connect = </Root/FurPaint/H.outputs:out>
+            float outputs:out
+        }
+        def Shader "Shade"
+        {
+            uniform token info:id = "ND_subtract_float"
+            float inputs:in1 = 1.0
+            float inputs:in2.connect = </Root/FurPaint.inputs:Lum0>
+            float outputs:out
+        }
+        def Shader "P1"
+        {
+            uniform token info:id = "ND_multiply_float"
+            float inputs:in1.connect = </Root/FurPaint/OneMinusH.outputs:out>
+            float inputs:in2.connect = </Root/FurPaint/Shade.outputs:out>
+            float outputs:out
+        }
+        def Shader "P2"
+        {
+            uniform token info:id = "ND_multiply_float"
+            float inputs:in1.connect = </Root/FurPaint/P1.outputs:out>
+            float inputs:in2.connect = </Root/FurPaint.inputs:StrandAmt>
+            float outputs:out
+        }
+        def Shader "SL"
+        {
+            uniform token info:id = "ND_subtract_float"
+            float inputs:in1 = 1.0
+            float inputs:in2.connect = </Root/FurPaint/P2.outputs:out>
+            float outputs:out
+        }
+        def Shader "SLlin"
+        {
+            uniform token info:id = "ND_power_float"
+            float inputs:in1.connect = </Root/FurPaint/SL.outputs:out>
+            float inputs:in2 = 2.2
+            float outputs:out
+        }
+        def Shader "Final"
+        {
+            uniform token info:id = "ND_multiply_color3FA"
+            color3f inputs:in1.connect = </Root/FurPaint/Grimed.outputs:out>
+            float inputs:in2.connect = </Root/FurPaint/SLlin.outputs:out>
+            color3f outputs:out
+        }
+        def Shader "Opacity"
+        {
+            uniform token info:id = "ND_ifgreatereq_float"
+            float inputs:value1.connect = </Root/FurPaint/H.outputs:out>
+            float inputs:value2.connect = </Root/FurPaint.inputs:Thr>
+            float inputs:in1 = 1.0
+            float inputs:in2 = 0.0
+            float outputs:out
+        }
+        def Shader "Surface"
+        {
+            uniform token info:id = "ND_realitykit_pbr_surfaceshader"
+            color3f inputs:baseColor.connect = </Root/FurPaint/Final.outputs:out>
+            float inputs:roughness.connect = </Root/FurPaint.inputs:Rough>
+            float inputs:metallic = 0.0
+            token outputs:out
+        }
+    }
+}

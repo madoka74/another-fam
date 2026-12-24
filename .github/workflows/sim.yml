@@ -60,6 +60,7 @@ jobs:
         run: |
           sysctl hw.memsize hw.ncpu
           # A 그대로 · B 빛깔 그림 재질 없이 · C 털 겹 없이(몸을 그리지 않음)
-          bash tools/sim_crash.sh \
-            "A-base||testCatLeap" "B-nopaint|AF_NOPAINT=1|testCatLeap" "C-nodraw|AF_SHELLS=0|testCatLeap" \
-            "A2-base||testTricksAllBreeds" "B2-nopaint|AF_NOPAINT=1|testTricksAllBreeds" "C2-nodraw|AF_SHELLS=0|testTricksAllBreeds"
+          export LIMIT=330
+          bash tools/sim_crash.sh "base||testDrawHold" "nopaint|AF_NOPAINT=1|testDrawHold" "cut|AF_PAINT=FurPaintCut|testDrawHold" \
+            "opaque|AF_PAINT=FurPaintOpaque|testDrawHold" "noshadow|AF_NOSHADOW=1|testDrawHold" "nodraw|AF_SHELLS=0|testDrawHold" \
+            "base2||testDrawHold" "nopaint2|AF_NOPAINT=1|testCatLeap" "base3||testCatLeap"

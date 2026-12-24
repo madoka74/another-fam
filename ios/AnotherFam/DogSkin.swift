@@ -343,7 +343,7 @@ final class DogSkin {
             m.parts.replaceAll(parts(BoundingBox(min: SIMD3<Float>(-0.25, -0.05, -0.4), max: SIMD3<Float>(0.25, 0.45, 0.35))))
             guard let res = try? MeshResource(from: m) else { return nil }
             let e = ModelEntity(mesh: res, materials: mats(k, clean: 1, thin: 0))
-            if k == 10 { e.components.set(GroundingShadowComponent(castsShadow: true)) }
+            if k == 10 && ProcessInfo.processInfo.environment["AF_NOSHADOW"] != "1" { e.components.set(GroundingShadowComponent(castsShadow: true)) }
             meshes.append(m); shells.append(e)
             entity.addChild(e)
         }
@@ -918,7 +918,7 @@ final class DogSkin {
         loading = true
         Task { @MainActor in
             defer { loading = false }
-            guard let url = Bundle.main.url(forResource: "FurPaint", withExtension: "usda", subdirectory: "Model") else { fail("파일 없음"); return }
+            guard let url = Bundle.main.url(forResource: ProcessInfo.processInfo.environment["AF_PAINT"] ?? "FurPaint", withExtension: "usda", subdirectory: "Model") else { fail("파일 없음"); return }
             do {
                 let m = try await ShaderGraphMaterial(named: "/Root/FurPaint", from: url)
                 material = m
