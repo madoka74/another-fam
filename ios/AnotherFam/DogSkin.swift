@@ -288,8 +288,8 @@ final class DogSkin {
     }
 
     /// 빛깔 그림 재질 (겹 k): 털 가닥(높이 무늬 문턱)·뿌리 그늘·털끝 빛은 구역 재질(shellMat)과 같은 식, 빛깔만 그림에서.
-    /// 0.14.47: 셰이더 그래프(FurPaint.usda) 대신 구역 재질과 같은 기본 재질(PhysicallyBasedMaterial) — 셰이더 그래프로 털 가닥을 오려 내면(불투명도)
-    /// 시스템이 창 유리 흐림을 그릴 때 화면 그리기 프로그램(backboardd)이 죽었음. 기본 재질은 무늬 좌표가 하나라, 털 가닥 높이 무늬를 몸을 펼친 좌표에 미리 깔아 둠(FurPaint)
+    /// 0.14.47: 셰이더 그래프(FurPaint.usda) 대신 구역 재질과 같은 기본 재질(PhysicallyBasedMaterial) — 셰이더 그래프로 칠한 털 겹을
+    /// 시스템이 창 유리 흐림 단계에서 그리다 화면 그리기 프로그램(backboardd)이 죽었음. 기본 재질은 무늬 좌표가 하나라, 털 가닥 높이 무늬를 몸을 펼친 좌표에 미리 깔아 둠(FurPaint)
     private func paintMat(_ k: Int, thin: Float) -> RealityKit.Material? {
         guard shownPaint, let pc = paintC, let ph = paintH else { return nil }
         let t = Float(k) / Float(DogSkin.N - 1)
@@ -913,7 +913,7 @@ final class DogSkin {
 /// · 높이 무늬: 털 가닥 무늬(<털>_h)를 몸을 펼친 좌표에 깔음 (4096², 종마다 한 장 — 나이·깨끗함과 상관없음)
 /// · 빛깔: 다 자란 그림과 새끼 그림을 나이로 섞고 더러움을 얹은 뒤 털 가닥 사이 그늘을 곱함 (2048²)
 /// 셈은 앞 셰이더 그래프와 같음 (섞기는 선형 빛깔에서). 굽는 일은 메인 스레드 밖에서, 다 될 때까지는 구역 빛깔.
-/// **털 가닥을 오려 내는 재질을 셰이더 그래프(.usda)로 만들지 말 것** — 시스템 화면 프로그램이 죽음 (docs/WORKLOG-0.14.md 0.14.47, tools/mat_check.py 가 막음)
+/// **팸 몸을 셰이더 그래프 재질(.usda)로 칠하지 말 것** — 시스템 화면 프로그램이 죽음 (docs/WORKLOG-0.14.md 0.14.47, tools/mat_check.py 가 막음)
 @MainActor enum FurPaint {
     static let hSize = 4096, cSize = 2048
     static var heights: [String: TextureResource] = [:]

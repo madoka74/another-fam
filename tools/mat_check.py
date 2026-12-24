@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """재질 검사 (0.14.47): 시스템의 화면 그리기 프로그램(backboardd)을 죽이는 재질이 다시 들어오지 못하게 막음.
 
-1. 셰이더 그래프(.usda)로 털 가닥처럼 모양을 오려 내는(불투명도를 쓰는) 재질, 그런 재질을 앱 코드에서 읽는 것 → 실패.
-   오려 내기는 기본 재질(PhysicallyBasedMaterial 의 blending + opacityThreshold)로 (까닭: docs/WORKLOG-0.14.md 0.14.47)
+1. 셰이더 그래프 재질(.usda 파일, 앱 코드의 ShaderGraphMaterial) → 실패. 팸 몸을 이 재질로 칠하면 시뮬레이터 바탕 화면이 10~20초 안에 죽었음
+   (오려 내기를 뺀 것도 최신 맥에서는 죽음). 털 가닥 오려 내기는 기본 재질(PhysicallyBasedMaterial 의 blending + opacityThreshold)로 (까닭: docs/WORKLOG-0.14.md 0.14.47)
 2. 빛깔 그림을 쓰는 몸 파일은 uv0(털 가닥)이 uv1(몸 그림)의 일정한 배수여야 함 — 앱(FurPaint)이 두 무늬를 한 좌표로 합쳐 굽기 때문
 """
 import array, glob, json, os, re, struct, sys
@@ -12,12 +12,12 @@ bad = []
 
 for f in glob.glob(os.path.join(ROOT, '**', '*.usda'), recursive=True):
     s = open(f, encoding='utf8', errors='replace').read()
-    if 'info:id' in s and re.search(r'inputs:(opacity|opacityThreshold)(\.connect)?\s*=', s):
-        bad.append(f'{os.path.relpath(f, ROOT)}: 셰이더 그래프 재질이 불투명도를 씀')
+    if re.search(r'info:id\s*=\s*"ND_', s):
+        bad.append(f'{os.path.relpath(f, ROOT)}: 셰이더 그래프 재질')
 for f in glob.glob(os.path.join(ROOT, '**', '*.swift'), recursive=True):
     for i, l in enumerate(open(f, encoding='utf8'), 1):
         if re.search(r'ShaderGraphMaterial\s*\(', l.split('//')[0]):
-            bad.append(f'{os.path.relpath(f, ROOT)}:{i}: 셰이더 그래프 재질을 읽음 — 오려 내지 않는 재질인지 확인하고 이 검사에 예외를 적을 것')
+            bad.append(f'{os.path.relpath(f, ROOT)}:{i}: 셰이더 그래프 재질을 읽음')
 
 n = 0
 for f in sorted(glob.glob(os.path.join(ROOT, 'AnotherFam', 'Model', '*.bin'))):
