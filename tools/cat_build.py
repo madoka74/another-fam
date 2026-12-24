@@ -61,7 +61,8 @@ def sdf_body(p):
 
 
 CARVE = False
-EYE_SHAPE = (1.0, .96, .92)                    # 0.14.40c 앱 눈 꼴 — 크고 둥근 눈 (사진 IMG_4216)
+EYE_SHAPE = (1.07, .88, .92)                    # 0.14.44 좌우로 약간 넓게 (형선님 12/24 '눈 형태가 위아래가 아니라 좌우로 약간 넓은') · 전 (1.0, .96, .92)
+_EYE_SHAPE1 = (1.0, .96, .92)                    # 0.14.40c 앱 눈 꼴 — 크고 둥근 눈 (사진 IMG_4216)
 EYE_K = .80
 
 
@@ -273,7 +274,9 @@ def main():
         else:
             e = IDX[bones[0]]
             bi = np.zeros((len(v), 4), int); bw = np.zeros((len(v), 4)); bi[:, 0] = e; bi[:, 1] = IDX["head"]
-            k = ss(v[:, 1], .240, .252); bw[:, 0] = k; bw[:, 1] = 1 - k
+            # 0.14.44 샴·벵갈과 같게: 밑에서 4mm 안에 다 귀 뼈 (전엔 y .240 ~ .252 를 머리와 섞어 어린 몸·귀 돌림에서 귀가 가운데서 꺾였음)
+            fb, fu, fn, fbb = ear_frame(1 if name == "earL" else -1)
+            k = ss((v - fb) @ fu, .0, .004); bw[:, 0] = k; bw[:, 1] = 1 - k
         kind = "body" if bones is None else "ear"
         L, lg, cb = DB.by_kind(fur_fields, v, n, kind, jk)
         if name == "body":
@@ -304,7 +307,7 @@ def main():
             "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE), "eyeR": EYE_R, "nose": list(NOSE), "eyeShape": list(EYE_SHAPE), "eyeTilt": 0.,
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
-            "noseS": [.0064, .0043, .0034],          # 0.14.42 형선님 '코를 조금만 크게' (391 .0058 — 그 전 .0068)
+            "noseS": [.0077, .0052, .0041],          # 0.14.44 1.2배 (형선님 12/24 '코는 조금만 더 크게, 1.2배')  # 전 .0064·.0043·.0034          # 0.14.42 형선님 '코를 조금만 크게' (391 .0058 — 그 전 .0068)
             "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "mouthZone": NZ,
             **bag,
             "fur": "cat_fur", "zoneShade": shade, "lipRGB": [.50, .33, .35],

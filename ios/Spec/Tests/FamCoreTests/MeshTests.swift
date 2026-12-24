@@ -134,8 +134,8 @@ final class MeshTests: XCTestCase {
             let a = BabyShape.scale(look: look, cat: cat, head: 1, head0: 1.42, ear: 1)
             XCTAssertEqual(a.headZ, 1, accuracy: 1e-5); XCTAssertEqual(a.ear, 1, accuracy: 1e-5)
             let b = BabyShape.scale(look: look, cat: cat, head: 1.42, head0: 1.42, ear: 0.5)
-            let lwB = BabyShape.adult[look]!.lw * b.headZ / 1.42, lwR = BabyShape.adult[cat ? "cat" : "dog"]!.lw
-            XCTAssertEqual(lwB, lwR, accuracy: 1e-4, "\(look): 갓난 아기 얼굴 길이/폭은 기준 품종과 같아야")
+            let lwB = BabyShape.adult[look]!.lw * b.headZ / 1.42, lwR = (BabyShape.born[look] ?? BabyShape.adult[cat ? "cat" : "dog"]!).lw
+            XCTAssertEqual(lwB, lwR, accuracy: 1e-4, "\(look): 갓난 아기 얼굴 길이/폭은 목표 비율(born, 없으면 기준 품종)과 같아야")
         }
     }
 }

@@ -110,12 +110,12 @@ def mouth_parts(m, R, T, S):
     a = np.arctan2(Rrel[2, 1], Rrel[1, 1])
     if abs(a) >= .06:
         lipY = mP[1] - mS[1] * .5
-        Lm = max(.005, mP[2] + mS[2] + .0016 - jr[2]); dd = Lm * .38
+        Lm = max(.005, mP[2] + mS[2] + .0016 - jr[2]); dd = Lm * .30   # 0.14.44 앱과 같게
         U = np.array([0, lipY, jr[2] + dd]); Lw = jr + Rrel @ (U - jr)
         gap = np.linalg.norm(U - Lw)
         wv = max(mS[0], np.array(m.get('mouthLowS', [0, 0, 0]))[0])
         c, s_ = np.cos(a / 2), np.sin(a / 2); Rh = np.array([[1, 0, 0], [0, c, -s_], [0, s_, c]])
-        out.append((W(hd, (U + Lw) / 2), np.array([wv * .92, max(.0006, gap * .62), dd * .95]) * S[hd], R[hd] @ Rh, [.50, .20, .22]))
+        out.append((W(hd, (U + Lw) / 2), np.array([wv * .92, max(.0006, gap * .62), dd * .95]) * S[hd], R[hd] @ Rh, [.24, .09, .10]))
     return [[list(map(float, c)), list(map(float, r)), np.asarray(M).tolist(), col] for c, r, M, col in out]
 
 
