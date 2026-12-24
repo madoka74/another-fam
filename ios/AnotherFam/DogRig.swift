@@ -212,6 +212,8 @@ struct ExtraJoint: Sendable {
     var group = 0
     /// 0.14.49 발가락 마디 (Toes.split 이 만듦 — 몸 파일엔 없음): p = 발 뼈, sole = 마디에서 발바닥까지, heel = 발등을 눕혔을 때 손목·비절 뼈의 바닥에서 높이
     var toe = false, sole: Float = 0, heel: Float = 0
+    /// 발등을 눕혔을 때 발가락 마디에서 바닥까지 (발바닥 쪽 살 두께)
+    var lay: Float = 0
 }
 
 /// 0.14.49 발가락 마디 (형선님 12/25 400 '샴 앉거나 엎드린 자세인데 앞뒤 발이 다 이상해') — tools/toes.py 와 같은 셈 (고치면 둘 다).
@@ -219,6 +221,78 @@ struct ExtraJoint: Sendable {
 /// → 몸 파일은 그대로 두고 읽을 때 발마다 덧뼈 하나를 발 살 모양에서 만들어 발가락 살 무게를 나눔. 종마다 적은 값 없음 (새 종도 그대로)
 enum Toes {
     static func ss(_ x: Float, _ a: Float, _ b: Float) -> Float { Q.ss((x - a) / (b - a)) }
+
+    /// 0.14.49 굽힌 다리가 납작해지던 것 (tools/toes.py hinges 와 같은 셈): 몸 파일의 다리 무게가 관절에서 멀리까지 번져 있어(아래팔 한가운데 살의 33%가
+    /// 위팔·발을 따라감) 팔꿈치·손목을 접으면 굵기가 절반이 됐음 → 다리 무게를 살 굵기만큼만 번지게 다시 나누고, 관절마다 반만 도는 덧뼈(mid)를 둠
+    static func hinges(pos: [SIMD3<Float>], bi: inout [Int32], bw: inout [Float], rest: [SIMD3<Float>], pawFront: SIMD3<Float>, pawHind: SIMD3<Float>, first n0: Int) -> [ExtraJoint] {
+        let nv = pos.count
+        var out: [ExtraJoint] = []
+        var dom = [Int](repeating: 0, count: nv)
+        for v in 0..<nv {
+            var best: Float = -1
+            for k in 0..<4 where bw[v * 4 + k] > best { best = bw[v * 4 + k]; dom[v] = Int(bi[v * 4 + k]) }
+        }
+        // 점마다 (뼈, 무게) — 네 다리를 차례로 고친 뒤 큰 것 넷만 남김
+        var ws: [[(Int, Float)]] = (0..<nv).map { v in (0..<4).compactMap { bw[v * 4 + $0] > 0 ? (Int(bi[v * 4 + $0]), bw[v * 4 + $0]) : nil } }
+        for (c, j0) in [J.FL0, J.FR0, J.HL0, J.HR0].enumerated() {
+            let P: [SIMD3<Float>] = [rest[j0], rest[j0 + 1], rest[j0 + 2], rest[j0 + 2] + (c < 2 ? pawFront : pawHind)]
+            let len: [Float] = (0..<3).map { simd_distance(P[$0], P[$0 + 1]) }
+            let ax: [SIMD3<Float>] = (0..<3).map { (P[$0 + 1] - P[$0]) / max(1e-6, len[$0]) }
+            var near = [Float](repeating: 9, count: nv)
+            for v in 0..<nv {
+                for i in 0..<3 {
+                    let q = pos[v] - P[i], t = max(0, min(len[i], simd_dot(q, ax[i])))
+                    near[v] = min(near[v], simd_length(q - ax[i] * t))
+                }
+            }
+            var nrm: [SIMD3<Float>] = [], rad: [Float] = []
+            for h in 1...2 {
+                let n = simd_normalize(ax[h - 1] + ax[h])
+                var r: [Float] = []
+                for v in 0..<nv where dom[v] == j0 + h - 1 || dom[v] == j0 + h {
+                    if abs(simd_dot(pos[v] - P[h], n)) < 0.15 * len[h - 1] { r.append(near[v]) }
+                }
+                r.sort()
+                let m = r.count / 2
+                nrm.append(n)
+                rad.append(r.isEmpty ? 0.01 : (r.count % 2 == 1 ? r[m] : (r[m - 1] + r[m]) / 2))
+            }
+            for v in 0..<nv {
+                var o: [Float] = [0, 0, 0]
+                for (b, w) in ws[v] where b >= j0 && b <= j0 + 2 { o[b - j0] += w }
+                let s = o[0] + o[1] + o[2]
+                if s <= 0 { continue }
+                let x0 = simd_dot(pos[v] - P[1], nrm[0]) / rad[0], x1 = simd_dot(pos[v] - P[2], nrm[1]) / rad[1]
+                let lim: Float = x0 < 0 ? 2.6 * rad[0] : (x1 < 0 ? rad[0] + 0.8 * rad[1] : 3 * rad[1])
+                let k = 1 - ss(near[v] / lim, 0.8, 1)
+                if k <= 0 { continue }
+                let a = ss(x0, -1, 0), b = ss(x0, 0, 1), e = ss(x1, -1, 0), f = ss(x1, 0, 1)
+                let low = a * b
+                var w: [(Int, Float)] = ws[v].filter { $0.0 < j0 || $0.0 > j0 + 2 }
+                w.append((j0, o[0] * (1 - k) + s * k * (1 - a)))
+                w.append((j0 + 1, o[1] * (1 - k) + s * k * low * (1 - e)))
+                w.append((j0 + 2, o[2] * (1 - k) + s * k * low * e * f))
+                w.append((n0 + 2 * c, s * k * a * (1 - b)))
+                w.append((n0 + 2 * c + 1, s * k * low * e * (1 - f)))
+                ws[v] = w
+            }
+            for h in 1...2 {
+                var e = ExtraJoint(mid: true)
+                e.a = j0 + h - 1; e.b = j0 + h; e.t = 0.5; e.r = P[h]; e.group = 5
+                out.append(e)
+            }
+        }
+        for v in 0..<nv {
+            let w = ws[v].filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }.prefix(4)
+            var sum: Float = 0
+            for x in w { sum += x.1 }
+            if sum <= 0 { continue }
+            for k in 0..<4 {
+                if k < w.count { bi[v * 4 + k] = Int32(w[k].0); bw[v * 4 + k] = w[k].1 / sum } else { bi[v * 4 + k] = 0; bw[v * 4 + k] = 0 }
+            }
+        }
+        return out
+    }
 
     static func split(pos: [SIMD3<Float>], bi: inout [Int32], bw: inout [Float], rest: [SIMD3<Float>], pawFront: SIMD3<Float>, pawHind: SIMD3<Float>, first n0: Int) -> [ExtraJoint] {
         let nv = pos.count
@@ -245,6 +319,12 @@ enum Toes {
             }
             let zh = zn > 0 ? zs / zn : 0
             rad.sort()
+            var back: [Float] = []
+            for v in 0..<nv where dom[v] == j {
+                let q = pos[v] - rest[j]
+                if abs(q.y - yh) < 0.25 * L { back.append(zh - q.z) }
+            }
+            back.sort()
             for v in 0..<nv {
                 guard let sl = (0..<4).first(where: { Int(bi[v * 4 + $0]) == j && bw[v * 4 + $0] > 0 }) else { continue }
                 let q = pos[v] - rest[j]
@@ -260,7 +340,7 @@ enum Toes {
             }
             var e = ExtraJoint(mid: false)
             e.toe = true; e.p = j; e.r = rest[j] + SIMD3<Float>(0, yh, zh); e.group = 5
-            e.sole = sd; e.heel = rad.isEmpty ? 0.008 : 1.05 * rad[rad.count / 2]
+            e.sole = sd; e.lay = back.isEmpty ? sd : max(sd, back[Int(0.9 * Float(back.count - 1))]); e.heel = rad.isEmpty ? 0.008 : 1.05 * rad[rad.count / 2]
             out.append(e)
         }
         return out
@@ -443,7 +523,7 @@ final class DogData: @unchecked Sendable {
         while v < nv {
             var best = 0, bw0: Float = -1
             for k in 0..<4 where bw[v * 4 + k] > bw0 { bw0 = bw[v * 4 + k]; best = Int(bi[v * 4 + k]) }
-            let earX = best >= J.count && best - J.count < extras.count && !extras[best - J.count].mid
+            let earX = best >= J.count && best - J.count < extras.count && (!extras[best - J.count].mid || extras[best - J.count].group == 5)     // 귀 마디·다리 관절 덧뼈·발가락
             // 0.14.32: 꼬리 점도 뺌 — 꼬리는 바닥에 닿으면 바닥을 따라 눕고(tailRest) 몸을 들어 올리지 않음. 전엔 닥스훈트처럼 꼬리가 길고
             // 뒤로 곧게 뻗은 종이 앉으면(말티즈 동작: 몸을 35° 세움) 꼬리 끝이 바닥 밑 9cm 로 가서, 그만큼 몸 전체를 들어 올려 네 발이 7cm 떴음(공중부양).
             // 말티즈는 꼬리가 등 위로 말려 있어 드러나지 않았음
@@ -505,7 +585,7 @@ final class DogData: @unchecked Sendable {
             dom[v] = best
         }
         self.touch = TouchZone.measure(pos: pos, fur: fur, dom: dom,
-                                       torso: { j in j == J.root || j == J.spine || j == J.chest || (j >= J.count && j - J.count < extras.count && extras[j - J.count].mid) },
+                                       torso: { j in j == J.root || j == J.spine || j == J.chest || (j >= J.count && j - J.count < extras.count && extras[j - J.count].mid && extras[j - J.count].group != 5) },
                                        head: J.head, root: rest[J.root], chest: rest[J.chest], headP: rest[J.head])
         self.tailTip = tip
         self.tailR = radii.isEmpty ? 0.008 : max(0.003, min(0.03, radii[radii.count * 3 / 4]))
@@ -679,6 +759,7 @@ final class DogData: @unchecked Sendable {
         }
         // 점 무게가 가리키는 뼈 번호가 24 뼈 + 덧뼈 안에 있어야 (아니면 이 파일은 못 씀)
         if bi.contains(where: { $0 < 0 || Int($0) >= J.count + ex.count }) { return nil }
+        ex += Toes.hinges(pos: pos, bi: &bi, bw: &bw, rest: rest, pawFront: v3(m["pawFront"]), pawHind: v3(m["pawHind"]), first: J.count + ex.count)
         ex += Toes.split(pos: pos, bi: &bi, bw: &bw, rest: rest, pawFront: v3(m["pawFront"]), pawHind: v3(m["pawHind"]), first: J.count + ex.count)
         let data = DogData(kind: k, look: (m["look"] as? String) ?? model, zones: zones,
                        mouthP: v3d("mouth", SIMD3<Float>(0, 0.2165, 0.176)), mouthS: v3d("mouthS", SIMD3<Float>(0.0135, 0.0055, 0.017)),
@@ -803,7 +884,11 @@ final class DogData: @unchecked Sendable {
         let i = J.paws[k], pw = k < 2 ? pawFront : pawHind
         let e = J.count + extras.count - 4 + k
         guard extras.count >= 4, extras[extras.count - 4 + k].toe, R.count > e else { return T[i] + R[i] * (pw * S[i]) }
-        return T[e] + R[e] * ((rest[i] + pw - restAll[e]) * S[e])
+        var q: SIMD3<Float> = T[e] + R[e] * ((rest[i] + pw - restAll[e]) * S[e])
+        // 발등이 누운 만큼 발바닥 쪽 살(발가락 마디 뒤)이 먼저 닿음 — 서 있으면(기울기 0) 발바닥 그대로
+        let x = extras[extras.count - 4 + k], tilt = sin(max(0, min(.pi / 2, atan2(R[i][2].y, R[i][1].y))))
+        q.y = min(q.y, T[e].y - (x.sole + (x.lay - x.sole) * tilt) * S[e].y)
+        return q
     }
     /// 발(발가락 밑·손목 뒤 살)에서 가장 낮은 높이
     func footLow(_ k: Int, _ R: [simd_float3x3], _ T: [SIMD3<Float>], _ S: [SIMD3<Float>]) -> Float {

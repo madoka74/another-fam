@@ -136,7 +136,7 @@ for _e in famload.model(LOOK or ('cat' if CAT else 'dog'))["toes"]:
     _hw = _e["heel"]                                             # 손목·비절 높이 = 그 자리 살 두께 (털 겹 5% 더)
     _ps = np.linspace(-1.75, -.9, 400)
     _ys = np.array([_hw + (qmat(rx(a)) @ _h)[1] for a in _ps])
-    _TOE[_leg] = (_hw, float(_ps[int(np.argmin(np.abs(_ys - _e["sd"])))]))
+    _TOE[_leg] = (_hw, float(_ps[int(np.argmin(np.abs(_ys - _e["lay"])))]))
 
 
 def lay_foot(leg, v1, v3, paw):
@@ -491,7 +491,7 @@ def _elbow_fit(d):
     # 몸 높이: 앱의 땅 맞춤(DogRig lowestParts)은 몸통 겉이 털 눌림(groundSquash)만큼 바닥에 눌린 높이로 몸을 올림 — 자세를 처음부터 그 높이에 둬야
     # 다리가 같이 떠오르지 않음 (닥스훈트 1.3cm)
     ex = set(IDX[n] for n in ("earL", "earR", "tail1", "tail2", "tail3", "tail4")) | set(range(IDX["FL0"], IDX["HR2"] + 1)) | \
-        set(NJ + k for k, x in enumerate(EXTRA) if x["k"] != "mid" and x.get("g") != 0)
+        set(NJ + k for k, x in enumerate(EXTRA) if x.get("g") != 0)
     gv = np.array([v for v in range(0, len(dm), max(1, len(dm) // 400)) if dm[v] not in ex])
     sq = min(.025, float(np.sort(M_["FL"][gv])[len(gv) // 2]) + .003)
     for _ in range(3):
