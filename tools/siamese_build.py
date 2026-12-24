@@ -371,6 +371,7 @@ def paint_rgb(P, N, tri, young, M, part):
     inside = ss(-d, .0005, .0011) * (M.out(P) < .002) * (part != 2)
     out = out + (np.array(DB.MOUTH_RGB) - out) * inside[:, None]
     lip = DB.lip_line(M, P) * (part != 2)                                   # 0.14.40c 짙은 입술 선 (다문 입 틈의 분홍을 가림)
+    lip = np.maximum(lip, DB.lid_amount(EYE_SP(), P) * (part == 0))          # 0.14.46 눈꺼풀 가장자리 흐린 짙은 띠 (감으면 한 줄, 뜨면 눈 테)
     return out + (np.array([.10, .07, .055]) - out) * lip[:, None]
 
 
@@ -380,7 +381,8 @@ def fur_texture(size=512, seed=23):
 
 
 EYE_SHAPE = (1.04, .68, .90)                   # 0.14.40c 앱 눈 꼴 (.92,.9,.92 에 곱함) — 큰 아몬드 (사진: 눈 높이 ≈ 폭의 0.75). 전 (1.05, .66, .90) 은 가는 실눈
-EYE_TILT = .22                                # 바깥 눈꼬리 올림 (전 .32 — 사진은 10° 남짓)
+EYE_TILT = .22
+EYE_SP = lambda warp=None: DB.eye_spec(EYE, EYE_R, EYE_SHAPE, EYE_TILT, k=.76, warp=warp)    # 0.14.46 눈 받침 (eye_carve 와 같은 값)                                # 바깥 눈꼬리 올림 (전 .32 — 사진은 10° 남짓)
 MOUTH = (.2062, .121, .165, .018, .035)      # 입 (0.14.37): 입술 선 y · 입꼬리 z · 앞 z · 깊이 · 반너비
 LIP = (.0000, .0004, .0000, .0016, .0000, .0045, .0100, .45)    # 0.14.40c 八 자 (형선님 12/23): 인중 밑이 가장 높고 옆으로 곧게 내려감(|x| 1cm 에 2.6mm), 입꼬리 올림·옆 계단 없앰, 입 폭 2.9 → 2.4cm. 전 (.0008, .0010, .0008, .0016, .0040, .0055, .0145)          # 0.14.40 입술 선 굴곡 (DB.Mouth): 입꼬리 올림 · 수염 패드 밑 처짐 · 가운데 올림 · 둥글기 · 옆 위 입술 내려옴 · 아래턱 반너비 · 입꼬리 반너비
 
@@ -468,6 +470,7 @@ def main():
     ear = PT > 0                                                            # 귀 조각은 머리와 통째로 (고개 들 때 귀 아래끝만 남아 늘어나지 않게)
     V[ear] = RG.warp_p(V0[ear], rigid_head=True); Nn[ear] = RG.warp_dir(Nn[ear], V0[ear], True, rigid_head=True); CB[ear] = RG.warp_dir(CB[ear], V0[ear], False, rigid_head=True)
     nv, nt = len(V), len(T)
+    lids = DB.lid_morph(V, Nn, T, PT, EYE_SP(RG.warp_p))   # 0.14.46 눈꺼풀 = 얼굴 피부 (몸 편 뒤 자리 — 앱 눈 자리와 같게)
     meta = {"v": 1, "kind": "cat", "look": "siamese", "nv": nv, "nt": nt,
             "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE), "eyeR": EYE_R, "nose": list(NOSE),
@@ -479,7 +482,7 @@ def main():
             "zoneRGB": [list(c) for c in ZONE_RGB] + [list(DB.MOUTH_RGB)], "zoneRGBYoung": [list(c) for c in ZONE_RGB_YOUNG] + [list(DB.MOUTH_RGB)], "rootK": .86,
             "mouthZone": NZ, "uv1": 1, "paint": "siamese_paint",
             "eyeRGB": [.40, .58, .78], "eyeRGBYoung": [.36, .52, .72], "noseRGB": [.24, .17, .15],
-            "eyeShape": list(EYE_SHAPE), "eyeTilt": EYE_TILT,
+            "eyeShape": list(EYE_SHAPE), "eyeTilt": EYE_TILT, "lids": lids,
             "whiskers": DB.whisker_pad(M.closed, (.0052, .2075, .1415), ln=.050)}      # 0.14.44 조금 짧게 (형선님 12/24 '나이·크기에 맞게 조금만' — 전 .060; 앱이 어린 팸은 머리 배율만큼 더 늘리지 않음) ·      # 0.14.42 흰 수염 (사진 IMG_4198·측면: 얼굴 폭만큼 김)
     meta = RG.warp_meta(meta)
     js = json.dumps(meta).encode()

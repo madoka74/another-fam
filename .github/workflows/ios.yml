@@ -41,6 +41,11 @@ jobs:
         run: |
           "$RUNNER_TEMP/pa/bin/pip" install -q pillow
           "$RUNNER_TEMP/pa/bin/python" tools/portraits.py --check
+      # 0.14.46 (형선님 12/24 398 '눈꺼풀이 이상해'): 다 감으면 눈알·동공이 어느 쪽에서도 안 보이는지 · 뜨면 눈 가운데가 보이는지 ·
+      # 깨어 있는 동작에 눈이 1.5초 넘게 다 감긴 것 없는지 (tools/lid_check.py) — 아니면 빌드를 하지 않음
+      - name: 눈꺼풀 검사 (tools/lid_check.py)
+        run: |
+          "$RUNNER_TEMP/pa/bin/python" tools/lid_check.py
   vision:
     needs: spec
     runs-on: macos-26

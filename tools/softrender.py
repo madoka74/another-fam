@@ -185,13 +185,16 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
             if J.get('zoneShade') and zones:                     # 0.14.42 입 둘레 구역: 본래 구역 빛깔을 입술 빛 쪽으로 (앱 DogSkin.mats 와 같은 식)
                 starts = np.concatenate([[0], np.cumsum(zones)]).astype(int)
                 lipc = np.array(J.get('lipRGB', [.12, .09, .08]))
-                for zz, bz, am in J['zoneShade']:
+                lidc = np.array(J.get('lidRGB', [.09, .07, .06]))
+                for e in J['zoneShade']:
+                    zz, bz, am = e[:3]
                     if zz >= len(zones) or zones[zz] == 0: continue
                     if J.get('cat') and 'zcol' not in J: bc = np.array(cat_color(t, bz, J.get('dark', 0)))
                     elif J.get('cocker') and 'zcol' not in J: bc = np.array([[.94, .80, .58], [.90, .70, .44], [.82, .52, .25]][bz]) * (0.82 + 0.18 * t)
                     elif 'zcol' in J: bc = np.array(J['zcol'][bz][k])
                     else: bc = np.array([0.80 + 0.20 * t, 0.75 + 0.24 * t, 0.70 + 0.27 * t])
-                    alb[starts[zz]:starts[zz + 1]] = bc + (lipc - bc) * am
+                    tc = lidc if len(e) > 3 and e[3] == 1 else lipc          # 0.14.46 끝이 1 이면 눈꺼풀 가장자리 띠 (lidRGB)
+                    alb[starts[zz]:starts[zz + 1]] = bc + (tc - bc) * am
             mz = J.get('mouthZone')
             if mz is not None and zones and mz < len(zones):            # 0.14.40 입 안 살빛 (앱 DogSkin 과 같은 빛, 털 없음)
                 o = int(sum(zones[:mz])); alb[o:o + zones[mz]] = [-0.80, -0.50, -0.52]
@@ -212,8 +215,9 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
                 Rz = np.array([[np.cos(a2), -np.sin(a2), 0], [np.sin(a2), np.cos(a2), 0], [0, 0, 1]])
                 Mx = Ry @ Rz @ np.diag(es3)
                 c0 = ep + [0, 0, -.0012 * g]
-                for off, rad, scl, col in (((0, 0, -R0 * .32), R0 * 1.13, (1, 1, .6), [.08, .07, .07]), ((0, 0, 0), R0, (1, 1, .6), eyecol),
-                                           ((0, 0, R0 * .52), 1., (R0 * .30, R0 * .44, R0 * .16), [.02, .02, .02])):
+                # 0.14.46 앱과 같게: 눈 뒤 검은 테 공은 뺌(눈꺼풀 가장자리 띠가 테), 동공 세로 .62
+                for off, rad, scl, col in (((0, 0, 0), R0, (1, 1, .6), eyecol),
+                                           ((0, 0, R0 * .52), 1., (R0 * .30, R0 * .62, R0 * .16), [float(os.environ.get("AF_PUPR", ".02")), .02, .02])):
                     p0, n0, tr0 = _sphere([0, 0, 0], rad, scl)
                     pw = c0 + (p0 + np.array(off)) @ Mx.T
                     nw = n0 @ np.linalg.inv(Mx); nw /= np.linalg.norm(nw, axis=1, keepdims=True)
@@ -222,8 +226,7 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
             op = J.get('open', 1); op = max(.12, op if op is not None else 1)
             es = .92 if cat else (.74 if J.get('cocker') else .86)      # 0.14.40c 앱(DogSkin eyeS)과 같게 — 코카 .74 (전 1 이라 렌더 눈이 앱보다 컸음)
             r = J['eyeR'] * g * es
-            parts.append((*_sphere(ep + [0, 0, -r * .3], r * 1.14, (1, op, .62)), [.08, .07, .07]))
-            parts.append((*_sphere(ep, r, (1, op, .6)), eyecol))
+            parts.append((*_sphere(ep, r, (1, 1, 1)), eyecol))      # 0.14.46 앱과 같게: 개 눈은 공 (전 그림기는 앞뒤 .6 — 앱보다 덜 튀어나옴), 검은 테 공 뺌
             if cat:
                 parts.append((*_sphere(ep + [0, 0, r * .52], r, (.30, .44 * op, .16)), [.02, .02, .02]))
         ns = J['noseS'] * g

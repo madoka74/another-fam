@@ -64,6 +64,7 @@ CARVE = False
 EYE_SHAPE = (1.07, .88, .92)                    # 0.14.44 좌우로 약간 넓게 (형선님 12/24 '눈 형태가 위아래가 아니라 좌우로 약간 넓은') · 전 (1.0, .96, .92)
 _EYE_SHAPE1 = (1.0, .96, .92)                    # 0.14.40c 앱 눈 꼴 — 크고 둥근 눈 (사진 IMG_4216)
 EYE_K = .80
+EYE_SP = lambda: DB.eye_spec(EYE, EYE_R, EYE_SHAPE, 0., k=EYE_K)      # 0.14.46 눈 받침 꼴 (eye_carve 와 같은 값 — 눈꺼풀)
 
 
 def sdf_jaw(p):
@@ -292,6 +293,7 @@ def main():
         if name == "body":
             z = np.where(DB.mouth_tris(M, v, t), NZ, z)         # 0.14.40 입 안 살빛 구역
             z, shade = DB.lip_zones(M, v, t, z, NZ)     # 0.14.42 입 둘레 짙은 빛 (구역 NZ+1~)
+            z, sh2 = DB.lid_zones(EYE_SP(), v, t, z, NZ + 1 + len(shade), keep=(NZ,)); shade += sh2     # 0.14.46 눈꺼풀 가장자리 흐린 짙은 띠
         V.append(v[src]); Nn.append(n[src]); UV.append(uv + pi * .37); T.append(t2 + off); TZ.append(z)
         BI.append(bi[src]); BW.append(bw[src]); FL.append(L[src]); LG.append(lg[src]); CB.append(cb[src]); PT.append(np.full(len(src), pi))
         off += len(src)
@@ -303,6 +305,7 @@ def main():
     T = T[order]; TZ = TZ[order]
     zones = np.bincount(TZ, minlength=NZ + 1 + len(shade)).tolist()
     nv, nt = len(V), len(T)
+    lids = DB.lid_morph(V, Nn, T, PT, EYE_SP())          # 0.14.46 눈꺼풀 = 얼굴 피부 (감은 정도에 따라 눈 둘레 점을 옮김)
     meta = {"v": 1, "kind": "cat", "nv": nv, "nt": nt,
             "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE), "eyeR": EYE_R, "nose": list(NOSE), "eyeShape": list(EYE_SHAPE), "eyeTilt": 0.,
@@ -310,7 +313,7 @@ def main():
             "noseS": [.0077, .0052, .0041],          # 0.14.44 1.2배 (형선님 12/24 '코는 조금만 더 크게, 1.2배')  # 전 .0064·.0043·.0034          # 0.14.42 형선님 '코를 조금만 크게' (391 .0058 — 그 전 .0068)
             "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "mouthZone": NZ,
             **bag,
-            "fur": "cat_fur", "zoneShade": shade, "lipRGB": [.50, .33, .35],
+            "fur": "cat_fur", "zoneShade": shade, "lipRGB": [.50, .33, .35], "lids": lids, "lidRGB": [.22, .17, .17],
             "whiskers": DB.whisker_pad(M.closed, (.0055, .1985, .1720), ln=.052)}      # 0.14.42 흰 수염 (고양이 세 종 — 사진 IMG_4216 에도 긴 흰 수염)
     js = json.dumps(meta).encode()
     js += b' ' * ((4 - len(js) % 4) % 4)

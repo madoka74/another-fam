@@ -83,10 +83,6 @@ final class DogSkin {
     private var eyeS = SIMD3<Float>(1, 1, 1)          // 눈 크기 (고양이 0.85·아몬드 꼴)
     private var eyeHolders: [Entity] = []
     private var eyeInner: [[ModelEntity]] = []           // 고양이: 홍채·동공
-    /// 0.14.44 눈꺼풀 (형선님 12/24 394 '눈을 깜빡일 때 눈꺼풀만 닫혀야 하는데 눈동자도 같이 찌그러짐'): 전엔 눈 전체(흰자·홍채·동공)를 위아래로 눌러
-    /// 감았음. 이제 눈마다 얼굴 털빛 반구(눈보다 조금 큼)가 눈 뒤 위에 숨어 있다가 앞 아래로 돌아 내려와 눈을 덮음 — 눈·홍채·동공 모양은 그대로
-    private var lids: [ModelEntity] = []
-    private var lidZones: [Int] = []
     /// 0.14.44 수염 (한쪽씩, 패드가 원점): 어린 팸은 머리를 크게 그리는 만큼 수염이 길어지지 않게 머리 배율의 제곱근으로 되돌림
     private var whiskerEnts: [ModelEntity] = []
     private var tongue: ModelEntity?
@@ -276,7 +272,7 @@ final class DogSkin {
             if z == D.mouthZone { return DogSkin.mouthMat(k, clean: clean) }
             if let pm = painted { return pm }
             if let sh = D.zoneShade[z] {
-                return DogSkin.shellMat(k, clean: clean, thin: thin, kind: D.kind, zone: sh.base, dark: dark, fur: D.furTex, look: D.look, paint: D.paint, lip: D.lipRGB, lipAmt: sh.amt)
+                return DogSkin.shellMat(k, clean: clean, thin: thin, kind: D.kind, zone: sh.base, dark: dark, fur: D.furTex, look: D.look, paint: D.paint, lip: sh.lid ? D.lidRGB : D.lipRGB, lipAmt: sh.amt)
             }
             return DogSkin.shellMat(k, clean: clean, thin: thin, kind: D.kind, zone: z, dark: dark, fur: D.furTex, look: D.look, paint: D.paint)
         }
@@ -418,7 +414,6 @@ final class DogSkin {
         tone = key
         dark = dk
         for k in 0..<DogSkin.N { shells[k].model?.materials = mats(k, clean: cq, thin: thin) }
-        for (i, l) in lids.enumerated() where i < lidZones.count { l.model?.materials = [lidMat(lidZones[i])] }
     }
 
     /// 0.14.42 수염 선 (한쪽 s = ±1): 세 줄 × 네 가닥 — 줄마다 위아래 각(.35 · .08 · −.22 rad), 앞 가닥일수록 앞을 봄(바깥으로 .85 → 1.25 rad),
@@ -479,62 +474,6 @@ final class DogSkin {
         return try? MeshResource.generate(from: [d])
     }
 
-    /// 0.14.44 눈꺼풀 반구 (반지름 1, 둥근 쪽 +y, 열린 쪽 −y). 양면
-    static let lidMesh: MeshResource? = {
-        var pos: [SIMD3<Float>] = [], nrm: [SIMD3<Float>] = [], idx: [UInt32] = []
-        let nu = 10, nv = 28
-        for i in 0...nu {
-            let th = Float(i) / Float(nu) * (.pi / 2)
-            for j in 0...nv {
-                let ph = Float(j) / Float(nv) * 2 * .pi
-                let p = SIMD3<Float>(sin(th) * cos(ph), cos(th), sin(th) * sin(ph))
-                pos.append(p); nrm.append(p)
-            }
-        }
-        for i in 0..<nu {
-            for j in 0..<nv {
-                let a = UInt32(i * (nv + 1) + j), b = a + UInt32(nv + 1)
-                idx += [a, b, a + 1, a + 1, b, b + 1, a, a + 1, b, a + 1, b + 1, b]
-            }
-        }
-        var d = MeshDescriptor(name: "lid")
-        d.positions = MeshBuffers.Positions(pos)
-        d.normals = MeshBuffers.Normals(nrm)
-        d.primitives = .triangles(idx)
-        return try? MeshResource.generate(from: [d])
-    }()
-
-    /// 눈꺼풀 털빛 구역: 눈 위 얼굴 겉(쉬는 자세)에서 가장 가까운 점이 속한 삼각형의 구역 (입 둘레 구역은 본래 구역)
-    private func lidZone(_ p: SIMD3<Float>) -> Int {
-        var best = 0, bd = Float.greatestFiniteMagnitude
-        for (i, q) in D.pos.enumerated() {
-            let dd = simd_distance_squared(q, p)
-            if dd < bd { bd = dd; best = i }
-        }
-        let b = UInt32(best)
-        var tri = -1
-        for t in 0..<(D.idx.count / 3) where D.idx[t * 3] == b || D.idx[t * 3 + 1] == b || D.idx[t * 3 + 2] == b { tri = t; break }
-        guard tri >= 0 else { return 0 }
-        var acc = 0, z = 0
-        for (zi, n) in D.zones.enumerated() {
-            acc += n
-            if tri < acc { z = zi; break }
-        }
-        if let sh = D.zoneShade[z] { z = sh.base }
-        if z == D.mouthZone { z = 0 }
-        return z
-    }
-
-    /// 눈꺼풀 재질: 그 구역 털빛(가운데 겹) — 나이 짙음(dark)을 따름
-    private func lidMat(_ z: Int) -> RealityKit.Material {
-        let src = DogSkin.shellMat(DogSkin.N / 2, clean: 1, thin: 0, kind: D.kind, zone: z, dark: dark, fur: D.furTex, look: D.look, paint: D.paint)
-        var m = PhysicallyBasedMaterial()
-        if let pm = src as? PhysicallyBasedMaterial { m.baseColor = .init(tint: pm.baseColor.tint) }
-        else { m.baseColor = .init(tint: DogSkin.color(SIMD3<Float>(0.6, 0.55, 0.5))) }
-        m.roughness = .init(floatLiteral: 0.9)
-        return m
-    }
-
     // MARK: 얼굴 (눈·눈꺼풀·코·입 안·혀)
     private func buildFace() {
         let hr = D.rest[J.head], jr = D.rest[J.jaw]
@@ -567,10 +506,13 @@ final class DogSkin {
                 pupil.position = SIMD3<Float>(0, 0, D.eyeR * 0.52)
                 pupil.scale = SIMD3<Float>(D.eyeR * 0.30, D.eyeR * 0.62, D.eyeR * 0.16)      // 0.14.44 .44 → .62: 전엔 매 화면 감기 계산이 .62 로 덮어써 실제론 .62 였음 (이제 감기가 눈을 누르지 않음)      // 0.13.84: 0.13.81 의 큰 동공(.40·.50)은 테가 얇게 남아 장난감 눈처럼 보였음 → 홍채가 더 보이게      // 0.13.26: 사진처럼 작은 동공 (밝은 곳의 고양이)      // 0.13.6: 실내 사진처럼 둥근 편 (가는 세로 동공은 뱀눈처럼 보였음)
                 holder.addChild(pupil)
-                let rim = ModelEntity(mesh: .generateSphere(radius: D.eyeR * 1.13), materials: [DogSkin.plain(SIMD3<Float>(0.08, 0.075, 0.075), rough: 0.5)])
-                rim.position = SIMD3<Float>(0, 0, -D.eyeR * 0.32)
-                rim.scale = SIMD3<Float>(1, 1, 0.6)
-                holder.addChild(rim)
+                // 0.14.46 눈 둘레 검은 테 공은 몸 파일에 눈꺼풀(lids)이 없을 때만 — 이제 테는 눈꺼풀 가장자리 살의 짙은 띠 (형선님 12/24 '떴을 땐 눈 테두리가 흐린 검정')
+                if D.lids == nil {
+                    let rim = ModelEntity(mesh: .generateSphere(radius: D.eyeR * 1.13), materials: [DogSkin.plain(SIMD3<Float>(0.08, 0.075, 0.075), rough: 0.5)])
+                    rim.position = SIMD3<Float>(0, 0, -D.eyeR * 0.32)
+                    rim.scale = SIMD3<Float>(1, 1, 0.6)
+                    holder.addChild(rim)
+                }
                 eyes.append(iris)
                 eyeInner.append([iris, pupil])
             } else {
@@ -578,27 +520,17 @@ final class DogSkin {
                 holder.addChild(e)
                 eyeS = SIMD3<Float>(repeating: D.look == "cocker" ? 0.74 : 0.86)      // 말티즈 눈은 코보다 작게 (사진 비율: 눈 지름 ≈ 코 너비의 2/3). 0.13.55: 코카도 작게 (너무 커서 만화 같았음)
                 // 0.13.26: 눈가 검은 테(말티즈·코카의 눈 둘레 검은 피부) — 눈이 털 위에 붙은 구슬처럼 보이지 않고 눈두덩에 박혀 보이게
-                let rim = ModelEntity(mesh: .generateSphere(radius: D.eyeR * 1.16), materials: [DogSkin.plain(D.look == "cocker" ? SIMD3<Float>(0.10, 0.06, 0.04) : SIMD3<Float>(0.05, 0.045, 0.045), rough: 0.6)])
-                rim.position = SIMD3<Float>(0, 0, -D.eyeR * 0.30)
-                rim.scale = SIMD3<Float>(1, 1, 0.65)
-                holder.addChild(rim)
+                if D.lids == nil {
+                    let rim = ModelEntity(mesh: .generateSphere(radius: D.eyeR * 1.16), materials: [DogSkin.plain(D.look == "cocker" ? SIMD3<Float>(0.10, 0.06, 0.04) : SIMD3<Float>(0.05, 0.045, 0.045), rough: 0.6)])
+                    rim.position = SIMD3<Float>(0, 0, -D.eyeR * 0.30)
+                    rim.scale = SIMD3<Float>(1, 1, 0.65)
+                    holder.addChild(rim)
+                }
                 eyes.append(e)
                 eyeInner.append([])
             }
             eyeHolders.append(holder)
             eyeRest.append(c)
-            // 0.14.44 눈꺼풀: 얼굴 털빛 반구 — 눈(고양이 앞뒤 .6 납작·개 둥긂)을 조금 넉넉히 감싸는 크기. 뜬 눈에선 눈 뒤 위(얼굴 속)에 숨음
-            let lf = Entity()
-            lf.position = SIMD3<Float>(0, 0, -D.eyeR * 0.05)
-            lf.scale = SIMD3<Float>(D.eyeR * 1.10, D.eyeR * 1.10, D.eyeR * (cat ? 0.74 : 1.08))
-            holder.addChild(lf)
-            let lz = lidZone(SIMD3<Float>(s * D.eye.x, D.eye.y + D.eyeR * 1.35, D.eye.z + D.eyeR * 0.25))
-            if let lm = DogSkin.lidMesh {
-                let lid = ModelEntity(mesh: lm, materials: [lidMat(lz)])
-                lid.orientation = Q.rx(-1.48)
-                lf.addChild(lid)
-                lids.append(lid); lidZones.append(lz)
-            }
         }
         var nm = PhysicallyBasedMaterial()
         // 코: 말티즈는 검은 코, 친칠라는 장밋빛 분홍 코
@@ -798,18 +730,15 @@ final class DogSkin {
         let lidv = min(1, max(r.job.pose.lid, 1 - r.job.eyeOpen))
         let open: Float = 1 - lidv
         let h: Float = 0.14 + 0.86 * open
-        // 0.14.44 눈꺼풀이 눈 뒤 위(−85°)에서 앞 아래(+90°)로 돌아 내려와 덮음 — 반쯤(0.5) 감으면 위 절반. 눈 모양은 그대로 (전엔 눈 전체를 눌러 동공까지 찌그러짐)
-        _ = h
-        if lids.isEmpty {
-            for (i, e) in eyeHolders.enumerated() {
+        // 0.14.46 눈꺼풀 = 얼굴 피부 (compute 에서 눈 둘레 몸 그물을 위아래로 펴 덮음) — 눈·홍채·동공 모양은 그대로.
+        // 몸 파일에 눈꺼풀이 없을 때만 옛 방식 (눈 받침을 위아래로 누름)
+        for (i, e) in eyeHolders.enumerated() {
+            if D.lids == nil {
                 e.scale = eyeS * SIMD3<Float>(1, h, 1)
                 e.position = eyeRest[i] - SIMD3<Float>(0, D.eyeR * 0.35 * (1 - h) * eyeS.y, 0)
-            }
-        } else {
-            for (i, e) in eyeHolders.enumerated() {
+            } else if e.scale != eyeS {
                 e.scale = eyeS
                 e.position = eyeRest[i]
-                if i < lids.count { lids[i].orientation = Q.rx(-1.48 + 3.05 * lidv) }
             }
         }
         if !whiskerEnts.isEmpty {
@@ -862,10 +791,27 @@ final class DogSkin {
         let fc = job.floorC, fax = job.floorAx, faz = SIMD2<Float>(-job.floorAx.y, job.floorAx.x), fh = job.floorHalf, fo = job.floorOut
         let tunOn = job.tunOn, tunM = job.tunM, tunO = job.tunO, tunMinv = job.tunMinv, tcy = job.tunCY, tr = job.tunR, thl = job.tunHalfLen
         var lo = SIMD3<Float>(repeating: 9), hi = SIMD3<Float>(repeating: -9)
+        // 0.14.46 눈꺼풀 = 얼굴 피부: 감은 만큼 눈 둘레 쉬는 자세 점·법선을 옮긴 뒤 뼈로 옮김 (tools/eyelids.py lid_apply 와 같은 셈)
+        let lidv = min(1, max(job.pose.lid, 1 - job.eyeOpen))
+        var lidP: [SIMD3<Float>] = [], lidN: [SIMD3<Float>] = []
+        let LS = D.lids
+        if let ls = LS, lidv > 1e-4 {
+            lidP.reserveCapacity(ls.vid.count); lidN.reserveCapacity(ls.vid.count)
+            for j in 0..<ls.vid.count {
+                lidP.append(ls.pos(j, lidv))
+                lidN.append(ls.normal(j, D.nrm[Int(ls.vid[j])], lidv))
+            }
+        }
+        let lidOn = !lidP.isEmpty
         buf.v.withUnsafeMutableBufferPointer { out in
         for v in 0..<n {
             var p = SIMD3<Float>(0, 0, 0), nn = SIMD3<Float>(0, 0, 0), cc = SIMD3<Float>(0, 0, 0)
-            let rp = D.pos[v], rn = D.nrm[v], rc = D.comb[v]
+            var rp = D.pos[v], rn = D.nrm[v]
+            let rc = D.comb[v]
+            if lidOn, let ls = LS {
+                let j = Int(ls.of[v])
+                if j >= 0 { rp = lidP[j]; rn = lidN[j] }
+            }
             for k in 0..<4 {
                 let w = D.bw[v * 4 + k]
                 if w <= 0 { continue }

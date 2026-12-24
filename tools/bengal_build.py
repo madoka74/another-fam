@@ -729,6 +729,7 @@ def lmax_fn(p):
 
 EYE_SHAPE = (1.06, .74, .90)                  # 0.14.40c 앱 눈 꼴 (사진 IMG_4206: 크고 살짝 아몬드꼴, 바깥 꼬리 올라감)
 EYE_TILT = .16
+EYE_SP = lambda warp=None: DB.eye_spec(EYE, EYE_R, EYE_SHAPE, EYE_TILT, k=EYE_K, warp=warp)    # 0.14.46 눈 받침 (eye_carve 와 같은 값)
 EYE_K = .64                                    # 눈꺼풀 구멍 = 홍채의 76%
 MOUTH = (0.1928, 0.131, 0.178, 0.017, 0.032)      # 0.14.42 입술 선 3.8mm 위로·입을 작게 (얼굴을 짧게). 전 (0.189, 0.131, 0.18, 0.019, 0.038)      # 입 (0.14.37): 입술 선 y · 입꼬리 z · 앞 z · 깊이 · 반너비
 LIP = (.0000, .0004, .0000, .0015, .0000, .0042, .0088, .50)    # 0.14.40c 八 자 작은 입 (형선님 12/23 '반원 → 코 밑으로 팔자, 훨씬 작게'): 인중 밑 가운데가 가장 높고 옆으로 곧게 내려감, 입 폭 3.0 → 2.1cm. 전 (.0008, .0010, .0008, .0016, .0040, .0065, .0150)          # 0.14.40 입술 선 굴곡 (DB.Mouth): 입꼬리 올림 · 수염 패드 밑 처짐 · 가운데 올림 · 둥글기 · 옆 위 입술 내려옴 · 아래턱 반너비 · 입꼬리 반너비
@@ -846,6 +847,7 @@ def main():
     ear = PT > 0                                                            # 귀 조각은 머리와 통째로 (고개 들 때 귀 아래끝만 남아 늘어나지 않게)
     V[ear] = RG.warp_p(V0[ear], rigid_head=True); Nn[ear] = RG.warp_dir(Nn[ear], V0[ear], True, rigid_head=True); CB[ear] = RG.warp_dir(CB[ear], V0[ear], False, rigid_head=True)
     nv, nt = len(V), len(T)
+    lids = DB.lid_morph(V, Nn, T, PT, EYE_SP(RG.warp_p))   # 0.14.46 눈꺼풀 = 얼굴 피부 (몸 편 뒤 자리 — 앱 눈 자리와 같게)
     meta = {"v": 1, "kind": "cat", "look": "bengal", "nv": nv, "nt": nt,
             "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE), "eyeR": EYE_R, "nose": list(NOSE),
@@ -857,7 +859,7 @@ def main():
             "zoneRGB": [list(c) for c in LV_RGB] + [list(DB.MOUTH_RGB)], "zoneRGBYoung": [list(c) for c in LV_RGB_YOUNG] + [list(DB.MOUTH_RGB)], "rootK": .84,
             "mouthZone": NZ, "uv1": 1, "paint": "bengal_paint",
             "eyeRGB": [.56, .58, .26], "eyeRGBYoung": [.38, .46, .54], "noseRGB": [.55, .30, .25],
-            "eyeShape": list(EYE_SHAPE), "eyeTilt": EYE_TILT,
+            "eyeShape": list(EYE_SHAPE), "eyeTilt": EYE_TILT, "lids": lids,
             # 0.14.28: 털끝 은은한 금빛 광택(글리터) — 털 끝으로 갈수록 금빛을 곱하고 겉을 덜 거칠게
             "furRough": .62, "tipTint": [1.12, 1.03, 0.84],
             "whiskers": DB.whisker_pad(M.closed, (.0074, .1998, float(fz(.1590))), ln=.048)}     # 0.14.44 조금 짧게 (형선님 12/24 — 전 .058; 어린 팸은 앱이 머리 배율만큼 더 늘리지 않음) ·     # 0.14.42 흰 수염 (형선님 12/23 '수염 어딨어?')

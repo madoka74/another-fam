@@ -31,6 +31,7 @@ def hmap(p): return HP + (np.asarray(p) - HP) / HK          # 줄인 머리 자�
 def hpt(q): return tuple(map(float, HP + (np.asarray(q, float) - HP) * HK))   # 원래 자리 → 줄인 자리
 def hsdf(f): return lambda p: f(hmap(p)) * HK.min()
 EYE_S = hpt(EYE_C)
+EYE_SP = lambda: DB.eye_spec(EYE_S, EYE_RA, (1, 1, 1), 0., k=.86, yaw=0., base=(.74, .74, .74), zshift=0., flat=False)   # 0.14.46 눈 받침
 EYE_RA = .0096                          # 0.14.44 조금 작게 (형선님 12/24 — 전 .0104) · 0.14.40c 앱 눈 반지름 (전 .0094 — 눈을 조금 크게). 앱이 .74 배로 그림
 CARVE = False
 NOSE_S = hpt(NOSE)
@@ -258,6 +259,7 @@ def main():
         if name == "body":
             z = np.where(DB.mouth_tris(M, v, t), NZ, z)         # 0.14.40 입 안 살빛 구역
             z, shade = DB.lip_zones(M, v, t, z, NZ, phil=False)     # 0.14.42 입 둘레 짙은 빛 (구역 NZ+1~). 0.14.44 인중 줄 없음
+            z, sh2 = DB.lid_zones(EYE_SP(), v, t, z, NZ + 1 + len(shade), keep=(NZ,)); shade += sh2     # 0.14.46 눈꺼풀 가장자리 흐린 짙은 띠
         V.append(v[src]); Nn.append(n[src]); UV.append(uv + pi * .37); T.append(t2 + off); TZ.append(z)
         BI.append(bi[src]); BW.append(bw[src]); FL.append(L[src]); LG.append(lg[src]); CB.append(cb[src]); PT.append(np.full(len(src), pi))
         off += len(src)
@@ -268,11 +270,12 @@ def main():
     T = T[order]; TZ = TZ[order]
     zones = np.bincount(TZ, minlength=NZ + 1 + len(shade)).tolist()
     nv, nt = len(V), len(T)
+    lids = DB.lid_morph(V, Nn, T, PT, EYE_SP())          # 0.14.46 눈꺼풀 = 얼굴 피부
     meta = {"v": 1, "kind": "dog", "look": "cocker", "nv": nv, "nt": nt,
             "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(EYE_S), "nose": list(NOSE_S),
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
-            "noseS": [.0102, .0079, .0071], "eyeR": EYE_RA, "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "mouthZone": NZ, "fur": "cocker_fur", **bag, "zoneShade": shade, "lipRGB": [.36, .24, .17]}       # 0.14.44 입 빛 연하게 (형선님 12/24 — 전 .22·.13·.09)
+            "noseS": [.0102, .0079, .0071], "eyeR": EYE_RA, "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "mouthZone": NZ, "fur": "cocker_fur", **bag, "zoneShade": shade, "lipRGB": [.36, .24, .17], "lids": lids, "lidRGB": [.16, .10, .07]}       # 0.14.44 입 빛 연하게 (형선님 12/24 — 전 .22·.13·.09)
     js = json.dumps(meta).encode()
     js += b' ' * ((4 - len(js) % 4) % 4)
     with open(os.path.join(OUT, 'cocker.bin'), 'wb') as f:
