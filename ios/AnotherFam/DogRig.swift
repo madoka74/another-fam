@@ -311,7 +311,7 @@ final class DogData: @unchecked Sendable {
     /// 입바닥 (0.14.37, 턱 뼈): 입을 가른 몸 파일에만 — 벌리면 턱 조각 윗면을 짙은 붉은색으로 덮음
     var mouthLow: (p: SIMD3<Float>, s: SIMD3<Float>)? = nil
     /// 0.14.40 빛깔 그림 (샴·벵갈): 몸을 펼친 두 번째 무늬 좌표(uv1, 점마다)와 그림 이름 (Model/<이름>.png · <이름>_young.png).
-    /// 있으면 털 빛깔을 구역(삼각형마다 한 빛깔) 대신 이 그림으로 칠함 (DogSkin · FurPaint.usda). 없거나 재질을 못 읽으면 구역 빛깔
+    /// 있으면 털 빛깔을 구역(삼각형마다 한 빛깔) 대신 이 그림으로 칠함 (DogSkin · FurPaint). 없거나 그림을 못 구우면 구역 빛깔
     var uv1: [SIMD2<Float>]? = nil
     var paintTex: String? = nil
     /// 0.14.40 입 안 살빛 구역 (구역 번호, 없으면 -1): 털 없이 분홍 살빛 — 벌린 입 안(입천장·입바닥)이 털빛(짙은 갈색·흰색)으로 보였음
