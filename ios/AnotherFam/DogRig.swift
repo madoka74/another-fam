@@ -646,9 +646,9 @@ final class DogData: @unchecked Sendable {
             u1.reserveCapacity(nv)
             body.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
                 func f(_ o: Int) -> Float { Float(bitPattern: UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: o, as: UInt32.self))) }
-                // 0.14.40b 세로 뒤집음: 그림(tools dog_build.bake)은 v 가 위로(그림 줄 = (1 − v) × 높이), RealityKit 은 그림 좌표 v 가 아래로 —
-                // 383 에서 그림 조각(펼친 섬)이 엉뚱한 몸 자리에 붙어 샴·벵갈이 위장 무늬처럼 보였음 (도구 그림을 v 를 뒤집어 그리면 폰 화면과 같은 꼴)
-                for v in 0..<nv { u1.append(SIMD2<Float>(f(o1 + v * 8), 1 - f(o1 + v * 8 + 4))) }
+                // 0.14.47 파일 값 그대로 (v 가 위로): 기본 재질은 그림 줄 = (1 − v) × 높이 로 읽음 (도구 그림·털 무늬와 같음).
+                // 0.14.40b~0.14.46 의 셰이더 그래프 재질은 거꾸로 v 가 아래로라 1 − v 로 뒤집어 넣었음 — 재질을 바꾸고 뒤집은 채 두면 샴·벵갈이 383 처럼 위장 무늬가 됨 (화면 찍기로 확인)
+                for v in 0..<nv { u1.append(SIMD2<Float>(f(o1 + v * 8), f(o1 + v * 8 + 4))) }
             }
             data.uv1 = u1
             data.paintTex = m["paint"] as? String

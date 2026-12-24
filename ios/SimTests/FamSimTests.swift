@@ -179,7 +179,8 @@ final class FamSimTests: XCTestCase {
         var frames = 0, worst = 0.0
         let sub = s.root.scene?.subscribe(to: SceneEvents.Update.self, on: nil) { e in frames += 1; worst = max(worst, e.deltaTime) }
         let t0 = Date(); var last = 0.0, next = 5.0
-        while last < 90 {
+        let hold = Double(ProcessInfo.processInfo.environment["SIM_HOLD"] ?? "") ?? 90      // 메모리가 계속 느는지 볼 땐 길게
+        while last < hold {
             let t = Date().timeIntervalSince(t0)
             s.simStep(Float(min(0.1, t - last))); last = t
             if t >= next { say(String(format: "SIMDRAW %.0f초 그림 %.1f/초 가장 긴 틈 %.0fms", t, Double(frames) / 5, worst * 1000)); frames = 0; worst = 0; next += 5 }
