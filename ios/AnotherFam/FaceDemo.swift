@@ -27,6 +27,8 @@ struct FaceDemoView: View {
                 default: rows = [(400, 0, 0, 0.35, 0, 0), (400, 0.55, 0, -0.35, 0, 0), (45, 0.55, 0, -0.35, 0, 0)]
                 }
                 let rowH: Float = 0.75 / Float(rows.count)
+                let t0 = Date()
+                print("FACEDEMO 시작 \(ScreenDemo.name ?? "") 재질 \(FurPaint.material != nil)")
                 for (ri, r) in rows.enumerated() {
                     for (ci, b) in Breeds.all.prefix(6).enumerated() {
                         guard let d = DogData.of(b), let sk = DogSkin(d), let c = d.clips["stand"] else { continue }
@@ -52,7 +54,9 @@ struct FaceDemoView: View {
                         holder.position = SIMD3<Float>(-0.62 + Float(ci) * 0.248, 0.375 - rowH * 0.5 - Float(ri) * rowH, 0.02)
                         root.addChild(holder)
                     }
+                    print("FACEDEMO 줄 \(ri + 1)/\(rows.count) \(String(format: "%.1f", Date().timeIntervalSince(t0)))초")
                 }
+                print("FACEDEMO 다 지음 \(String(format: "%.1f", Date().timeIntervalSince(t0)))초")
             }
             Text(status).font(.title3).padding(24)
         }
