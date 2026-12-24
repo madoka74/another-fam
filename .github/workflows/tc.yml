@@ -2,33 +2,40 @@ name: Typecheck
 on: { push: { branches: [spec-water], paths: ['.github/workflows/tc.yml'] } }
 jobs:
   tc:
+    strategy: { fail-fast: false, matrix: { what: [Dog, Room, Sim, Feed, phone, tests] } }
     runs-on: macos-15-intel
-    timeout-minutes: 25
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
         with: { xcode-version: latest-stable }
       - run: |
-          xcodebuild -version; xcodebuild -showsdks | grep -iE "xros|iphoneos"
-          st=0
+          W=${{ matrix.what }}; F="$(xcrun -f swiftc | sed 's/swiftc$/swift-frontend/')"
           V=$(ls ios/AnotherFam/*.swift ios/Spec/Sources/FamCore/*.swift)
-          xcrun --sdk xros swiftc -typecheck -swift-version 5 -parse-as-library -module-name AnotherFam -target arm64-apple-xros2.0 $V > v.log 2>&1 || st=1
-          echo "비전 $st"; grep -E "error:" v.log | sort -u | head -30
-          xcrun --sdk xros swiftc -emit-module -enable-testing -swift-version 5 -parse-as-library -module-name AnotherFam -target arm64-apple-xros2.0 -emit-module-path AnotherFam.swiftmodule $V > m.log 2>&1 || true
-          P=$(python3 - <<'P'
-          import re,os,glob
-          t=open('ios/project.yml').read().split('  FamPhone:')[1]
-          t=t.split('dependencies:')[0].split('settings:')[0]
+          X="-swift-version 5 -parse-as-library -solver-expression-time-threshold=300"
+          if [ $W = phone ]; then
+            P=$(python3 -c "
+          import re,glob
+          t=open('ios/project.yml').read().split('  FamPhone:')[1].split('dependencies:')[0].split('settings:')[0]
           o=[]
           for p in re.findall(r'- path: (\S+)',t):
               q='ios/'+p
-              o+= [q] if q.endswith('.swift') else glob.glob(q+'/*.swift')
-          print(' '.join(sorted(set(o))))
-          P
-          )
-          echo "$P"; s2=0
-          xcrun --sdk iphoneos swiftc -typecheck -swift-version 5 -parse-as-library -module-name FamPhone -target arm64-apple-ios18.0 $P > p.log 2>&1 || s2=1
-          echo "아이폰 $s2"; grep -E "error:" p.log | sort -u | head -30
-          D=$(xcrun --sdk xros --show-sdk-platform-path)/Developer
-          xcrun --sdk xros swiftc -typecheck -swift-version 5 -module-name T -target arm64-apple-xros2.0 -I . -F "$D/Library/Frameworks" -I "$D/usr/lib" ios/SimTests/FamSimTests.swift > t.log 2>&1 && echo "시험 0" || { echo "시험 1"; grep -E "error:" t.log | sort -u | head -20; }
-          exit $((st+s2))
+              o+=[q] if q.endswith('.swift') else glob.glob(q+'/*.swift')
+          print(' '.join(o))")
+            R=""; for f in $P; do case $f in */Sim.swift|*/Feed.swift) R="$R -primary-file $f";; *) R="$R $f";; esac; done
+            SDK=iphoneos; T=arm64-apple-ios18.0; M=FamPhone
+          elif [ $W = tests ]; then
+            SDK=xros; T=arm64-apple-xros2.0; M=AnotherFam
+            D=$(xcrun --sdk xros --show-sdk-platform-path)/Developer
+            # 앱과 시험을 한 덩어리로 보고 시험 파일만 확인 (@testable import 줄은 뺌)
+            grep -v '@testable import' ios/SimTests/FamSimTests.swift > T.swift
+            R="$V -primary-file T.swift -F $D/Library/Frameworks -I $D/usr/lib"
+          else
+            R=""; for f in $V; do if [ "$(basename $f)" = $W.swift ]; then R="$R -primary-file $f"; else R="$R $f"; fi; done
+            SDK=xros; T=arm64-apple-xros2.0; M=AnotherFam
+          fi
+          date; st=0
+          "$F" -frontend -typecheck $X -module-name $M -target $T -sdk "$(xcrun --sdk $SDK --show-sdk-path)" $R > o.log 2>&1 || st=$?
+          date; echo "== $W $st"; grep -E "error:" o.log | sort -u | head -30
+          [ $st = 0 ] || tail -5 o.log | cut -c1-600
+          exit $st

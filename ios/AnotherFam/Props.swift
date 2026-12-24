@@ -2211,12 +2211,8 @@ enum Geo {
             let p0 = c[i - 1], p1 = c[i], p2 = c[i + 1], p3 = c[i + 2]
             for k in 0..<per {
                 let t = Float(k) / Float(per), t2 = t * t, t3 = t2 * t
-                let a: SIMD3<Float> = p1 * Float(2), b: SIMD3<Float> = p2 - p0
-                var cc: SIMD3<Float> = p0 * Float(2); cc -= p1 * Float(5); cc += p2 * Float(4); cc -= p3
-                var d: SIMD3<Float> = p3 - p0; d += (p1 - p2) * Float(3)
-                var sum: SIMD3<Float> = a + b * t
-                sum += cc * t2; sum += d * t3
-                pts.append(sum * Float(0.5))
+                let a = 2 * p1, b = p2 - p0, cc = 2 * p0 - 5 * p1 + 4 * p2 - p3, d = -p0 + 3 * p1 - 3 * p2 + p3
+                pts.append(0.5 * (a + b * t + cc * t2 + d * t3))
             }
         }
         pts.append(ctrl[ctrl.count - 1])
