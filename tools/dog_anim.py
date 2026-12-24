@@ -461,19 +461,24 @@ def DOWNR(**kw):
 if COCKER: DOWN = S(DOWN, dy=-.088)
 def _loaf_fit(d):
     """0.14.49 식빵 자세: 손목이 어깨 바로 밑이면 위팔이 어깨 위로 뒤집히고(벵갈 130°), 너무 앞이면 팔꿈치가 어깨보다 앞으로 나와
-    앞발이 앞에서 들려 보임(페르시안) → 위팔이 뒤로 60~90° 누운 채 팔꿈치가 바닥에 얹히는(살 두께 1.5배, 적어도 1.6cm) 가장 가까운 자리.
-    종마다 셈 — 팔이 짧고 굵은 종은 손목도 조금 낮춤"""
-    el = max(.016, 1.5 * _TOE["FL"][0]); best = None
-    for dy in np.arange(.012, -.0121, -.004):
-        for dz in np.arange(-.01, .0301, .001):
-            f = d["FL"]; g = (f[0], f[1] + dy, f[2] + dz, f[3]); e = S(d, FL=g, FR=g)
-            p_, q_, _ = solve(e); R_, T_, _s = fk(q_, p_); u = R_[IDX["chest"]].T @ (T_[IDX["FL1"]] - T_[IDX["FL0"]])
-            a = -np.degrees(np.arctan2(u[2], -u[1]))
-            c = abs(T_[IDX["FL1"]][1] - el) + .001 * max(0., 60 - a, a - 78) + .2 * abs(dy) + .1 * abs(dz) + 2 * max(0., -.001 - leg_low(p_, q_, "FL"))     # 바닥 밑이면 floor_fix 가 다리째 들어 올려 팔이 뒤집힘
-            if best is None or c < best[0]: best = (c, e)
+    앞발이 앞에서 들려 보임(페르시안) → 위팔이 뒤로 60~78° 누운 채 팔꿈치가 바닥에 얹히는(살 두께 1.5배, 적어도 1.6cm) 가장 가까운 자리.
+    발은 0.8rad 만 접되, 바닥 밑이면(floor_fix 가 다리째 들어 올려 팔이 뒤집힘 — 벵갈) 더 접음. 종마다 셈"""
+    el = max(.016, 1.5 * _TOE["FL"][0]); best = None; f = d["FL"]
+    t0 = STANCE["FL"] + np.array(f[:3]) * LK - qmat(rx(f[3])) @ PAW_FRONT          # 손목 자리
+    def at(x, y, z, k):
+        t = t0 + np.array([0, y, z]) * LK + qmat(rx(k)) @ PAW_FRONT
+        return (x, float(t[1]) / LK, float(t[2] - STANCE["FL"][2]) / LK, k)
+    for k in (.8, 1.0, 1.2, 1.4):
+        for dy in np.arange(.012, -.0121, -.004):
+            for dz in np.arange(-.01, .0301, .002):
+                g = at(f[0], dy, dz, k); e = S(d, FL=g, FR=g)
+                p_, q_, _ = solve(e); R_, T_, _s = fk(q_, p_); u = R_[IDX["chest"]].T @ (T_[IDX["FL1"]] - T_[IDX["FL0"]])
+                a = -np.degrees(np.arctan2(u[2], -u[1])); lo = min(leg_low(p_, q_, "FL"), leg_low(p_, q_, "FR"))
+                c = abs(T_[IDX["FL1"]][1] - el) + .001 * max(0., 60 - a, a - 78) + .2 * abs(dy) + .1 * abs(dz) + 2 * max(0., -.002 - lo) + .004 * (k - .8)
+                if best is None or c < best[0]: best = (c, e)
     # 손목을 가운데로 모을수록 접힌 발이 제 축으로 돌아감(페르시안 95°) → 70° 안에 드는 만큼만 모음
     e = best[1]; ax = PAW_FRONT / np.linalg.norm(PAW_FRONT)
-    for k in range(8):
+    for _ in range(8):
         q_ = solve(e)[1]; tw = max(np.degrees(2 * np.arctan2(abs(q_[IDX[n]][1:] @ ax), abs(q_[IDX[n]][0]))) for n in ("FL2", "FR2"))
         if tw < 70: break
         g = e["FL"]; g = (g[0] + .002, *g[1:]); e = S(e, FL=g, FR=g)
@@ -1142,7 +1147,7 @@ if CAT:
     # 손목이 파이고 팔이 뒤집혔음)
     def _mid(u, lift, dy):
         w = lambda f: STANCE["FL"] + np.array(f[:3]) * LK - qmat(rx(f[3])) @ PAW_FRONT
-        a, b, k = w(DOWN["FL"]), w(LOAF["FL"]), DOWN["FL"][3] + (_lk - DOWN["FL"][3]) * u
+        a, b, k = w(DOWN["FL"]), w(LOAF["FL"]), DOWN["FL"][3] + (LOAF["FL"][3] - DOWN["FL"][3]) * u
         t = a + (b - a) * u + np.array([0, lift, 0]) + qmat(rx(k)) @ PAW_FRONT
         f = (LOAF["FL"][0] * u + DOWN["FL"][0] * (1 - u), float(t[1]) / LK, float(t[2] - STANCE["FL"][2]) / LK, k)
         return S(DOWN, dy=DOWN["dy"] + dy, FL=f, FR=f)
