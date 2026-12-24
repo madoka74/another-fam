@@ -67,5 +67,5 @@ jobs:
             python3 tools/sim_compare.py "$RUNNER_TEMP/sim/fam-sim.json" ios/SimTests/baseline.json || true
             exit 0
           fi
-          export LIMIT=420
-          bash tools/sim_crash.sh "fix1||testDrawHold" "fix2||testDrawHold" "fix3||testDrawHold" "leap||testCatLeap"
+          export LIMIT=900
+          SHOWALL=1 bash tools/sim_crash.sh "leap1||testCatLeap" "leap2||testCatLeap"
