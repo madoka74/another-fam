@@ -764,6 +764,8 @@ final class DogSkin {
                 }
             }
         }
+        let mx = Int(ProcessInfo.processInfo.environment["AF_SHELLS"] ?? "") ?? DogSkin.N
+        for k in 0..<DogSkin.N where k >= mx { on[k] = false }
         for k in 0..<DogSkin.N where shells[k].isEnabled != on[k] { shells[k].isEnabled = on[k] }
         // 몸을 감싸는 상자: 1cm 넘게 달라졌을 때만 고쳐 씀 (2cm 여유)
         if simd_reduce_max(simd_abs(r.lo - bbLo)) > 0.01 || simd_reduce_max(simd_abs(r.hi - bbHi)) > 0.01 {
@@ -952,6 +954,7 @@ final class DogSkin {
     static let lum0: [String: Float] = ["siamese_fur": 0.93, "bengal_fur": 0.92]
 
     static func load() {
+        if ProcessInfo.processInfo.environment["AF_NOPAINT"] == "1" { return }
         guard material == nil, !loading, !failed else { return }
         loading = true
         Task { @MainActor in

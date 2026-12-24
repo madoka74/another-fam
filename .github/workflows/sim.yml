@@ -23,7 +23,7 @@ jobs:
     # 빌드가 잘 끝났을 때만 (취소·실패한 빌드 뒤에 돌면 맥만 잡음)
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: macos-26
-    timeout-minutes: 180
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
@@ -51,59 +51,14 @@ jobs:
           brew install xcodegen
           mkdir -p ios/AnotherFam/WalkAssets
           cd ios && xcodegen generate --spec sim-project.yml
-      - name: 시뮬레이션 돌리기
-        env:
-          TEST_RUNNER_SIM_OUT: ${{ runner.temp }}/sim
-          TEST_RUNNER_SIM_SCALE: ${{ github.event.inputs.scale || '1' }}
-          TEST_RUNNER_SIM_SEEDS: ${{ github.event.inputs.seeds || '' }}
-          TEST_RUNNER_SIM_REPLAY: ${{ github.event.inputs.replay || '' }}
-          TEST_RUNNER_SWIFT_DETERMINISTIC_HASHING: '1'
-          ONLY: ${{ github.event.inputs.only || '' }}
+      - name: 시험 빌드
         run: |
-          mkdir -p "$TEST_RUNNER_SIM_OUT"
-          st=0
-          # 0.14.44 시험마다 따로, 그 앞에 시뮬레이터를 새로 켬: 한 번에 다 돌리면 20~70분째 시뮬레이터 바탕 프로그램(SurfBoard)이 죽어
-          # 그 뒤 시험이 모두 앱을 못 띄웠음(394·398 뒤 판) — 가장 중요한 방 장면(testScenes, 기준 견주기)이 알파벳 차례로 뒤라 한 번도 못 돌았음.
-          # 이제 방 장면부터, 한 시험이 죽어도 다음 시험은 새로 켠 시뮬레이터에서 돎
           xcodebuild build-for-testing -project ios/AnotherFamSim.xcodeproj -scheme FamSim -configuration Debug \
-            -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/sim.log" 2>&1 || st=$?
-          if [ -n "$ONLY" ]; then TESTS="$ONLY"; else
-            TESTS="testScenes testReplays testAgeAndBodyBehaviour testBodyOnGroundAllBreeds testCareAllBreeds testCatLeap testCuesAllBreeds testNurseAllBreeds testPottyAlone testTricksAllBreeds testTimeLapse12h"; fi
-          for T in $TESTS; do
-            [ $st -eq 0 ] || [ -n "$BUILT" ] || break
-            BUILT=1
-            xcrun simctl shutdown "$UDID" > /dev/null 2>&1 || true
-            xcrun simctl boot "$UDID" > /dev/null 2>&1 || true
-            xcrun simctl bootstatus "$UDID" -b > /dev/null 2>&1 || true
-            echo "== $T ($(date -u +%H:%M:%S))" >> "$RUNNER_TEMP/sim.log"
-            echo "Test Case 시작 $T $(date -u +%H:%M:%S)"
-            t0=0
-            xcodebuild test-without-building -project ios/AnotherFamSim.xcodeproj -scheme FamSim -configuration Debug \
-              -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO -only-testing:AnotherFamSim/FamSimTests/$T >> "$RUNNER_TEMP/sim.log" 2>&1 || t0=$?
-            if [ $t0 -ne 0 ]; then
-              st=$t0
-              if grep -q "SurfBoard" "$RUNNER_TEMP/sim.log"; then echo "::warning::$T: 시뮬레이터 바탕 프로그램(SurfBoard)이 죽음 — 다음 시험은 새로 켜서 이어 감"; fi
-            fi
-          done
-          grep -E "SIMSEED|SIMDET|SIMSLIDE|SIMRESULT|SIMLINE|SIMPROBE|TIMELAPSE|SIMNURSE|SIMTRICK|SIMCARE|SIMPOTTY|SIMREPLAY|SIMCUE|SIMPLACE|SIMAGE|SIMFETCH|SIMGROUND|SIMLEAP|error:|Test Case|Executed|TEST SUCCEEDED|TEST FAILED" "$RUNNER_TEMP/sim.log" | tail -n 3000 || true
-          # 0.14.25 이상 장면 (앞 4초·뒤 3초, 다시 돌릴 자리 줄) — 길어서 따로
-          grep -E "SIMSCENE" "$RUNNER_TEMP/sim.log" | head -n 6000 || true
-          exit $st
-      - name: 기준과 견주기
-        if: always() && github.event.inputs.only == ''
-        run: python3 tools/sim_compare.py "$RUNNER_TEMP/sim/fam-sim.json" ios/SimTests/baseline.json "$RUNNER_TEMP/sim.log"
-      - name: 실패하면 오류 줄만 모아 보기
-        if: failure()
+            -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/b.log" 2>&1 || { grep -E "error:" "$RUNNER_TEMP/b.log" | head -30; exit 1; }
+      - name: 조건 견주기
         run: |
-          L="$RUNNER_TEMP/sim.log"
-          test -f "$L" || exit 0
-          grep -n -E "error:|fatal|crashed|Fatal error|Terminating|BUILD FAILED|TEST FAILED|failed" "$L" | grep -v "warning:" | head -80 || true
-      - name: 결과 올리기
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: fam-sim
-          path: |
-            ${{ runner.temp }}/sim
-            ${{ runner.temp }}/sim.log
-          if-no-files-found: ignore
+          sysctl hw.memsize hw.ncpu
+          # A 그대로 · B 빛깔 그림 재질 없이 · C 털 겹 없이(몸을 그리지 않음)
+          bash tools/sim_crash.sh \
+            "A-base||testCatLeap" "B-nopaint|AF_NOPAINT=1|testCatLeap" "C-nodraw|AF_SHELLS=0|testCatLeap" \
+            "A2-base||testTricksAllBreeds" "B2-nopaint|AF_NOPAINT=1|testTricksAllBreeds" "C2-nodraw|AF_SHELLS=0|testTricksAllBreeds"
