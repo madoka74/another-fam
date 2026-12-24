@@ -1,0 +1,19 @@
+name: Vision on Intel
+on: { push: { branches: [simintel] } }
+jobs:
+  v:
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with: { xcode-version: latest-stable }
+      - run: |
+          xcodebuild -showsdks | grep -i -E "xr|vision" || true
+          xcrun simctl list runtimes || true
+          brew install xcodegen > /dev/null; mkdir -p ios/AnotherFam/WalkAssets; cd ios && xcodegen generate
+      - run: |
+          set -o pipefail
+          xcodebuild -project ios/AnotherFam.xcodeproj -scheme AnotherFam -configuration Release -destination 'generic/platform=visionOS' \
+            -archivePath "$RUNNER_TEMP/a.xcarchive" archive CODE_SIGNING_ALLOWED=NO -IDEBuildingContinueBuildingAfterErrors=YES > b.log 2>&1 || { grep -E "error:|FAILED|not installed|unable" b.log | sort -u | head -40; tail -20 b.log | cut -c1-400; exit 1; }
+          ls -R "$RUNNER_TEMP/a.xcarchive" | head -20; lipo -archs "$RUNNER_TEMP"/a.xcarchive/Products/Applications/*.app/AnotherFam
