@@ -34,7 +34,9 @@ def model(look):
                 BI=np.rint(rec[:, 13:17]).astype(np.int64), BW=rec[:, 17:21], T=tri, TZ=tz)
     # 0.14.49 발가락 마디: 앱처럼 읽을 때 만듦 (toes.py) — 뼈대(dogrig.EXTRA)에도 같은 덧뼈를 넣어 fk 뒤 extras 가 같이 셈
     import dogrig as rig, toes
-    rig.EXTRA[:] = [e for e in rig.EXTRA if e["k"] != "toe"]
+    rig.EXTRA[:] = [e for e in rig.EXTRA if e["n"][:2] not in ("FL", "FR", "HL", "HR") and e["k"] != "toe"]
+    hj, M["BI"], M["BW"] = toes.hinges(M["V"], M["BI"], M["BW"], rig.REST, rig.IDX, rig.PAW_FRONT, rig.PAW_HIND, rig.NJ + len(rig.EXTRA))
+    rig.EXTRA.extend(hj); M["hinges"] = hj
     tj, M["BI"], M["BW"] = toes.split(M["V"], M["BI"], M["BW"], rig.REST, rig.IDX, rig.PAW_FRONT, rig.PAW_HIND, rig.NJ + len(rig.EXTRA))
     rig.EXTRA.extend(tj); M["toes"] = tj
     return M
