@@ -308,7 +308,8 @@ final class DogSkin {
             var op = MaterialParameters.Texture(ph)
             op.sampler = DogSkin.repeatSampler
             m.blending = .transparent(opacity: .init(scale: 1, texture: op))
-            m.opacityThreshold = min(0.95, 0.08 + 0.84 * t * t + thin * 0.12 * t + g * g * 0.22 * t)
+            let loose: Float = thin * 0.12 * t + g * g * 0.22 * t
+            m.opacityThreshold = min(0.95, 0.08 + 0.84 * t * t + loose)
         }
         return m
     }
@@ -1038,23 +1039,34 @@ final class DogSkin {
         let y = a.dark > 0 ? pixels(a.paint + "_young") : nil
         if let y, y.p.count != p.p.count { return nil }
         // 0~255 sRGB ↔ 선형
-        let lin: [Float] = (0..<256).map { let c = Float($0) / 255; return c <= 0.04045 ? c / 12.92 : powf((c + 0.055) / 1.055, 2.4) }
-        let enc: [UInt8] = (0...4096).map { let c = Float($0) / 4096; return UInt8(max(0, min(255, 255 * (c <= 0.0031308 ? c * 12.92 : 1.055 * powf(c, 1 / 2.4) - 0.055) + 0.5))) }
         func ln(_ v: Float) -> Float { v <= 0.04045 ? v / 12.92 : powf((v + 0.055) / 1.055, 2.4) }
+        func un(_ c: Float) -> UInt8 {
+            let v: Float = c <= 0.0031308 ? c * 12.92 : 1.055 * powf(c, 1 / 2.4) - 0.055
+            return UInt8(max(0, min(255, v * 255 + 0.5)))
+        }
+        var lin = [Float](repeating: 0, count: 256), enc = [UInt8](repeating: 0, count: 4097)
+        for i in 0..<256 { lin[i] = ln(Float(i) / 255) }
+        for i in 0...4096 { enc[i] = un(Float(i) / 4096) }
         let mid = SIMD3<Float>(ln(a.mid.x), ln(a.mid.y), ln(a.mid.z))
-        let gl = SIMD3<Float>(0.47, 0.40, 0.31) / mid, gd = SIMD3<Float>(0.36, 0.31, 0.26) / mid
+        let gl: SIMD3<Float> = SIMD3<Float>(0.47, 0.40, 0.31) / mid
+        let gd: SIMD3<Float> = SIMD3<Float>(0.36, 0.31, 0.26) / mid
         if a.dark > 0 || a.grime > 0 {
             let dk = a.dark, gr = a.grime
             p.p.withUnsafeMutableBufferPointer { d in
                 for i in stride(from: 0, to: d.count, by: 4) {
                     var c = SIMD3<Float>(lin[Int(d[i])], lin[Int(d[i + 1])], lin[Int(d[i + 2])])
-                    if let y { c += (SIMD3<Float>(lin[Int(y.p[i])], lin[Int(y.p[i + 1])], lin[Int(y.p[i + 2])]) - c) * dk }
+                    if let y {
+                        let yc = SIMD3<Float>(lin[Int(y.p[i])], lin[Int(y.p[i + 1])], lin[Int(y.p[i + 2])])
+                        c += (yc - c) * dk
+                    }
                     if gr > 0 {
                         let b = c * mid
-                        let g = 0.2126 * b.x + 0.7152 * b.y + 0.0722 * b.z > 0.214 ? gl : gd
+                        let lum: Float = simd_dot(b, SIMD3<Float>(0.2126, 0.7152, 0.0722))
+                        let g: SIMD3<Float> = lum > 0.214 ? gl : gd
                         c += (g - c) * gr
                     }
-                    d[i] = enc[Int(max(0, min(1, c.x)) * 4096)]; d[i + 1] = enc[Int(max(0, min(1, c.y)) * 4096)]; d[i + 2] = enc[Int(max(0, min(1, c.z)) * 4096)]
+                    let q: SIMD3<Float> = simd_clamp(c, SIMD3<Float>(repeating: 0), SIMD3<Float>(repeating: 1)) * Float(4096)
+                    d[i] = enc[Int(q.x)]; d[i + 1] = enc[Int(q.y)]; d[i + 2] = enc[Int(q.z)]
                 }
             }
         }
@@ -1071,7 +1083,11 @@ final class DogSkin {
         guard ok else { return nil }
         // 털 가닥 사이 그늘: 1 − (1 − 높이) × (1 − lum0) 을 sRGB 값에 곱함 (선형에서 2.2 제곱을 곱하는 것과 거의 같음)
         let l0 = lum0[a.fur] ?? 0.9
-        let sh: [Int] = (0..<256).map { Int(((1 - (1 - Float($0) / 255) * (1 - l0)) * 256).rounded()) }
+        var sh = [Int](repeating: 256, count: 256)
+        for i in 0..<256 {
+            let gap: Float = (1 - Float(i) / 255) * (1 - l0)
+            sh[i] = Int(((1 - gap) * 256).rounded())
+        }
         out.withUnsafeMutableBufferPointer { d in g.withUnsafeBufferPointer { h in
             for i in 0..<h.count {
                 let k = sh[Int(h[i])], o = i * 4
