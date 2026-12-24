@@ -1,0 +1,34 @@
+name: Typecheck
+on: { push: { branches: [spec-water], paths: ['.github/workflows/tc.yml'] } }
+jobs:
+  tc:
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with: { xcode-version: latest-stable }
+      - run: |
+          xcodebuild -version; xcodebuild -showsdks | grep -iE "xros|iphoneos"
+          st=0
+          V=$(ls ios/AnotherFam/*.swift ios/Spec/Sources/FamCore/*.swift)
+          xcrun --sdk xros swiftc -typecheck -swift-version 5 -parse-as-library -module-name AnotherFam -target arm64-apple-xros2.0 $V > v.log 2>&1 || st=1
+          echo "비전 $st"; grep -E "error:" v.log | sort -u | head -30
+          xcrun --sdk xros swiftc -emit-module -enable-testing -swift-version 5 -parse-as-library -module-name AnotherFam -target arm64-apple-xros2.0 -emit-module-path AnotherFam.swiftmodule $V > m.log 2>&1 || true
+          P=$(python3 - <<'P'
+          import re,os,glob
+          t=open('ios/project.yml').read().split('  FamPhone:')[1]
+          t=t.split('dependencies:')[0].split('settings:')[0]
+          o=[]
+          for p in re.findall(r'- path: (\S+)',t):
+              q='ios/'+p
+              o+= [q] if q.endswith('.swift') else glob.glob(q+'/*.swift')
+          print(' '.join(sorted(set(o))))
+          P
+          )
+          echo "$P"; s2=0
+          xcrun --sdk iphoneos swiftc -typecheck -swift-version 5 -parse-as-library -module-name FamPhone -target arm64-apple-ios18.0 $P > p.log 2>&1 || s2=1
+          echo "아이폰 $s2"; grep -E "error:" p.log | sort -u | head -30
+          D=$(xcrun --sdk xros --show-sdk-platform-path)/Developer
+          xcrun --sdk xros swiftc -typecheck -swift-version 5 -module-name T -target arm64-apple-xros2.0 -I . -F "$D/Library/Frameworks" -I "$D/usr/lib" ios/SimTests/FamSimTests.swift > t.log 2>&1 && echo "시험 0" || { echo "시험 1"; grep -E "error:" t.log | sort -u | head -20; }
+          exit $((st+s2))
