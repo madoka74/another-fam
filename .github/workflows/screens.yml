@@ -11,7 +11,8 @@ on:
 concurrency: { group: screens, cancel-in-progress: true }
 jobs:
   screens:
-    runs-on: macos-26
+    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15] } }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -108,5 +109,5 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: fam-screens
+          name: fam-screens-${{ matrix.os }}
           path: ${{ runner.temp }}/shots
