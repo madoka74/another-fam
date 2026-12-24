@@ -8064,7 +8064,7 @@ extension Dog {
                     && !self.others.contains(where: { o in o.onPerch.map { simd_distance($0.center, pc.center) < 0.1 } ?? false })
             }
             if let pc = decks.randomElement(using: &Rng.g) {
-                add((young ? 0.14 : (senior ? 0.03 : 0.09)) * (0.6 + (pc.center.y - fy)), "tower", t.pos) {
+                add(Float(young ? 0.14 : (senior ? 0.03 : 0.09)) * (Float(0.6) + (pc.center.y - fy)), "tower", t.pos) {
                     self.onPerch = nil; self.perchAim = nil; self.perchGoal = pc
                     // 0.14.5: 높은 발판(바닥에서 60cm 넘게)은 맨 아래 발판부터 한 칸씩 이어 오름 — 전엔 고른 발판으로 바닥에서 곧장 뛰어,
                     // 바로 앞에 낮은 발판이 있는데도 1m 넘는 곳으로 한 번에 뛰는 일이 잦았음. 이어 뛰기가 막히면(Fit.planHop) 그 칸에서 쉼
