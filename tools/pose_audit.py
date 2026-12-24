@@ -57,7 +57,10 @@ def load(look):
 
 
 def dominant(M):
-    return M['BI'][np.arange(len(M['BI'])), np.argmax(M['BW'], 1)]
+    d = M['BI'][np.arange(len(M['BI'])), np.argmax(M['BW'], 1)]
+    n = len(M['meta']['joints']) + len(M['meta'].get('extra') or [])          # 발가락 덧뼈(0.14.49)는 그 발로 셈
+    for k, e in enumerate(M.get('toes', [])): d[d == n + k] = e['p']
+    return d
 
 
 def torso_segments(rig, M):
@@ -151,7 +154,7 @@ def audit_look(look, ages=AGES, clip_filter=None, step=2):
     legb = set(I[l + str(k)] for l in LEGS for k in range(3))
     excl = legb | {I["earL"], I["earR"]} | set(I[t] for t in ("tail1", "tail2", "tail3", "tail4"))
     for k, e in enumerate(getattr(rig, "EXTRA", [])):
-        if e["k"] == "ear" or e.get("g") == 4: excl.add(rig.NJ + k)
+        if e["k"] in ("ear", "toe") or e.get("g") == 4: excl.add(rig.NJ + k)
     ground = np.array([v for v in range(0, len(dom), max(1, len(dom) // 400)) if dom[v] not in excl])
     squash = min(.025, float(np.median(M['FL'][ground])) + .003)     # 앱 DogRig.groundSquash 와 같음
     # 넓적다리·위팔 둘레 (같은 다리 접힘 검사) — 그 뼈가 가장 큰 무게인 점들의 뼈선까지 거리 60 번째 값

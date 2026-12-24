@@ -124,6 +124,32 @@ def end_clamp(q, leg):
         q[i2] = qnorm(qmul(q[i2], dq))
 
 
+# ---------- 0.14.49 바닥에 눕힌 발 (형선님 12/25 400 '샴 앉거나 엎드린 자세인데 앞뒤 발이 다 이상해') ----------
+# 엎드림·앉기·기지개처럼 발등을 눕힌 발(기울기 −1 rad 너머)은 발 자리를 '뼈'로 적어, 손목이 바닥 밑 0.6cm·비절이 바닥 위 0.2cm — 아래팔·발 살(반지름 0.8~2cm)이
+# 통째로 바닥 밑이라 앱이 바닥에 눌러 납작한 띠가 됐음(여섯 종 모두, 다리가 가늘고 짙은 샴에서 가장 뚜렷). → 손목·비절이 그 종 살 두께만큼 바닥 위에 오게 올리고,
+# 발가락 마디(toes.py)가 발바닥 두께 높이에 오게 발 기울기를 셈. 자세마다·종마다 적은 값 없이 몸 그물에서.
+import famload
+_TOE = {}
+for _e in famload.model(LOOK or ('cat' if CAT else 'dog'))["toes"]:
+    _leg = _e["n"][3:]
+    _h = np.asarray(_e["r"]) - REST[_e["p"]]
+    _hw = _e["heel"]                                             # 손목·비절 높이 = 그 자리 살 두께 (털 겹 5% 더)
+    _ps = np.linspace(-1.75, -.9, 400)
+    _ys = np.array([_hw + (qmat(rx(a)) @ _h)[1] for a in _ps])
+    _TOE[_leg] = (_hw, float(_ps[int(np.argmin(np.abs(_ys - _e["sd"])))]))
+
+
+def lay_foot(leg, v1, v3, paw):
+    """발 자리 높이·기울기 (v1, v3) → 살이 바닥 위에 놓이는 (높이, 기울기). 세운 발(−.9 앞)·든 발은 그대로"""
+    w = min(1., max(0., (-v3 - .9) / .35)) * min(1., max(0., (.035 - v1) / .015))
+    if w <= 0: return v1, v3
+    hw, p = _TOE[leg]
+    p = v3 + (p - v3) * w
+    ankle0 = v1 - (qmat(rx(v3)) @ paw)[1]                        # 전 손목·비절 높이
+    ankle = ankle0 + (max(hw, ankle0) - ankle0) * w
+    return ankle + (qmat(rx(p)) @ paw)[1], p
+
+
 def solve(s, pre=0., skip={}):
     """자세 → (뿌리 옮김 3, 관절 사원수 NJ×4, 덤 4). 디딘 발이 땅에 못 닿으면(다리가 다 펴짐) 몸을 그만큼 내림.
     pre: 미리 내려 둘 몸 높이 (clip 이 앞뒤 장과 이어지게 고른 값)"""
@@ -163,7 +189,8 @@ def solve(s, pre=0., skip={}):
                 anat_fix(q, leg, R[par], T[par] + R[par] @ (REST[i0] - REST[par]))
             else:
                 paw = PAW_FRONT if leg[0] == "F" else PAW_HIND
-                c = STANCE[leg] + np.array([side * v[0], v[1] * LK, v[2] * LK])
+                v = (v[0], *lay_foot(leg, v[1] * LK, v[3], paw)[:1], v[2], lay_foot(leg, v[1] * LK, v[3], paw)[1])
+                c = STANCE[leg] + np.array([side * v[0], v[1], v[2] * LK])
                 # 0.14.33: 발이 바라보는 쪽 — 몸이 보는 쪽 (전엔 늘 0° 라 돌아서는 동작에서 발목이 비틀렸음).
                 # 디딘 채 몸이 도는 동작(plant_turn)은 디딜 때 쪽과 그 다리가 붙은 어깨·골반이 보는 쪽의 가운데 — 어긋남의 반은 다리 위쪽이 돌고
                 # 반은 발바닥이 바닥에서 비틀어 돎(실제 개·고양이처럼). 한 관절(발목)에 몰리지 않게
@@ -432,6 +459,55 @@ def DOWNR(**kw):
 # 코카(0.13.9): 다리가 말티즈보다 굵어(반지름 ~3.5cm) 같은 높이로 엎드리면 접은 팔꿈치 겉이 바닥 밑 4.4cm까지 들어가 납작하게 눌렸음
 # → 몸을 1.3cm(몸 단위) 덜 내림: 가슴은 바닥에 닿고(−0.4cm) 팔꿈치는 2~3cm만 눌림 (말티즈 2cm와 비슷)
 if COCKER: DOWN = S(DOWN, dy=-.088)
+def _loaf_fit(d):
+    """0.14.49 식빵 자세: 손목이 어깨 바로 밑이면 위팔이 어깨 위로 뒤집히고(벵갈 130°), 너무 앞이면 팔꿈치가 어깨보다 앞으로 나와
+    앞발이 앞에서 들려 보임(페르시안) → 위팔이 뒤로 60~90° 누운 채 팔꿈치가 바닥에 얹히는(살 두께 1.5배, 적어도 1.6cm) 가장 가까운 자리.
+    종마다 셈 — 팔이 짧고 굵은 종은 손목도 조금 낮춤"""
+    el = max(.016, 1.5 * _TOE["FL"][0]); best = None
+    for dy in np.arange(.012, -.0121, -.004):
+        for dz in np.arange(-.01, .0301, .001):
+            f = d["FL"]; g = (f[0], f[1] + dy, f[2] + dz, f[3]); e = S(d, FL=g, FR=g)
+            p_, q_, _ = solve(e); R_, T_, _s = fk(q_, p_); u = R_[IDX["chest"]].T @ (T_[IDX["FL1"]] - T_[IDX["FL0"]])
+            a = -np.degrees(np.arctan2(u[2], -u[1]))
+            c = abs(T_[IDX["FL1"]][1] - el) + .001 * max(0., 60 - a, a - 78) + .2 * abs(dy) + .1 * abs(dz) + 2 * max(0., -.001 - leg_low(p_, q_, "FL"))     # 바닥 밑이면 floor_fix 가 다리째 들어 올려 팔이 뒤집힘
+            if best is None or c < best[0]: best = (c, e)
+    # 손목을 가운데로 모을수록 접힌 발이 제 축으로 돌아감(페르시안 95°) → 70° 안에 드는 만큼만 모음
+    e = best[1]; ax = PAW_FRONT / np.linalg.norm(PAW_FRONT)
+    for k in range(8):
+        q_ = solve(e)[1]; tw = max(np.degrees(2 * np.arctan2(abs(q_[IDX[n]][1:] @ ax), abs(q_[IDX[n]][0]))) for n in ("FL2", "FR2"))
+        if tw < 70: break
+        g = e["FL"]; g = (g[0] + .002, *g[1:]); e = S(e, FL=g, FR=g)
+    return e
+
+
+def _elbow_fit(d):
+    """0.14.49 엎드림 앞다리: 손목을 바닥 위로 올려도 팔꿈치가 바닥 밑이면(샴 0.3cm — 살 반지름 0.9cm) 손목을 앞뒤로 옮겨
+    팔꿈치가 살 두께의 85% 높이에 오는 가장 가까운 자리 — 종마다 셈"""
+    M_ = famload.model(LOOK or ('cat' if CAT else 'dog'))
+    i1 = IDX["FL1"]; dm = M_["BI"][np.arange(len(M_["BI"])), np.argmax(M_["BW"], 1)]
+    ax = REST[i1 + 1] - REST[i1]; La = np.linalg.norm(ax); ax = ax / La
+    qq = M_["V"][dm == i1] - REST[i1]; t = qq @ ax; near = (t > .05 * La) & (t < .35 * La)
+    want = .85 * float(np.median(np.linalg.norm(qq[near] - np.outer(t[near], ax), axis=1)))
+    # 몸 높이: 앱의 땅 맞춤(DogRig lowestParts)은 몸통 겉이 털 눌림(groundSquash)만큼 바닥에 눌린 높이로 몸을 올림 — 자세를 처음부터 그 높이에 둬야
+    # 다리가 같이 떠오르지 않음 (닥스훈트 1.3cm)
+    ex = set(IDX[n] for n in ("earL", "earR", "tail1", "tail2", "tail3", "tail4")) | set(range(IDX["FL0"], IDX["HR2"] + 1)) | \
+        set(NJ + k for k, x in enumerate(EXTRA) if x["k"] != "mid" and x.get("g") != 0)
+    gv = np.array([v for v in range(0, len(dm), max(1, len(dm) // 400)) if dm[v] not in ex])
+    sq = min(.025, float(np.sort(M_["FL"][gv])[len(gv) // 2]) + .003)
+    for _ in range(3):
+        p_, q_, _e = solve(d); A_, b_ = skin_mats(*extras(q_, *fk(q_, p_)))
+        y = sum(M_["BW"][gv, k] * (np.einsum('nij,nj->ni', A_[M_["BI"][gv, k]], M_["V"][gv]) + b_[M_["BI"][gv, k]])[:, 1] for k in range(4))
+        if y.min() < -sq: d = S(d, dy=d["dy"] - (float(y.min()) + sq) / DYK)          # 올리기만 (내리면 발·다리가 묻힘)
+    best = None
+    for dz in np.arange(-.030, .0301, .002):
+        f = d["FL"]; e = S(d, FL=(f[0], f[1], f[2] + dz, f[3]), FR=(f[0], f[1], f[2] + dz, f[3]))
+        p_, q_, _ = solve(e); T_ = fk(q_, p_)[1]
+        c = (round(max(0., want - T_[i1][1]), 4), abs(dz))
+        if best is None or c < best[0]: best = (c, e)
+    return best[1]
+
+
+DOWN = _elbow_fit(DOWN)
 REST_ = S(DOWN, nk=(.42, 0, 0), hd=(.2, 0, 0), ear=(.15, 0), lid=.25, wag=0)
 SPLOOT = S(DOWN, dy=-.104, HL=('a', 1.45, .35, -.5, .9), HR=('a', 1.45, .35, -.5, .9), tail=(-.5, -.2))
 # 옆으로 눕기 (0.13.8): 다리를 뻣뻣하게 앞뒤로 뻗어 달리는 모양으로 굳어 있던 것을, 무릎·발목을 굽혀 힘 빠진 채 겹쳐 놓고
@@ -491,8 +567,15 @@ if CAT:
               # 무릎을 접는 쪽(+)으로: 넓적다리는 배 쪽으로, 정강이·발은 힘없이 늘어짐 (고양이 세 종 같은 값)
               FL=('a', -.6, -.8, 1.6, 1.2), FR=('a', -.7, .5, 1.7, 1.2), HL=('a', -.5, -.7, 1.2, -.6), HR=('a', -.3, .8, 1.0, -.6))
     # 식빵 자세: 앞발을 가슴 밑으로 접어 넣고 꼬리를 옆에 둘러 엎드림
-    LOAF = S(DOWN, raw=1, dy=-.098, nk=(-.15, 0, 0), hd=(.15, 0, 0), tail=(-.4, .5), tailY=-1.7, wag=.1,
-             FL=('a', .85, .04, 2.5, 2.3), FR=('a', .85, .04, 2.5, 2.3))
+    # 0.14.49: 전엔 앞다리를 각으로 적어(팔꿈치를 접은 채 앞으로 든 꼴) 가슴 앞 허공에 ㄱ 자로 꺾인 발이 매달려 보였음(샴·벵갈 그림) →
+    # 아래팔을 가슴 밑 바닥에 두고 발만 손목에서 뒤로 접어 넣음 (실제 식빵 자세 — 앞에서 접힌 손목만 보임). 손목 높이 = 접힌 발 위에 얹힌 아래팔
+    _wr = (STANCE["FL"] + np.array([0, 0, DOWN["FL"][2] * LK]) - qmat(rx(_TOE["FL"][1])) @ PAW_FRONT)[2]      # 엎드림의 손목 z
+    _lk = .8       # 1.45 까지 접으면 손목이 162° 꺾여 살이 얇은 날처럼 뾰족하게 접혔음(샴) → 앞에서 둥근 발등이 보이는 만큼만
+    _lp = qmat(rx(_lk)) @ PAW_FRONT
+    _lp = np.array([0, max(2.3 * _TOE["FL"][0], -_lp[1] + .3 * _TOE["FL"][0]), _wr - .006]) + _lp
+    _lf = (-.010, float(_lp[1]) / LK, float(_lp[2] - STANCE["FL"][2]) / LK, _lk)
+    LOAF = S(DOWN, raw=1, nk=(-.15, 0, 0), hd=(.15, 0, 0), tail=(-.4, .5), tailY=-1.7, wag=.1, FL=_lf, FR=_lf)
+    LOAF = _loaf_fit(LOAF)
 
 
 # 0.14.36 앉기 기울기를 몸 비율로 (형선님 12/21 4번 '뒷다리로 앉을 때 저렇게 묻히고 구부러지는 게 정상이야?'):
@@ -549,7 +632,7 @@ def trans(a, b, pa, pb, dur, mids=(), ev=()):
 
 trans("stand", "sit", STAND, SIT, .7, [(.45, S(SIT, dy=-.05, pitch=-.4, dz=.02))])
 trans("sit", "stand", SIT, STAND, .6, [(.5, S(STAND, dy=-.03, pitch=-.2, dz=.015))])
-trans("sit", "down", SIT, DOWN, .8, [(.5, S(DOWN, dy=-.085, pitch=-.3, dz=.01, FL=(.004, .0, .05, -.6), FR=(.004, .0, .05, -.6)))], [(.7, "thump")])
+trans("sit", "down", SIT, DOWN, .8, [(.5, S(DOWN, dy=-.085, pitch=-.3, dz=.01, FL=(.004, .0, .05, -.6), FR=(.004, .0, .05, -.6), HL=LEGS37["HL"], HR=LEGS37["HR"]))], [(.7, "thump")])
 trans("down", "sit", DOWN, SIT, .8, [(.5, S(SIT, dy=-.09, pitch=-.3, dz=.015))])
 trans("stand", "down", STAND, DOWN, .9, [(.4, S(BOW, pitch=.3, wag=.3, nk=(-.3, 0, 0))), (.75, S(DOWN, dy=-.07, pitch=.1))], [(.8, "thump")])
 trans("down", "stand", DOWN, STAND, .8, [(.4, S(DOWN, dy=-.06, pitch=-.2, FL=(0, 0, .02, 0), FR=(0, 0, .02, 0))), (.75, S(STAND, dy=-.02, pitch=.06))])
@@ -1055,8 +1138,16 @@ if CAT:
     loco("bound", S(nk=(-.1, 0, 0), tail=(.1, 0), ear=(.4, .3), wag=.7), .36, .09, .32, BND, lift=.032, bob=.014, pitchA=.10, spineA=.12, nb=1, fp=.7)
     loco("run", S(dy=-.008, nk=(.1, 0, 0), hd=(-.12, 0, 0), tail=(-.5, -.3), ear=(.5, .5), wag=.2), .30, .12, .24, GAL, lift=.028, bob=.012, pitchA=.09, spineA=.18, nb=1, fp=.9)
     # 0.13.35: 가운데 자세의 앞발이 바닥 밑 9cm 를 지나갔음 → 앞발을 살짝 들어 손목을 말아 가슴 밑으로 (두 발 엇갈려)
-    trans("down", "loaf", DOWN, LOAF, .8, [(.5, S(DOWN, dy=-.1, FL=('a', -.2, .02, 2.2, 1.6), FR=('a', 0., .02, 2.0, 1.4)))])
-    trans("loaf", "down", LOAF, DOWN, .7, [(.5, S(DOWN, dy=-.1, FL=('a', -.2, .02, 2.2, 1.6), FR=('a', 0., .02, 2.0, 1.4)))])
+    # 0.14.49 엎드림 ↔ 식빵: 손목이 바닥 위로 살짝 들려 가슴 밑으로 들어가며 발을 뒤로 접음 (가운데 자세는 손목 자리로 적음 — 발끝 자리를 곧장 섞으면
+    # 손목이 파이고 팔이 뒤집혔음)
+    def _mid(u, lift, dy):
+        w = lambda f: STANCE["FL"] + np.array(f[:3]) * LK - qmat(rx(f[3])) @ PAW_FRONT
+        a, b, k = w(DOWN["FL"]), w(LOAF["FL"]), DOWN["FL"][3] + (_lk - DOWN["FL"][3]) * u
+        t = a + (b - a) * u + np.array([0, lift, 0]) + qmat(rx(k)) @ PAW_FRONT
+        f = (LOAF["FL"][0] * u + DOWN["FL"][0] * (1 - u), float(t[1]) / LK, float(t[2] - STANCE["FL"][2]) / LK, k)
+        return S(DOWN, dy=DOWN["dy"] + dy, FL=f, FR=f)
+    trans("down", "loaf", DOWN, LOAF, .8, [(.35, _mid(.35, .012, .03)), (.65, _mid(.65, .012, .03))])
+    trans("loaf", "down", LOAF, DOWN, .7, [(.35, _mid(.65, .012, .03)), (.65, _mid(.35, .012, .03))])
     hold("sleep_loaf", S(LOAF, lid=1, nk=(.25, 0, 0), hd=(.25, 0, 0)), 4.0, tag="pose")
     # 얼굴 씻기: 앉아서 앞발을 핥고 그 발로 얼굴·귀 뒤를 쓸어내림 (두 번)
     lick_up = S(SIT, nk=(.35, -.25, 0), hd=(.35, -.15, .1), lid=.7, jaw=.1, FR=('a', -1.75, -.15, 2.1, 1.3))

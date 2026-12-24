@@ -392,6 +392,11 @@ def extras(rot, R, T, S):
             R2[i] = qmat(qslerp(mat_q(R2[a]), mat_q(R2[b]), t))
             pa = T2[a] + R2[a] @ ((r - RA[a]) * S2[a]); pb = T2[b] + R2[b] @ ((r - RA[b]) * S2[b])
             T2[i] = pa + (pb - pa) * t; S2[i] = S2[a] + (S2[b] - S2[a]) * t
+        elif e["k"] == "toe":                     # 0.14.49 발가락 (tools/toes.py)
+            import toes
+            p = e["p"]
+            T2[i] = T2[p] + R2[p] @ ((r - RA[p]) * S2[p]); S2[i] = S2[p]
+            R2[i] = R2[p] @ qmat(rx(toes.bend(R2[p], T2[i][1] - e["sd"] * S2[p][1])))
         else:
             p = e["p"]
             R0 = R2[p] @ qmat(qslerp(QI, np.asarray(rot[e["src"]], float), e["amp"]))

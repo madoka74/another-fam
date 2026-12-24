@@ -2011,7 +2011,7 @@ final class Dog {
         if cat && Self.catRound.contains(p.base) { return false }
         let lim: Float = mouthLenW * 0.4573 * 1.4                    // sin(0.475) = 0.4573
         let need: Float = 0.85 * p.biteThick * 0.5
-        return p.base == "blanky" || p.biteOff > 0 || need <= lim
+        return p.base == "blanky" || p.item == "frisbee" || need <= lim
     }
     /// 고양이가 물지 않고 앞발로만 치는 둥근 장난감 (toyCatStep 과 같은 목록)
     static let catRound: Set<String> = ["ball", "ball_mini", "squeak_ball", "rope_ring", "treatball", "frisbee", "antler", "chewbone"]
@@ -3137,8 +3137,18 @@ final class Dog {
                 let half: Float = Lm * sh                                                // 두 턱 끝 사이 반
                 let tip: Float = Lm * ch + max(0, rr * rr - half * half).squareRoot()      // 입보다 크면: 두 턱 끝이 뒤쪽을 뭄
                 let drop: Float = c.base == "blanky" ? 0.03 : 0
-                at = apex + bis * min(tang, tip) - SIMD3<Float>(0, drop, 0)
-                ori = c.base == "blanky" ? tilt * hq * Q.rz(.pi / 2) : tilt * hq * Q.ry(.pi / 2)
+                // 0.14.49 (형선님 12/25 400 '닥스가 문 장난감 끝이 목 안을 통과해서 보임'): 길쭉한 것은 물건의 가장 긴 축을 고개 좌우로 — 개처럼 가운데를
+                // 가로로 묾. 전엔 물건 모양과 상관없이 세로축 둘레로 90° 돌려, 긴 쪽이 좌우(x)인 뼈다귀·로프·삑삑이·사슴뿔은 도리어 고개 앞뒤로
+                // 놓였음 → 뒤쪽 절반(6~10cm)이 입 안에서 목·볼을 뚫고 나옴. 두 방향(좌우 뒤집힘) 중 지금 놓인 쪽에 가까운 것으로 — 물 때 안 돎.
+                // 가로로 물려도 입꼬리 뒤 볼 속으로 들어가지 않게 입꼬리보다 앞 (물건 굵기 반만큼)
+                let D = anim.D
+                let corner: Float = max(0, D.mouthP.z - D.mouthS.z - D.rest[J.jaw].z) * skin.S[J.head].z * g
+                // 납작하고 넓은 것(캣닢 쿠션)은 뒤 가장자리가 입꼬리에 오게 — 가운데를 물면 뒤쪽이 목 속으로 들어감
+                let depth: Float = c.biteLong ? max(min(tang, tip), min(corner + r, Lm)) : max(min(tang, tip), c.biteFlat > 0 ? corner + c.biteFlat : 0)
+                at = apex + bis * depth - SIMD3<Float>(0, drop, 0)
+                let across = tilt * hq * c.biteTurn
+                let flip = across * Q.ry(.pi)
+                ori = c.biteLong && abs(simd_dot(c.entity.orientation(relativeTo: nil), flip)) > abs(simd_dot(c.entity.orientation(relativeTo: nil), across)) ? flip : across
             }
             if carryBlend < 1 { carryBlend = min(1, carryBlend + dt / 0.15); at = carryFrom + (at - carryFrom) * carryBlend }   // 입으로 들어오는 0.15초
             c.entity.setPosition(at, relativeTo: nil)

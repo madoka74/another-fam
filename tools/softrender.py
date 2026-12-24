@@ -145,9 +145,13 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
         amb, dif = 0.62, 0.62
         # 바닥
         if floor and not alpha:
-            fl = np.array([[-1.5, 0, -1.5], [1.5, 0, -1.5], [1.5, 0, 1.5], [-1.5, 0, 1.5]])
-            _raster(proj(fl), np.tile([0, 1., 0], (4, 1)), np.zeros((4, 2)), np.array([[0, 1, 2], [0, 2, 3]], dtype=np.int64),
-                    np.tile([.60, .56, .50], (2, 1)), hi, ci, 0., zb, cb, cw, ch, False, L, amb, dif, _Z2, _Z3, False, 1.0)
+            # 0.14.49 바닥을 6cm 칸으로 잘게 — 큰 사각형 둘이면 카메라 뒤로 간 꼭짓점 하나 때문에 바닥이 통째로 안 그려져, 발이 바닥에 묻히는 것이 그림에서 안 보였음
+            gx = np.linspace(-1.5, 1.5, 51); GX, GZ = np.meshgrid(gx, gx, indexing='ij')
+            fl = np.stack([GX.ravel(), np.zeros(GX.size), GZ.ravel()], 1)
+            q0 = (np.arange(50)[:, None] * 51 + np.arange(50)).ravel()
+            ft = np.concatenate([np.stack([q0, q0 + 51, q0 + 1], 1), np.stack([q0 + 1, q0 + 51, q0 + 52], 1)]).astype(np.int64)
+            _raster(proj(fl), np.tile([0, 1., 0], (len(fl), 1)), np.zeros((len(fl), 2)), ft,
+                    np.tile([.60, .56, .50], (len(ft), 1)), hi, ci, 0., zb, cb, cw, ch, False, L, amb, dif, _Z2, _Z3, False, 1.0)
         zones = J.get('zones')
         # 0.14.40 빛깔 그림 (몸 파일에 uv1·paint 가 있으면): 다 자란·새끼 그림을 나이(dark)로 섞고 겹마다 뿌리 그늘
         use_atl = bool(J.get('paint')) and os.path.exists(f'{PV}/data/uv1.bin')
@@ -198,7 +202,10 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
             mz = J.get('mouthZone')
             if mz is not None and zones and mz < len(zones):            # 0.14.40 입 안 살빛 (앱 DogSkin 과 같은 빛, 털 없음)
                 o = int(sum(zones[:mz])); alb[o:o + zones[mz]] = [-0.80, -0.50, -0.52]
-            _raster(P, nrm, uv, tri, alb, hi, ci, th, zb, cb, cw, ch, True, L, amb, dif, uv1, atl, use_atl, (rk + (1 - rk) * t))
+            tk = tri
+            if k > 0 and mz is not None and zones and mz < len(zones):  # 0.14.49 앱처럼 입 안 살은 맨살 겹만
+                keep = np.ones(len(tri), bool); keep[o:o + zones[mz]] = False; tk = tri[keep]; alb = alb[keep]
+            _raster(P, nrm, uv, tk, alb, hi, ci, th, zb, cb, cw, ch, True, L, amb, dif, uv1, atl, use_atl, (rk + (1 - rk) * t))
         # 눈·코 (preview 와 같은 꼴, 단순하게)
         parts = []
         cat = bool(J.get('cat'))
