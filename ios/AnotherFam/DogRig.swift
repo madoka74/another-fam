@@ -233,21 +233,31 @@ enum Toes {
             for k in 0..<4 where bw[v * 4 + k] > best { best = bw[v * 4 + k]; dom[v] = Int(bi[v * 4 + k]) }
         }
         // 점마다 (뼈, 무게) — 네 다리를 차례로 고친 뒤 큰 것 넷만 남김
-        var ws: [[(Int, Float)]] = (0..<nv).map { v in (0..<4).compactMap { bw[v * 4 + $0] > 0 ? (Int(bi[v * 4 + $0]), bw[v * 4 + $0]) : nil } }
+        var ws: [[(Int, Float)]] = []
+        ws.reserveCapacity(nv)
+        for v in 0..<nv {
+            var o: [(Int, Float)] = []
+            for k in 0..<4 where bw[v * 4 + k] > 0 { o.append((Int(bi[v * 4 + k]), bw[v * 4 + k])) }
+            ws.append(o)
+        }
         for (c, j0) in [J.FL0, J.FR0, J.HL0, J.HR0].enumerated() {
             let P: [SIMD3<Float>] = [rest[j0], rest[j0 + 1], rest[j0 + 2], rest[j0 + 2] + (c < 2 ? pawFront : pawHind)]
-            let len: [Float] = (0..<3).map { simd_distance(P[$0], P[$0 + 1]) }
-            let ax: [SIMD3<Float>] = (0..<3).map { (P[$0 + 1] - P[$0]) / max(1e-6, len[$0]) }
+            var len: [Float] = [], ax: [SIMD3<Float>] = []
+            for i in 0..<3 {
+                let d: SIMD3<Float> = P[i + 1] - P[i], l: Float = max(1e-6, simd_length(d))
+                len.append(l); ax.append(d / l)
+            }
             var near = [Float](repeating: 9, count: nv)
             for v in 0..<nv {
                 for i in 0..<3 {
-                    let q = pos[v] - P[i], t = max(0, min(len[i], simd_dot(q, ax[i])))
+                    let q: SIMD3<Float> = pos[v] - P[i]
+                    let t: Float = max(0, min(len[i], simd_dot(q, ax[i])))
                     near[v] = min(near[v], simd_length(q - ax[i] * t))
                 }
             }
             var nrm: [SIMD3<Float>] = [], rad: [Float] = []
             for h in 1...2 {
-                let n = simd_normalize(ax[h - 1] + ax[h])
+                let n: SIMD3<Float> = simd_normalize(ax[h - 1] + ax[h])
                 var r: [Float] = []
                 for v in 0..<nv where dom[v] == j0 + h - 1 || dom[v] == j0 + h {
                     if abs(simd_dot(pos[v] - P[h], n)) < 0.15 * len[h - 1] { r.append(near[v]) }
@@ -262,18 +272,23 @@ enum Toes {
                 for (b, w) in ws[v] where b >= j0 && b <= j0 + 2 { o[b - j0] += w }
                 let s = o[0] + o[1] + o[2]
                 if s <= 0 { continue }
-                let x0 = simd_dot(pos[v] - P[1], nrm[0]) / rad[0], x1 = simd_dot(pos[v] - P[2], nrm[1]) / rad[1]
-                let lim: Float = x0 < 0 ? 2.6 * rad[0] : (x1 < 0 ? rad[0] + 0.8 * rad[1] : 3 * rad[1])
-                let k = 1 - ss(near[v] / lim, 0.8, 1)
+                let x0: Float = simd_dot(pos[v] - P[1], nrm[0]) / rad[0]
+                let x1: Float = simd_dot(pos[v] - P[2], nrm[1]) / rad[1]
+                var lim: Float = 3 * rad[1]
+                if x0 < 0 { lim = 2.6 * rad[0] } else if x1 < 0 { lim = rad[0] + 0.8 * rad[1] }
+                let k: Float = 1 - ss(near[v] / lim, 0.8, 1)
                 if k <= 0 { continue }
-                let a = ss(x0, -1, 0), b = ss(x0, 0, 1), e = ss(x1, -1, 0), f = ss(x1, 0, 1)
-                let low = a * b
-                var w: [(Int, Float)] = ws[v].filter { $0.0 < j0 || $0.0 > j0 + 2 }
-                w.append((j0, o[0] * (1 - k) + s * k * (1 - a)))
-                w.append((j0 + 1, o[1] * (1 - k) + s * k * low * (1 - e)))
-                w.append((j0 + 2, o[2] * (1 - k) + s * k * low * e * f))
-                w.append((n0 + 2 * c, s * k * a * (1 - b)))
-                w.append((n0 + 2 * c + 1, s * k * low * e * (1 - f)))
+                let a: Float = ss(x0, -1, 0), b: Float = ss(x0, 0, 1), e: Float = ss(x1, -1, 0), f: Float = ss(x1, 0, 1)
+                let low: Float = a * b, sk: Float = s * k, r: Float = 1 - k
+                let w0: Float = o[0] * r + sk * (1 - a)
+                let w1: Float = o[1] * r + sk * low * (1 - e)
+                let w2: Float = o[2] * r + sk * low * e * f
+                let m0: Float = sk * a * (1 - b)
+                let m1: Float = sk * low * e * (1 - f)
+                var w: [(Int, Float)] = []
+                for q in ws[v] where q.0 < j0 || q.0 > j0 + 2 { w.append(q) }
+                w.append((j0, w0)); w.append((j0 + 1, w1)); w.append((j0 + 2, w2))
+                w.append((n0 + 2 * c, m0)); w.append((n0 + 2 * c + 1, m1))
                 ws[v] = w
             }
             for h in 1...2 {
@@ -283,7 +298,10 @@ enum Toes {
             }
         }
         for v in 0..<nv {
-            let w = ws[v].filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }.prefix(4)
+            var w: [(Int, Float)] = []
+            for q in ws[v] where q.1 > 0 { w.append(q) }
+            w.sort { (x: (Int, Float), y: (Int, Float)) -> Bool in x.1 > y.1 }
+            if w.count > 4 { w.removeLast(w.count - 4) }
             var sum: Float = 0
             for x in w { sum += x.1 }
             if sum <= 0 { continue }
@@ -886,8 +904,11 @@ final class DogData: @unchecked Sendable {
         guard extras.count >= 4, extras[extras.count - 4 + k].toe, R.count > e else { return T[i] + R[i] * (pw * S[i]) }
         var q: SIMD3<Float> = T[e] + R[e] * ((rest[i] + pw - restAll[e]) * S[e])
         // 발등이 누운 만큼 발바닥 쪽 살(발가락 마디 뒤)이 먼저 닿음 — 서 있으면(기울기 0) 발바닥 그대로
-        let x = extras[extras.count - 4 + k], tilt = sin(max(0, min(.pi / 2, atan2(R[i][2].y, R[i][1].y))))
-        q.y = min(q.y, T[e].y - (x.sole + (x.lay - x.sole) * tilt) * S[e].y)
+        let x = extras[extras.count - 4 + k]
+        let lean: Float = atan2(R[i][2].y, R[i][1].y)
+        let tilt: Float = sin(max(0, min(Float.pi / 2, lean)))
+        let down: Float = x.sole + (x.lay - x.sole) * tilt
+        q.y = min(q.y, T[e].y - down * S[e].y)
         return q
     }
     /// 발(발가락 밑·손목 뒤 살)에서 가장 낮은 높이
