@@ -67,12 +67,11 @@ jobs:
             xcrun simctl terminate "$UDID" com.blankishworks.another-fam 2>/dev/null || true
             sleep 2
             xcrun simctl launch --stdout="$RUNNER_TEMP/$n.out" --stderr="$RUNNER_TEMP/$n.err" "$UDID" com.blankishworks.another-fam -afScreens "$n"
-            # 0.14.46 얼굴 창(faces · lid-…)은 몸을 짓느라 25초엔 아직 빈 창(돌아가는 표시) — 다 지었다는 줄(FACEDEMO 다 지음)이 나올 때까지 3분까지 기다림
             case "$n" in
-              faces|lid-*) for k in $(seq 1 36); do sleep 5; cat "$RUNNER_TEMP/$n.out" "$RUNNER_TEMP/$n.err" 2>/dev/null | grep -q "FACEDEMO 다 지음" && break; done; sleep 8 ;;
-              *) sleep 25 ;;
+              # 시뮬레이터에선 몸을 지은 뒤 수십 초 안에 시뮬레이터 바탕 프로그램이 죽는 일이 있어(기기는 아님) 20 · 28 · 36 · 44초에 넉 장
+              faces|lid-*) for k in 1 2 3 4; do sleep $([ $k = 1 ] && echo 20 || echo 8); xcrun simctl io "$UDID" screenshot "$OUT/$n~$k.png" > /dev/null 2>&1 && echo "찍음 $n~$k $(date +%T)"; done ;;
+              *) sleep 25; xcrun simctl io "$UDID" screenshot "$OUT/$n.png" && echo "찍음 $n" ;;
             esac
-            xcrun simctl io "$UDID" screenshot "$OUT/$n.png" && echo "찍음 $n"
             echo "--- $n 살아 있나:"; xcrun simctl spawn "$UDID" launchctl list | grep -i another || echo "(없음 — 꺼졌음)"
             echo "--- $n 출력:"; tail -n 30 "$RUNNER_TEMP/$n.out" 2>/dev/null; tail -n 30 "$RUNNER_TEMP/$n.err" 2>/dev/null
           done
