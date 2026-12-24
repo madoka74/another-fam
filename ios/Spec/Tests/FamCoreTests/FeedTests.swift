@@ -6,7 +6,7 @@ import Foundation
 final class FeedTests: XCTestCase {
     /// 400 기록 07:30:51 장면 12 — 타샤 몸 (0.44, -2.40), 목표 분수 (-0.78, -2.19): 1.24m 떨어져 마심. 어느 크기에서도 닿지 않는 거리
     func testFarFountainIsNotReached() {
-        let d = ((0.44 + 0.78) * (0.44 + 0.78) + (2.40 - 2.19) * (2.40 - 2.19) as Float).squareRoot()
+        let d: Float = 1.24
         for spec in Specs.all { if let rim = spec.feedRim {
             for g: Float in [0.3, 0.8, 1.0, 1.6] {
                 let stand = rim + 0.10 * g
