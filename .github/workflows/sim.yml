@@ -56,16 +56,5 @@ jobs:
         run: |
           xcodebuild build-for-testing -project ios/AnotherFamSim.xcodeproj -scheme FamSim -configuration Debug \
             -destination "id=$UDID" -IDEBuildingContinueBuildingAfterErrors=YES CODE_SIGNING_ALLOWED=NO OTHER_SWIFT_FLAGS='$(inherited) -Xfrontend -solver-expression-time-threshold=1200 -Xfrontend -solver-scope-threshold=200000000' > "$RUNNER_TEMP/b.log" 2>&1 || { grep -E "error:" "$RUNNER_TEMP/b.log" | head -30; exit 1; }
-      - name: 조건 견주기
-        run: |
-          sysctl hw.memsize hw.ncpu
-          # A 그대로 · B 빛깔 그림 재질 없이 · C 털 겹 없이(몸을 그리지 않음)
-          if [ "${{ matrix.what }}" = six ]; then
-            export LIMIT=3000 TEST_RUNNER_SIM_SCALE=1 TEST_RUNNER_SWIFT_DETERMINISTIC_HASHING=1 TEST_RUNNER_SIM_OUT="$RUNNER_TEMP/sim" SHOWALL=1
-            mkdir -p "$RUNNER_TEMP/sim"
-            for T in testTricksAllBreeds testPottyAlone testCatLeap testCareAllBreeds testAgeAndBodyBehaviour testScenes; do bash tools/sim_crash.sh "$T|AF_NOPAINT=1|$T"; done
-            python3 tools/sim_compare.py "$RUNNER_TEMP/sim/fam-sim.json" ios/SimTests/baseline.json || true
-            exit 0
-          fi
-          export LIMIT=420
-          bash tools/sim_crash.sh "fix1||testDrawHold" "fix2||testDrawHold" "fix3||testDrawHold" "leap||testCatLeap"
+      - name: 메모리 재기
+        run: bash tools/mem_run.sh
