@@ -62,6 +62,7 @@ def sdf_body(p):
 
 # 0.14.40c 말티즈 눈 (형선님 12/23 사진 IMG_4217: 크고 둥근 눈이 코 가까이) — 조금 크게·안쪽으로, z 는 얼굴 겉에 맞춰 다시 셈
 M_EYE = (0.0185, .2385, .1805)
+M_EYE_SP = lambda: eye_spec(M_EYE, M_EYER, (1, 1, 1), 0., k=.86, yaw=0., base=(.86, .86, .86), zshift=0., flat=False)   # 0.14.46 눈 받침 (eye_carve 와 같은 값)
 M_EYER = .0111                     # 0.14.42 형선님 '눈을 조금만 작게, 예전(10.5mm)보다 조금만 크게' (391 11.8mm)
 M_CARVE = False
 
@@ -295,6 +296,7 @@ def main():
         if name == "body":
             z = np.where(mouth_tris(M, v, t), 1, z)         # 0.14.40 입 안 살빛 구역 (구역 0 털, 1 입 안)
             z, shade = lip_zones(M, v, t, z, 1)     # 0.14.42 입 둘레 짙은 빛 (구역 2~)
+            z, sh2 = lid_zones(M_EYE_SP(), v, t, z, 2 + len(shade), keep=(1,)); shade += sh2     # 0.14.46 눈꺼풀 가장자리 흐린 짙은 띠
         V.append(v[src]); Nn.append(n[src]); UV.append(uv + pi * .37); T.append(t2 + off); TZ.append(z)
         BI.append(bi[src]); BW.append(bw[src]); FL.append(L[src]); LG.append(lg[src]); CB.append(cb[src]); PT.append(np.full(len(src), pi))
         off += len(src)
@@ -305,11 +307,12 @@ def main():
     zones = np.bincount(TZ, minlength=2 + len(shade)).tolist()
     BI = np.concatenate(BI); BW = np.concatenate(BW); FL = np.concatenate(FL); LG = np.concatenate(LG); CB = np.concatenate(CB); PT = np.concatenate(PT)
     nv, nt = len(V), len(T)
+    lids = lid_morph(V, Nn, T, PT, M_EYE_SP())             # 0.14.46 눈꺼풀 = 얼굴 피부
     meta = {"v": 1, "nv": nv, "nt": nt, "joints": [{"n": n, "p": p, "r": list(map(float, REST[i])), "g": GROUP[i]} for i, (n, p) in enumerate(zip(NAMES, PARENT))],
             "tips": {k: list(v) for k, v in TIPS.items()}, "eye": list(M_EYE), "eyeR": M_EYER, "nose": list(NOSE),
             "pawFront": list(map(float, PAW_FRONT)), "pawHind": list(map(float, PAW_HIND)), "uvTile": .06,
             "noseS": [.0084, .0067, .0062], "hipY": float(REST[IDX["HL0"]][1]), "zones": zones, "mouthZone": 1, **bag,
-            "zoneShade": shade, "lipRGB": [.13, .10, .10]}
+            "zoneShade": shade, "lipRGB": [.13, .10, .10], "lids": lids, "lidRGB": [.10, .08, .08]}
     js = json.dumps(meta).encode()
     js += b' ' * ((4 - len(js) % 4) % 4)
     with open(os.path.join(OUT, 'dog.bin'), 'wb') as f:
@@ -1039,6 +1042,10 @@ def whisker_pad(f, c, d=(.55, .05, .83), ln=.058, rgb=(.95, .94, .90)):
     p = c + d * (t0 - .0004)
     return {"pad": [round(float(x), 5) for x in p], "len": ln, "rgb": list(rgb)}
 
+
+
+
+from eyelids import *          # 0.14.46 눈꺼풀 (몸 만들기·그림기·검사가 같이 씀)
 
 if __name__ == "__main__":
     main()

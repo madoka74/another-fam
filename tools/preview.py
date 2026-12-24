@@ -6,6 +6,16 @@ LOOK = os.environ.get("AF_LOOK", "")        # 'cocker' = 코카스패니얼 (개
 C = np.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), f'_{LOOK}_cache.npz' if LOOK and LOOK != 'cocker' else ('_cat_cache.npz' if CAT else ('_cocker_cache.npz' if LOOK == 'cocker' else '_dog_cache.npz'))))
 PV = '/home/claude/prev'
 NSH = 18
+# 0.14.46 눈 감은 정도 (0 뜸 ~ 1 감음) — 몸 파일 "lids" 로 눈 둘레 얼굴 점을 옮김 (앱 DogSkin.compute 와 같은 셈). AF_LIDV 또는 export(extra={"lid": …})
+LIDV = float(os.environ.get('AF_LIDV', '0'))
+_META = None
+def _meta():
+    global _META
+    if _META is None:
+        md = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'ios', 'AnotherFam', 'Model')
+        mname = {'': ('cat' if CAT else 'dog'), 'cocker': 'cocker'}.get(LOOK, LOOK)
+        raw = open(os.path.join(md, mname + '.bin'), 'rb').read(); _META = json.loads(raw[8:8 + int.from_bytes(raw[4:8], 'little')])
+    return _META
 
 def coat(age):
     if CAT:
@@ -69,6 +79,12 @@ def shells(rot, root_pos=(0, 0, 0), age=None, grav=(0, -1, 0), floor=None, nsh=N
     R, T, S = extras(rot, *fk(rot, root_pos, age))      # 0.14.28 덧뼈 (닥스훈트 등뼈 7마디·귀 3마디) — 앱 DogRig.fkAll 과 같음
     A, b = skin_mats(R, T, S)
     V, N, CB, BI, BW = C['V'], C['N'], C['CB'], C['BI'], C['BW']
+    rig = None
+    if LIDV > 0 and _meta().get('lids'):
+        import eyelids as _DB
+        V0 = V
+        V, N = _DB.lid_apply(V, N, _meta()['lids'], LIDV)
+        rig = (np.array(_meta()['lids']['i']), _DB.lid_rigid(_meta()['lids'], V0, V))
     p = np.zeros_like(V); n = np.zeros_like(V); cb = np.zeros_like(V)
     for k in range(4):
         i = BI[:, k]; w = BW[:, k:k+1]
@@ -77,6 +93,12 @@ def shells(rot, root_pos=(0, 0, 0), age=None, grav=(0, -1, 0), floor=None, nsh=N
         cb += w * np.einsum('nij,nj->ni', R[i], CB)
     if os.environ.get('AF_ARC', '1') != '0':
         p = hinge_arc(p, V, BI, BW, A, b, T)
+    if rig is not None:
+        # 0.14.46 감을 때 움직인 눈꺼풀 살은 머리 뼈 쪽으로 (eyelids.lid_rigid — 앱 DogSkin.compute 와 같은 셈)
+        li, wr = rig; hd = IDX['head']
+        ph = V[li] @ A[hd].T + b[hd]; nh = N[li] @ R[hd].T
+        p[li] = p[li] + wr[:, None] * (ph - p[li])
+        n[li] = n[li] + wr[:, None] * (nh - n[li])
     n /= np.linalg.norm(n, axis=1, keepdims=True)
     d = n + cb; d /= np.linalg.norm(d, axis=1, keepdims=True)
     g = growth(age)['g'] if age is not None else 1.0
@@ -120,6 +142,8 @@ def mouth_parts(m, R, T, S):
 
 
 def export(name, rot, root_pos=(0, 0, 0), age=None, extra=None):
+    global LIDV
+    if extra and 'lid' in extra: LIDV = float(extra['lid'])
     sh, n, (R, T, S), g = shells(rot, root_pos, age, floor=0.0)
     hd = IDX['head']
     sc = S[hd]
@@ -127,7 +151,8 @@ def export(name, rot, root_pos=(0, 0, 0), age=None, extra=None):
     NS = tuple(C['NOSE']) if 'NOSE' in C.files else NOSE
     def hp(q): return (T[hd] + R[hd] @ ((np.array(q) - REST[hd]) * sc)).tolist()
     d = {"nsh": len(sh), "nv": sh.shape[1], "g": g, "eyeR": (float(C['EYER']) if 'EYER' in C.files else (.0102 if LOOK == "cocker" else EYE_R)) * sc[0],
-         "eyes": [hp(EY), hp((-EY[0], EY[1], EY[2]))], "nose": hp(NS), "noseS": float(sc[0]), "joints": T.tolist()}
+         "eyes": [hp(EY), hp((-EY[0], EY[1], EY[2]))], "nose": hp(NS), "noseS": float(sc[0]), "joints": T.tolist(),
+         "eyeSc": (np.asarray(sc) / sc[0]).tolist(), "headR": np.asarray(R[hd]).tolist()}      # 0.14.46 앱처럼 눈도 머리 뼈 크기(가로·세로·앞뒤 따로)와 돌림을 따름
     if CAT:
         d["cat"] = 1; d["zones"] = np.bincount(C['TZ'], minlength=5).tolist()
         d["age"] = age; d["dark"] = float(np.interp(age if age is not None else 400, [0, 90, 365], [1, .5, 0]))
@@ -151,7 +176,7 @@ def export(name, rot, root_pos=(0, 0, 0), age=None, extra=None):
         raw = open(os.path.join(md, mname + '.bin'), 'rb').read(); mm = json.loads(raw[8:8 + int.from_bytes(raw[4:8], 'little')])
         d["mouthParts"] = mouth_parts(mm, R, T, S)
         if "mouthZone" in mm: d["mouthZone"] = mm["mouthZone"]; d["zones"] = mm["zones"]
-        if mm.get("zoneShade"): d["zoneShade"] = mm["zoneShade"]; d["lipRGB"] = mm.get("lipRGB", [.12, .09, .08])     # 0.14.42 입 둘레 구역
+        if mm.get("zoneShade"): d["zoneShade"] = mm["zoneShade"]; d["lipRGB"] = mm.get("lipRGB", [.12, .09, .08]); d["lidRGB"] = mm.get("lidRGB", [.09, .07, .06])     # 0.14.42 입 둘레 구역 · 0.14.46 눈꺼풀 띠
         if mm.get("whiskers"):                                                       # 0.14.42 수염 (머리 뼈 돌림·자리·크기)
             d["whisk"] = {"pad": mm["whiskers"]["pad"], "len": mm["whiskers"]["len"], "rgb": mm["whiskers"].get("rgb", [.95, .94, .90]),
                           "R": R[hd].tolist(), "T": T[hd].tolist(), "S": sc.tolist(), "hr": REST[hd].tolist()}
