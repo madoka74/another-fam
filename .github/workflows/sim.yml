@@ -68,7 +68,7 @@ jobs:
           xcodebuild build-for-testing -project ios/AnotherFamSim.xcodeproj -scheme FamSim -configuration Debug \
             -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/sim.log" 2>&1 || st=$?
           if [ -n "$ONLY" ]; then TESTS="$ONLY"; else
-            TESTS="testScenes testReplays testAgeAndBodyBehaviour testBodyOnGroundAllBreeds testCareAllBreeds testCatLeap testCuesAllBreeds testNurseAllBreeds testPottyAlone testTricksAllBreeds testTimeLapse12h"; fi
+            TESTS="testDrawHold testScenes testReplays testAgeAndBodyBehaviour testBodyOnGroundAllBreeds testCareAllBreeds testCatLeap testCuesAllBreeds testNurseAllBreeds testPottyAlone testTricksAllBreeds testTimeLapse12h"; fi
           for T in $TESTS; do
             [ $st -eq 0 ] || [ -n "$BUILT" ] || break
             BUILT=1
@@ -78,14 +78,18 @@ jobs:
             echo "== $T ($(date -u +%H:%M:%S))" >> "$RUNNER_TEMP/sim.log"
             echo "Test Case 시작 $T $(date -u +%H:%M:%S)"
             t0=0
+            touch "$RUNNER_TEMP/mark"
             xcodebuild test-without-building -project ios/AnotherFamSim.xcodeproj -scheme FamSim -configuration Debug \
               -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO -only-testing:AnotherFamSim/FamSimTests/$T >> "$RUNNER_TEMP/sim.log" 2>&1 || t0=$?
             if [ $t0 -ne 0 ]; then
               st=$t0
               if grep -q "SurfBoard" "$RUNNER_TEMP/sim.log"; then echo "::warning::$T: 시뮬레이터 바탕 프로그램(SurfBoard)이 죽음 — 다음 시험은 새로 켜서 이어 감"; fi
+              # 0.14.47 어느 시스템 프로그램이 어디서 죽었는지 바로 찍음 (앱 이름으로만 찾으면 backboardd·SimMetalHost 가 빠짐)
+              sleep 8
+              find "$HOME/Library/Logs/DiagnosticReports" -newer "$RUNNER_TEMP/mark" -name '*.ips' 2>/dev/null | grep -E "backboardd|SurfBoard|SimMetalHost|AnotherFam" | head -4 | while read -r f; do echo "$T 죽음:"; python3 -I tools/ips_brief.py "$f"; done
             fi
           done
-          grep -E "SIMSEED|SIMDET|SIMSLIDE|SIMRESULT|SIMLINE|SIMPROBE|TIMELAPSE|SIMNURSE|SIMTRICK|SIMCARE|SIMPOTTY|SIMREPLAY|SIMCUE|SIMPLACE|SIMAGE|SIMFETCH|SIMGROUND|SIMLEAP|error:|Test Case|Executed|TEST SUCCEEDED|TEST FAILED" "$RUNNER_TEMP/sim.log" | tail -n 3000 || true
+          grep -E "SIMSEED|SIMDET|SIMSLIDE|SIMRESULT|SIMLINE|SIMPROBE|TIMELAPSE|SIMNURSE|SIMTRICK|SIMCARE|SIMPOTTY|SIMREPLAY|SIMCUE|SIMPLACE|SIMAGE|SIMFETCH|SIMGROUND|SIMLEAP|SIMDRAW|error:|Test Case|Executed|TEST SUCCEEDED|TEST FAILED" "$RUNNER_TEMP/sim.log" | tail -n 3000 || true
           # 0.14.25 이상 장면 (앞 4초·뒤 3초, 다시 돌릴 자리 줄) — 길어서 따로
           grep -E "SIMSCENE" "$RUNNER_TEMP/sim.log" | head -n 6000 || true
           exit $st

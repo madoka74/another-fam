@@ -18,9 +18,7 @@ struct FaceDemoView: View {
             RealityView { content in
                 let root = Entity()
                 content.add(root)
-                FurPaint.load()
-                // 재질을 읽을 때까지 기다림 (최대 10초)
-                for _ in 0..<100 where FurPaint.material == nil { try? await Task.sleep(nanoseconds: 100_000_000) }
+                await FurPaint.warm()                       // 빛깔 그림을 구울 때까지 기다림
                 let rows: [(age: Double, jaw: Float, lid: Float, yaw: Float, pitch: Float, old: Float)]
                 let nm = ScreenDemo.name ?? ""
                 if nm.hasPrefix("lid-") {
@@ -32,7 +30,7 @@ struct FaceDemoView: View {
                 }
                 let rowH: Float = 0.75 / Float(rows.count)
                 let t0 = Date()
-                FaceDemoView.say("FACEDEMO 시작 \(ScreenDemo.name ?? "") 재질 \(FurPaint.material != nil)")
+                FaceDemoView.say("FACEDEMO 시작 \(ScreenDemo.name ?? "") 재질 \(FurPaint.status ?? "없음")")
                 for (ri, r) in rows.enumerated() {
                     for (ci, b) in Breeds.all.prefix(6).enumerated() {
                         guard let d = DogData.of(b), let sk = DogSkin(d), let c = d.clips["stand"] else { continue }

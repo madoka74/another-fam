@@ -46,6 +46,9 @@ jobs:
       - name: 눈꺼풀 검사 (tools/lid_check.py)
         run: |
           "$RUNNER_TEMP/pa/bin/python" tools/lid_check.py
+      # 0.14.47: 시스템 화면 프로그램(backboardd)을 죽이던 재질(셰이더 그래프로 털 가닥 오려 내기)이 다시 들어오면 빌드를 하지 않음
+      - name: 재질 검사 (tools/mat_check.py)
+        run: python3 tools/mat_check.py
   vision:
     needs: spec
     runs-on: macos-26

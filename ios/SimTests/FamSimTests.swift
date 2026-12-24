@@ -36,6 +36,9 @@ final class FamSimTests: XCTestCase {
     /// 던진 수 (fetch 장면)
     static var simThrows = 0
 
+    /// 0.14.47 움직임을 세는 시험은 털 겹을 그리지 않음 (그림을 보지 않음 — 몸 셈은 같음). 그리는 것은 testDrawHold 가 따로 봄
+    override func setUp() async throws { DogSkin.noDraw = true }
+
     /// 시험 가족: 모든 종 하나씩, 젊은 어른(약 280일)
     static func family(now: Double, ages: [Double] = []) -> Family {
         var f = Family()
@@ -160,6 +163,30 @@ final class FamSimTests: XCTestCase {
         w.makeKeyAndVisible()
         for _ in 0..<400 where root.scene == nil { try await Task.sleep(nanoseconds: 50_000_000) }
         XCTAssertNotNil(root.scene, "RealityView 장면에 붙지 않음 (면 찾기·부딪힘이 안 됨)")
+    }
+
+    /// 0.14.47 그리기 버티기: 여섯 종을 털까지 다 그리며 실제 시간으로 90초 — 몸 재질이 시스템 화면 프로그램(backboardd)을 죽이지 않는지.
+    /// 죽으면 이 시험이 끝나지 못해 실패 (샴·벵갈을 셰이더 그래프로 칠하던 398~400 은 10~20초에 죽었음). 5초마다 그린 수도 적음
+    func testDrawHold() async throws {
+        DogSkin.noDraw = false
+        let s = PlaySession()
+        guard s.simBegin(Self.family(now: Date().timeIntervalSince1970), t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+        try await host(s.root)
+        for _ in 0..<150 where FurPaint.status == nil { try await Task.sleep(nanoseconds: 100_000_000) }
+        func say(_ t: String) { FileHandle.standardError.write(Data((t + "\n").utf8)); print(t) }
+        XCTAssertEqual(FurPaint.status, "빛깔 그림 구움", "샴·벵갈 빛깔 그림을 굽지 못함")
+        say("SIMDRAW 시작 재질 \(FurPaint.status ?? "없음")")
+        var frames = 0, worst = 0.0
+        let sub = s.root.scene?.subscribe(to: SceneEvents.Update.self, on: nil) { e in frames += 1; worst = max(worst, e.deltaTime) }
+        let t0 = Date(); var last = 0.0, next = 5.0
+        let hold = Double(ProcessInfo.processInfo.environment["SIM_HOLD"] ?? "") ?? 90      // 메모리가 계속 느는지 볼 땐 길게
+        while last < hold {
+            let t = Date().timeIntervalSince(t0)
+            s.simStep(Float(min(0.1, t - last))); last = t
+            if t >= next { say(String(format: "SIMDRAW %.0f초 그림 %.1f/초 가장 긴 틈 %.0fms", t, Double(frames) / 5, worst * 1000)); frames = 0; worst = 0; next += 5 }
+            try await Task.sleep(nanoseconds: 11_000_000)
+        }
+        sub?.cancel(); say("SIMDRAW 끝까지 삶"); s.simEnd()
     }
 
     func testScenes() async throws {
