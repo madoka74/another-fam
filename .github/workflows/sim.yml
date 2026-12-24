@@ -22,7 +22,7 @@ jobs:
   sim:
     # 빌드가 잘 끝났을 때만 (취소·실패한 빌드 뒤에 돌면 맥만 잡음)
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
-    strategy: { fail-fast: false, matrix: { os: [macos-26, macos-15] } }
+    strategy: { fail-fast: false, matrix: { os: [macos-15] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
