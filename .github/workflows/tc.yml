@@ -42,3 +42,4 @@ jobs:
           cp ios/AnotherFam/Sim.swift ios/Spec/Stubs/*.swift ios/Spec/Sources/FamCore/_app/
           swift test --package-path ios/Spec 2>&1 | tail -60; test ${PIPESTATUS[0]} -eq 0
 # 2
+# 3
