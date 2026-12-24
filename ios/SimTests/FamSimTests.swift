@@ -743,7 +743,7 @@ final class FamSimTests: XCTestCase {
         XCTAssertTrue(fails.isEmpty, "혼자 볼일 시험: " + fails.joined(separator: " / "))
     }
 
-    /// 0.14.47 형선님 12/25 4번 '제 물그릇에서 마셔도 분수 물이 줄어듦': 기기 장면(device-20261225-02) 그대로 — 제 그릇·쿠션·도카 사이에 낀 타샤가 목마름.
+    /// 0.14.48 형선님 12/25 4번 '제 물그릇에서 마셔도 분수 물이 줄어듦': 기기 장면(device-20261225-02) 그대로 — 제 그릇·쿠션·도카 사이에 낀 타샤가 목마름.
     /// 매 화면, 물이 줄어든 그릇마다 그 곁(설 자리 + 17cm)에서 마시는 팸이 있어야 함. 다른 팸도 모두 목마르게 두어 분수·제 그릇을 같이 씀
     func testWaterOnlyFromTouchedBowl() async throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("replays/device-20261225-02-sink.txt")

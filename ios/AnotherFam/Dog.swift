@@ -29,7 +29,7 @@ final class Dog {
     private var stuckN = 0
     private var pathFailAt: Double = -9, pathFailFrom = SIMD2<Float>(0, 0), pathFailTo = SIMD2<Float>(0, 0)
     private var pathShort = false                    // 길이 목표에 못 미쳐 끝남 (목표 자리가 막힘)
-    private var pathOut = false                      // 0.14.47: 막힌 칸에서 빠져나오기만 하는 길 (목표로 가는 길이 아님)
+    private var pathOut = false                      // 0.14.48: 막힌 칸에서 빠져나오기만 하는 길 (목표로 가는 길이 아님)
     private var goalRef = SIMD2<Float>(9e9, 9e9), bestD: Float = 0, bestAt: Double = 0   // 다가가는지 감시
     private var clipName = "", clipSince: Double = 0                                       // 같은 되풀이 동작 감시
     private var turnSince: Double = 0, travelSeen: Double = 0
@@ -58,10 +58,10 @@ final class Dog {
     var perchedAt: SIMD3<Float>? { onPerch?.center }
     private var vy: Float = 0
     private var nextVoice: Double = 0
-    private var mealFail: [String: Double] = [:]  // 0.14.12: 그릇 곁까지 못 간 뒤 스스로 다시 안 가는 때까지 · 0.14.47: 그릇마다 따로 (분수에 못 가면 제 물그릇으로)
+    private var mealFail: [String: Double] = [:]  // 0.14.12: 그릇 곁까지 못 간 뒤 스스로 다시 안 가는 때까지 · 0.14.48: 그릇마다 따로 (분수에 못 가면 제 물그릇으로)
     private func mealOK(_ b: Prop) -> Bool { s.now > (mealFail[b.uid] ?? 0) }
-    private var mealFrom: (b: Prop, fill: Float)?  // 0.14.47 기록: 입을 댄 그릇과 그때 양
-    private var pottyHoldUntil: Double = 0, pottyMiss = 0   // 0.14.47: 패드·화장실이 있는데 길이 막혀 못 갔을 때 참는 때까지·못 간 번 수
+    private var mealFrom: (b: Prop, fill: Float)?  // 0.14.48 기록: 입을 댄 그릇과 그때 양
+    private var pottyHoldUntil: Double = 0, pottyMiss = 0   // 0.14.48: 패드·화장실이 있는데 길이 막혀 못 갔을 때 참는 때까지·못 간 번 수
     private var nextFidget: Double = 0
     private var nextChat: Double = 0                 // 혼잣소리 (가만있을 때도 소리를 냄)
     private var idleFidgetAt: Double = 0
@@ -840,8 +840,8 @@ final class Dog {
             pathShort = !out && (p.last.map { simd_distance($0, t) } ?? 0) > reach + 0.05
         }
         // 이미 지나친 길 점은 건너뜀 (다음 점 쪽으로 넘어섰으면 되돌아가 맴돌지 않게)
-        // 0.14.47: 다음 점까지 곧게 갈 수 있을 때만 — 막힌 칸에 걸쳐 섰으면 첫 점(가장 가까운 빈 칸)으로 먼저 나와야 함
-        if path.count > 1, simd_dot(path[1] - path[0], xz - path[0]) > 0, simd_distance(xz, path[0]) < 0.3, nav.open || nav.clearLine(xz, path[1]) { path.removeFirst() }
+        // 0.14.48: 다음 점까지 곧게 갈 수 있을 때만 — 막힌 칸에 걸쳐 섰으면 첫 점(가장 가까운 빈 칸)으로 먼저 나와야 함
+        if path.count > 1, simd_dot(path[1] - path[0], xz - path[0]) > 0, simd_distance(xz, path[0]) < 0.3, nav.open || nav.clearStart(xz, path[1]) { path.removeFirst() }
         guard let wp = path.first else { return 1 }
         let dv = wp - xz
         let dw = simd_length(dv)
@@ -849,10 +849,10 @@ final class Dog {
             path.removeFirst()
             // 목표 자리가 막혀 있으면(사람 몸·다리 둘레 등) 갈 수 있는 가장 가까운 곳에 닿은 것으로 끝냄 —
             // 0.10.6 까지: 그 자리에서 길을 다시 찾고 또 닿기를 되풀이하며 발만 움직이고 자리는 그대로였음
-            // 0.14.47 (형선님 12/25 4번 '제 물그릇에서 마셔도 분수 물이 줄어듦'): 막힌 칸에서 빠져나오기만 한 길은 도착이 아님 — 목표로 가는 길을 다시 찾음.
+            // 0.14.48 (형선님 12/25 4번 '제 물그릇에서 마셔도 분수 물이 줄어듦'): 막힌 칸에서 빠져나오기만 한 길은 도착이 아님 — 목표로 가는 길을 다시 찾음.
             // 전엔 목표까지 1.4m 안이면 '도착'으로 쳐, 물건·다른 팸 사이에 낀 타샤가 5cm 나온 자리에서 1.2m 떨어진 분수 물을 마셨음
             if path.isEmpty && pathOut { pathOut = false; stopMoving(); stuckN += 1; return stuckN > 4 ? -1 : 0 }
-            if path.isEmpty { stopMoving(); return simd_distance(xz, t) <= reach + 0.12 || (pathShort && simd_distance(xz, t) < 1.4) ? 1 : -1 }
+            if path.isEmpty { stopMoving(); return Feed.arrived(simd_distance(xz, t), reach: reach, short: pathShort) ? 1 : -1 }
             return 0
         }
         // 0.13.66 앞 길 보며 가기: 다음 길 점이 도는 반경 안으로 들어오면 그 너머 점 쪽으로 미리 휘어 듦 (사이가 막히지 않았을 때만).
@@ -4530,7 +4530,7 @@ final class Dog {
             let r = travel(dt, to: stand, reach: 0.05, fast: pet.food < 0.3 ? 1 : 0)
             // 0.14.12: 그릇 곁까지 못 가면 20초 동안은 스스로 다시 그 그릇에 가지 않음 — 전엔 3초 쉬고 곧 다시 가다 막히길 되풀이
             // (0.14.11 로그: 도카 'eat 0→idle 0 8번/60초', 48초). 사람이 부어 주면(foodComing) 그대로 다시 감
-            // 0.14.47: 걷기가 '도착'이라 해도(내 몸·다른 팸 앞에서 멈춤 등) 입이 닿을 거리가 아니면 못 간 것 — 그 그릇만 20초 쉬고 다른 그릇은 바로 감
+            // 0.14.48: 걷기가 '도착'이라 해도(내 몸·다른 팸 앞에서 멈춤 등) 입이 닿을 거리가 아니면 못 간 것 — 그 그릇만 20초 쉬고 다른 그릇은 바로 감
             if r == -1 || (r == 1 && !Feed.reaches(simd_distance(xz, bc), stand: rim)) {
                 if r == 1 { dbg(String(format: "그릇까지 못 미침 %.0fcm", simd_distance(xz, bc) * 100)) }
                 mealFail[b.uid] = s.now + 20; begin(.idle, for: 3); return
@@ -4626,7 +4626,7 @@ final class Dog {
     private var nextChewAt: Double = 0
     /// 그릇 가운데에서 설 자리까지 거리 (정의서 feedStand)
     private func feedRim(_ b: Prop) -> Float { b.placed?.spec.feedStand(petBody) ?? ((b.base == "fountain" ? 0.125 : 0.085) + 0.10 * g) }
-    /// 0.14.47: 먹고 마시는 중에 그릇과 멀어졌으면(그릇을 옮김·몸이 밀림) 그만 먹고 다시 다가감, 손에 들렸으면 그만둠 — 입이 닿은 그릇만 줄어듦
+    /// 0.14.48: 먹고 마시는 중에 그릇과 멀어졌으면(그릇을 옮김·몸이 밀림) 그만 먹고 다시 다가감, 손에 들렸으면 그만둠 — 입이 닿은 그릇만 줄어듦
     private func mealAway(_ b: Prop, _ bc: SIMD2<Float>) -> Bool {
         if b.heldBy == nil && Feed.reaches(simd_distance(xz, bc), stand: feedRim(b)) { return false }
         noteMeal()
@@ -4634,7 +4634,7 @@ final class Dog {
         if b.heldBy != nil { begin(.idle, for: 2) } else { phase = 0; apSpot = nil }
         return true
     }
-    /// 0.14.47 기록 (돌봄·배변 칸): 누가 어느 그릇에서 얼마나 먹고 마셨는지 — 줄어든 그릇이 마신 그릇인지 다음 기록에서 바로 보이게
+    /// 0.14.48 기록 (돌봄·배변 칸): 누가 어느 그릇에서 얼마나 먹고 마셨는지 — 줄어든 그릇이 마신 그릇인지 다음 기록에서 바로 보이게
     private func noteMeal() {
         guard let m = mealFrom else { return }
         mealFrom = nil
@@ -4687,7 +4687,7 @@ final class Dog {
         guard let ok = s.pottySpot(near: q, margin: 0.04, maxR: 0.5) else { return back }
         return SIMD3<Float>(ok.x, back.y, ok.y)
     }
-    /// 0.14.47 (400 기록: 도카·스타가 바닥에 봄): 쓸 수 있는 패드·화장실이 있는데 길이 막혀 못 갔으면 바로 바닥에 보지 않고 참았다가 25초 뒤 다시 —
+    /// 0.14.48 (400 기록: 도카·스타가 바닥에 봄): 쓸 수 있는 패드·화장실이 있는데 길이 막혀 못 갔으면 바로 바닥에 보지 않고 참았다가 25초 뒤 다시 —
     /// 네 번 못 가거나 더 못 참으면(게이지 4% 아래) 바닥. 켠 직후 방을 아직 덜 훑었거나 다른 팸·물건에 잠깐 막힌 때가 많았음.
     /// 전엔 한 번 막히면 그 자리에서 봤음 (고양이는 0.1초 사이에 네 쪽을 다 '못 감'으로 침)
     private func pottyHold(_ why: String) -> Bool {
@@ -4734,7 +4734,7 @@ final class Dog {
         case 1:
             var r = travel(dt, to: spot, reach: target != nil ? 0.05 : 0.09, fast: 1)
             if r == 0 { return }
-            // 0.14.47: '도착'이라 해도 패드 위가 아니면 못 간 것 (전엔 패드 밖에서 패드에 온 줄 알고 봐, 까닭도 안 적힘 — 400 기록 도카)
+            // 0.14.48: '도착'이라 해도 패드 위가 아니면 못 간 것 (전엔 패드 밖에서 패드에 온 줄 알고 봐, 까닭도 안 적힘 — 400 기록 도카)
             if r == 1, let pad = target, simd_distance(SIMD2<Float>(pad.pos.x, pad.pos.z), xz) >= 0.24 { r = -1; travWhy = "못 미침" }
             if target != nil && r != 1 {
                 if pottyHold(travWhy) { return }
@@ -9536,7 +9536,7 @@ extension Dog {
         case 1:
             var r = travel(dt, to: spot, reach: target != nil ? 0.04 : 0.09, fast: pet.potty < 0.1 ? 1 : 0)
             if r == 0 { return }
-            if r == 1 && target != nil && simd_distance(xz, spot) > 0.17 { r = -1; travWhy = "못 미침" }      // 0.14.47: 화장실 앞이 아니면 못 간 것
+            if r == 1 && target != nil && simd_distance(xz, spot) > 0.17 { r = -1; travWhy = "못 미침" }      // 0.14.48: 화장실 앞이 아니면 못 간 것
             // 0.14.36 (시뮬레이션 testPottyAlone: 벵갈이 화장실 앞이 막히자 바닥에 봄): 화장실 쪽을 바꿔 보기를 '지금 선 자리가 볼일 봐도 되는 곳인가'보다
             // 먼저 함. 전엔 이 순서가 반대라, 막힌 앞자리 곁(장난감 상자·화장실 곁 — 볼일 보면 안 되는 곳)에서 길이 끊기면 다른 쪽을 보지 않고
             // 바로 바닥 볼일 자리 고르기(pottyRepick, 화장실을 잊음)로 갔음. 몸이 작은 샴은 끊긴 자리가 물건에서 조금 떨어져 다른 쪽으로 갔고,
@@ -9545,7 +9545,7 @@ extension Dog {
                 litterMiss = "길 \(r) · \(travWhy)"      // 0.14.28: 화장실까지 못 간 까닭 (기록용)
                 // 0.14.29: 이 쪽으로 못 가면 다음 쪽으로 (앞 → 왼쪽 → 오른쪽 → 뒤). 네 쪽 다 못 가면 그때 바닥에
                 if litterSide < 3 {
-                    litterSide += 1; stuckN = 0      // 0.14.47: 앞쪽에서 막힌 수를 다음 쪽에 넘기지 않음
+                    litterSide += 1; stuckN = 0      // 0.14.48: 앞쪽에서 막힌 수를 다음 쪽에 넘기지 않음
                     let e = entry(b); spot = SIMD2<Float>(e.x, e.z)
                     s.noteCare("\(pet.name) · 화장실 앞으로 못 감(\(travWhy)) → \(["앞", "왼쪽", "오른쪽", "뒤"][litterSide])으로")
                     return

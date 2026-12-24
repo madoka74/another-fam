@@ -231,7 +231,7 @@ final class AnomalyWatch {
         if led { tr.trans.removeAll(); tr.clipStarts.removeAll() }
         // 되풀이 ① 같은 일·단계 바뀜
         if key != tr.key {
-            // 0.14.47: 먹기·마시기의 숙임(2) ↔ 고개 들고 씹기(3)는 한 끼 동안 원래 되풀이하는 것 — 이상으로 세지 않음 (타샤·깨몽 'eat 2→eat 3 8번/60초')
+            // 0.14.48: 먹기·마시기의 숙임(2) ↔ 고개 들고 씹기(3)는 한 끼 동안 원래 되풀이하는 것 — 이상으로 세지 않음 (타샤·깨몽 'eat 2→eat 3 8번/60초')
             let chew = (s.act == "eat" || s.act == "drink") && [s.act + ":2", s.act + ":3"].contains(tr.key) && (s.phase == 2 || s.phase == 3)
             if !led && !chew { tr.trans.append((t: t, k: tr.key + "→" + key)) }
             tr.key = key; tr.keySince = t; tr.keyPos = s.pos

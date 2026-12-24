@@ -74,7 +74,7 @@ targets:
       # 시간 흐름·저장 규칙은 비전 앱과 같은 파일을 그대로 씀 (알림 시각을 같은 계산으로 맞추려고)
       - path: AnotherFam/Sim.swift
       - path: AnotherFam/Cloud.swift
-      # 0.14.47 Sim 이 안 켠 동안 마시는 양을 셈 (FamCore Feed — 비전 앱과 같은 파일)
+      # 0.14.48 Sim 이 안 켠 동안 마시는 양을 셈 (FamCore Feed — 비전 앱과 같은 파일)
       - path: Spec/Sources/FamCore/Feed.swift
       # 팸마다 하나씩 놓는 가로 줄 틀 (0.14.22) — 비전 상점과 같은 파일
       - path: AnotherFam/PetStrip.swift

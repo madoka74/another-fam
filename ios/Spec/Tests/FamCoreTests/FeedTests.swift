@@ -2,7 +2,7 @@ import XCTest
 import Foundation
 @testable import FamCore
 
-/// [0.14.47] 형선님 12/25 4번: 마신 그릇의 물만 줄어야 함
+/// [0.14.48] 형선님 12/25 4번: 마신 그릇의 물만 줄어야 함
 final class FeedTests: XCTestCase {
     /// 400 기록 07:30:51 장면 12 — 타샤 몸 (0.44, -2.40), 목표 분수 (-0.78, -2.19): 1.24m 떨어져 마심. 어느 크기에서도 닿지 않는 거리
     func testFarFountainIsNotReached() {
@@ -14,6 +14,15 @@ final class FeedTests: XCTestCase {
                 XCTAssertTrue(Feed.reaches(stand, stand: stand)); XCTAssertTrue(Feed.reaches(stand + 0.05, stand: stand))
             }
         } }
+    }
+
+    /// 정확히 서야 하는 자리는 막힌 길이라도 1m 밖에서 '도착'이 아님, 사람·돌아다니기는 가장 가까운 데면 도착
+    func testArrivedOnlyWhenThere() {
+        for r: Float in [0.02, 0.04, 0.05, 0.08] {
+            XCTAssertFalse(Feed.arrived(1.0, reach: r, short: true)); XCTAssertFalse(Feed.arrived(0.4, reach: r, short: true))
+            XCTAssertTrue(Feed.arrived(0.2, reach: r, short: true)); XCTAssertTrue(Feed.arrived(r + 0.1, reach: r, short: false))
+        }
+        XCTAssertTrue(Feed.arrived(1.0, reach: 0.55, short: true)); XCTAssertFalse(Feed.arrived(1.0, reach: 0.55, short: false))
     }
 
     /// 안 켠 동안: 줄어든 물 = 마신 물 (분수든 제 물그릇이든 같은 비율), 꺼내 두지 않은 그릇은 그대로

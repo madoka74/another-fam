@@ -118,7 +118,7 @@ final class AnomalyTests: XCTestCase {
         XCTAssertEqual(w.counts[.loop], 1, "\(w.summary())")
     }
 
-    /// 0.14.47 한 끼 먹는 동안 숙임 ↔ 씹기는 정상. 다가가다 그만두기(eat 0 ↔ idle)는 그대로 잡음
+    /// 0.14.48 한 끼 먹는 동안 숙임 ↔ 씹기는 정상. 다가가다 그만두기(eat 0 ↔ idle)는 그대로 잡음
     func testEatingIsNotLoop() {
         let w = AnomalyWatch()
         var t = 0.0

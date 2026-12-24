@@ -221,6 +221,18 @@ final class NavGrid {
         return true
     }
 
+    /// 지금 자리 a 에서 b 로 곧게 나설 수 있는지: 전체는 4cm 마다(clearLine), 첫 12cm 는 1cm 마다 — 칸 모서리를 스치는 첫 걸음도 막히므로
+    func clearStart(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Bool {
+        guard clearLine(a, b) else { return false }
+        let d = simd_distance(a, b)
+        guard d > 1e-4 else { return true }
+        for k in 0...12 {
+            let p = a + (b - a) * min(1, Float(k) * 0.01 / d)
+            if !walkable(p.x, p.y) { return false }
+        }
+        return true
+    }
+
     /// 길 (세계 x·z 점들). 못 가면 nil
     /// partial (0.14.3): 목표까지 이어진 길이 없으면 목표에 가장 가까이 갈 수 있는 칸까지의 길 (산책 따라가기만 씀). 그 칸이 지금 칸이면 nil
     func path(from a: SIMD2<Float>, to b: SIMD2<Float>, body useBody: Bool = true, partial: Bool = false) -> [SIMD2<Float>]? {
@@ -311,11 +323,11 @@ final class NavGrid {
         }
         return fromHere(a, s, pts)
     }
-    /// 0.14.47 (400 기록: 은비가 장난감 109cm 앞에서 34초 동안 '막힌 걸음' 되풀이): 길은 가장 가까운 빈 칸(s)에서 시작하는데 그 첫 칸을 빼고 돌려줘,
+    /// 0.14.48 (400 기록: 은비가 장난감 109cm 앞에서 34초 동안 '막힌 걸음' 되풀이): 길은 가장 가까운 빈 칸(s)에서 시작하는데 그 첫 칸을 빼고 돌려줘,
     /// 막힌 칸에 살짝(4mm) 걸쳐 선 팸은 다음 점으로 곧장 가려다 첫 걸음부터 막히고, 다시 찾아도 같은 길이라 끝없이 되풀이했음.
     /// 지금 자리에서 첫 점까지 곧게 못 가면 그 빈 칸을 먼저 디딤
     private func fromHere(_ a: SIMD2<Float>, _ s: Int, _ pts: [SIMD2<Float>]) -> [SIMD2<Float>] {
-        guard let f = pts.first, !clearLine(a, f) else { return pts }
+        guard let f = pts.first, !clearStart(a, f) else { return pts }
         return [center(s)] + pts
     }
 
