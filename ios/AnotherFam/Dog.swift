@@ -2343,7 +2343,7 @@ final class Dog {
     }
 
     /// 머리의 세계 방향 (물고 있는 것이 고개를 따라 움직이게)
-    private var headRotWorld: simd_quatf { entity.orientation(relativeTo: nil) * simd_quatf(skin.R[J.head]) }
+    private var headRotWorld: simd_quatf { entity.orientation(relativeTo: entity.parent) * simd_quatf(skin.R[J.head]) }
 
     private func grab(_ p: Prop) {
         carry = p
@@ -2357,6 +2357,14 @@ final class Dog {
 
     /// 화면 없는 시뮬레이션 (0.14.51): 장난감을 바로 물림 / 어느 길(begin)도 거치지 않고 하는 일만 바꿈 — 문 것을 꼭 내려놓는지
     func simHold(_ p: Prop, posture: String) { grab(p); target = p; act = .toy; phase = 2; shakeIt = false; until = s.now + 90; spot = xz; carryBlend = 1; anim.stop(); anim.setPosture(posture) }
+    /// 화면 찍기 (SceneDemo): 한 자리에 정한 자세로 세워 두고 하는 일을 멈춤
+    func simStand(_ p: SIMD3<Float>, yaw y: Float, posture: String) { simPlace(p, yaw: y, act: "", goal: nil); anim.setPosture(posture) }
+    func simFreeze(hold: Bool, at p: SIMD3<Float>, yaw y: Float, posture: String) {
+        if !hold && act != .idle { begin(.idle, for: 60) }
+        until = s.now + 60; actT = 0; holdSince = s.now; pos = p; yaw = y
+        if hold { spot = xz }
+        if anim.posture != posture { anim.stop(); anim.setPosture(posture) }
+    }
     func simForce(_ a: Act, phase p: Int = 0) { act = a; phase = p; actT = 0; until = s.now + 90 }
     /// 화면 없는 시뮬레이션 (0.14.11): 손으로 안아 올렸다가 그 자리(p)에서 놓은 것과 같게 — 안김 → 떨어짐 → 아래 면에 내려앉음
     func simDrop(at p: SIMD3<Float>) {
@@ -3160,7 +3168,7 @@ final class Dog {
         if let c = carry {
             let hq = headRotWorld
             let fwdH = hq.act(SIMD3<Float>(0, 0, 1)), upH = hq.act(SIMD3<Float>(0, 1, 0))
-            let jq = entity.orientation(relativeTo: nil) * simd_quatf(skin.R[J.jaw])
+            let jq = entity.orientation(relativeTo: entity.parent) * simd_quatf(skin.R[J.jaw])
             let jawDir = jq.act(SIMD3<Float>(0, 0, 1))
             let th = max(0.05, acos(min(1, max(-1, simd_dot(fwdH, jawDir)))))       // 지금 실제로 벌어진 각
             let bis = simd_normalize(fwdH + jawDir)
@@ -3169,7 +3177,7 @@ final class Dog {
             let m = Hold.Mouth(apex: apex, bis: bis, head: hq, th: th, len: Lm, corner: corner, cheek: cheek)
             if holdFlip == nil {
                 // 두 방향(좌우 뒤집힘) 중 물 때 놓여 있던 쪽에 가까운 것으로 — 물면서 돌지 않게
-                let now0 = c.entity.orientation(relativeTo: nil)
+                let now0 = c.entity.orientation(relativeTo: entity.parent)
                 let a = Hold.place(it, it.s0, m, flip: false, floor: pos.y).rot, b = Hold.place(it, it.s0, m, flip: true, floor: pos.y).rot
                 holdFlip = it.long && abs(simd_dot(now0, b)) > abs(simd_dot(now0, a))
                 holdS = it.s0
@@ -3178,9 +3186,14 @@ final class Dog {
             holdS += max(-0.35 * dt, min(0.35 * dt, pl.want - holdS))          // 문 자리 옮기기 (바닥·옆으로 눕기): 초당 35cm
             var at = pl.at
             if carryBlend < 1 { carryBlend = min(1, carryBlend + dt / 0.15); at = carryFrom + (at - carryFrom) * carryBlend }   // 입으로 들어오는 0.15초
-            c.entity.setPosition(at, relativeTo: nil)
-            c.entity.setOrientation(pl.rot, relativeTo: nil)
-            holdGap = [Float(0.5), 0.7, 0.85, 1].map { c.grabDist(apex + bis * (Lm * $0)) }.min() ?? 0
+            c.entity.setPosition(at, relativeTo: entity.parent)
+            c.entity.setOrientation(pl.rot, relativeTo: entity.parent)
+            var gap: Float = 9
+            for k: Float in [0.5, 0.7, 0.85, 1] {
+                let q: SIMD3<Float> = apex + bis * (Lm * k)
+                gap = min(gap, c.shapeDist(q, frame: entity.parent))
+            }
+            holdGap = gap
         }
         _ = now
     }
@@ -3812,8 +3825,10 @@ final class Dog {
         let ageNear: [Stage: Float] = [.social: 0.12, .juvenile: 0.05, .adolescent: -0.05, .adult: 0, .mature: 0.05, .senior: 0.1]
         // 코카(0.13.8 자료): 사람을 좋아하고 관심받기를 무척 좋아함 — 곁에 오려는 마음이 더 큼
         // 0.13.55 종마다 뚜렷하게: 말티즈 = 사람 껌딱지(곁에 오려는 마음 가장 큼), 코카 = 사람도 좋지만 돌아다니고 노는 게 먼저
-        let want = max(0.05, min(0.9, 0.32 + by(breed.romp, 0.04, 0.16) + (ageNear[stage] ?? 0) + 0.5 * (p.love - 0.55) + 0.15 * p.bond
-                                      + min(0.35, awayT / 150) - min(0.45, nearT / 100)))
+        let nearBase: Float = 0.32 + by(breed.romp, 0.04, 0.16) + (ageNear[stage] ?? 0)
+        let nearLove: Float = 0.5 * (p.love - 0.55) + 0.15 * p.bond
+        let nearTime: Float = min(0.35, awayT / 150) - min(0.45, nearT / 100)
+        let want: Float = max(0.05, min(0.9, nearBase + nearLove + nearTime))
         // 내가 움직이면 따라옴 — 알아채는 때를 팸마다 다르게 (0.3~2.8초 뒤부터 4초 동안) (0.13.50: 다 같이 동시에 왔음)
         let noticeAt = 0.3 + 2.5 * nature
         if now - userMovedAt > noticeAt && now - userMovedAt < noticeAt + 4 && dUser > 1.1 && p.energy > 0.2 && Float.random(in: 0...1, using: &Rng.g) < want * (0.4 + 0.4 * p.bond) { begin(.come); return }

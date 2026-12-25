@@ -377,7 +377,10 @@ final class PlaySession {
     private func seatUnder(_ head: SIMD2<Float>, _ hy: Float, _ fy: Float, eye: Float, sitEye: Float) -> Float? {
         let f = SIMD2<Float>(sin(hy), cos(hy)), sd = SIMD2<Float>(f.y, -f.x)
         var best: Float?
-        for q in [head - f * 0.05, head - f * 0.18, head - f * 0.12 + sd * 0.12, head - f * 0.12 - sd * 0.12, head + f * 0.08] {
+        // (자리마다 뒤·옆 거리 — 한 줄에 다 셈하면 느린 맥에서 컴파일러가 시간을 넘김, 0.14.51)
+        let spots: [SIMD2<Float>] = [SIMD2<Float>(-0.05, 0), SIMD2<Float>(-0.18, 0), SIMD2<Float>(-0.12, 0.12), SIMD2<Float>(-0.12, -0.12), SIMD2<Float>(0.08, 0)]
+        for o in spots {
+            let q: SIMD2<Float> = head + f * o.x + sd * o.y
             guard let y = surfaceBelow(SIMD3<Float>(q.x, fy, q.y), from: fy + eye - 0.25, roomOnly: true) else { continue }
             let h = y - fy, up = eye - h
             if h > 0.28 && h < 0.85 && up > sitEye - 0.30 && up < sitEye + 0.20 { best = max(best ?? y, y) }
@@ -1620,7 +1623,10 @@ final class PlaySession {
         var r: Float = 0.04
         while r <= far {
             let n = max(8, Int(2 * Float.pi * r / 0.06))
-            let cands = (0..<n).map { want + SIMD2<Float>(cos(Float($0) / Float(n) * 2 * .pi), sin(Float($0) / Float(n) * 2 * .pi)) * r }
+            let cands: [SIMD2<Float>] = (0..<n).map { (k: Int) -> SIMD2<Float> in
+                let an: Float = Float(k) / Float(n) * 2 * .pi
+                return want + SIMD2<Float>(cos(an), sin(an)) * r
+            }
                 .sorted { simd_distance($0, me) < simd_distance($1, me) }
             if let q = cands.first(where: ok) { return q }
             r += 0.04
