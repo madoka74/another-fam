@@ -2928,7 +2928,7 @@ final class Dog {
         }
         // 고개 높이 맞추기: 먹고 마실 땐 입을 그릇 속 사료·물 높이까지, 물 땐 물건 높이까지 (동작만으론 큰 강아지 입이 그릇 위 10cm 에 떠 있었음)
         var dipY: Float?
-        if (act == .eat || act == .drink) && phase == 2, let b = target { dipY = b.pos.y + b.contentY + 0.006 }
+        if (act == .eat || act == .drink) && phase == 2, let b = target { dipY = b.pos.y + b.contentY + 0.006 + rimLift }
         if let t = pickTarget, pickStarted { dipY = t.pos.y + (t.biteOff > 0 ? 0.008 : 0.004) }
         if act == .tug && phase == 1, let b = tugBite { dipY = b.y }                 // 물고 당길 땐 입을 장난감 높이로 (0.12.7)
         // 0.14.11 먹기 한 규칙: 입이 먹을 것에 닿아야 하는 동작(간식 매트·간식 공 알갱이 …)은 step 이 그 높이를 eatDipY 에 둠 — 그릇·물기와 같은
@@ -4620,17 +4620,17 @@ final class Dog {
             if !anim.settled && anim.busy { return }
             anim.hold(eat ? "eat" : "drink")
             nextChewAt = s.now + Double.random(in: 2.5...5, using: &Rng.g)
-            phase = 2
+            phase = 2; rimLift = 0
             mealFrom = (b, b.fill)
         case 2, 3:
             if mealAway(b, bc) { return }
             tallyUp(eat ? "eat_frames" : "drink_frames")
             if anim.current == (eat ? "eat" : "drink") || anim.current == (eat ? "eat_lift" : "drink_lift") { tallyUp(eat ? "eat_moving" : "drink_moving") }
             // 입을 그릇 가운데(조금 앞쪽) 위로: 몸을 살짝씩 당기거나 물림
-            // 입은 그릇 안 가까운 쪽(가운데에서 2.5cm 앞쪽)으로, 몸은 가슴이 테두리 밖인 거리 안쪽으로는 들어가지 않음
+            // 입은 그릇 안 가까운 쪽(가운데에서 5cm 앞쪽 — 0.14.56: 2.5cm 는 앞가슴을 낮추면 가슴이 테두리에 닿았음)으로, 몸은 가슴이 테두리 밖인 거리 안쪽으로는 들어가지 않음
             let m = mouthWorld
             let toDog = simd_normalize(SIMD2<Float>(pos.x, pos.z) - bc + SIMD2<Float>(1e-4, 0))
-            let want = bc + toDog * (b.base == "fountain" ? 0.07 : 0.025)       // 흐르는 물그릇은 가장자리 물에 (가운데는 꼭지)
+            let want = bc + toDog * (b.base == "fountain" ? 0.07 : 0.05)       // 흐르는 물그릇은 가장자리 물에 (가운데는 꼭지)
             let e = want - SIMD2<Float>(m.x, m.z)
             let el = simd_length(e)
             if el > 0.006 && phase == 2 {
@@ -4639,6 +4639,7 @@ final class Dog {
                 if simd_distance(np, bc) < minD { np = bc + simd_normalize(np - bc + SIMD2<Float>(1e-5, 0)) * minD }
                 pos.x = np.x; pos.z = np.y
             }
+            if phase == 2 { clearRim(b, bc, dt) }
             if phase == 3 {
                 // 고개 들고 씹기 → 다시 그릇으로
                 if !anim.busy { anim.hold(eat ? "eat" : "drink"); phase = 2; nextChewAt = s.now + Double.random(in: 2.5...5.5, using: &Rng.g) }
@@ -4691,6 +4692,20 @@ final class Dog {
     /// 그릇 가운데에서 설 자리까지 거리 (정의서 feedStand)
     private func feedRim(_ b: Prop) -> Float { b.placed?.spec.feedStand(petBody) ?? ((b.base == "fountain" ? 0.125 : 0.085) + 0.10 * g) }
     /// 0.14.48: 먹고 마시는 중에 그릇과 멀어졌으면(그릇을 옮김·몸이 밀림) 그만 먹고 다시 다가감, 손에 들렸으면 그만둠 — 입이 닿은 그릇만 줄어듦
+    /// 0.14.56 그릇 테두리 비켜 들기: 거의 빈 그릇 바닥까지 입을 내리면 머리·가슴이 가까운 쪽 테두리에 묻힘 → 겉면 점이 테두리에 드는 만큼 입 높이를 올림
+    /// (입은 여전히 테두리 안쪽). 모든 종·모든 그릇 한 규칙
+    private var rimLift: Float = 0
+    private func clearRim(_ b: Prop, _ bc: SIMD2<Float>, _ dt: Float) {
+        let r: Float = b.base == "fountain" ? 0.108 : 0.080, top: Float = b.pos.y + (b.base == "fountain" ? 0.060 : 0.046) + 0.002
+        let m = entity.transformMatrix(relativeTo: entity.parent)
+        var need: Float = -0.01
+        anim.D.eachGround(skin.R, skin.T, skin.S) { q in
+            let w = m * SIMD4<Float>(q.x, q.y, q.z, 1)
+            let d = simd_distance(SIMD2<Float>(w.x, w.z), bc) - r
+            if d > -0.014 && d < 0.010 { need = max(need, top - w.y) }
+        }
+        rimLift = max(0, min(0.04, rimLift + max(-0.03, min(0.08, need * 6)) * dt))
+    }
     private func mealAway(_ b: Prop, _ bc: SIMD2<Float>) -> Bool {
         if b.heldBy == nil && Feed.reaches(simd_distance(xz, bc), stand: feedRim(b)) { return false }
         noteMeal()

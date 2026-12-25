@@ -951,6 +951,21 @@ final class DogData: @unchecked Sendable {
         return (pl, tl, hl, hv)
     }
 
+    /// 땅 맞춤 점(몸통·머리·턱 겉면)을 지금 뼈로 옮겨 하나씩 넘김 (몸 기준, 성견 단위) — 그릇 테두리에 닿는지 보는 데 씀 (0.14.56)
+    func eachGround(_ R: [simd_float3x3], _ T: [SIMD3<Float>], _ S: [SIMD3<Float>], _ body: (SIMD3<Float>) -> Void) {
+        for v in ground {
+            var q = SIMD3<Float>(0, 0, 0), sum: Float = 0
+            for k in 0..<4 {
+                let w = bw[v * 4 + k]
+                let b = Int(bi[v * 4 + k])
+                if w <= 0 || b >= T.count { continue }
+                q += w * (T[b] + R[b] * ((pos[v] - restAll[b]) * S[b]))
+                sum += w
+            }
+            if sum > 0.9 { body(q / sum) }
+        }
+    }
+
     func lowest(_ R: [simd_float3x3], _ T: [SIMD3<Float>], _ S: [SIMD3<Float>]) -> Float {
         var lo: Float = 9
         for k in 0..<4 {

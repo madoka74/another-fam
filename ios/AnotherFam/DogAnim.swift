@@ -78,7 +78,7 @@ final class DogAnimator {
     /// 0.14.56 몸 낮추기 (0 = 동작 그대로, 1 = 줍기 동작의 가장 낮은 때만큼): 목·머리만으로는 입이 먹을 것까지 내려가지 못할 때 앞가슴을 낮추고
     /// 목을 앞으로 뻗음. Dog 가 실제 입 높이를 보며 모자란 만큼만 둠
     var crouch: Float = 0
-    static let crouchMax: Float = 1.4
+    static let crouchMax: Float = 1.8
     private lazy var lowPose: Pose? = D.clips["pick_up"].map { D.sample($0, min(0.36, $0.dur * 0.5)) }
     /// 0.14.36 턱을 더 벌리는 양 (라디안, 바라는 값 — 0.1초 남짓에 따라감). Dog 가 무는 물건 두께만큼 둠 (형선님 12/21 7번)
     var jawOpen: Float = 0
