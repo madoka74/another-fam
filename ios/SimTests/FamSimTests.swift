@@ -378,6 +378,37 @@ final class FamSimTests: XCTestCase {
         }
     }
 
+    /// 0.14.52 꺼내 놓는 물건 전부: 코드가 쓰는 크기(half)·무는 굵기가 화면에 그리는 그물과 맞는지 — 이름·갈래로 값을 잘못 고르면(삑삑이 공을 뼈다귀 굵기로)
+    /// 여기서 걸림. 새 물건도 저절로 검사됨
+    func testItemSizes() throws {
+        var bad: [String] = []
+        for id in Catalog.placeable.sorted() {
+            let p = Prop(id), pts = p.simSurface()
+            guard pts.count > 20 else { print("SIMLINE 크기 \(id) 그물 없음"); continue }
+            var lo = pts[0], hi = lo
+            for q in pts { lo = simd_min(lo, q); hi = simd_max(hi, q) }
+            let real = (hi - lo) / 2, used = p.simHalf
+            func mm(_ v: SIMD3<Float>) -> String { "\(Int(v.x * 1000 + 0.5))·\(Int(v.y * 1000 + 0.5))·\(Int(v.z * 1000 + 0.5))" }
+            print("SIMLINE 크기 \(id) 그물 \(mm(real)) 코드 \(mm(used))mm")
+            if p.kind == .toy {
+                for k in 0..<3 where abs(real[k] - used[k]) > max(0.006, 0.15 * real[k]) { bad.append("\(id) 크기 그물 \(mm(real)) 코드 \(mm(used))"); break }
+                // 무는 자리의 굵기
+                let it = p.hold, at = it.at(it.s0)
+                var a: Float = 9, b: Float = -9
+                for q in pts {
+                    let here: Bool
+                    if it.off > 0 { here = abs((q.x * q.x + q.z * q.z).squareRoot() - it.off) < 0.006 }
+                    else if it.long { here = abs(q[it.L] - at.p[it.L]) < 0.006 }
+                    else { here = true }
+                    if here { let y = it.long ? q[it.t] : q.y; a = min(a, y); b = max(b, y) }
+                }
+                print("SIMLINE 굵기 \(id) 그물 \(Int((b - a) * 1000 + 0.5)) 코드 \(Int(at.thick * 1000 + 0.5))mm")
+                if abs((b - a) - at.thick) > 0.004 { bad.append("\(id) 무는 굵기 그물 \(Int((b - a) * 1000 + 0.5)) 코드 \(Int(at.thick * 1000 + 0.5))mm") }
+            }
+        }
+        XCTAssertTrue(bad.isEmpty, "물건 크기 \(bad.joined(separator: " | "))")
+    }
+
     /// 0.14.51 (형선님 12/25 409 '입에 문 것도 아니고 저렇게 앞이야 … 꽤 오래'): 앱이 실제로 그리는 자리로 — 모든 종 × 물 수 있는 장난감 전부 ×
     /// 서기·엎드리기(고양이는 옆으로 눕기도)에서 입에서 떨어진 거리를 화면마다 재고, 하던 일이 어느 길로 바뀌어도 내려놓는지, 끝없이 물고 있지 않는지
     func testHoldAllToys() async throws {
@@ -393,9 +424,6 @@ final class FamSimTests: XCTestCase {
             try await run(1)
             for id in ["blanky", "rope", "rope_ring", "squeak", "squeak_ball", "chewbone", "antler", "ball", "ball_mini", "frisbee"] {
                 let ps = s.dogs.map { s.simAdd(id, at: $0.pos + SIMD3<Float>(0, 0.05, 0), yaw: 0) }
-                // 무는 굵기가 실제 물건과 같은지 (갈래 이름으로 잘못 고르면 공이 입에 파묻히거나 떠 보임) — tools/hold_check.py 의 표와 같은 값
-                let want: [String: Float] = ["blanky": 0.013, "rope": 0.022, "rope_ring": 0.025, "squeak": 0.018, "squeak_ball": 0.062, "chewbone": 0.018, "antler": 0.018, "ball": 0.054, "ball_mini": 0.04, "frisbee": 0.014]
-                if let p = ps.first { let th = p.hold.at(p.hold.s0).thick; n += 1; if abs(th - (want[id] ?? 0)) > 0.004 { bad.append("\(id) 굵기 \(Int(th * 1000))mm") } }
                 let who = zip(s.dogs, ps).filter { $0.0.fitsMouth($0.1) }
                 for (d, p) in zip(s.dogs, ps) where !d.fitsMouth(p) { p.entity.isEnabled = false }
                 for post in ["stand", "down", "side"] {

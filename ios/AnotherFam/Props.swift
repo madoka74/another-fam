@@ -1679,6 +1679,40 @@ final class Prop {
     }()
     private var meshPts: [SIMD3<Float>] = []
 
+    /// 시뮬레이션 검사 (testItemSizes): 코드가 쓰는 반 크기 · 화면에 그리는 그물 삼각형의 점들(물건 좌표, 4mm 마다)
+    var simHalf: SIMD3<Float> { half }
+    func simSurface() -> [SIMD3<Float>] {
+        var out: [SIMD3<Float>] = []
+        func walk(_ e: Entity) {
+            if e.isEnabled, let m = (e as? ModelEntity)?.model?.mesh.contents {
+                let t = e.transformMatrix(relativeTo: entity)
+                for inst in m.instances {
+                    guard let md = m.models[inst.model] else { continue }
+                    let tt: simd_float4x4 = t * inst.transform
+                    for part in md.parts {
+                        let ps: [SIMD3<Float>] = part.positions.elements.map { q in let w = tt * SIMD4<Float>(q.x, q.y, q.z, 1); return SIMD3<Float>(w.x, w.y, w.z) }
+                        guard let ix = part.triangleIndices?.elements else { out += ps; continue }
+                        var k = 0
+                        while k + 2 < ix.count {
+                            let a = ps[Int(ix[k])], b = ps[Int(ix[k + 1])], c = ps[Int(ix[k + 2])]
+                            let far: Float = max(simd_distance(a, b), simd_distance(b, c), simd_distance(c, a))
+                            let n = min(40, max(1, Int(far / 0.004)))
+                            for i in 0...n { for j in 0...(n - i) {
+                                let u = Float(i) / Float(n), v = Float(j) / Float(n)
+                                let ab: SIMD3<Float> = (b - a) * u, ac: SIMD3<Float> = (c - a) * v
+                                out.append(a + ab + ac)
+                            } }
+                            k += 3
+                        }
+                    }
+                }
+            }
+            for c in e.children { walk(c) }
+        }
+        walk(entity)
+        return out
+    }
+
     /// 물건의 대략적인 상자 (절반 크기). 바닥에 놓는 것은 밑면이 원점
     private var half: SIMD3<Float> {
         switch item {
