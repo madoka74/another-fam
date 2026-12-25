@@ -9,6 +9,8 @@ on:
       seeds: { description: '0.14.35 다시 돌리기 씨앗 수 (비우면 무작위 3번)', default: '' }
       replay: { description: '다시 돌리기 파일 이름 조각, 쉼표 (비우면 전부)', default: '' }
       only: { description: '이 시험만 (예: testReplays, 비우면 전부)', default: '' }
+      # 0.14.50: macos-26 을 못 받을 때 손으로 고름 — macos-15(arm64)에도 Xcode 26.3·비전 26.2 시뮬레이터가 있음 (인텔 맥엔 비전 시뮬레이터가 없음)
+      runner: { description: '돌릴 맥', default: macos-26, type: choice, options: [macos-26, macos-15] }
   # 0.14.40 '빌드 먼저' (형선님 12/23 '고친 걸 받기까지 하루이틀'): 커밋마다 바로 돌면 한 판 1시간 반 동안 맥을 잡아 TestFlight 빌드가 맥을 못 받고
   # 15분 기다리다 취소되곤 했음 → TestFlight 빌드(ios.yml)가 끝난 뒤에 돎. 결과·기준 비교는 그대로, 빌드를 막지 않음
   workflow_run:
@@ -22,7 +24,7 @@ jobs:
   sim:
     # 빌드가 잘 끝났을 때만 (취소·실패한 빌드 뒤에 돌면 맥만 잡음)
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
-    runs-on: macos-26
+    runs-on: ${{ github.event.inputs.runner || 'macos-26' }}
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
@@ -36,6 +38,7 @@ jobs:
           import json,sys
           d=json.load(sys.stdin)["devices"]
           for rt,devs in d.items():
+              if "macos-15" in "${{ github.event.inputs.runner }}" and ("xrOS-26" not in rt or "26-1" in rt): continue   # macos-15 엔 옛 비전(2.x)도 있음
               if "xrOS" in rt or "visionOS" in rt:
                   for x in devs:
                       print(x["udid"]); sys.exit()
