@@ -126,6 +126,10 @@ def mouth_parts(m, R, T, S):
     if 'mouthLow' in m:
         out.append((W(jw, m['mouthLow']), np.array(m['mouthLowS']) * S[jw], R[jw], [.48, .21, .23]))
     tP = np.array(m.get('tongue', [0, .2215, .176])); tS = np.array(m.get('tongueS', [.0078, .0028, .014]))
+    if os.environ.get('AF_TONGUE'):      # 혀 내민 값 0~1 (앱 DogSkin.apply 와 같은 셈)
+        tv = float(os.environ['AF_TONGUE']); o = max(0, tv - .4) / .6; tl = tS[2]; ext = max(0, mP[2] + mS[2] + .0016 + tl * .7 - tP[2] - tl) * o; ln = tl * (1 + .35 * o)
+        ft = m['mouthLow'][1] + m['mouthLowS'][1] if 'mouthLow' in m else tP[1]
+        tP = tP + [0, max(0, ft + tS[1] * .3 - tP[1]) * min(1, tv * 2), ext - (ln - tl)]; tS = np.array([tS[0], tS[1], ln])
     out.append((W(jw, tP), tS * S[jw], R[jw], [.92, .50, .55]))
     # 입 안 벽 (DogSkin.apply): 머리 기준 턱 돌림 a 가 0.06 넘을 때
     Rrel = R[hd].T @ R[jw]
