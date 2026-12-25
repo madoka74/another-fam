@@ -367,12 +367,16 @@ def paint_rgb(P, N, tri, young, M, part):
         bw = ss(br, .40, .85) * (1 - ss(pt, .14, .30))
         c = c + (bright - c) * bw[:, None]
         out[s] = c
+    fur = out                                                               # 0.14.59 입 안 분홍을 칠하기 전 털빛
     d = M.closed(P)
     inside = ss(-d, .0005, .0011) * (M.out(P) < .002) * (part != 2)
     out = out + (np.array(DB.MOUTH_RGB) - out) * inside[:, None]
-    lip = DB.lip_line(M, P) * (part != 2)                                   # 0.14.40c 짙은 입술 선 (다문 입 틈의 분홍을 가림)
-    lip = np.maximum(lip, DB.lid_amount(EYE_SP(), P) * (part == 0))          # 0.14.46 눈꺼풀 가장자리 흐린 짙은 띠 (감으면 한 줄, 뜨면 눈 테)
-    return out + (np.array([.10, .07, .055]) - out) * lip[:, None]
+    line = (DB.lip_line(M, P) * (part != 2))[:, None]                       # 0.14.40c 짙은 입술 선 (다문 입 틈의 분홍을 가림)
+    dark = np.array([.10, .07, .055])
+    # 0.14.59 선을 옅게: 분홍 위에 덜 칠하면 분홍이 비치므로, 선 자리는 먼저 본래 털빛으로 다 덮고 그 털빛에서 짙은 빛 쪽으로 LINE_K 만큼만
+    out = out + (fur + (dark - fur) * DB.LINE_K - out) * line
+    lid = DB.lid_amount(EYE_SP(), P) * (part == 0)                           # 0.14.46 눈꺼풀 가장자리 흐린 짙은 띠 (감으면 한 줄, 뜨면 눈 테)
+    return out + (dark - out) * lid[:, None]
 
 
 def fur_texture(size=512, seed=23):
