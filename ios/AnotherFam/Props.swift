@@ -1660,19 +1660,16 @@ final class Prop {
 
     /// 0.14.36 입에 물었을 때 위아래 이 사이에 드는 두께 (m) — 턱을 이만큼 벌림 (형선님 12/21 7번: 물건 크기만큼 입을 벌려 묾).
     /// 물 때 물건은 긴 쪽을 고개 좌우로 무니(biteTurn) 세로 두께, 인형처럼 그물이 있는 것은 실제 모양에서 잼(hold), 원반은 가장자리 테 두께
+    /// 0.14.52: 물건 이름(item)으로 — 전엔 갈래(base)로 봐, 삑삑이 공(지름 6cm)을 삑삑이 뼈다귀 자루(1.8cm)로 알고 거의 다문 입에 공이 파묻혔고
+    /// 작은 고무공은 테니스공 굵기로 벌렸음 (앱 시뮬레이션 testHoldAllToys 가 찾음). 자루가 매듭·마디보다 가는 것만 적고 나머지는 실제 크기
     var biteThick: Float {
-        if item == "frisbee" { return 0.014 }
-        switch base {
-        case "ball": return 0.054
-        case "ball_mini": return 0.04
-        case "squeak_ball": return 0.062
-        case "rope_ring": return 0.025
-        // 0.14.49 길쭉한 것은 가운데 자루를 묾 — 양 끝 매듭·마디 굵기가 아니라 자루 굵기만큼 벌림 (생김새의 자루 반지름 11mm · 9mm)
+        switch item {
         case "rope": return 0.022
         case "squeak", "chewbone", "antler": return 0.018
         default: return max(0.008, min(0.07, 2 * half.y))
         }
     }
+
 
     /// 0.14.51 물었을 때의 자리를 정하는 값 (FamCore Hold) — 그물이 있는 것(인형)은 실제 점에서, 나머지는 크기·자루 굵기에서
     private(set) lazy var hold: Hold.Item = {
