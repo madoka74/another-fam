@@ -2343,7 +2343,7 @@ final class Dog {
     }
 
     /// 머리의 세계 방향 (물고 있는 것이 고개를 따라 움직이게)
-    private var headRotWorld: simd_quatf { entity.orientation(relativeTo: nil) * simd_quatf(skin.R[J.head]) }
+    private var headRotWorld: simd_quatf { entity.orientation(relativeTo: entity.parent) * simd_quatf(skin.R[J.head]) }
 
     private func grab(_ p: Prop) {
         carry = p
@@ -2357,6 +2357,14 @@ final class Dog {
 
     /// 화면 없는 시뮬레이션 (0.14.51): 장난감을 바로 물림 / 어느 길(begin)도 거치지 않고 하는 일만 바꿈 — 문 것을 꼭 내려놓는지
     func simHold(_ p: Prop, posture: String) { grab(p); target = p; act = .toy; phase = 2; shakeIt = false; until = s.now + 90; spot = xz; carryBlend = 1; anim.stop(); anim.setPosture(posture) }
+    /// 화면 찍기 (SceneDemo): 한 자리에 정한 자세로 세워 두고 하는 일을 멈춤
+    func simStand(_ p: SIMD3<Float>, yaw y: Float, posture: String) { simPlace(p, yaw: y, act: "", goal: nil); anim.setPosture(posture) }
+    func simFreeze(hold: Bool, at p: SIMD3<Float>, yaw y: Float, posture: String) {
+        if !hold && act != .idle { begin(.idle, for: 60) }
+        until = s.now + 60; actT = 0; holdSince = s.now; pos = p; yaw = y
+        if hold { spot = xz }
+        if anim.posture != posture { anim.stop(); anim.setPosture(posture) }
+    }
     func simForce(_ a: Act, phase p: Int = 0) { act = a; phase = p; actT = 0; until = s.now + 90 }
     /// 화면 없는 시뮬레이션 (0.14.11): 손으로 안아 올렸다가 그 자리(p)에서 놓은 것과 같게 — 안김 → 떨어짐 → 아래 면에 내려앉음
     func simDrop(at p: SIMD3<Float>) {
@@ -3160,7 +3168,7 @@ final class Dog {
         if let c = carry {
             let hq = headRotWorld
             let fwdH = hq.act(SIMD3<Float>(0, 0, 1)), upH = hq.act(SIMD3<Float>(0, 1, 0))
-            let jq = entity.orientation(relativeTo: nil) * simd_quatf(skin.R[J.jaw])
+            let jq = entity.orientation(relativeTo: entity.parent) * simd_quatf(skin.R[J.jaw])
             let jawDir = jq.act(SIMD3<Float>(0, 0, 1))
             let th = max(0.05, acos(min(1, max(-1, simd_dot(fwdH, jawDir)))))       // 지금 실제로 벌어진 각
             let bis = simd_normalize(fwdH + jawDir)
@@ -3169,7 +3177,7 @@ final class Dog {
             let m = Hold.Mouth(apex: apex, bis: bis, head: hq, th: th, len: Lm, corner: corner, cheek: cheek)
             if holdFlip == nil {
                 // 두 방향(좌우 뒤집힘) 중 물 때 놓여 있던 쪽에 가까운 것으로 — 물면서 돌지 않게
-                let now0 = c.entity.orientation(relativeTo: nil)
+                let now0 = c.entity.orientation(relativeTo: entity.parent)
                 let a = Hold.place(it, it.s0, m, flip: false, floor: pos.y).rot, b = Hold.place(it, it.s0, m, flip: true, floor: pos.y).rot
                 holdFlip = it.long && abs(simd_dot(now0, b)) > abs(simd_dot(now0, a))
                 holdS = it.s0
@@ -3178,9 +3186,9 @@ final class Dog {
             holdS += max(-0.35 * dt, min(0.35 * dt, pl.want - holdS))          // 문 자리 옮기기 (바닥·옆으로 눕기): 초당 35cm
             var at = pl.at
             if carryBlend < 1 { carryBlend = min(1, carryBlend + dt / 0.15); at = carryFrom + (at - carryFrom) * carryBlend }   // 입으로 들어오는 0.15초
-            c.entity.setPosition(at, relativeTo: nil)
-            c.entity.setOrientation(pl.rot, relativeTo: nil)
-            holdGap = [Float(0.5), 0.7, 0.85, 1].map { c.grabDist(apex + bis * (Lm * $0)) }.min() ?? 0
+            c.entity.setPosition(at, relativeTo: entity.parent)
+            c.entity.setOrientation(pl.rot, relativeTo: entity.parent)
+            holdGap = [Float(0.5), 0.7, 0.85, 1].map { c.shapeDist(apex + bis * (Lm * $0), frame: entity.parent) }.min() ?? 0
         }
         _ = now
     }

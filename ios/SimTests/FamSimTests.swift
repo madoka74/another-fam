@@ -386,6 +386,7 @@ final class FamSimTests: XCTestCase {
             let s = PlaySession()
             guard s.simBegin(Self.family(now: Date().timeIntervalSince1970, ages: [age]), t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
             try await host(s.root)
+            func nm(_ d: Dog) -> String { s.fam.pet(d.pid)?.name ?? d.pid }
             func run(_ sec: Double, _ each: () -> Void = {}) async throws {
                 for k in 0..<Int(sec * 60) { s.simStep(1.0 / 60); each(); if k % 20 == 0 { try await Task.sleep(nanoseconds: 1_000_000) } }
             }
@@ -400,13 +401,13 @@ final class FamSimTests: XCTestCase {
                     try await run(1.2)                                   // 자세가 자리 잡음
                     var worst: [Float] = ds.map { _ in 0 }
                     try await run(0.8) { for (i, e) in ds.enumerated() { worst[i] = max(worst[i], e.0.mouthItem?.gap ?? 1) } }
-                    for (i, e) in ds.enumerated() { n += 1; if worst[i] > 0.012 { bad.append("\(e.0.pet.name) \(Int(age))일 \(id) \(post) 입에서 \(Int(worst[i] * 1000))mm") } }
+                    for (i, e) in ds.enumerated() { n += 1; if worst[i] > 0.012 { bad.append("\(nm(e.0)) \(Int(age))일 \(id) \(post) 입에서 \(Int(worst[i] * 1000))mm") } }
                 }
                 // 끊김: 하는 일을 바로 바꿈 → 0.7초 안에 내려놓아야
                 for a: Dog.Act in [.idle, .wander, .petted, .scratch] {
                     for (d, p) in who { d.simHold(p, posture: "stand"); d.simForce(a) }
                     try await run(0.7)
-                    for (d, p) in who { n += 1; if d.mouthItem != nil || p.inMouth { bad.append("\(d.pet.name) \(id) \(a) 로 바뀌어도 물고 있음") } }
+                    for (d, p) in who { n += 1; if d.mouthItem != nil || p.inMouth { bad.append("\(nm(d)) \(id) \(a) 로 바뀌어도 물고 있음") } }
                 }
                 for p in ps { p.entity.isEnabled = false }
             }
@@ -415,7 +416,7 @@ final class FamSimTests: XCTestCase {
             if let d = s.dogs.first(where: { $0.fitsMouth(p) }) {
                 d.simHold(p, posture: "stand"); var most = 0.0
                 try await run(Hold.maxSec + 5) { most = max(most, d.mouthItem?.sec ?? 0); if d.mouthItem != nil { d.simForce(.toy, phase: 4) } }
-                if most > Hold.maxSec + 1 { bad.append("\(d.pet.name) \(Int(most))초 물고 있음") }
+                if most > Hold.maxSec + 1 { bad.append("\(nm(d)) \(Int(most))초 물고 있음") }
             }
             s.simEnd()
         }
