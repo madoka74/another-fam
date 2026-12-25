@@ -207,4 +207,4 @@ def fix(look, src=None, write=True):
 
 
 if __name__ == '__main__':
-    for lk in (sys.argv[1:] or famload.LOOKS): fix(lk)
+    for lk in (sys.argv[1:] or ('cocker', 'dachshund', 'siamese')): fix(lk)          # 페르시안·벵갈·말티즈는 mouth_patch.py
