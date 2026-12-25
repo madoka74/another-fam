@@ -2976,7 +2976,10 @@ final class Dog {
             let bottom = abs(slope) < 0.03 || (anim.dip > 0.89 && slope < 0) || (anim.dip < dipMin + 0.01 && slope > 0)
             if !can { anim.crouch *= max(0, 1 - 5 * dt) }
             else if e < 0 || bottom { anim.crouch = max(0, min(DogAnimator.crouchMax, anim.crouch + max(-1.2, min(1.2, e * 20)) * dt)) }
-            if can, act == .eat || act == .drink, phase == 2, anim.crouch < crouchMin { anim.crouch = min(crouchMin, anim.crouch + 1.2 * dt) }
+            if can, act == .eat || act == .drink, phase == 2 {
+                if anim.crouch < crouchMin { anim.crouch = min(crouchMin, anim.crouch + 1.2 * dt) }
+                anim.crouch = min(anim.crouch, crouchCap)
+            }
             lowering = can && e > 0.008 && anim.crouch < DogAnimator.crouchMax - 0.01
             if lowering { dipLowest = false }
         } else { anim.dip *= max(0, 1 - 5 * dt); anim.crouch *= max(0, 1 - 5 * dt); dipLowest = false; lowering = false }
@@ -4630,7 +4633,7 @@ final class Dog {
             if !anim.settled && anim.busy { return }
             anim.hold(eat ? "eat" : "drink")
             nextChewAt = s.now + Double.random(in: 2.5...5, using: &Rng.g)
-            phase = 2; rimLift = 0; bowlDeep = 0; crouchMin = 0
+            phase = 2; rimLift = 0; bowlDeep = 0; crouchMin = 0; crouchCap = DogAnimator.crouchMax
             mealFrom = (b, b.fill)
         case 2, 3:
             if mealAway(b, bc) { return }
@@ -4715,7 +4718,7 @@ final class Dog {
     /// 턱이든 입 높이만 올려, 가슴이 낮은 닥스는 입을 아무리 들어도 가슴이 그대로라 4cm 까지 헛올라갔음(120일 물 4.5cm 뜸). 이제 실제 벽(안쪽 비탈 ~ 바깥 면)으로 보고
     ///  · 가슴·몸통이 닿으면 몸을 물리고(돌려주는 값 −) · 턱·머리가 닿으면 입을 더 안쪽으로 뻗고(bowlDeep) · 앞발 때문에 더 못 다가가면 가슴을 낮추며 앞으로 뻗고
     /// (crouchMin) · 그래도 닿을 때만 입 높이를 올림(rimLift)
-    private var rimLift: Float = 0, bowlDeep: Float = 0, crouchMin: Float = 0
+    private var rimLift: Float = 0, bowlDeep: Float = 0, crouchMin: Float = 0, crouchCap: Float = DogAnimator.crouchMax
     private func clearBowl(_ b: Prop, _ bc: SIMD2<Float>, _ room: Float, _ dt: Float) -> Float {
         let w = Dog.bowlWall(b)
         let m = entity.transformMatrix(relativeTo: entity.parent)
@@ -4735,6 +4738,8 @@ final class Dog {
         let stuck = bowlDeep > deepMax - 0.001 || min(slack, room) < 0.002
         let gap = lipY - (b.pos.y + b.contentY)
         crouchMin = max(0, min(0.6, crouchMin + (touch && stuck && gap > 0.001 ? 0.6 : gap < -0.003 ? -0.6 : -0.05) * dt))
+        // 가슴도 턱도 닿으면(더 낮추면 가슴이 앞으로 나와 몸이 밀려나고 입이 다시 벽에 걸려 들었다 내렸다 함) 낮춤을 조금 줄여 거기서 멈춤
+        crouchCap = touch && slack < 0.001 ? max(1.1, min(crouchCap, anim.crouch) - 0.3 * dt) : min(DogAnimator.crouchMax, crouchCap + 0.03 * dt)
         let up: Float = need < 0 || (stuck && (crouchMin > 0.59 || gap < 0.001 || !touch)) ? need : 0
         rimLift = max(0, min(0.06, rimLift + max(-0.03, min(0.08, up * 6)) * dt))
         return slack

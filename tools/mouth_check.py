@@ -12,6 +12,7 @@ PLACES = {"매트 간식·발 바닥": ("sniff_ground", .035), "매트 간식·�
           "밥그릇 가득": ("eat", .048), "밥그릇 조금": ("eat", .020), "물그릇 조금": ("drink", .020), "줍기": ("pick_up", .012)}
 # 그릇 (바깥 반지름, 테두리 높이, 입이 가운데에서 물러난 만큼, 앞발이 닿지 않는 가장 가까운 자리, 안쪽 벽 반지름 — Prop.bowlR)
 BOWL = (.080, .046, .05, .075, lambda y: .060 + np.clip((y - .008) / .036, 0, 1) * .017)
+CAP = 1.1                                                  # 가슴도 턱도 벽에 닿을 때 낮춤을 줄이는 아래 한도
 REACH = .6                                                 # 그릇 벽에 걸릴 때 앞으로 뻗느라 더 낮추는 한도
 DIP0 = -.8                                                 # 고개를 드는 한도 (그릇 벽에 턱이 닿을 때, 먹고 마실 때만 — 다른 일은 앱에서 -.25)
 EDGE = .003
@@ -71,7 +72,7 @@ def mix(q, lo, u):
 
 def feed(B, age, clip, y, secs=4., after=False, keep=None, rim=None, lag=0, bouts=False):
     """after = 0.14.56 (실제 입술 높이로 재고, 모자라면 몸을 낮춤). → 마지막 1초 동안의 (점 높이, 입술 높이, 살 높이, 숙임, 더 못 내려감, 목 든 각) 표"""
-    rig, I = B.rig, B.I; g = gsize(B.look, age, rig.growth(age)["g"]); c = B.A[clip]; dip = u = up_ = 0.; y0 = y; cz = None; umin = 0.; dmin = DIP0 if rim and after else -.25; hist = []; out = []; lo_q, lo_p = low_pose(B); at = None
+    rig, I = B.rig, B.I; g = gsize(B.look, age, rig.growth(age)["g"]); c = B.A[clip]; dip = u = up_ = 0.; y0 = y; cz = None; umin = 0.; ucap = CROUCH; dmin = DIP0 if rim and after else -.25; hist = []; out = []; lo_q, lo_p = low_pose(B); at = None
     pf, ph = np.asarray(rig.PAW_FRONT, float), np.asarray(rig.PAW_HIND, float); nk, hd, jw = I["neck"], I["head"], I["jaw"]
     for n in range(int(secs * 60)):
         lifting = bouts and n % 326 >= 220                     # 3.7초 먹고 고개 들어 씹기(eat_lift 1.8초)를 되풀이
@@ -105,6 +106,8 @@ def feed(B, age, clip, y, secs=4., after=False, keep=None, rim=None, lag=0, bout
             stuck = deep > .029 or slack < .002
             # 몸이 더 못 다가가는데 턱이 가까운 벽에 닿으면 가슴을 낮추며 앞으로 뻗음 (낮춤 1 에 입이 2.7cm 앞으로)
             umin = float(np.clip(umin + (.6 if hh.any() and stuck and my - y0 > .001 else -.6 if my - y0 < -.003 else -.05) / 60, 0, REACH))
+            # 가슴도 턱도 닿으면(더 낮추면 가슴이 앞으로 나와 몸이 밀려나고 입이 다시 벽에 걸림 → 들었다 내렸다) 낮춤을 조금 줄여 멈춤
+            ucap = max(CAP, min(ucap, u) - .3 / 60) if hh.any() and slack < .001 else min(CROUCH, ucap + .03 / 60)
             up_ = float(np.clip(up_ + np.clip((need if (stuck and (umin > REACH - .01 or my - y0 < .001 or not hh.any())) or need < 0 else 0) * 6, -.03, .08) / 60, 0, .06)); y = y0 + up_
         dn = np.cross(R[nk][:, 0], jl - T[nk]); dh = np.cross(R[hd][:, 0], jl - T[hd]); sl = (dn * .55 + dh * .45)[1]; real = my
         if lag:                                        # 몸 그물(skin)이 늦게 오는 것 (시뮬레이션 0.3초 = 18장)
@@ -116,7 +119,7 @@ def feed(B, age, clip, y, secs=4., after=False, keep=None, rim=None, lag=0, bout
         if after:
             e = my - y - .004
             if e < 0 or abs(sl) < .03 or (dip > .89 and sl < 0) or (dip < dmin + .01 and sl > 0): u = float(np.clip(u + np.clip(e * 20, -1.2, 1.2) / 60, 0, CROUCH))
-            u = max(u, umin)
+            u = min(max(u, umin), ucap)
             if at is None and my < y + .025: at = n / 60
             if u < CROUCH - .01 and e > .008: low = False
         if keep is not None and n >= (secs - 1) * 60: keep.append((q, p, want, cz))
