@@ -22,7 +22,7 @@ jobs:
   sim:
     # 빌드가 잘 끝났을 때만 (취소·실패한 빌드 뒤에 돌면 맥만 잡음)
     if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
-    strategy: { fail-fast: false, matrix: { include: [ { os: macos-15, what: mem } ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { os: macos-26, what: mem } ] } }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 170
     steps:
@@ -37,7 +37,7 @@ jobs:
           import json,sys
           d=json.load(sys.stdin)["devices"]
           for rt,devs in d.items():
-              if "xrOS-26" in rt and "26-1" not in rt:
+              if "xrOS-26" in rt:
                   for x in devs:
                       print(x["udid"]); sys.exit()
           ')

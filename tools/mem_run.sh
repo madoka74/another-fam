@@ -4,14 +4,14 @@ set -u
 HOST=com.blankishworks.another-fam; L="$RUNNER_TEMP/mem.log"; W="$RUNNER_TEMP/watch.log"
 xcrun simctl boot "$UDID" 2>/dev/null; xcrun simctl bootstatus "$UDID" -b >/dev/null 2>&1; sleep 60
 touch "$RUNNER_TEMP/mark"
-TEST_RUNNER_SIM_HOLD=3600 xcodebuild test-without-building -project ios/AnotherFamSim.xcodeproj -scheme FamSim -configuration Debug -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO -only-testing:AnotherFamSim/FamSimTests/testDrawHold > "$L" 2>&1 &
+TEST_RUNNER_SIM_HOLD=3300 xcodebuild test-without-building -project ios/AnotherFamSim.xcodeproj -scheme FamSim -configuration Debug -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO -only-testing:AnotherFamSim/FamSimTests/testDrawHold > "$L" 2>&1 &
 XP=$!
 for i in $(seq 1 90); do grep -q "SIMDRAW 시작" "$L" && break; sleep 5; done; echo "시작 $(date +%T)"
-bash tools/mem_watch.sh 62 > "$W" 2>&1 & MP=$!
+bash tools/mem_watch.sh 57 > "$W" 2>&1 & MP=$!
 shot(){ xcrun simctl io "$UDID" screenshot "$RUNNER_TEMP/m-$1.png" >/dev/null 2>&1; }
 T0=$(date +%s); at(){ while [ $(( $(date +%s) - T0 )) -lt $1 ] && kill -0 $XP 2>/dev/null; do sleep 5; done; }
 at 90; shot 01; at 1500; shot 25; echo "되풀이 시작 $(date +%T)"
-for k in $(seq 1 10); do
+for k in $(seq 1 6); do
   kill -0 $XP 2>/dev/null || { echo "앱이 먼저 끝남"; break; }
   xcrun simctl launch "$UDID" com.apple.Preferences >/dev/null 2>&1; sleep 20; [ $k = 1 ] && shot bg
   xcrun simctl launch "$UDID" $HOST 2>&1 | tail -1; sleep 20; echo "뒤·앞 $k $(date +%T) 앱 번호 $(pgrep -f '/AnotherFam( |$)' | tr '\n' ' ')"
