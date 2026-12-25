@@ -1508,6 +1508,7 @@ final class Prop {
             for i in 0..<24 { parts.append(f(q + i * 4)) }
         }
         guard !idx.isEmpty, parts.count == 24 else { return }
+        meshPts = pos.map { $0 + holder.position }
         var md = MeshDescriptor(name: "blankyToy")
         md.positions = MeshBuffers.Positions(pos)
         md.normals = MeshBuffers.Normals(nrm)
@@ -1658,7 +1659,7 @@ final class Prop {
     var pos: SIMD3<Float> { entity.position(relativeTo: nil) }
 
     /// 0.14.36 입에 물었을 때 위아래 이 사이에 드는 두께 (m) — 턱을 이만큼 벌림 (형선님 12/21 7번: 물건 크기만큼 입을 벌려 묾).
-    /// 물 때 물건은 긴 쪽을 고개 좌우로 무니(biteTurn) 세로 두께, 인형은 옆으로 늘어뜨려(rz 90°) 가로 두께, 원반은 가장자리 테 두께
+    /// 물 때 물건은 긴 쪽을 고개 좌우로 무니(biteTurn) 세로 두께, 인형처럼 그물이 있는 것은 실제 모양에서 잼(hold), 원반은 가장자리 테 두께
     var biteThick: Float {
         if item == "frisbee" { return 0.014 }
         switch base {
@@ -1666,7 +1667,6 @@ final class Prop {
         case "ball_mini": return 0.04
         case "squeak_ball": return 0.062
         case "rope_ring": return 0.025
-        case "blanky": return 2 * half.x
         // 0.14.49 길쭉한 것은 가운데 자루를 묾 — 양 끝 매듭·마디 굵기가 아니라 자루 굵기만큼 벌림 (생김새의 자루 반지름 11mm · 9mm)
         case "rope": return 0.022
         case "squeak", "chewbone", "antler": return 0.018
@@ -1674,24 +1674,13 @@ final class Prop {
         }
     }
 
-    /// 0.14.49 한쪽으로 길쭉한지 (가장 긴 축이 둘째 축의 1.5배 넘음) — 문 채 어느 쪽으로 놓을지가 보이는 물건 (뼈다귀·로프·삑삑이·인형)
-    var biteLong: Bool {
-        if biteOff > 0 { return false }
-        let h = half, m = simd_reduce_max(h)
-        return m > 1.5 * (h.x + h.y + h.z - m - simd_reduce_min(h))
-    }
-    /// 길쭉하지도 둥글지도 않은 납작한 것의 앞뒤 반 크기 (물 때 뒤 가장자리를 입꼬리에) — 아니면 0
-    var biteFlat: Float {
+    /// 0.14.51 물었을 때의 자리를 정하는 값 (FamCore Hold) — 그물이 있는 것(인형)은 실제 점에서, 나머지는 크기·자루 굵기에서
+    private(set) lazy var hold: Hold.Item = {
+        if !meshPts.isEmpty { return Hold.Item(points: meshPts) }
         let h = half
-        return !biteLong && biteOff == 0 && h.y < 0.5 * min(h.x, h.z) ? min(h.x, h.z) : 0
-    }
-    /// 문 채 고개 기준으로 물건을 돌리는 각 — 물건에서 가장 긴 축이 고개 좌우(x)로 가게. 물건마다 적지 않고 크기(half)에서
-    var biteTurn: simd_quatf {
-        let h = half
-        if h.y > h.x && h.y >= h.z { return simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(0, 0, 1)) }
-        if h.z > h.x { return simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(0, 1, 0)) }
-        return simd_quatf(angle: 0, axis: SIMD3<Float>(0, 1, 0))
-    }
+        return Hold.Item(half: h, center: halfV == h ? centerV : .zero, thick: biteThick, off: biteOff)
+    }()
+    private var meshPts: [SIMD3<Float>] = []
 
     /// 물건의 대략적인 상자 (절반 크기). 바닥에 놓는 것은 밑면이 원점
     private var half: SIMD3<Float> {

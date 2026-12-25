@@ -369,6 +369,9 @@ def main():
             elif c > b["n"] or m > b["max"] + .3: bad.append(f"{k}: {c}개·{m:.1f} (기준 {b['n']}개·{b['max']})")
         for k in sorted(base):
             if k not in summ: print(f"POSEAUDIT 나아짐 {k}: 기준 {base[k]['n']}개 → 0")
+        # 0.14.51 입에 문 물건: 물 수 있는 장난감 전부가 입에 닿고 얼굴·목을 뚫지 않는지 (tools/hold_check.py) — 반드시 0
+        import hold_check
+        for lk in a.looks.split(","): bad += ["문 물건: " + x for x in hold_check.run(lk)]
         for x in bad: print("POSEAUDIT 늘어남 " + x)
     if (a.fail and n) or bad:
         sys.exit(1)

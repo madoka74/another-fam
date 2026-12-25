@@ -378,6 +378,52 @@ final class FamSimTests: XCTestCase {
         }
     }
 
+    /// 0.14.51 (형선님 12/25 409 '입에 문 것도 아니고 저렇게 앞이야 … 꽤 오래'): 앱이 실제로 그리는 자리로 — 모든 종 × 물 수 있는 장난감 전부 ×
+    /// 서기·엎드리기(고양이는 옆으로 눕기도)에서 입에서 떨어진 거리를 화면마다 재고, 하던 일이 어느 길로 바뀌어도 내려놓는지, 끝없이 물고 있지 않는지
+    func testHoldAllToys() async throws {
+        var bad: [String] = [], n = 0
+        for age in [60.0, 280.0] {
+            let s = PlaySession()
+            guard s.simBegin(Self.family(now: Date().timeIntervalSince1970, ages: [age]), t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+            try await host(s.root)
+            func run(_ sec: Double, _ each: () -> Void = {}) async throws {
+                for k in 0..<Int(sec * 60) { s.simStep(1.0 / 60); each(); if k % 20 == 0 { try await Task.sleep(nanoseconds: 1_000_000) } }
+            }
+            try await run(1)
+            for id in ["blanky", "rope", "rope_ring", "squeak", "squeak_ball", "chewbone", "antler", "ball", "ball_mini", "frisbee"] {
+                let ps = s.dogs.map { s.simAdd(id, at: $0.pos + SIMD3<Float>(0, 0.05, 0), yaw: 0) }
+                let who = zip(s.dogs, ps).filter { $0.0.fitsMouth($0.1) }
+                for (d, p) in zip(s.dogs, ps) where !d.fitsMouth(p) { p.entity.isEnabled = false }
+                for post in ["stand", "down", "side"] {
+                    let ds = who.filter { post != "side" || $0.0.kind == .cat }
+                    for (d, p) in ds { d.simHold(p, posture: post) }
+                    try await run(1.2)                                   // 자세가 자리 잡음
+                    var worst: [Float] = ds.map { _ in 0 }
+                    try await run(0.8) { for (i, e) in ds.enumerated() { worst[i] = max(worst[i], e.0.mouthItem?.gap ?? 1) } }
+                    for (i, e) in ds.enumerated() { n += 1; if worst[i] > 0.012 { bad.append("\(e.0.pet.name) \(Int(age))일 \(id) \(post) 입에서 \(Int(worst[i] * 1000))mm") } }
+                }
+                // 끊김: 하는 일을 바로 바꿈 → 0.7초 안에 내려놓아야
+                for a: Dog.Act in [.idle, .wander, .petted, .scratch] {
+                    for (d, p) in who { d.simHold(p, posture: "stand"); d.simForce(a) }
+                    try await run(0.7)
+                    for (d, p) in who { n += 1; if d.mouthItem != nil || p.inMouth { bad.append("\(d.pet.name) \(id) \(a) 로 바뀌어도 물고 있음") } }
+                }
+                for p in ps { p.entity.isEnabled = false }
+            }
+            // 오래: 놀이가 끝나지 않아도 정한 시간이면 내려놓음
+            let p = s.simAdd("blanky", at: s.dogs[0].pos + SIMD3<Float>(0, 0.05, 0), yaw: 0)
+            if let d = s.dogs.first(where: { $0.fitsMouth(p) }) {
+                d.simHold(p, posture: "stand"); var most = 0.0
+                try await run(Hold.maxSec + 5) { most = max(most, d.mouthItem?.sec ?? 0); if d.mouthItem != nil { d.simForce(.toy, phase: 4) } }
+                if most > Hold.maxSec + 1 { bad.append("\(d.pet.name) \(Int(most))초 물고 있음") }
+            }
+            s.simEnd()
+        }
+        for b in bad.prefix(60) { print("SIMLINE 물기 " + b) }
+        print("SIMRESULT hold n=\(n) bad=\(bad.count)")
+        XCTAssertTrue(bad.isEmpty, "물기 실패 \(bad.count)/\(n): \(bad.prefix(8).joined(separator: " | "))")
+    }
+
     /// 0.14.22 젖병 시험: 모든 종 아기(생후 20일, 배고픔)에게 차례로 제 젖병을 입에 대고 10초 — 분유는 집 보관함에만 있음(사서 받는 곳).
     /// 0.11.0 공용 살림 뒤로 젖병이 분유를 팸 몫에서 꺼내려 해 '젖병을 대도 안 먹음'(형선님, 샴 아기). 배가 차는지, 분유가 집 보관함에서 줄었는지 봄
     func testNurseAllBreeds() async throws {
