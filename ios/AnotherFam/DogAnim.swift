@@ -458,8 +458,9 @@ final class DogAnimator {
         for (k, j) in J.paws.enumerated() {
             let pw = T[j] + R[j] * ((k < 2 ? D.pawFront : D.pawHind) * S[j])
             tips[k] = pw - T[j]
-            let h = pw.y + lift
-            let want: Float = on && h > 0.003 && h < 0.04 ? -(h - 0.001) : 0
+            // 0.14.49 뼈 한 점이 아니라 발에서 가장 낮은 살(발가락 밑·손목 뒤)로 — 떠 있으면 내리고, 바닥 밑이면(몸 비율이 다른 어린 몸) 올림
+            let h = D.footLow(k, R, T, S) + lift
+            let want: Float = on && abs(h) > 0.0015 && abs(h) < 0.04 ? -h : 0
             pawDrop[k] += (want - pawDrop[k]) * min(1, dt * 6)
             offs[k] = SIMD3<Float>(0, pawDrop[k], 0)
         }

@@ -281,12 +281,17 @@ final class DogSkin {
         }
     }
 
-    /// 입 안 살빛 (0.14.40): 입천장·잇몸·입바닥 — 털 없음(모든 겹이 겉면에 겹쳐 같은 빛). 살짝 촉촉하게
+    /// 입 안 살빛 (0.14.40): 입천장·잇몸·입바닥 — 털 없음(맨살 겹만 그림). 살짝 촉촉하게
     static let mouthRGB = SIMD3<Float>(0.80, 0.50, 0.52)
     private static func mouthMat(_ k: Int, clean: Float) -> RealityKit.Material {
         var m = PhysicallyBasedMaterial()
         m.baseColor = .init(tint: color(mouthRGB * (0.92 + 0.08 * min(1, clean * 2))))
         m.roughness = .init(floatLiteral: 0.45)
+        if k > 0 {
+            // 0.14.49 털 겹에서는 그리지 않음: 입술 끝 점은 털이 있어, 겹마다 입 안 살이 얼굴 밖으로 넓은 판처럼 번져 나왔음 (벌린 입 옆 납작한 조각)
+            m.blending = .transparent(opacity: .init(floatLiteral: 0))
+            m.opacityThreshold = 0.5
+        }
         return m
     }
 

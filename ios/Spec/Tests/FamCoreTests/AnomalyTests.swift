@@ -118,6 +118,24 @@ final class AnomalyTests: XCTestCase {
         XCTAssertEqual(w.counts[.loop], 1, "\(w.summary())")
     }
 
+    /// 0.14.48 한 끼 먹는 동안 숙임 ↔ 씹기는 정상. 다가가다 그만두기(eat 0 ↔ idle)는 그대로 잡음
+    func testEatingIsNotLoop() {
+        let w = AnomalyWatch()
+        var t = 0.0
+        for i in 0..<(60 * 60) {
+            let lift = (i / 60) % 4 == 3
+            _ = w.feed([smp("타샤", SIMD3(0, 0, 0), act: "eat", phase: lift ? 3 : 2, clip: lift ? "eat_lift" : "eat")], t: t); t += dt
+        }
+        XCTAssertNil(w.counts[.loop], "\(w.summary())")
+        let w2 = AnomalyWatch()
+        t = 0
+        for i in 0..<(60 * 60) {
+            let go = (i / 90) % 2 == 0
+            _ = w2.feed([smp("쿤스", SIMD3(0, 0, 0), act: go ? "eat" : "idle", phase: 0)], t: t); t += dt
+        }
+        XCTAssertEqual(w2.counts[.loop], 1, "\(w2.summary())")
+    }
+
     /// 0.14.9 캣휠: 휠에 옆으로 서서 발만 움직임 — 제자리 걸음 (휠을 돌리며 달리는 것은 뺌)
     func testWalkInPlace() {
         let w = AnomalyWatch()

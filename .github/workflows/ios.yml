@@ -5,8 +5,13 @@ name: visionOS TestFlight
 on:
   workflow_dispatch:
     inputs:
-      # 0.14.45: GitHub 맥(arm64)이 모자라 자동 검사부터 못 도는 때, 손으로 돌리며 macos-15-intel 을 고르면 검사는 인텔 맥에서 먼저 함 (비전 빌드는 arm64 만 됨)
-      spec_runner: { description: '자동 검사를 돌릴 맥', default: macos-26, type: choice, options: [macos-26, macos-15-intel] }
+      # 0.14.50: 자동 검사는 리눅스 — 맥을 기다리지 않음 (같은 커밋에서 맥과 같은 139개). 리눅스에서 안 될 때만 손으로 맥을 고름
+      spec_runner: { description: '자동 검사를 돌릴 컴퓨터', default: ubuntu-24.04, type: choice, options: [ubuntu-24.04, macos-15-intel, macos-26] }
+      # 0.14.50: 아이폰은 인텔 맥이 기본 — 지난 7일 macos-26 은 406개 중 93개(자정~오전 9시엔 42%)를 못 받았고 macos-15-intel 은 26개 모두 받음. 비전은 macos-26 에서만 지음
+      # src 는 지을 커밋(빈칸이면 가지 끝), checked 는 그 커밋이 자동 검사를 이미 통과했을 때만
+      phone_runner: { description: '아이폰 앱을 지을 맥', default: macos-15-intel, type: choice, options: [macos-15-intel, macos-26] }
+      src: { description: '지을 커밋 (빈칸이면 가지 끝)', default: '' }
+      checked: { description: '이 커밋은 자동 검사를 이미 통과함', default: false, type: boolean }
   push:
     branches: [main, 'spec-*']
     paths: ['ios/**', '!ios/SimTests/**', '!ios/sim-project.yml', 'version.json', '.github/workflows/ios.yml', 'tools/as/**', 'tools/walk_assets.sh']
@@ -16,16 +21,22 @@ jobs:
   # 0.13.90 자동 검사: 물건 정의서 × 모든 몸 크기(겹침·드나들기·면 오르내리기·그릇 곁 서기·길찾기 여유), 보관함 단추, 저장.
   # 실패하면 아래 두 빌드(TestFlight)를 하지 않음
   spec:
-    runs-on: ${{ inputs.spec_runner || 'macos-26' }}
+    if: ${{ !inputs.checked }}
+    runs-on: ${{ inputs.spec_runner || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.src }}' }
       - uses: maxim-lobanov/setup-xcode@v1
+        if: runner.os == 'macOS'
         with: { xcode-version: latest-stable }
       - name: 앱 규칙 파일 넣기 (Sim.swift + 검사용 빈 자리)
         run: |
+          swift --version
           mkdir -p ios/Spec/Sources/FamCore/_app
           cp ios/AnotherFam/Sim.swift ios/Spec/Stubs/*.swift ios/Spec/Sources/FamCore/_app/
+          # 0.14.50: 리눅스엔 없는 애플 Foundation 둘 (simd·SwiftUI 는 Package.swift 가 넣음)
+          if [ "$RUNNER_OS" = Linux ]; then cp ios/Spec/Stubs/linux/Core/*.swift ios/Spec/Sources/FamCore/_app/; fi
       - name: 자동 검사
         run: swift test --package-path ios/Spec 2>&1 | tee spec.log; test ${PIPESTATUS[0]} -eq 0
       # 0.14.36 (형선님 12/21 '몸 비율에 맞지 않는 동작·묻힘을 매번 알려 주지 않아도 되게'): 앱이 쓰는 몸·동작 파일 그대로 여섯 종 × 나이(7일·60일·다 큼)
@@ -52,10 +63,12 @@ jobs:
         run: python3 tools/mat_check.py
   vision:
     needs: spec
+    if: ${{ !cancelled() && (needs.spec.result == 'success' || inputs.checked) }}
     runs-on: macos-26
     timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.src }}' }
       - uses: maxim-lobanov/setup-xcode@v1
         with: { xcode-version: latest-stable }
       - name: 비전프로(visionOS) 빌드 도구 확인
@@ -154,10 +167,12 @@ jobs:
   # 아이폰 짝 앱 (비전 앱과 같은 번들 ID — App Store Connect 의 '어나더 팸' 앱에 iOS 플랫폼을 한 번 추가해 둬야 올라감)
   phone:
     needs: spec
-    runs-on: macos-26
-    timeout-minutes: 30
+    if: ${{ !cancelled() && (needs.spec.result == 'success' || inputs.checked) }}
+    runs-on: ${{ inputs.phone_runner || 'macos-15-intel' }}
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.src }}' }
       - uses: maxim-lobanov/setup-xcode@v1
         with: { xcode-version: latest-stable }
       - name: XcodeGen으로 프로젝트 만들기
@@ -229,3 +244,14 @@ jobs:
             echo "::warning::내보내기 실패 ($i/4) — 60초 뒤 다시 시도"
             sleep 60
           done
+
+  # 0.14.50: 맥을 못 받아 취소된 일이 있으면 그 일만 다시 걸어 달라고 부탁 (again.yml — 이 판이 끝난 뒤에만 다시 걸 수 있어 따로 돎. 조건·한도는 tools/ci_again.sh)
+  again:
+    needs: [spec, vision, phone]
+    if: ${{ always() && github.ref == 'refs/heads/main' && contains(needs.*.result, 'cancelled') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { actions: write }
+    steps:
+      - env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
+        run: gh workflow run again.yml --ref main -f run_id=${{ github.run_id }}
