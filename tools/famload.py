@@ -49,6 +49,8 @@ def write_cache(look):
     m = M['meta']
     extra = {}
     if 'eye' in m: extra['EYE'] = np.array(m['eye']); extra['EYER'] = np.array(m.get('eyeR', .01)); extra['NOSE'] = np.array(m['nose'])
+    if m.get('uv1'):                                            # 0.14.59 빛깔 그림 좌표 (샴·벵갈 — 없으면 그림기가 구역 빛깔로만 그려 무늬가 안 나옴)
+        tail = chunk(os.path.join(MODEL, look + '.bin'), 'AFD1')[1][m['nv'] * 84 + m['nt'] * 12:]; extra['UV1'] = np.frombuffer(tail, '<f4')[:m['nv'] * 2].reshape(-1, 2)
     np.savez(os.path.join(ROOT, 'tools', name), V=M['V'], N=M['N'], UV=M['UV'], T=M['T'], BI=M['BI'], BW=M['BW'], FL=M['FL'],
              LG=M['LG'], CB=M['CB'], TZ=M['TZ'], **extra)
     return M

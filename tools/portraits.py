@@ -27,17 +27,30 @@ def model_sha(bid):
         return hashlib.sha256(f.read()).hexdigest()
 
 
+def pink(fn):
+    """입 안 분홍처럼 보이는 불투명한 화소 수 — 선 자세(입 다묾)에선 고양이 코(열두엇)뿐이어야 함"""
+    from PIL import Image
+    a = np.asarray(Image.open(fn).convert('RGBA')).astype(float); r, g, b, al = (a[..., i] for i in range(4))
+    return int(((al > 200) & (r > 90) & (r > 1.25 * g) & (b > .95 * g)).sum())
+
+
+PINK_MAX = {"persian_chinchilla": 20, "siamese": 20, "bengal": 20}         # 고양이 코 몫. 개는 5 (0.14.59 — 얼룩졌던 그림: 말티즈 15 · 페르시안 33 · 코카 189 · 닥스 481)
+
+
 def check():
     from PIL import Image
     bad = []
+    for bid in BREEDS:
+        fn = os.path.join(OUT, f'portrait_{bid}.png'); n = pink(fn) if os.path.exists(fn) else 0
+        if n > PINK_MAX.get(bid, 5):
+            bad.append(bid); print(f"PORTRAIT 보금자리 그림에 분홍 얼룩: portrait_{bid}.png 분홍 {n}화소")
     for bid in BREEDS:
         fn = os.path.join(OUT, f'portrait_{bid}.png')
         got = Image.open(fn).text.get('model-sha', '') if os.path.exists(fn) else ''
         if got != model_sha(bid):
             bad.append(bid)
-    for b in bad:
-        print(f"PORTRAIT 보금자리 그림이 지금 몸과 다름: portrait_{b}.png — python3 tools/portraits.py {b} 로 다시 그리기")
-    print("PORTRAIT", "통과" if not bad else f"실패 {len(bad)}종")
+            print(f"PORTRAIT 보금자리 그림이 지금 몸과 다름: portrait_{bid}.png — python3 tools/portraits.py {bid} 로 다시 그리기")
+    print("PORTRAIT", "통과" if not bad else f"실패 {len(set(bad))}종")
     return not bad
 # 카드 그림 칸 (HomeView AdoptTab: 212×92pt) 의 2배 픽셀
 W, H = 424, 184
@@ -46,6 +59,9 @@ W, H = 424, 184
 def one(bid):
     sys.argv = [sys.argv[0]] + BREEDS[bid]
     sys.path.insert(0, HERE)
+    # 0.14.59: 그릴 몸 자료(_<모양>_cache.npz)를 늘 지금 몸 파일에서 새로 만듦 — 옛 자료와 새 몸 파일의 구역 번호가 어긋나 입 안 분홍이 다리·가슴에 칠해졌음 (415~418)
+    import famload
+    famload.setenv(MODEL[bid]); famload.write_cache(MODEL[bid])
     import dog_anim as A
     import preview, softrender
     from PIL import Image

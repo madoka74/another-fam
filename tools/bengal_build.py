@@ -661,7 +661,7 @@ def darkness(v, n, part, spots=None, lines=None):
         pass
     # 0.14.40c 아이라인은 눈꺼풀 구멍 가장자리를 따라 가늘게 (형선님 12/23 — 전엔 눈알보다 큰 둥근 고리가 떠 있었음)
     hd = DB.eye_hole(v, EYE, EYE_R, EYE_SHAPE, EYE_TILT, k=EYE_K)
-    put(1 - ss(hd, .0005, .0013), 8.)
+    if LINER_IN_D: put(1 - ss(hd, .0005, .0013), 8.)          # 0.14.59 빛깔 그림에선 무늬와 따로 옅게 칠함 (paint_rgb)
     # 0.14.36 (형선님 12/21 10번 '코 주위로 동그랗게 패턴이 있는데 자연스러워?'): 코 가운데에서 7.6mm 떨어진 둥근 고리를 짙게 칠해,
     # 코(앱이 그리는 벽돌빛 코, 반폭 6.4mm) 바깥에 동그란 테가 생겼음. 사진(벵갈 열두 장)의 코는 벽돌빛 코 가죽 가장자리만 가늘게 짙고,
     # 그 둘레 주둥이·수염 패드는 밝은 크림 — 둥근 테는 없음 → 고리를 뺌 (코 가장자리 빛은 앱의 코 빛깔이 맡음)
@@ -735,6 +735,9 @@ MOUTH = (0.1928, 0.131, 0.178, 0.017, 0.032)      # 0.14.42 입술 선 3.8mm 위
 LIP = (.0000, .0004, .0000, .0015, .0000, .0042, .0088, .50)    # 0.14.40c 八 자 작은 입 (형선님 12/23 '반원 → 코 밑으로 팔자, 훨씬 작게'): 인중 밑 가운데가 가장 높고 옆으로 곧게 내려감, 입 폭 3.0 → 2.1cm. 전 (.0008, .0010, .0008, .0016, .0040, .0065, .0150)          # 0.14.40 입술 선 굴곡 (DB.Mouth): 입꼬리 올림 · 수염 패드 밑 처짐 · 가운데 올림 · 둥글기 · 옆 위 입술 내려옴 · 아래턱 반너비 · 입꼬리 반너비
 
 
+LINER_IN_D = True                              # 눈 화장선을 무늬 짙음(D)에 넣기 — 그림을 못 쓸 때의 구역 빛깔에만
+
+
 def paint_rgb(P, N, tri, young, M, T, PT, JK, spots, lines):
     """0.14.40 그림 빛깔: 바탕(흰 크림 → 금빛 → 주황빛 금색)은 짙음 값을 이어서, 로제트 속 적갈색·무늬(짙은·검은 밤색)는 부드러운 가장자리로 덮음, 입 안 살빛"""
     lv = np.array(LV_RGB_YOUNG if young else LV_RGB)
@@ -744,16 +747,26 @@ def paint_rgb(P, N, tri, young, M, T, PT, JK, spots, lines):
     for k, kind in ((0, "body"), (1, "jaw"), (2, "ear")):
         s = part == k
         if not s.any(): continue
+        global LINER_IN_D; LINER_IN_D = False
         g, D, B, K = darkness(P[s], N[s], kind, spots if kind == "body" else None, lines if kind == "body" else None)
+        # 0.14.59 눈 화장선 = 이 종의 눈 테두리: 이마 줄·점(무늬)은 그대로 두고 선만 털빛에서 LINE_K 만큼 (형선님 12/26 '조금만 더 흐리게').
+        # 선 안에 걸친 무늬 조각은 빼서 선 진하기가 고르게
+        e = ss(1 - ss(DB.eye_hole(P[s], EYE, EYE_R, EYE_SHAPE, EYE_TILT, k=EYE_K), .0005, .0013), .40, .60) if kind == "body" else np.zeros(s.sum())
+        D = D * (1 - e)
         c = np.stack([np.interp(g, LV_D, lv[:, ch]) for ch in range(3)], 1)
         c = c + (lv[M_LEVEL] - c) * ss(B, .38, .62)[:, None]
         pat = np.where((K > 7.5)[:, None], lv[8], lv[7])
         c = c + (pat - c) * ss(D, .40, .60)[:, None]
+        c = c + (lv[8] - c) * (e * DB.LINE_K)[:, None]
+        LINER_IN_D = True
         out[s] = c
+    fur = out
     d = M.closed(P)
     inside = ss(-d, .0005, .0011) * (M.out(P) < .002) * (part != 2)
     out = out + (np.array(DB.MOUTH_RGB) - out) * inside[:, None]
-    lip = np.maximum(DB.lip_line(M, P), DB.lip_amount(M, P)) * (part != 2)  # 0.14.42 입술 선·인중이 짙고 바깥으로 옅어짐 (형선님 12/23 391)
+    line = DB.lip_line(M, P) * (part != 2)
+    out = out + (fur - out) * line[:, None]                                    # 0.14.59 선을 옅게 해도 입 안 분홍이 비치지 않게 선 자리는 먼저 털빛으로 덮음
+    lip = np.maximum(line * DB.LINE_K, DB.lip_amount(M, P) * (part != 2))      # 0.14.42 입술 선·인중이 짙고 바깥으로 옅어짐 (형선님 12/23 391)
     return out + (np.array([.34, .22, .15]) - out) * (lip[:, None] * .80)      # 0.14.44 입 빛 연하게 (형선님 12/24) — 전 .16·.10·.07 를 그대로 섞음
 
 
