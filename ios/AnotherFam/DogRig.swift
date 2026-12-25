@@ -552,6 +552,17 @@ final class DogData: @unchecked Sendable {
             }
             v += step
         }
+        // 0.14.51 볼 앞: 입 너비 밖(가운데에서 입 길이 40% 너머)·입술 높이 둘레의 머리 살이 턱 관절에서 앞으로 나온 만큼 (쉬는 자세, 크기 1) — 문 물건이 볼에 묻히지 않게
+        let jr0 = rest[J.jaw], mlen: Float = mouthP.z + mouthS.z - jr0.z
+        let side: Float = max(mouthS.x, 0.4 * mlen)
+        var ck: [Float] = []
+        for v in 0..<nv where abs(pos[v].x) > side && abs(pos[v].y - mouthP.y) < 0.012 {
+            var best = 0, bw0: Float = -1
+            for k in 0..<4 where bw[v * 4 + k] > bw0 { bw0 = bw[v * 4 + k]; best = Int(bi[v * 4 + k]) }
+            if best == J.head { ck.append(pos[v].z) }
+        }
+        ck.sort()
+        self.cheekZ = ck.isEmpty ? 0 : ck[min(ck.count - 1, Int(Float(ck.count) * 0.98))] - jr0.z
         self.ground = g
         self.groundHead = gh
         // 0.14.36 (형선님 12/21 '뒷다리가 너무 자주 묻혀', 쿠션·바닥에 몸이 묻힘): 바닥에 눌려도 되는 깊이를 그 종의 털 길이로 —
@@ -643,6 +654,7 @@ final class DogData: @unchecked Sendable {
     let groundHead: [Bool]
     /// 0.14.36 몸 겉면이 바닥에 눌려도 되는 깊이 (털 길이로, 성견 몸 단위)
     let groundSquash: Float
+    let cheekZ: Float
     /// 0.14.32 꼬리 끝 (쉬는 자세, 꼬리 마지막 마디 뼈 점 가운데 가장 먼 점) · 꼬리 굵기 반지름 (성견 단위)
     let tailTip: SIMD3<Float>
     let tailR: Float

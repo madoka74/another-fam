@@ -11,7 +11,7 @@ import json, math, os, re, sys
 
 KINDS = [("overlap", "팸끼리 겹침"), ("object", "물건에 묻힘"), ("float", "뜸·가라앉음"),
          ("slide", "발 없이 미끄러짐"), ("loop", "짧은 동작 되풀이"), ("stuck", "멈춤·제자리 걸음"),
-         ("sink", "발·몸통이 디딘 면 속")]
+         ("sink", "발·몸통이 디딘 면 속"), ("hold", "문 물건")]
 
 def load_result(path, log):
     if path and os.path.exists(path):

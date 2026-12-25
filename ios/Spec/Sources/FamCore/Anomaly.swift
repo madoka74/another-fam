@@ -13,14 +13,15 @@ import simd
 /// · 발·몸통이 디딘 면 속 (0.14.36): 바닥보다 솟은 면(방석·잠자리 둘레·스크래처·화장실·계단 칸·오르는 면) 속으로 발바닥·몸통 밑이 2.5cm 넘게 0.2초 넘게
 ///   (뛰는 중·높은 곳 포함, 안김·실려 감만 뺌) — 몸 자리 높이만 보는 '뜸·가라앉음'이 못 보는 '몸은 맞는데 뒷다리만 방석 속'
 /// · 발 없이 미끄러짐: 걸음 동작 없이 몸이 바닥을 따라 12cm 넘게 나감 (뛰기·안김·실려 감은 뺌) — 끝날 때 모두 간 거리로 남김
+/// · 문 물건 (0.14.51): 문 물건이 입에서 1.5cm 넘게 떨어진 채 0.5초 넘게, 또는 48초 넘게 물고 있음 (Hold.maxSec 에 내려놓아야 함)
 /// · 짧은 동작 되풀이: 같은 동작(자세가 아닌 것)을 30초에 10번 넘게 새로 시작, 또는 같은 일·단계 바뀜을 60초에 8번 넘게
 /// · 멈춤: 걸음 동작인데 6초 넘게 10cm 도 못 감(제자리 걸음), 제자리 돌기가 5초 넘게 30° 도 못 돎 또는 8초 넘게 돎,
 ///   쉬는 일이 아닌데 같은 일·단계로 45초 넘게 5cm 도 안 움직임
 final class AnomalyWatch {
     enum Kind: Int, CaseIterable, Sendable {
-        case overlap, object, float, slide, loop, stuck, sink
-        var title: String { ["팸끼리 겹침", "물건에 묻힘", "뜸·가라앉음", "발 없이 미끄러짐", "짧은 동작 되풀이", "멈춤·제자리 걸음", "발·몸통이 디딘 면 속"][rawValue] }
-        var key: String { ["overlap", "object", "float", "slide", "loop", "stuck", "sink"][rawValue] }
+        case overlap, object, float, slide, loop, stuck, sink, hold
+        var title: String { ["팸끼리 겹침", "물건에 묻힘", "뜸·가라앉음", "발 없이 미끄러짐", "짧은 동작 되풀이", "멈춤·제자리 걸음", "발·몸통이 디딘 면 속", "문 물건"][rawValue] }
+        var key: String { ["overlap", "object", "float", "slide", "loop", "stuck", "sink", "hold"][rawValue] }
     }
 
     /// 팸 하나의 이 화면 상태
@@ -55,12 +56,16 @@ final class AnomalyWatch {
         /// 사람이 이끄는 일 (쓰다듬기·당기기·내민 손·간식 재주·안기·깃털 사냥) — 사람 손짓마다 동작이 바뀌는 게 맞아 '되풀이'로 세지 않음 (0.14.12)
         var userLed = false
 
+        /// 0.14.51 입에 문 물건 (이름, 문 시간, 입에서 떨어진 거리) — 모든 줄에 함께 적음
+        var item = "", itemSec: Double = 0, itemGap: Float = 0
+        var itemText: String { item.isEmpty ? "" : "문 것 \(item) \(Int(itemSec))초 입에서 \(Int(itemGap * 100 + 0.5))cm" }
+
         init(id: String, name: String, act: String, phase: Int, clip: String, posture: String, gait: String?,
              pos: SIMD3<Float>, yaw: Float, g: Float) {
             self.id = id; self.name = name; self.act = act; self.phase = phase; self.clip = clip; self.posture = posture
             self.gait = gait; self.pos = pos; self.yaw = yaw; self.g = g
         }
-        var ctx: String { "\(act) \(phase) · \(gait ?? clip)" }
+        var ctx: String { "\(act) \(phase) · \(gait ?? clip)" + (item.isEmpty ? "" : " · " + itemText) }
         /// 몸 캡슐 (Dog.capsule 과 같은 값): 엉덩이 끝 · 머리 앞 · 반폭
         var capsule: (SIMD2<Float>, SIMD2<Float>, Float) {
             let c = SIMD2<Float>(pos.x, pos.z), f = SIMD2<Float>(sin(yaw), cos(yaw))
@@ -81,6 +86,7 @@ final class AnomalyWatch {
     static let floatGap: Float = 0.03, floatHold = 0.6
     static let sinkDepth: Float = 0.025, sinkHold = 0.2
     static let slideMin: Float = 0.12
+    static let holdGapMax: Float = 0.015, holdGapSec = 0.5, holdLong = Hold.maxSec + 3
     static let loopClipN = 10, loopClipWin = 30.0, loopKeyN = 8, loopKeyWin = 60.0
     static let walkStuck = 6.0, pivotStuck = 5.0, pivotLong = 8.0, actStuck = 45.0
 
@@ -104,7 +110,7 @@ final class AnomalyWatch {
         var trans: [(t: Double, k: String)] = []
         var clipStarts: [(t: Double, c: String)] = []
         var slideDist: Float = 0, slideAt: Double = 0, slideOffAt: Double = 0, slideCtx = ""
-        var floatSince: Double?, sinkSince: Double?, objSince: Double?, objOn = false, objV: Float = 0, objPart = ""
+        var floatSince: Double?, holdSince: Double?, sinkSince: Double?, objSince: Double?, objOn = false, objV: Float = 0, objPart = ""
         var walkSince: Double?, walkFrom = SIMD3<Float>(0, 0, 0)
         var pivotSince: Double?, pivotTurn: Float = 0
         var ledUntil: Double = -1       // 사람이 이끄는 일이 끝나고 3초까지는 되풀이를 세지 않음
@@ -141,8 +147,8 @@ final class AnomalyWatch {
             closedDur[e.kind, default: 0] += e.lastTrue - e.start
             if e.kind == .overlap || e.kind == .object || e.kind == .float || e.kind == .sink {
                 out.append(Event(kind: e.kind, pet: e.who, line: endLine(e)))
-            } else if e.kind == .stuck || e.kind == .loop {
-                if e.lastTrue - e.start > 5 { out.append(Event(kind: e.kind, pet: e.who, line: "\(e.who) · \(e.kind.title) 끝 (\(Int(e.lastTrue - e.start + 0.5))초 이어짐)")) }
+            } else if e.kind == .stuck || e.kind == .loop || e.kind == .hold {
+                if e.lastTrue - e.start > (e.kind == .hold ? 1 : 5) { out.append(Event(kind: e.kind, pet: e.who, line: "\(e.who) · \(e.kind.title) 끝 (\(Int(e.lastTrue - e.start + 0.5))초 이어짐)")) }
             }
         }
         return out
@@ -170,7 +176,7 @@ final class AnomalyWatch {
             }.sorted().joined(separator: ", ")
             var w = ""
             if let v = worst[k] {
-                w = k == .slide || k == .overlap || k == .object || k == .float || k == .sink ? " · 가장 큰 것 \(Int(v * 100 + 0.5))cm" : " · 가장 긴 것 \(Int(v + 0.5))초"
+                w = k == .slide || k == .overlap || k == .object || k == .float || k == .sink || k == .hold ? " · 가장 큰 것 \(Int(v * 100 + 0.5))cm" : " · 가장 긴 것 \(Int(v + 0.5))초"
             }
             l.append("- \(k.title) \(n)번 (\(who))\(w)")
         }
@@ -229,6 +235,12 @@ final class AnomalyWatch {
         if s.userLed { tr.ledUntil = t + 3 }
         let led = t <= tr.ledUntil
         if led { tr.trans.removeAll(); tr.clipStarts.removeAll() }
+        // 문 물건: 입에서 떨어져 있음 / 너무 오래 (사람이 안고 있어도 봄)
+        if !s.item.isEmpty && s.itemGap > AnomalyWatch.holdGapMax {
+            if tr.holdSince == nil { tr.holdSince = t }
+            if t - tr.holdSince! >= AnomalyWatch.holdGapSec { mark(.hold, s.name, t: t, v: s.itemGap, ctx: s.ctx, note: "입에서 떨어짐", &out, startLine: true) }
+        } else { tr.holdSince = nil }
+        if !s.item.isEmpty && s.itemSec > AnomalyWatch.holdLong { mark(.hold, s.name, t: t, v: s.itemGap, ctx: s.ctx, note: "너무 오래 물고 있음", &out, startLine: true) }
         // 되풀이 ① 같은 일·단계 바뀜
         if key != tr.key {
             // 0.14.48: 먹기·마시기의 숙임(2) ↔ 고개 들고 씹기(3)는 한 끼 동안 원래 되풀이하는 것 — 이상으로 세지 않음 (타샤·깨몽 'eat 2→eat 3 8번/60초')
