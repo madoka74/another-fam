@@ -519,7 +519,7 @@ final class DogData: @unchecked Sendable {
         return d
     }
 
-    /// 0.14.59 (아이폰): 파일 읽기를 메인 스레드 밖에서
+    /// 0.14.60 (아이폰): 파일 읽기를 메인 스레드 밖에서
     @MainActor static func later(_ b: Breed) async -> DogData? {
         if let d = cache[b.model] { return d }
         let name = b.model, kind = b.kind

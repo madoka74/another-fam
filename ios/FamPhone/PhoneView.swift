@@ -7,7 +7,7 @@ struct PhoneView: View {
     /// 넘겨 보기 (0.13.44): 무대 셋을 돌려 씀 — 가운데(지금 팸)·왼쪽(앞 팸)·오른쪽(다음 팸). 넘기면 이미 그려 둔 옆 무대가 가운데가 됨
     @State private var stages = [DogStage(), DogStage(), DogStage()]
     @State private var base = 0
-    /// 페이지 자리 (0.14.59): 손가락을 따라 바뀌는 값은 여기 — 페이지를 옮기는 곳(PageShift)만 이것을 읽어, 미는 동안 화면 전체를 다시 셈하지 않음
+    /// 페이지 자리 (0.14.60): 손가락을 따라 바뀌는 값은 여기 — 페이지를 옮기는 곳(PageShift)만 이것을 읽어, 미는 동안 화면 전체를 다시 셈하지 않음
     @State private var pager = Pager()
     /// 손가락이 페이지를 잡고 있는지 — 시스템이 끌기를 거둬 가면(전화·알림 센터) 놓은 것으로 치고 제자리로
     @GestureState private var held = false
@@ -119,7 +119,7 @@ struct PhoneView: View {
     /// 무대 si 가 지금 몇 칸 옆을 맡는지 (−1·0·1)
     private func slot(_ si: Int) -> Int { let n = stageN, k = ((si - base) % n + n) % n; return k == 2 ? -1 : k }
 
-    /// 무대마다 맡을 팸을 맞춤. 넘기는 동안에는 미루었다가 멈춘 뒤에 (0.14.59)
+    /// 무대마다 맡을 팸을 맞춤. 넘기는 동안에는 미루었다가 멈춘 뒤에 (0.14.60)
     private func refreshStages() {
         guard !pager.moving else { pager.stale = true; return }
         arrange()
@@ -167,7 +167,7 @@ struct PhoneView: View {
         }
     }
 
-    // 0.14.59: 손가락이 간 만큼 그대로 페이지가 움직이고(1:1), 놓으면 그 빠르기를 이어받아 자리에 섬. 서기 전에 다시 밀어도 지금 자리에서 이어짐.
+    // 0.14.60: 손가락이 간 만큼 그대로 페이지가 움직이고(1:1), 놓으면 그 빠르기를 이어받아 자리에 섬. 서기 전에 다시 밀어도 지금 자리에서 이어짐.
     //   팸은 놓는 순간 바로 바뀌고(이름표·고리), 다음다음 팸을 무대에 올리는 일은 멈춘 뒤에 함
     private var pageDrag: some Gesture {
         DragGesture(minimumDistance: 10, coordinateSpace: .global)
@@ -418,7 +418,7 @@ struct PhoneView: View {
 
 }
 
-/// 넘겨 보기의 페이지 자리와 움직임 (0.14.59)
+/// 넘겨 보기의 페이지 자리와 움직임 (0.14.60)
 @MainActor @Observable
 final class Pager {
     /// 가운데에서 얼마나 옮겨 있는지 (pt)

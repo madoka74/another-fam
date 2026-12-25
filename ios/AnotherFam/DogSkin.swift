@@ -174,7 +174,7 @@ final class DogSkin {
         return min(0.95, 0.08 + 0.84 * t * t + thin * 0.12 * t + g * g * 0.22 * t)
     }
 
-    /// 0.14.59 (아이폰): 이 몸이 이 깨끗함·성김으로 그려질 때 쓸 무늬를 메인 스레드 밖에서 미리 만들어 둠.
+    /// 0.14.60 (아이폰): 이 몸이 이 깨끗함·성김으로 그려질 때 쓸 무늬를 메인 스레드 밖에서 미리 만들어 둠.
     /// 전엔 처음 그리는 순간 메인 스레드가 무늬 17장을 한꺼번에 만들며 화면을 세웠음
     static func warm(_ d: DogData, clean: Float, thin: Float, age: Double) async {
         let fur = d.furTex
@@ -396,7 +396,7 @@ final class DogSkin {
     /// 아기 고양이 끝털 짙음 (0 ~ 1)
     private var dark: Float = 0
 
-    /// 0.14.59 (아이폰): 화면을 세우지 않고 몸을 짓기 — 무늬·재료는 warm 이 미리 만들고, 겹은 한 장씩 사이사이 화면에 자리를 내주며 지음.
+    /// 0.14.60 (아이폰): 화면을 세우지 않고 몸을 짓기 — 무늬·재료는 warm 이 미리 만들고, 겹은 한 장씩 사이사이 화면에 자리를 내주며 지음.
     /// 빛깔·눈도 그 팸 것으로 맞춰 두고 첫 자세까지 놓은 뒤 돌려줌 (붙이는 순간 할 일이 남지 않게)
     static func make(_ d: DogData, clean: Float, thin: Float, age: Double, pose: SkinJob) async -> DogSkin? {
         await warm(d, clean: clean, thin: thin, age: age)
