@@ -188,6 +188,22 @@ final class FootLockTests: XCTestCase {
         }
     }
 
+    /// 12/25: 일어서는 동안 발을 올릴 수 있는 높이 — 그만큼 올리면 안쪽 각이 꼭 foldMin, 이미 접힌 다리는 0
+    func testFoldRoom() {
+        func inner(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>) -> Float {
+            acos(max(-1, min(1, simd_dot(simd_normalize(a - b), simd_normalize(c - b)))))
+        }
+        let T0 = SIMD3<Float>(0, 0.18, 0), T1 = SIMD3<Float>(0, 0.10, 0.02), T2 = SIMD3<Float>(0, 0.02, 0)
+        let r = FootLock.foldRoom(T0, T1, T2)
+        XCTAssertGreaterThan(r, 0.02); XCTAssertLessThan(r, 0.16)
+        let up = T2 + SIMD3<Float>(0, r, 0)
+        let (a, _) = FootLock.twoBone(T0, T1, T2, up)
+        XCTAssertEqual(inner(T0, T0 + a.act(T1 - T0), up), FootLock.foldMin, accuracy: 0.01)
+        let folded = SIMD3<Float>(0, 0.15, 0.0)
+        XCTAssertLessThan(inner(T0, T1, folded), FootLock.foldMin)
+        XCTAssertEqual(FootLock.foldRoom(T0, T1, folded), 0, accuracy: 1e-6)
+    }
+
     func testReachLimitKeepsLegLength() {
         let T0 = SIMD3<Float>(0, 0, 0), T1 = SIMD3<Float>(0, -0.1, 0.03), T2 = SIMD3<Float>(0, -0.19, 0)
         let full = simd_length(T1 - T0) + simd_length(T2 - T1)

@@ -370,7 +370,7 @@ final class FamSimTests: XCTestCase {
                     // 다시 생긴 일과 그 장면 머리 (처음 한 번만 자세히)
                     let mine = (s.simLog ?? []).filter { l in focus.contains { l.contains($0) } }
                     for l in mine.prefix(k == 0 ? 20 : 6) { print("SIMREPLAY \(name)#\(ci) \(k + 1)번째 | " + l) }
-                    if k == 0 { for l in (s.simScenes ?? []).prefix(120) { print("SIMREPLAY \(name)#\(ci) 장면 | " + l) } }
+                    if k == 0 || hit { for l in (s.simScenes ?? []).prefix(120) { print("SIMREPLAY \(name)#\(ci) 장면 | " + l) } }
                     s.simEnd()
                 }
                 print("SIMREPLAY \(name)#\(ci) \(kind.title) (\(focus.joined(separator: "·"))) \(runs)번 중 \(hits)번 다시 생김 · " + counts.joined(separator: " / "))

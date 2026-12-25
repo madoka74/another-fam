@@ -160,6 +160,17 @@ struct FootLock {
         return o * max(0, min(1, s))
     }
 
+    /// 발을 위로 얼마까지 올려도 팔꿈치·무릎 안쪽 각이 foldMin 아래로 접히지 않는지 (fk 좌표). 이미 그보다 접힌 자세면 0 — 다리를 더 접지 않음
+    static let foldMin: Float = 35 * .pi / 180
+    static func foldRoom(_ T0: SIMD3<Float>, _ T1: SIMD3<Float>, _ T2: SIMD3<Float>) -> Float {
+        let a = simd_length(T1 - T0), b = simd_length(T2 - T1)
+        let v = T2 - T0, d2 = simd_dot(v, v)
+        let m2 = min(d2, a * a + b * b - 2 * a * b * cos(foldMin))
+        let D = v.y * v.y - (d2 - m2)
+        if v.y >= 0 || D <= 0 { return .greatestFiniteMagnitude }                      // 올려도 어깨 쪽으로 더 가까워지지 않음
+        return max(0, -v.y - sqrt(D))
+    }
+
     /// 두 마디 IK: 어깨 T0·팔꿈치 T1·손목 T2 를 손목이 t 에 오게 (원래 굽은 쪽으로 굽힘).
     /// 돌려주는 것: qa 첫 마디에 더할 세계 돌림, qb 둘째 마디에 (qa 다음에) 더할 세계 돌림
     static func twoBone(_ T0: SIMD3<Float>, _ T1: SIMD3<Float>, _ T2: SIMD3<Float>, _ t: SIMD3<Float>) -> (simd_quatf, simd_quatf) {

@@ -1226,7 +1226,7 @@ final class Dog {
             let fl = s.room.floorAt(pos.x, pos.z) ?? (s.room.floorY ?? pos.y)
             if yc > fl + 0.004 { sy += 0.013 * g }
         }
-        return (sy, tilt)
+        return (sy + riseNeed, tilt)
     }
 
     private func supportY(_ x: Float, _ z: Float) -> Float {
@@ -5154,19 +5154,27 @@ final class Dog {
     private var footLock = FootLock()
 
     private func footMode() -> FootLock.Mode {
-        if baby || act == .held || act == .fall || hopMove != nil || lunge != nil || anim.airborne || anim.beltLock { return .off }
-        if act == .perch && !onGroundForPerch { return .off }                       // 높은 곳 오르내리기 (뛰기 앞뒤 돌아앉기 포함)
-        if act == .scratch && target?.base == "catwheel" { return .off }             // 캣휠: 바퀴가 발밑에서 움직임
-        if let pc = onPerch, pc.lap || pc.body || (pc.prop && hammockAt(pc.center) != nil) { return .off }   // 내 무릎·몸 위, 해먹: 받친 면이 움직임
-        if anim.inTransition { return .off }                                         // 자세 바꾸는 중 (앉기·일어서기 등)
+        if feetLoose() { return .off }
+        if anim.inTransition { return .off }                                         // 자세 바꾸는 중 (앉기·일어서기 등) — 앞뒤로는 붙잡지 않고, 일어서는 동안 면 높이만 맞춤(plantFeet)
         if anim.moving { return .loco }
         if anim.posture == "stand" && !anim.current.hasPrefix("sleep") { return .still }
         return .off
+    }
+    /// 발이 바닥을 딛는 때가 아님 (안김·뛰기·높은 곳 오르내리기·움직이는 면) — 발을 아무것에도 맞추지 않음
+    private func feetLoose() -> Bool {
+        if baby || act == .held || act == .fall || hopMove != nil || lunge != nil || anim.airborne || anim.beltLock { return true }
+        if act == .perch && !onGroundForPerch { return true }                       // 높은 곳 오르내리기 (뛰기 앞뒤 돌아앉기 포함)
+        if act == .scratch && target?.base == "catwheel" { return true }             // 캣휠: 바퀴가 발밑에서 움직임
+        if let pc = onPerch, pc.lap || pc.body || (pc.prop && hammockAt(pc.center) != nil) { return true }   // 내 무릎·몸 위, 해먹: 받친 면이 움직임
+        return false
     }
 
     /// 0.14.36 발마다 디딘 면 높이 맞춤 (세계 높이, m) — 앞발·뒷발 한 쌍씩만 보는 몸 기울기로는 다 못 맞추는 것(왼발만 쿠션 위, 둥근 잠자리 둘레)
     private var pawTerrain = [Float](repeating: 0, count: 4)
     private var sinkLogAt: Double = 0
+    /// 일어서는 동안 몸을 올릴 높이 (바라는 값 · 지금 값, m). 앉거나 엎드려 다리를 접은 채로는 발만 면 위로 올릴 자리가 없어(FootLock.foldRoom),
+    /// 모자란 만큼 몸을 올리고 다른 발은 펴서 디딤
+    private var riseNeed: Float = 0, riseNow: Float = 0
     /// 시뮬레이션 기록용: 지난 화면 발 맞춤 (모드, 발마다 바랐던 높이 → 맞춘 높이 cm)
     private var footDbg = "-"
     /// 0.14.36 이번 화면 자세(발 IK 까지 넣은 것)의 발바닥 넷·몸통 세 점 (팸 부모 좌표) — 묻힘 감시가 씀. 몸 그물(skin)은 따로 셈해 한두 화면,
@@ -5181,14 +5189,19 @@ final class Dog {
         let p = entity.position, q = entity.orientation, gg = g
         pawNow = paws.map { p + q.act($0 * gg) }
         trunkNow = [J.root, J.spine, J.chest].map { j -> (p: SIMD3<Float>, r: Float) in (p: p + q.act(T[j] * gg), r: (cat ? 0.052 : 0.05) * S[j].x * gg) }
-        if mode == .off && footLock.legs.allSatisfy({ simd_length($0.o) < 1e-5 }) && pawTerrain.allSatisfy({ abs($0) < 1e-4 }) {
+        // 12/25: 앉기·엎드리기에서 일어서는 동안에도 발 높이를 면에 맞춤. 전엔 이 1초 남짓만 꺼 둬서, 몸은 벌써 선 자세 높이(앞·뒤 가운데)로
+        // 내려갔는데 방석·스크래처에 걸친 발이 물건 높이만큼(3~5cm) 그대로 속에 들었음 (기기 기록 400 · 다시 돌리기 12/25-02 도카)
+        let rising = mode == .off && anim.inTransition && anim.posture == standName && !feetLoose() && onPerch == nil
+        riseNow += (riseNeed - riseNow) * min(1, dt * 10)                              // pos.y 와 같은 빠르기로 따라감
+        riseNeed = 0
+        if mode == .off && !rising && footLock.legs.allSatisfy({ simd_length($0.o) < 1e-5 }) && pawTerrain.allSatisfy({ abs($0) < 1e-4 }) {
             footLock.reset(); pawTerrain = [0, 0, 0, 0]; footDbg = "꺼짐"; return
         }
         var offs = footLock.step(dt: dt, pos: p, rot: q, g: gg, paws: paws, mode: mode, u: job.growth.legY)
         // 0.14.36 (형선님 12/21 4번): 디딘 발바닥이 그 발 밑 면(바닥·방석·잠자리 둘레·스크래처·계단 칸) 높이에 오게 다리를 굽히거나 폄.
         // 전엔 발 자리 IK 가 앞뒤·옆으로만 붙잡아, 몸 기울기(앞·뒤 한 쌍씩)와 다른 높이를 디딘 발은 면 속으로 들어가거나 떴음.
         // 다리를 더 펼 수 없으면(reachLimit) 거기까지만 — 뜰지언정 묻히지 않음. 서서 걷거나 선 동안만 (뛰기·앉기·눕기·높은 곳은 그대로)
-        let terrain = mode != .off && onPerch == nil && anim.posture == standName && act != .held && act != .fall
+        let terrain = (mode != .off || rising) && onPerch == nil && anim.posture == standName && act != .held && act != .fall
         var vterm = [SIMD3<Float>](repeating: .zero, count: 4)
         let cap = 0.09 * gg * job.growth.legY
         var wantLog = [Float](repeating: 0, count: 4)
@@ -5196,7 +5209,15 @@ final class Dog {
             var want: Float = 0
             if terrain {
                 let w = p + q.act((paws[k] + offs[k]) * gg)
-                want = max(-cap, min(cap, supportY(w.x, w.z) + max(0, paws[k].y) * gg - w.y))
+                want = supportY(w.x, w.z) + max(0, paws[k].y) * gg - w.y
+                if rising {
+                    let j0 = [J.FL0, J.FR0, J.HL0, J.HR0][k]
+                    let room = min(cap, FootLock.foldRoom(T[j0], T[j0 + 1], T[j0 + 2]) * gg)
+                    if want + riseNow > 0 { riseNeed = min(0.06, max(riseNeed, want + riseNow - room)) }
+                    want = min(want, room)
+                    pawTerrain[k] = min(pawTerrain[k], room)
+                }
+                want = max(-cap, min(cap, want))
             }
             wantLog[k] = want
             // 올라설 땐 빨리(초당 30), 내려설 땐 천천히(14) — 걸음 중 발이 면 가장자리를 넘을 때 늦게 따라가 몇 화면 면 속을 지났음 (시뮬레이션 climb 기록)
