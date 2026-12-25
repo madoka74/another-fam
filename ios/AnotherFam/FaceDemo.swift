@@ -45,15 +45,15 @@ struct FaceDemoView: View {
                         job.eyeOpen = Float(min(1, max(0, (r.age - 10) / 4)))          // DogAnim 과 같은 셈 (갓난 눈 감김)
                         sk.update(job)
                         FaceDemoView.keep.append(sk)
-                        let holder = Entity()
+                        let holder = Entity()                                         // 창 끝(가운데서 0.57m 쯤)에서 잘리지 않게 여섯이 ±0.52m 안에
                         let head = d.rest[J.head] * g.g
                         // 머리가 칸 가운데에 오게, 앞에서 조금 비스듬히 (입 옆모습도 보이게)
                         sk.entity.position = -SIMD3<Float>(0, head.y - 0.01 * g.g, head.z)
                         holder.addChild(sk.entity)
                         holder.orientation = Q.rx(r.pitch) * Q.ry(r.yaw)
-                        let s: Float = 1.9 * (min(rowH, 0.3) / 0.25) / max(0.6, g.g * (b.kind == .cat ? 1.0 : 1.15))
+                        let s: Float = 1.42 * (min(rowH, 0.3) / 0.25) / max(0.6, g.g * (b.kind == .cat ? 1.0 : 1.15))
                         holder.scale = SIMD3<Float>(repeating: s)
-                        holder.position = SIMD3<Float>(-0.62 + Float(ci) * 0.248, 0.375 - rowH * 0.5 - Float(ri) * rowH, 0.02)
+                        holder.position = SIMD3<Float>(-0.45 + Float(ci) * 0.18, 0.375 - rowH * 0.5 - Float(ri) * rowH, 0.02)
                         root.addChild(holder)
                     }
                     FaceDemoView.say("FACEDEMO 줄 \(ri + 1)/\(rows.count) \(String(format: "%.1f", Date().timeIntervalSince(t0)))초")
