@@ -1,0 +1,63 @@
+name: Linux spec test
+on:
+  push:
+    branches:
+    - spec-linux
+    paths:
+    - .github/workflows/lt.yml
+permissions:
+  contents: read
+  actions: write
+  checks: read
+jobs:
+  spec:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v4
+    - uses: maxim-lobanov/setup-xcode@v1
+      if: runner.os == 'macOS'
+      with:
+        xcode-version: latest-stable
+    - name: 앱 규칙 파일 넣기 (Sim.swift + 검사용 빈 자리)
+      run: 'swift --version
+
+        mkdir -p ios/Spec/Sources/FamCore/_app
+
+        cp ios/AnotherFam/Sim.swift ios/Spec/Stubs/*.swift ios/Spec/Sources/FamCore/_app/
+
+        # 0.14.50: 리눅스엔 없는 애플 Foundation 둘 (simd·SwiftUI 는 Package.swift 가 넣음)
+
+        if [ "$RUNNER_OS" = Linux ]; then cp ios/Spec/Stubs/linux/Core/*.swift ios/Spec/Sources/FamCore/_app/; fi
+
+        '
+    - name: 자동 검사
+      run: swift test --package-path ios/Spec 2>&1 | tee spec.log; test ${PIPESTATUS[0]} -eq 0
+    - name: 몸 비율·자세 검사 (tools/pose_audit.py)
+      run: 'python3 -m venv "$RUNNER_TEMP/pa"
+
+        "$RUNNER_TEMP/pa/bin/pip" install -q numpy
+
+        "$RUNNER_TEMP/pa/bin/python" tools/pose_audit.py --baseline tools/pose_baseline.json 2>&1 | tee pose.log; test ${PIPESTATUS[0]} -eq 0
+
+        '
+    - name: 보금자리 그림이 지금 몸인지 (tools/portraits.py --check)
+      run: '"$RUNNER_TEMP/pa/bin/pip" install -q pillow
+
+        "$RUNNER_TEMP/pa/bin/python" tools/portraits.py --check
+
+        '
+    - name: 눈꺼풀 검사 (tools/lid_check.py)
+      run: '"$RUNNER_TEMP/pa/bin/python" tools/lid_check.py
+
+        '
+    - name: 재질 검사 (tools/mat_check.py)
+      run: python3 tools/mat_check.py
+  first:
+    runs-on: ubuntu-latest
+    steps:
+    - run: test ${{ github.run_attempt }} -gt 1
+  keep:
+    runs-on: ubuntu-latest
+    steps:
+    - run: echo 한 번만 ${{ github.run_attempt }}
