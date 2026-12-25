@@ -10728,6 +10728,27 @@ extension Dog {
 // MARK: - 이상 동작 감시 (0.14.11 — FamCore/Anomaly.swift)
 // 팸마다 같은 값으로 잼 (종·팸마다 따로 정한 것 없음 — 몸 크기 g 와 하는 일·동작만): 새 종을 넣어도 그대로 감시됨
 extension Dog {
+    /// 시뮬레이션 시험에서만 부름 (testEatAllBreeds): 먹고 마시는 지금 — 입술이 먹을 것 위로 뜬 높이, 겉면이 그릇 테두리·매트(디딘 면)에 묻힌 깊이 (m)
+    var simEat: (lip: Float, sunk: Float)? {
+        let m = entity.transformMatrix(relativeTo: entity.parent)
+        var sunk: Float = -1
+        if act == .eat || act == .drink, phase == 2, anim.current == (act == .eat ? "eat" : "drink"), let b = target {
+            let bc = SIMD2<Float>(b.pos.x, b.pos.z), r: Float = b.base == "fountain" ? 0.108 : 0.080, top: Float = b.pos.y + (b.base == "fountain" ? 0.060 : 0.046)
+            anim.D.eachGround(skin.R, skin.T, skin.S) { q in
+                let w = m * SIMD4<Float>(q.x, q.y, q.z, 1)
+                if abs(simd_distance(SIMD2<Float>(w.x, w.z), bc) - r) < 0.008 { sunk = max(sunk, top - w.y) }
+            }
+            return (lipY - (b.pos.y + b.contentY), sunk)
+        }
+        if act == .scratch, phase == 4, sniffEating, let mat = target, mat.base == "snuffle", mat.hideSpots.indices.contains(sniffHit) {
+            anim.D.eachGround(skin.R, skin.T, skin.S) { q in
+                let w = m * SIMD4<Float>(q.x, q.y, q.z, 1)
+                sunk = max(sunk, supportY(w.x, w.z) - w.y)
+            }
+            return (lipY - mat.hiddenWorld(sniffHit).y, sunk)
+        }
+        return nil
+    }
     /// 시뮬레이션 시험에서만 부름: 간식 매트에서 지금 어디쯤인지 한 줄 (앱 동작에는 쓰지 않음)
     var simProbe: String {
         if act == .fetch, let t = target {

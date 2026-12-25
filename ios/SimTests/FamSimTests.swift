@@ -193,7 +193,9 @@ final class FamSimTests: XCTestCase {
     func testScenes() async throws {
         var out: [String: [String: Int]] = [:]
         var lines: [String] = []
-        for sc in Self.scenes {
+        // 0.14.56: SIM_REPLAY 에 장면 이름을 주면 그 장면만 (예: snuffle — 고친 것만 짧게 볼 때)
+        let pick = (ProcessInfo.processInfo.environment["SIM_REPLAY"] ?? "").split(separator: ",").map(String.init).filter { n in Self.scenes.contains { $0.name.hasPrefix(n) } }
+        for sc in Self.scenes where pick.isEmpty || pick.contains(where: { sc.name.hasPrefix($0) }) {
             let wall = Date()
             let s = PlaySession()
             let t0: Double = 1000
@@ -905,6 +907,72 @@ final class FamSimTests: XCTestCase {
         for l in fails { print("SIMWATER 실패 " + l) }
         XCTAssertGreaterThan(drank, 0, "아무도 마시지 않음")
         XCTAssertTrue(fails.isEmpty, fails.joined(separator: " / "))
+    }
+
+    /// 0.14.56 먹는 자세 시험: 여섯 종을 어린 몸(120일)·다 큰 몸(900일)으로 하나씩 혼자 두고, 밥 → 물 → 간식 매트를 끝까지 먹는지, 걸린 시간,
+    /// 먹는 동안 입술이 뜬 높이·겉면이 테두리나 매트에 묻힌 깊이(가운데값·가장 큼), 다가가기를 다시 한 수(되풀이)를 잼
+    func testEatAllBreeds() async throws {
+        let now = Date().timeIntervalSince1970
+        var fails: [String] = []
+        let dt: Float = 1.0 / 60
+        func mid(_ a: [Float]) -> Float { a.isEmpty ? -1 : a.sorted()[a.count / 2] * 100 }
+        for (bi, b) in Breeds.all.enumerated() {
+            for age in [120.0, 900.0] {
+                Rng.seed(UInt64(bi * 10 + (age < 200 ? 1 : 2)) &* 7919)
+                var f = Self.family(now: now, ages: [age])
+                f.pets = f.pets.filter { $0.species == b.id }
+                guard !f.pets.isEmpty else { continue }
+                f.active = f.pets[0].id
+                f.pets[0].food = 0.3; f.pets[0].water = 0.95; f.pets[0].potty = 1; f.pets[0].energy = 1; f.pets[0].foodBowl = 0.6; f.pets[0].waterBowl = 0.6
+                let key = f.pets[0].key
+                let s = PlaySession()
+                guard s.simBegin(f, t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+                try await host(s.root)
+                guard let d = s.dogs.first else { XCTFail("팸이 없음"); return }
+                let who = "\(b.name) \(Int(age))일"
+                // 한 가지를 끝까지: 걸린 시간·입술 높이·묻힘·새로 다가간 수
+                func run(_ what: String, _ limit: Int, done: () -> Bool, left: () -> String) async throws {
+                    var lip: [Float] = [], sunk: [Float] = [], starts = 0, was = false, n = 0, t0 = -1, ok = false
+                    while n < limit * 60 {
+                        s.simStep(dt); n += 1
+                        if let p = d.simEat {
+                            if t0 < 0 { t0 = n }
+                            if !was { starts += 1 }
+                            was = true
+                            if n % 6 == 0 { lip.append(p.lip); sunk.append(p.sunk) }
+                        } else { was = false }
+                        if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                        if done() { ok = true; break }
+                    }
+                    let line = String(format: "%@ %@ %@ · 첫 입까지 %.0f초 · 끝까지 %.0f초 · 먹기 시작 %ld번 · 입술 뜸 가운데 %.1f 최소 %.1f cm · 묻힘 가운데 %.1f 최대 %.1f cm · 남음 %@", who, what, ok ? "다 먹음" : "못 다 먹음",
+                                      Float(max(0, t0)) / 60, Float(n) / 60, starts, mid(lip), (lip.min() ?? -0.01) * 100, mid(sunk), (sunk.max() ?? -0.01) * 100, left())
+                    print("SIMEAT " + line)
+                    if !ok { fails.append("\(who) \(what): \(limit)초 안에 다 못 먹음 (남음 \(left()))") }
+                    if !lip.isEmpty && mid(lip) > 4 { fails.append(String(format: "%@ %@: 입술이 %.1fcm 떠서 먹음", who, what, mid(lip))) }
+                    if mid(sunk) > 2.5 { fails.append(String(format: "%@ %@: 몸이 %.1fcm 묻힌 채 먹음", who, what, mid(sunk))) }
+                }
+                let food = s.simAdd(Own.key("bowl_food", key), at: SIMD3<Float>(0.6, 0, -1.7), yaw: 0)
+                food.fill = 0.6
+                try await run("밥", 150, done: { food.fill <= 0.011 || (s.fam.pet(d.pid)?.food ?? 0) >= 0.985 }, left: { "\(Int(food.fill * 100))% 배 \(Int((s.fam.pet(d.pid)?.food ?? 0) * 100))%" })
+                s.removeProp(food)
+                if let i = s.fam.pets.firstIndex(where: { $0.id == d.pid }) { s.fam.pets[i].water = 0.3; s.fam.pets[i].food = 0.8; s.fam.pets[i].potty = 1 }
+                let water = s.simAdd(Own.key("bowl_water", key), at: SIMD3<Float>(-0.6, 0, -1.7), yaw: 0)
+                water.fill = 0.6
+                try await run("물", 120, done: { water.fill <= 0.011 || (s.fam.pet(d.pid)?.water ?? 0) >= 0.985 }, left: { "\(Int(water.fill * 100))% 목 \(Int((s.fam.pet(d.pid)?.water ?? 0) * 100))%" })
+                s.removeProp(water)
+                if let i = s.fam.pets.firstIndex(where: { $0.id == d.pid }) { s.fam.pets[i].water = 0.9; s.fam.pets[i].food = 0.6; s.fam.pets[i].potty = 1; s.fam.pets[i].energy = 1 }
+                let mat = s.simAdd("snuffle", at: SIMD3<Float>(-0.3, 0, -1.9), yaw: 0.3)
+                let it = d.kind == .cat ? "cat_treat" : "treat"
+                s.simRestore(mat, spots: [0.08, 0.05, -0.10, -0.04, 0.02, -0.08], items: [it, it, it])
+                try await run("매트 간식", 150, done: { mat.hiddenFor(d.kind).isEmpty }, left: { "\(mat.hiddenFor(d.kind).count)/3" })
+                for l in (s.simLog ?? []) where l.contains("되풀이") || l.contains("못 먹음") || l.contains("묻힘") { print("SIMEAT   " + l) }
+                let p = d.simProbe; if !p.isEmpty { print("SIMEAT   끝 " + p) }
+                s.simEnd()
+            }
+        }
+        Rng.unseed()
+        for l in fails { print("SIMEAT 실패 " + l) }
+        XCTAssertTrue(fails.isEmpty, "먹기 시험: " + fails.joined(separator: " / "))
     }
 
     /// 0.14.23 재주 시험 (도카 '낮은포복' — 말은 알아들었는데 여러 번에 한 번도 기지 않음): 여섯 종 모두, 그 종이 배우는 재주마다
