@@ -7,11 +7,11 @@ struct PhoneView: View {
     /// 넘겨 보기 (0.13.44): 무대 셋을 돌려 씀 — 가운데(지금 팸)·왼쪽(앞 팸)·오른쪽(다음 팸). 넘기면 이미 그려 둔 옆 무대가 가운데가 됨
     @State private var stages = [DogStage(), DogStage(), DogStage()]
     @State private var base = 0
-    @State private var dragX: CGFloat = 0
-    @State private var paging = false
-    @State private var pageW: CGFloat = 400
-    @State private var pageEndAt: Double = 0
-    private var stage: DogStage { stages[base] }
+    /// 페이지 자리 (0.14.59): 손가락을 따라 바뀌는 값은 여기 — 페이지를 옮기는 곳(PageShift)만 이것을 읽어, 미는 동안 화면 전체를 다시 셈하지 않음
+    @State private var pager = Pager()
+    /// 손가락이 페이지를 잡고 있는지 — 시스템이 끌기를 거둬 가면(전화·알림 센터) 놓은 것으로 치고 제자리로
+    @GestureState private var held = false
+    private var bodies: DogBodies { DogBodies.shared }
     @State private var info: (key: String, text: String)?
     @State private var settings = false
     @State private var inviteNote: String?
@@ -28,7 +28,7 @@ struct PhoneView: View {
             VStack(spacing: 12) {
                 topBar
                 if m.pet != nil {
-                    pager
+                    pagerView
                 } else {
                     emptyCard
                     Spacer(minLength: 0)
@@ -59,6 +59,12 @@ struct PhoneView: View {
         }
         .onChange(of: m.pet) { _, _ in refreshStages() }
         .onChange(of: m.pets.map(\.id)) { _, _ in refreshStages() }
+        .onChange(of: held) { _, h in
+            guard !h else { return }
+            DispatchQueue.main.async { if pager.dragging, !held { release(0, 0) } }
+        }
+        .onChange(of: bodies.ready.count) { _, _ in refreshStages() }      // 뒤에서 몸을 다 지었을 때
+        .onChange(of: m.clock) { _, _ in refreshStages() }                  // 하는 일이 시간 따라 바뀔 때
     }
 
     // MARK: 위 줄: 팸 이름들(둘 이상일 때) + 오른쪽 설정
@@ -108,67 +114,106 @@ struct PhoneView: View {
         let n = m.pets.count
         return m.pets[((i + k) % n + n) % n]
     }
+    /// 쓰는 무대 수: 팸 하나면 하나, 둘이면 둘(왼쪽으로 밀든 오른쪽으로 밀든 같은 팸이라 하나로), 그보다 많으면 셋
+    private var stageN: Int { max(1, min(3, m.pets.count)) }
     /// 무대 si 가 지금 몇 칸 옆을 맡는지 (−1·0·1)
-    private func slot(_ si: Int) -> Int { let k = ((si - base) % 3 + 3) % 3; return k == 2 ? -1 : k }
+    private func slot(_ si: Int) -> Int { let n = stageN, k = ((si - base) % n + n) % n; return k == 2 ? -1 : k }
+
+    /// 무대마다 맡을 팸을 맞춤. 넘기는 동안에는 미루었다가 멈춘 뒤에 (0.14.59)
     private func refreshStages() {
+        guard !pager.moving else { pager.stale = true; return }
+        arrange()
+    }
+    private func arrange() {
         let t0 = PagerProbe.now
         defer { PagerProbe.span("refresh", t0) }
-        for si in 0..<3 {
+        pager.stale = false
+        guard let cur = m.pet else { return }
+        let n = stageN
+        // 이름표로 고른 팸이 이미 옆 무대에 있으면 그 무대를 가운데로 (다시 붙이지 않게)
+        if base >= n || stages[base].petID != cur.id { base = (0..<n).first { stages[$0].petID == cur.id } ?? base % n }
+        for si in 0..<3 where si >= n { stages[si].drop(); stages[si].focus(false, live: false) }
+        for si in 0..<n {
             let k = slot(si)
+            stages[si].focus(k == 0 || (pager.moving && k == pager.side(n)), live: k == 0)
             if let p = petAt(k) { stages[si].show(p, m.doing(of: p)) }
-            stages[si].focused = k == 0 || paging
         }
+        // 몸을 미리 지을 차례: 지금 팸 → 다음 → 앞 → 그다음…
+        let c = m.pets.count
+        var order: [Int] = [0]
+        for d in 1..<max(2, c) { order += [d, -d] }
+        var list: [(pet: PetState, doing: Doing)] = []
+        for k in order { if let p = petAt(k), !list.contains(where: { $0.pet.id == p.id }) { list.append((pet: p, doing: m.doing(of: p))) } }
+        bodies.order(list)
     }
 
-    private var pager: some View {
+    private var pagerView: some View {
         GeometryReader { geo in
-            let W = geo.size.width + 16
             ZStack {
-                ForEach(0..<3, id: \.self) { si in
+                ForEach(0..<stageN, id: \.self) { si in
                     let k = slot(si)
-                    if let p = petAt(k), multi || k == 0 {
+                    if let p = petAt(k) {
                         VStack(spacing: 12) {
                             stageCard(p, stages[si], current: k == 0)
                             needsCard(p, current: k == 0)
                         }
-                        .offset(x: CGFloat(k) * W + dragX)
+                        .modifier(PageShift(pager: pager, k: k, two: stageN == 2))
                         .allowsHitTesting(k == 0)
                     }
                 }
             }
-            .onAppear { pageW = W; refreshStages() }
-            .onChange(of: geo.size.width) { _, w in pageW = w + 16 }
+            .onAppear { pager.w = geo.size.width + 16; refreshStages() }
+            .onChange(of: geo.size.width) { _, w in pager.w = w + 16 }
         }
     }
 
+    // 0.14.59: 손가락이 간 만큼 그대로 페이지가 움직이고(1:1), 놓으면 그 빠르기를 이어받아 자리에 섬. 서기 전에 다시 밀어도 지금 자리에서 이어짐.
+    //   팸은 놓는 순간 바로 바뀌고(이름표·고리), 다음다음 팸을 무대에 올리는 일은 멈춘 뒤에 함
     private var pageDrag: some Gesture {
-        DragGesture(minimumDistance: 14, coordinateSpace: .global)
+        DragGesture(minimumDistance: 10, coordinateSpace: .global)
+            .updating($held) { _, s, _ in s = true }
             .onChanged { v in
-                guard multi, abs(v.translation.width) > abs(v.translation.height) * 1.2 || paging else { return }
+                guard multi, abs(v.translation.width) > abs(v.translation.height) * 1.2 || pager.dragging else { return }
                 PagerProbe.drag(v.translation.width)
-                if !paging { paging = true; for st in stages { st.focused = true }; info = nil }
-                dragX = v.translation.width
+                if !pager.dragging {
+                    if pager.stale { pager.stop(); arrange() }              // 앞서 넘긴 뒤 미뤄 둔 것
+                    pager.begin()
+                    bodies.hold = true
+                    if info != nil { info = nil }
+                }
+                pager.drag(v.translation.width)
+                wakeSide()
             }
             .onEnded { v in
-                guard paging else { return }
-                PagerProbe.mark("release")
-                let W = pageW
-                let goal = v.predictedEndTranslation.width
-                let dir = (dragX < -W * 0.22 || goal < -W * 0.5) ? 1 : ((dragX > W * 0.22 || goal > W * 0.5) ? -1 : 0)
-                withAnimation(.easeOut(duration: 0.26)) {
-                    dragX = dir == 0 ? 0 : (dir > 0 ? -W : W)
-                } completion: {
-                    PagerProbe.mark("done \(dir)")
-                    if dir != 0, let next = petAt(dir) {
-                        base = ((base + dir) % 3 + 3) % 3
-                        dragX = 0
-                        m.sel = next.id
-                    }
-                    paging = false
-                    pageEndAt = Date().timeIntervalSince1970
-                    refreshStages()
-                }
+                guard pager.dragging else { return }
+                let W = pager.w, dx = v.translation.width, vx = v.velocity.width
+                let dir = (dx < -W * 0.22 || (dx < 0 && vx < -350)) ? 1 : ((dx > W * 0.22 || (dx > 0 && vx > 350)) ? -1 : 0)
+                release(dir, vx)
             }
+    }
+    /// 손을 놓음: dir 쪽 팸으로 (0 = 제자리)
+    private func release(_ dir: Int, _ vx: CGFloat) {
+        PagerProbe.mark("release")
+        let W = pager.w
+        if dir != 0, let next = petAt(dir) {
+            let n = stageN
+            stages[base].focus(true, live: false)
+            base = ((base + (n == 2 ? 1 : dir)) % n + n) % n
+            pager.x = max(-W, min(W, pager.x + CGFloat(dir) * W))
+            stages[base].focus(true, live: true)
+            m.sel = next.id
+        }
+        pager.settle(velocity: vx) {
+            PagerProbe.mark("done \(dir)")
+            bodies.hold = false
+            arrange()
+        }
+        pager.stale = true
+    }
+    /// 미는 쪽 옆 무대만 켬 (반대쪽은 화면 밖)
+    private func wakeSide() {
+        let n = stageN, s = pager.side(n)
+        for si in 0..<n { let k = slot(si); if k != 0 { stages[si].focus(k == s, live: false) } }
     }
 
     // MARK: 우리 집 팸들 (0.10.15): 둘 이상이면 위에 이름 줄 — 누르면 그 팸을 봄 (알림은 모든 팸 것)
@@ -180,8 +225,12 @@ struct PhoneView: View {
             let on = q.id == sel
             Button {
                 PagerProbe.mark("tag \(q.name)")
-                m.sel = q.id
                 info = nil
+                pager.stop()
+                pager.x = 0
+                bodies.hold = false
+                m.sel = q.id
+                arrange()
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: Breeds.of(q.species).icon).font(.footnote)
@@ -206,7 +255,6 @@ struct PhoneView: View {
                 stage.setup()
                 content.add(stage.root)
                 stage.sub = content.subscribe(to: SceneEvents.Update.self) { e in stage.tick(Float(e.deltaTime)) }
-                stage.show(p, PhoneModel.shared.doing(of: p))
             }
             .background(LinearGradient(colors: [Color(red: 0.30, green: 0.27, blue: 0.25), Color(red: 0.16, green: 0.15, blue: 0.15)],
                                        startPoint: .top, endPoint: .bottom))
@@ -219,6 +267,7 @@ struct PhoneView: View {
                 .onEnded { _ in stage.pinchEnd() })
             // 톡 건드리면 지금 상태에 맞게 작게 반응 (소리와 함께)
             .simultaneousGesture(SpatialTapGesture().onEnded { _ in stage.poke() })
+            if bodies.ready[p.id] == nil { ProgressView().controlSize(.large).tint(.white) }      // 켜자마자 몸을 짓는 잠깐
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(p.name).font(.system(size: 32, weight: .bold))
@@ -272,7 +321,7 @@ struct PhoneView: View {
                     let k = NeedInfo.key(items[i].0)
                     Button {
                         // 고리를 누르면 그 욕구의 지금과 앞으로 (비전의 카드·메인 메뉴와 같은 글)
-                        guard !paging, Date().timeIntervalSince1970 - pageEndAt > 0.35 else { return }
+                        guard !pager.moving, Date().timeIntervalSince1970 - pager.endAt > 0.35 else { return }
                         if self.info?.key == k { self.info = nil } else { self.info = (k, NeedInfo.text(p, k)) }
                     } label: {
                         VStack(spacing: 5) {
@@ -366,6 +415,81 @@ struct PhoneView: View {
         return "\(Int(s / 86400))일 전"
     }
 
+}
+
+/// 넘겨 보기의 페이지 자리와 움직임 (0.14.59)
+@MainActor @Observable
+final class Pager {
+    /// 가운데에서 얼마나 옮겨 있는지 (pt)
+    var x: CGFloat = 0
+    @ObservationIgnored var w: CGFloat = 400
+    @ObservationIgnored private(set) var dragging = false
+    /// 끄는 중이거나 자리에 서는 중
+    @ObservationIgnored var moving: Bool { dragging || link != nil }
+    /// 멈춘 뒤 무대를 다시 맞춰야 함
+    @ObservationIgnored var stale = false
+    @ObservationIgnored private(set) var endAt: Double = 0
+    @ObservationIgnored private var x0: CGFloat = 0
+    @ObservationIgnored private var link: CADisplayLink?
+    @ObservationIgnored private var done: (() -> Void)?
+    @ObservationIgnored private var v: CGFloat = 0
+    @ObservationIgnored private var last: Double = 0
+
+    /// 지금 드러나는 옆 (−1 왼쪽 팸 · 1 오른쪽 팸 · 0 없음). 팸이 둘이면 늘 1
+    func side(_ n: Int) -> Int { abs(x) < 0.5 || n < 2 ? 0 : (n == 2 || x < 0 ? 1 : -1) }
+
+    func begin() { stop(); dragging = true; x0 = x }
+    func drag(_ dx: CGFloat) { x = max(-w, min(w, x0 + dx)) }
+    /// 움직임만 멈춤 (있던 자리 그대로)
+    func stop() { link?.invalidate(); link = nil; done = nil }
+
+    /// 놓은 빠르기를 이어받아 가운데(0)로 — 넘치지 않는 용수철 (약 0.3초)
+    func settle(velocity: CGFloat, _ then: @escaping () -> Void) {
+        dragging = false
+        endAt = Date().timeIntervalSince1970
+        // 가운데 쪽으로 가는 빠르기만 이어받음
+        v = velocity * x < 0 ? max(-6000, min(6000, velocity)) : 0
+        done = then
+        last = 0
+        let l = CADisplayLink(target: Step(self), selector: #selector(Step.tick))
+        l.add(to: .main, forMode: .common)
+        link = l
+    }
+
+    private func step(_ l: CADisplayLink) {
+        let dt = last == 0 ? l.targetTimestamp - l.timestamp : l.timestamp - last
+        last = l.timestamp
+        // 임계 감쇠 용수철의 정확한 해 (화면 간격이 들쭉날쭉해도 같은 움직임)
+        let o: CGFloat = 20, h = CGFloat(min(0.05, max(0.001, dt))), e = exp(-o * h), c = v + o * x
+        let from = x
+        var nx = (x + c * h) * e
+        v = (v - o * c * h) * e
+        if from * nx < 0 { nx = 0; v = 0 }                    // 가운데를 지나치지 않음
+        if abs(nx) < 0.5, abs(v) < 40 {
+            x = 0
+            let f = done
+            stop()
+            f?()
+        } else { x = nx }
+    }
+
+    private final class Step: NSObject {
+        weak var p: Pager?
+        init(_ p: Pager) { self.p = p }
+        @objc func tick(_ l: CADisplayLink) {
+            MainActor.assumeIsolated { if let p { p.step(l) } else { l.invalidate() } }
+        }
+    }
+}
+
+/// 페이지 하나를 제자리로 (k = −1 왼쪽 · 0 가운데 · 1 오른쪽). 팸이 둘이면 옆 페이지 하나가 미는 쪽 반대편에서 들어옴
+private struct PageShift: ViewModifier {
+    let pager: Pager
+    let k: Int
+    let two: Bool
+    func body(content: Content) -> some View {
+        content.offset(x: CGFloat(two && k == 1 && pager.x > 0 ? -1 : k) * pager.w + pager.x)
+    }
 }
 
 struct Ring: View {
