@@ -83,16 +83,21 @@ final class DogStage {
     private var pitch: Float = 0.28
     private var zoom: Float = 1
     private var yaw0: Float = 0.55, pitch0: Float = 0.28, zoom0: Float = 1
+    static let floorSize = SIMD3<Float>(0.62, 0.012, 0.62)
+    static let floorLook: PhysicallyBasedMaterial = {
+        var mm = PhysicallyBasedMaterial()
+        mm.baseColor = .init(tint: UIColor(red: 0.50, green: 0.43, blue: 0.37, alpha: 1))
+        mm.roughness = .init(floatLiteral: 1)
+        return mm
+    }()
     /// 이 팸 자리에서 본 카메라 (PetScene 이 매 화면 넣음)
     var camPos = SIMD3<Float>(0, 0.3, 1)
 
     init() {
         // 깔개 (그림자가 떨어질 바닥)
-        var mm = PhysicallyBasedMaterial()
-        mm.baseColor = .init(tint: UIColor(red: 0.50, green: 0.43, blue: 0.37, alpha: 1))
-        mm.roughness = .init(floatLiteral: 1)
-        floor = ModelEntity(mesh: .generateBox(width: 0.62, height: 0.012, depth: 0.62, cornerRadius: 0.006), materials: [mm])
-        floor.position = SIMD3<Float>(0, -0.006, 0)
+        let z = DogStage.floorSize
+        floor = ModelEntity(mesh: .generateBox(width: z.x, height: z.y, depth: z.z, cornerRadius: 0.006), materials: [DogStage.floorLook])
+        floor.position = SIMD3<Float>(0, -z.y / 2, 0)
         node.addChild(dog)
         node.addChild(floor)
     }
@@ -188,12 +193,10 @@ final class DogStage {
     /// 카메라가 보는 곳
     var target: SIMD3<Float> { SIMD3(0, 0.13 * g, 0) }
 
-    /// 페이지 자리에 놓음. seen = 이 페이지가 화면에 든 만큼 (0~1): 다 밀려나기 직전·막 들어올 때 바닥을 흐리게 해,
-    /// 옆 페이지 바닥이 이 페이지로 넘어와 보이다 툭 사라지지 않게
-    func place(_ at: SIMD3<Float>, scale: Float, seen: Float) {
+    /// 페이지 자리에 놓음. 미는 동안(cut)은 페이지 너비만큼 자른 바닥(CutFloor)이 대신 보임
+    func place(_ at: SIMD3<Float>, scale: Float, cut: Bool) {
         node.transform = Transform(scale: SIMD3(repeating: scale), translation: at)
-        let o = min(1, seen * 4)
-        if o < 1 { floor.components.set(OpacityComponent(opacity: o)) } else if floor.components.has(OpacityComponent.self) { floor.components.remove(OpacityComponent.self) }
+        if floor.isEnabled == cut { floor.isEnabled = !cut }
     }
 
     // MARK: 하고 있는 일에 맞는 자세
@@ -365,7 +368,7 @@ final class DogStage {
         node.transform = Transform(scale: SIMD3(repeating: 0.002), translation: SIMD3(0, -0.006, 0))
         node.isEnabled = true
     }
-    private func endAir() { airing = 0; floor.isEnabled = true }
+    private func endAir() { airing = 0; floor.isEnabled = true }          // 미는 중이면 place 가 바로 다시 숨김
     /// 털 다시 셈하기 간격 (0.14.30): 몸 움직임은 화면마다 셈하되 털(점 수 × 18겹)은 1/30초마다 — 화면마다(60번) 셈해 한 코어가 쉬지 못했음.
     /// 카메라(손가락으로 돌려 보기)는 화면마다 그대로라 돌려 볼 때 부드러움
     private var skinAcc: Float = 1
@@ -408,6 +411,65 @@ final class DogStage {
     }
 }
 
+/// 미는 동안의 바닥 (0.14.60): 바닥판을 제 페이지 너비만큼 잘라 그림 — 3D 화면이 하나라, 그대로 두면 옆 팸 바닥이 이 페이지로 넘어와 보임
+@MainActor
+final class CutFloor {
+    let entity = ModelEntity()
+    private struct V { var p: SIMD3<Float>, n: SIMD3<Float> }
+    private var mesh: LowLevelMesh?
+
+    init() {
+        let attrs = [LowLevelMesh.Attribute(semantic: .position, format: .float3, offset: 0),
+                     LowLevelMesh.Attribute(semantic: .normal, format: .float3, offset: MemoryLayout<V>.offset(of: \V.n) ?? 16)]
+        let d = LowLevelMesh.Descriptor(vertexCapacity: 48, vertexAttributes: attrs, vertexLayouts: [LowLevelMesh.Layout(bufferIndex: 0, bufferStride: MemoryLayout<V>.stride)], indexCapacity: 144)
+        if let m = try? LowLevelMesh(descriptor: d), let r = try? MeshResource(from: m) {
+            mesh = m
+            entity.model = ModelComponent(mesh: r, materials: [DogStage.floorLook])
+        }
+        entity.isEnabled = false
+    }
+
+    func hide() { if entity.isEnabled { entity.isEnabled = false } }
+
+    /// at·scale: 그 팸 자리. keep: 남길 쪽 — 눈(eye)을 지나는 면의 법선들 (안쪽이 +)
+    func show(_ at: SIMD3<Float>, _ scale: Float, eye: SIMD3<Float>, keep: [SIMD3<Float>]) {
+        guard let mesh else { return }
+        let h = DogStage.floorSize * 0.5
+        var vs: [V] = [], ids: [UInt32] = []
+        for ax in 0..<3 {
+            for s: Float in [1, -1] {
+                var n = SIMD3<Float>(0, 0, 0); n[ax] = s
+                let u = (ax + 1) % 3, w = (ax + 2) % 3
+                var poly: [SIMD3<Float>] = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map { (a: Float, b: Float) in
+                    var q = SIMD3<Float>(0, 0, 0)
+                    q[ax] = s * h[ax]; q[u] = a * s * h[u]; q[w] = b * h[w]
+                    return at + (q - SIMD3(0, h.y, 0)) * scale
+                }
+                for k in keep where !poly.isEmpty {
+                    var out: [SIMD3<Float>] = []
+                    for i in poly.indices {
+                        let a = poly[i], b = poly[(i + 1) % poly.count], da = simd_dot(k, a - eye), db = simd_dot(k, b - eye)
+                        if da >= 0 { out.append(a) }
+                        if (da >= 0) != (db >= 0) { out.append(a + (b - a) * (da / (da - db))) }
+                    }
+                    poly = out
+                }
+                guard poly.count > 2, vs.count + poly.count <= 48 else { continue }
+                let o = UInt32(vs.count)
+                vs += poly.map { V(p: $0, n: n) }
+                for i in 1..<(poly.count - 1) { ids += [o, o + UInt32(i), o + UInt32(i + 1)] }
+            }
+        }
+        guard !ids.isEmpty else { hide(); return }
+        mesh.withUnsafeMutableBytes(bufferIndex: 0) { r in vs.withUnsafeBytes { r.copyMemory(from: $0) } }
+        mesh.withUnsafeMutableIndices { r in ids.withUnsafeBytes { r.copyMemory(from: $0) } }
+        var lo = vs[0].p, hi = vs[0].p
+        for v in vs { lo = simd_min(lo, v.p); hi = simd_max(hi, v.p) }
+        mesh.parts.replaceAll([LowLevelMesh.Part(indexCount: ids.count, topology: .triangle, bounds: BoundingBox(min: lo, max: hi))])
+        if !entity.isEnabled { entity.isEnabled = true }
+    }
+}
+
 /// 3D 화면 하나 (0.14.60). 전엔 페이지마다 3D 화면(RealityView)이 하나씩 셋이라, 화면 밖 둘도 화면마다 그림판을 받아 갔고,
 /// 하나라도 막히면 셋이 함께 1초씩 멎었음 (시뮬레이터에서 확인). 이제 화면은 늘 하나 — 카메라는 가운데 팸을 보고, 미는 동안 옆 팸을 그 옆에 놓아
 /// 페이지와 함께 옮김. 옆 팸은 제 페이지에 섰을 때와 같은 크기로 보이게 카메라를 중심으로 크기를 맞춤
@@ -424,6 +486,7 @@ final class PetScene {
     private let cam = PerspectiveCamera()
     private static let fov: Float = 34
     private var lastX: CGFloat = 0
+    private let cuts = [CutFloor(), CutFloor()]
 
     init() {
         front = stages[0]
@@ -435,6 +498,7 @@ final class PetScene {
         root.addChild(sun)
         cam.camera.fieldOfViewInDegrees = PetScene.fov
         root.addChild(cam)
+        for c in cuts { root.addChild(c.entity) }
         for s in stages { root.addChild(s.node); s.focus(s === front, live: s === front) }
     }
 
@@ -455,12 +519,20 @@ final class PetScene {
         let pt = 2 * simd_length(dir) * front.reach * tan(PetScene.fov * .pi / 360) / Float(max(1, height))
         let right = SIMD3<Float>(cos(v.x), 0, -sin(v.x))
         let a = right * (Float(x) * pt)
-        front.place(a, scale: 1, seen: 1 - f)
+        let cut = x != 0
+        front.place(a, scale: 1, cut: cut)
         front.camPos = eye - a
+        guard cut else { for c in cuts { c.hide() }; return }
+        // 페이지 가운데가 c(pt)일 때 그 페이지 왼쪽·오른쪽 끝(사이 틈의 반까지)을 지나는 면
+        let fwd = simd_normalize(front.target - eye), per = 2 * tan(PetScene.fov * .pi / 360) / Float(max(1, height))
+        func sides(_ c: CGFloat) -> [SIMD3<Float>] { [right - fwd * (Float(c - W / 2) * per), fwd * (Float(c + W / 2) * per) - right] }
+        cuts[0].show(a, 1, eye: eye, keep: sides(x))
         if let b = beside {
-            let k = front.reach / b.reach
-            b.place(eye - (dir * b.reach + b.target) * k + right * (Float(x + (x > 0 ? -W : W)) * pt), scale: k, seen: f)
-        }
+            let k = front.reach / b.reach, c = x + (x > 0 ? -W : W)
+            let at = eye - (dir * b.reach + b.target) * k + right * (Float(c) * pt)
+            b.place(at, scale: k, cut: true)
+            cuts[1].show(at, k, eye: eye, keep: sides(c))
+        } else { cuts[1].hide() }
     }
 }
 
