@@ -121,7 +121,10 @@ enum WalkYacht {
                 // 아래 변(a→clew)에서 꼭대기로 좁아짐
                 let l0 = a + (top - a) * v0, l1 = a + (top - a) * v1
                 let e0 = clew + (top - clew) * v0, e1 = clew + (top - clew) * v1
-                let m0 = (l0 + e0) / 2 + belly * (1 - v0) * 0.9, m1 = (l1 + e1) / 2 + belly * (1 - v1) * 0.9
+                // (긴 셈은 나눠 적음 — 느린 맥에서 컴파일러가 시간을 넘김, 0.14.52)
+                let w0: Float = (1 - v0) * 0.9, w1: Float = (1 - v1) * 0.9
+                let c0: SIMD3<Float> = (l0 + e0) * 0.5, c1: SIMD3<Float> = (l1 + e1) * 0.5
+                let m0: SIMD3<Float> = c0 + belly * w0, m1: SIMD3<Float> = c1 + belly * w1
                 s2.quad(l0, m0, m1, l1, .zero, .zero, .zero, .zero)
                 s2.quad(m0, e0, e1, m1, .zero, .zero, .zero, .zero)
             }
@@ -139,8 +142,11 @@ enum WalkYacht {
         let mainTop = SIMD3<Float>(0, deckY + mastH * 0.95, mz - L * 0.02), tackP = SIMD3<Float>(0, boomY + 0.05, mz)
         for k in 1..<6 {
             let v = Float(k) / 6
-            let a2 = tackP + (mainTop - tackP) * v, b2 = (boomEnd + SIMD3<Float>(0, 0.05, 0)) + (mainTop - boomEnd) * v
-            let m2 = (a2 + b2) / 2 + side * L * 0.06 * (1 - v) * 0.9
+            let a2: SIMD3<Float> = tackP + (mainTop - tackP) * v
+            let boom2: SIMD3<Float> = boomEnd + SIMD3<Float>(0, 0.05, 0)
+            let b2: SIMD3<Float> = boom2 + (mainTop - boomEnd) * v
+            let puff: Float = L * 0.06 * (1 - v) * 0.9
+            let m2: SIMD3<Float> = (a2 + b2) * 0.5 + side * puff
             seams.stroke(a2 + side * 0.01, m2 + side * 0.012, width: L * 0.002)
             seams.stroke(m2 + side * 0.012, b2 + side * 0.01, width: L * 0.002)
         }
