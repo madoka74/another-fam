@@ -924,11 +924,11 @@ final class FamSimTests: XCTestCase {
         let matOnly = ProcessInfo.processInfo.environment["SIM_REPLAY"] == "mat"
         Dog.simWhy = true
         defer { Dog.simWhy = false }
-        let ages: [Double] = matOnly ? [120, 120, 120, 900] : [120, 900]
+        let ages: [Double] = matOnly ? [120, 120, 120, 900] : [60, 120, 900]
         for (bi, b) in Breeds.all.enumerated() {
             for ai in ages.indices {
                 let age: Double = ages[ai]
-                let sd: Int = bi * 10 + (matOnly ? ai * 100 : 0) + (age < 200 ? 1 : 2)
+                let sd: Int = bi * 10 + (matOnly ? ai * 100 : 0) + (age < 100 ? 3 : age < 200 ? 1 : 2)
                 Rng.seed(UInt64(sd) &* 7919)
                 var f = Self.family(now: now, ages: [age])
                 f.pets = f.pets.filter { $0.species == b.id }

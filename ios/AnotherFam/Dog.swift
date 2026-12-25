@@ -2957,6 +2957,8 @@ final class Dog {
             let dm: SIMD3<Float> = dn * 0.55 + dhd * 0.45
             let slope = entity.orientation.act(dm).y                      // 숙임 1 당 입 높이 변화 (몸 크기 1 기준, − 면 숙이면 내려감)
             let k = -slope / max(abs(slope), 0.03)
+            // 0.14.57 먹고 마실 땐 턱이 그릇 벽에 닿으면 고개를 더 들 수 있게 (새끼는 선 채로도 입이 테두리보다 낮음)
+            let dipMin: Float = (act == .eat || act == .drink) && phase == 2 ? -0.8 : -0.25
             if let t = pickTarget, pickStarted {
                 // 0.14.11 (28) 물기: 높이만 맞추지 않고 입과 무는 자리 사이 거리(높이·앞뒤)가 줄어드는 쪽으로 — 목을 뻗은 무는 자세에서 더 숙이면
                 // 입이 몇 mm 내려가는 대신 4~5cm 뒤로 와, 높이만 보면 공 앞 6~7cm 에 멈췄음(시뮬레이션 (27) '입 앞 0.12~0.14 · 공 앞 0.18~0.20')
@@ -2964,16 +2966,17 @@ final class Dog {
                 let dw: SIMD3<Float> = entity.orientation.act(dm)
                 anim.dip = max(-0.25, min(0.9, anim.dip - simd_dot(e, dw) / max(simd_length(dw), 0.03) * 9 * dt))
             } else {
-                anim.dip = max(-0.25, min(0.9, anim.dip + (my - y) * 9 * dt * k))
+                anim.dip = max(dipMin, min(0.9, anim.dip + (my - y) * 9 * dt * k))
             }
-            dipLowest = my > y + 0.005 && (abs(slope) < 0.012 || (anim.dip > 0.89 && slope < 0) || (anim.dip < -0.24 && slope > 0))
+            dipLowest = my > y + 0.005 && (abs(slope) < 0.012 || (anim.dip > 0.89 && slope < 0) || (anim.dip < dipMin + 0.01 && slope > 0))
             // 0.14.56 몸 낮추기: 목·머리로 더 못 내려가는데 입술이 아직 먹을 것 위에 떠 있으면 앞가슴을 낮춰 마저 내려감 (넘치면 되돌아감).
             // 전엔 목·머리만 숙여, 다 큰 여섯 종 모두 입술이 매트·그릇·바닥 위 6~13cm 에 멈췄음 (코카가 가장 높음 — tools/mouth_check.py)
             let can = !biting && anim.posture == "stand" && !anim.moving && !anim.inTransition
             let e = my - y - 0.004
-            let bottom = abs(slope) < 0.03 || (anim.dip > 0.89 && slope < 0) || (anim.dip < -0.24 && slope > 0)
+            let bottom = abs(slope) < 0.03 || (anim.dip > 0.89 && slope < 0) || (anim.dip < dipMin + 0.01 && slope > 0)
             if !can { anim.crouch *= max(0, 1 - 5 * dt) }
             else if e < 0 || bottom { anim.crouch = max(0, min(DogAnimator.crouchMax, anim.crouch + max(-1.2, min(1.2, e * 20)) * dt)) }
+            if can, act == .eat || act == .drink, phase == 2, anim.crouch < crouchMin { anim.crouch = min(crouchMin, anim.crouch + 1.2 * dt) }
             lowering = can && e > 0.008 && anim.crouch < DogAnimator.crouchMax - 0.01
             if lowering { dipLowest = false }
         } else { anim.dip *= max(0, 1 - 5 * dt); anim.crouch *= max(0, 1 - 5 * dt); dipLowest = false; lowering = false }
@@ -4627,7 +4630,7 @@ final class Dog {
             if !anim.settled && anim.busy { return }
             anim.hold(eat ? "eat" : "drink")
             nextChewAt = s.now + Double.random(in: 2.5...5, using: &Rng.g)
-            phase = 2; rimLift = 0
+            phase = 2; rimLift = 0; bowlDeep = 0; crouchMin = 0
             mealFrom = (b, b.fill)
         case 2, 3:
             if mealAway(b, bc) { return }
@@ -4637,16 +4640,25 @@ final class Dog {
             // 입은 그릇 안 가까운 쪽(가운데에서 5cm 앞쪽 — 0.14.56: 2.5cm 는 앞가슴을 낮추면 가슴이 테두리에 닿았음)으로, 몸은 가슴이 테두리 밖인 거리 안쪽으로는 들어가지 않음
             let m = mouthWorld
             let toDog = simd_normalize(SIMD2<Float>(pos.x, pos.z) - bc + SIMD2<Float>(1e-4, 0))
-            let want = bc + toDog * (b.base == "fountain" ? 0.07 : 0.05)       // 흐르는 물그릇은 가장자리 물에 (가운데는 꼭지)
-            let e = want - SIMD2<Float>(m.x, m.z)
-            let el = simd_length(e)
-            if el > 0.006 && phase == 2 {
-                var np = xz + e / el * min(el, 0.05 * dt)
-                let minD: Float = (b.base == "fountain" ? 0.12 : 0.075) + 0.10 * g                   // 앞발이 테두리 안으로 들어가지 않게
-                if simd_distance(np, bc) < minD { np = bc + simd_normalize(np - bc + SIMD2<Float>(1e-5, 0)) * minD }
-                pos.x = np.x; pos.z = np.y
+            let fount = b.base == "fountain"
+            let want = bc + toDog * ((fount ? 0.07 : 0.05) - bowlDeep)       // 흐르는 물그릇은 가장자리 물에 (가운데는 꼭지) · 턱이 가까운 벽에 닿으면 더 안쪽으로
+            if phase == 2 {
+                let minD: Float = (fount ? 0.12 : 0.075) + 0.10 * g                   // 앞발이 테두리 안으로 들어가지 않게
+                let far = simd_distance(xz, bc)
+                let slack = min(clearBowl(b, bc, far - minD, dt), far - minD)          // 가슴·앞발이 그릇에 닿기까지 남은 거리 (− 면 닿음)
+                let off = want - SIMD2<Float>(m.x, m.z), step: Float = 0.05 * dt
+                let inward = -simd_dot(off, toDog)                                     // + 면 그릇 쪽으로 더 가야 함
+                let side = off + toDog * inward
+                let sl = simd_length(side)
+                var np = xz
+                if sl > 0.006 { np += side / sl * min(sl, step) }
+                if slack < 0 { np += toDog * min(step, -slack) }
+                else if inward > 0.003 { np -= toDog * min(step, min(inward, slack)) }
+                else if inward < -0.003 { np += toDog * min(step, -inward) }
+                if simd_distance(np, bc) < minD { np = bc + simd_normalize(np - bc + SIMD2<Float>(1e-5, 0)) * min(minD, max(far, 0.02)) }
+                // 물러나는 쪽에 물건·벽·다른 팸·사람이 있으면 그대로 섬
+                if simd_distance(np, bc) <= far || !(intoFixed(np, goal: bc) || intoPack(np) || intoUser(np)) { pos.x = np.x; pos.z = np.y }
             }
-            if phase == 2 { clearRim(b, bc, dt) }
             if phase == 3 {
                 // 고개 들고 씹기 → 다시 그릇으로
                 if !anim.busy { anim.hold(eat ? "eat" : "drink"); phase = 2; nextChewAt = s.now + Double.random(in: 2.5...5.5, using: &Rng.g) }
@@ -4699,19 +4711,37 @@ final class Dog {
     /// 그릇 가운데에서 설 자리까지 거리 (정의서 feedStand)
     private func feedRim(_ b: Prop) -> Float { b.placed?.spec.feedStand(petBody) ?? ((b.base == "fountain" ? 0.125 : 0.085) + 0.10 * g) }
     /// 0.14.48: 먹고 마시는 중에 그릇과 멀어졌으면(그릇을 옮김·몸이 밀림) 그만 먹고 다시 다가감, 손에 들렸으면 그만둠 — 입이 닿은 그릇만 줄어듦
-    /// 0.14.56 그릇 테두리 비켜 들기: 거의 빈 그릇 바닥까지 입을 내리면 머리·가슴이 가까운 쪽 테두리에 묻힘 → 겉면 점이 테두리에 드는 만큼 입 높이를 올림
-    /// (입은 여전히 테두리 안쪽). 모든 종·모든 그릇 한 규칙
-    private var rimLift: Float = 0
-    private func clearRim(_ b: Prop, _ bc: SIMD2<Float>, _ dt: Float) {
-        let r: Float = b.base == "fountain" ? 0.108 : 0.080, top: Float = b.pos.y + (b.base == "fountain" ? 0.060 : 0.046) + 0.002
+    /// 0.14.57 그릇 벽 비켜 먹기 (모든 종·나이·그릇 한 규칙 — tools/mouth_check.py 와 같은 셈). 0.14.56 은 겉면 점이 테두리 둘레(바깥 1cm 까지)에 들면 가슴이든
+    /// 턱이든 입 높이만 올려, 가슴이 낮은 닥스는 입을 아무리 들어도 가슴이 그대로라 4cm 까지 헛올라갔음(120일 물 4.5cm 뜸). 이제 실제 벽(안쪽 비탈 ~ 바깥 면)으로 보고
+    ///  · 가슴·몸통이 닿으면 몸을 물리고(돌려주는 값 −) · 턱·머리가 닿으면 입을 더 안쪽으로 뻗고(bowlDeep) · 앞발 때문에 더 못 다가가면 가슴을 낮추며 앞으로 뻗고
+    /// (crouchMin) · 그래도 닿을 때만 입 높이를 올림(rimLift)
+    private var rimLift: Float = 0, bowlDeep: Float = 0, crouchMin: Float = 0
+    private func clearBowl(_ b: Prop, _ bc: SIMD2<Float>, _ room: Float, _ dt: Float) -> Float {
+        let w = Dog.bowlWall(b)
         let m = entity.transformMatrix(relativeTo: entity.parent)
-        var need: Float = -0.01
-        anim.D.eachGround(skin.R, skin.T, skin.S) { q in
-            let w = m * SIMD4<Float>(q.x, q.y, q.z, 1)
-            let d = simd_distance(SIMD2<Float>(w.x, w.z), bc) - r
-            if d > -0.014 && d < 0.010 { need = max(need, top - w.y) }
+        var slack: Float = 0.05, need: Float = -0.01, touch = false
+        anim.D.eachGround(skin.R, skin.T, skin.S) { q, head in
+            let p = m * SIMD4<Float>(q.x, q.y, q.z, 1)
+            let h = p.y - b.pos.y
+            if h >= w.top + 0.001 { return }
+            let d = simd_distance(SIMD2<Float>(p.x, p.z), bc)
+            if !head { slack = min(slack, d - w.out); return }
+            let inn = w.inner(h) - 0.003
+            if d > inn && d < w.out + 0.001 { touch = true; need = max(need, w.top + 0.001 - h) }
+            else if d <= inn { need = max(need, 0.007 - h) }                       // 그릇 바닥 밑으로는 안 들어감
         }
-        rimLift = max(0, min(0.04, rimLift + max(-0.03, min(0.08, need * 6)) * dt))
+        let deepMax: Float = b.base == "fountain" ? 0.015 : 0.03
+        bowlDeep = max(0, min(deepMax, bowlDeep + (touch ? 0.03 : -0.01) * dt))
+        let stuck = bowlDeep > deepMax - 0.001 || min(slack, room) < 0.002
+        let gap = lipY - (b.pos.y + b.contentY)
+        crouchMin = max(0, min(0.6, crouchMin + (touch && stuck && gap > 0.001 ? 0.6 : gap < -0.003 ? -0.6 : -0.05) * dt))
+        let up: Float = need < 0 || (stuck && (crouchMin > 0.59 || gap < 0.001 || !touch)) ? need : 0
+        rimLift = max(0, min(0.06, rimLift + max(-0.03, min(0.08, up * 6)) * dt))
+        return slack
+    }
+    /// 그릇 벽: 바깥 반지름·테두리 높이·그 높이의 안쪽 반지름
+    static func bowlWall(_ b: Prop) -> (out: Float, top: Float, inner: (Float) -> Float) {
+        b.base == "fountain" ? (0.120, 0.060, Prop.fountainR) : (0.080, 0.046, Prop.bowlR)
     }
     private func mealAway(_ b: Prop, _ bc: SIMD2<Float>) -> Bool {
         if b.heldBy == nil && Feed.reaches(simd_distance(xz, bc), stand: feedRim(b)) { return false }
@@ -10748,15 +10778,16 @@ extension Dog {
         let m = entity.transformMatrix(relativeTo: entity.parent)
         var sunk: Float = -1
         if act == .eat || act == .drink, phase == 2, anim.current == (act == .eat ? "eat" : "drink"), let b = target {
-            let bc = SIMD2<Float>(b.pos.x, b.pos.z), r: Float = b.base == "fountain" ? 0.108 : 0.080, top: Float = b.pos.y + (b.base == "fountain" ? 0.060 : 0.046)
-            anim.D.eachGround(skin.R, skin.T, skin.S) { q in
+            let bc = SIMD2<Float>(b.pos.x, b.pos.z), wl = Dog.bowlWall(b)
+            anim.D.eachGround(skin.R, skin.T, skin.S) { q, _ in
                 let w = m * SIMD4<Float>(q.x, q.y, q.z, 1)
-                if abs(simd_distance(SIMD2<Float>(w.x, w.z), bc) - r) < 0.008 { sunk = max(sunk, top - w.y) }
+                let h = w.y - b.pos.y, d = simd_distance(SIMD2<Float>(w.x, w.z), bc)
+                if h < wl.top { sunk = max(sunk, min(wl.top - h, min(d - wl.inner(h), wl.out - d))) }      // 벽 속으로 든 깊이
             }
             return (lipY - (b.pos.y + b.contentY), sunk)
         }
         if act == .scratch, phase == 4, sniffEating, let mat = target, mat.base == "snuffle", mat.hideSpots.indices.contains(sniffHit) {
-            anim.D.eachGround(skin.R, skin.T, skin.S) { q in
+            anim.D.eachGround(skin.R, skin.T, skin.S) { q, _ in
                 let w = m * SIMD4<Float>(q.x, q.y, q.z, 1)
                 sunk = max(sunk, supportY(w.x, w.z) - w.y)
             }
