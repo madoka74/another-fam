@@ -227,6 +227,13 @@ final class Dog {
         let l: SIMD3<Float> = skin.T[J.jaw] + skin.R[J.jaw] * (skin.S[J.jaw] * SIMD3<Float>(0, -0.004, 0.04))
         return entity.convert(position: l, to: entity.parent)
     }
+    /// 0.14.56 실제 입술 앞 끝 (그 종 입 그물 자리, 몸 기준 · 방 기준). 위 입 점은 모든 종이 턱 관절 앞 4cm 한 점이라, 주둥이가 긴 개는 입술보다 1~2.5cm 위,
+    /// 납작한 고양이는 얼굴 앞 허공이었음 → 먹을 것에 닿았는지는 이 자리의 높이로 봄
+    private var lipLocal: SIMD3<Float> {
+        let D = anim.D
+        return skin.T[J.jaw] + skin.R[J.jaw] * (skin.S[J.jaw] * (D.mouthP + SIMD3<Float>(0, 0, D.mouthS.z) - D.rest[J.jaw]))
+    }
+    var lipY: Float { entity.convert(position: lipLocal, to: entity.parent).y }
     var headWorld: SIMD3<Float> { entity.convert(position: skin.T[J.head], to: entity.parent) }
     var neckWorld: SIMD3<Float> { entity.convert(position: skin.T[J.neck], to: entity.parent) }
 
@@ -2176,6 +2183,7 @@ final class Dog {
     /// .there 닿음 · .going 맞추는 중 · .blocked 몸이 들어갈 수 없거나 다섯 번에도 안 닿음
     enum Reach { case there, going, blocked }
     private var reachKey = SIMD2<Float>(9e9, 9e9), reachN = 0, reachGoal = SIMD2<Float>(0, 0), reachMoving = false, reachSettle: Double = 0
+    private var reachLowAt: Double = 0, lowering = false      // 0.14.56 몸을 낮추는 중 (다 낮춘 뒤 입 자리를 잼)
     private var reachYaw: Float?
     /// 0.14.11 (20): 숙인 고개(sniff_ground)가 흔들리는 동안 잰 입 자리를 모아 평균 (한 화면만 재면 2~10cm 씩 달라 맞추기가 헛돌았음)
     private var reachAcc = SIMD2<Float>(0, 0), reachAccN = 0
@@ -2184,7 +2192,7 @@ final class Dog {
     /// 0.14.11 먹을 것 높이 — 이번 화면에 입을 이 높이까지 숙임 (mouthOn 이 둠, tick 이 쓰고 지움)
     private var eatDipY: Float?
     private func reachMouth(_ t: SIMD2<Float>, y: Float? = nil, tol: Float, dt: Float) -> Reach {
-        if simd_distance(reachKey, t) > 0.008 { reachKey = t; reachN = 0; reachMoving = false; reachSettle = 0; reachYaw = nil; reachAccN = 0 }
+        if simd_distance(reachKey, t) > 0.008 { reachKey = t; reachN = 0; reachMoving = false; reachSettle = 0; reachYaw = nil; reachAccN = 0; reachLowAt = s.now }
         // 0.14.11 (20): 맞추는 동안에도 먹을 때와 같은 높이(y)로 고개를 숙임 — 전엔 맞출 땐 냄새 맡는 고개(입이 바닥 위 8~25cm, 몸 앞 24~34cm)로
         // 재고, 먹을 땐(mouthOn) 간식 높이까지 숙여, 숙이면 입이 몸 쪽으로 몇 cm 들어와 '맞췄는데 안 닿음'·'입이 너무 앞 → 뒷걸음'이 되풀이됐음
         if let y { eatDipY = y }
@@ -2193,7 +2201,7 @@ final class Dog {
             let dy = Q.adiff(ry, yaw)
             if abs(dy) > 0.01 { yaw += max(-1.4 * dt, min(1.4 * dt, dy)); return .going }
             reachYaw = nil
-            reachSettle = s.now + 0.5; reachAccN = 0
+            reachSettle = s.now + 0.5; reachAccN = 0; reachLowAt = s.now
             return .going
         }
         if reachMoving {
@@ -2202,7 +2210,7 @@ final class Dog {
             reachLog += " 걸음\(r)"
             reachMoving = false
             anim.hold("sniff_ground")
-            reachSettle = s.now + 0.5; reachAccN = 0
+            reachSettle = s.now + 0.5; reachAccN = 0; reachLowAt = s.now
             if r == -1 { return .blocked }
             return .going
         }
@@ -2215,7 +2223,9 @@ final class Dog {
         // 아래 '입 어긋난 만큼 돌기'가 돌려 놓은 것을 다음 번 보기가 되돌렸음 — 다섯 번 내내 '각 0.36~0.52 · 돌기'만 되풀이하다 막힘
         // (시뮬레이션 snuffle 기록: 몸-매트 거리 그대로, 간식 10개 남음)
         if reachN == 0 && !face(SIMD3<Float>(t.x, pos.y, t.y), dt, rate: 4) { return .going }
-        if anim.current != "sniff_ground" { anim.hold("sniff_ground"); reachSettle = s.now + 0.5; reachAccN = 0; return .going }
+        if anim.current != "sniff_ground" { anim.hold("sniff_ground"); reachSettle = s.now + 0.5; reachAccN = 0; reachLowAt = s.now; return .going }
+        // 0.14.56: 몸을 낮추는 동안엔 입이 앞으로 2~3cm 나가므로 다 낮춘 뒤 잼 (2초까지)
+        if y != nil && lowering && s.now - reachLowAt < 2 { reachSettle = s.now + 0.3; reachAccN = 0; return .going }
         let cur = SIMD2<Float>(mouthWorld.x, mouthWorld.z)
         let mo = reachAccN > 0 ? (reachAcc + cur) / Float(reachAccN + 1) : cur
         reachAccN = 0
@@ -2252,9 +2262,10 @@ final class Dog {
     /// 늘 '안 닿음' — 두 번 실패 후 두고 감(시뮬레이션에서 간식 하나도 못 먹음)
     private func mouthOn(_ p: SIMD3<Float>, r: Float) -> Bool {
         eatDipY = p.y + 0.004                       // 닿을 때까지 그 높이로 고개를 숙임 (tick 의 고개 높이 맞추기)
-        let m = mouthWorld
+        var m = mouthWorld
+        m.y = lipY                                  // 0.14.56: 높이는 실제 입술로
         guard simd_distance(SIMD2<Float>(m.x, m.z), SIMD2<Float>(p.x, p.z)) < r, m.y > p.y - 0.10 else { eatLowKey = nil; return false }
-        if m.y < p.y + r { eatLowKey = nil; return true }
+        if m.y < p.y + min(r, 0.025) { eatLowKey = nil; return true }
         // 고개를 끝까지 숙였는데도(입 점이 0.4초 동안 5mm 넘게 안 내려감) 남은 높이가 주둥이 털·턱 두께 남짓(9cm 안)이면 닿은 것.
         // 입 점은 턱 속 한 점이라, 주둥이가 바닥에 닿아도 바닥 위 8~9cm(긴 털 고양이)에 있음 — 바닥 가까이 놓인 간식은 이 높이까지만
         // 보면 영영 '안 닿음'이었음. 종·팸마다 따로 두지 않고 실제로 더 못 내려가는지를 봄
@@ -2930,8 +2941,10 @@ final class Dog {
             // 전엔 입이 높으면 늘 더 숙여, 입이 가장 높고 가장 뒤인 한도(0.9)까지 갔음(시뮬레이션 물기 실패 '숙임 0.86~0.90'). 지금 자세에서
             // 숙임을 조금 바꿀 때 입이 오르는지 내리는지를 목·머리 관절 돌림으로 바로 계산해(뼈 위치만 씀, 종·팸마다 값 없음) 그쪽으로만 감 —
             // 고개를 든 자세처럼 더 숙이면 입이 내려가는 때는 전과 같음. 가장 낮은 곳에 닿으면 '더 못 내려감'(dipLowest)
-            let my = mouthWorld.y
-            let jl: SIMD3<Float> = skin.T[J.jaw] + skin.R[J.jaw] * (skin.S[J.jaw] * SIMD3<Float>(0, -0.004, 0.04))
+            // 0.14.56: 먹고 마시고 맡을 땐 실제 입술 높이로 (물기·당기기는 전과 같은 입 점)
+            let biting = (pickTarget != nil && pickStarted) || act == .tug
+            let my = biting ? mouthWorld.y : lipY
+            let jl: SIMD3<Float> = biting ? skin.T[J.jaw] + skin.R[J.jaw] * (skin.S[J.jaw] * SIMD3<Float>(0, -0.004, 0.04)) : lipLocal
             let dn: SIMD3<Float> = simd_cross(skin.R[J.neck].columns.0, jl - skin.T[J.neck])
             let dhd: SIMD3<Float> = simd_cross(skin.R[J.head].columns.0, jl - skin.T[J.head])
             let dm: SIMD3<Float> = dn * 0.55 + dhd * 0.45
@@ -2947,7 +2960,16 @@ final class Dog {
                 anim.dip = max(-0.25, min(0.9, anim.dip + (my - y) * 9 * dt * k))
             }
             dipLowest = my > y + 0.005 && (abs(slope) < 0.012 || (anim.dip > 0.89 && slope < 0) || (anim.dip < -0.24 && slope > 0))
-        } else { anim.dip *= max(0, 1 - 5 * dt); dipLowest = false }
+            // 0.14.56 몸 낮추기: 목·머리로 더 못 내려가는데 입술이 아직 먹을 것 위에 떠 있으면 앞가슴을 낮춰 마저 내려감 (넘치면 되돌아감).
+            // 전엔 목·머리만 숙여, 다 큰 여섯 종 모두 입술이 매트·그릇·바닥 위 6~13cm 에 멈췄음 (코카가 가장 높음 — tools/mouth_check.py)
+            let can = !biting && anim.posture == "stand" && !anim.moving && !anim.inTransition
+            let e = my - y - 0.004
+            let bottom = abs(slope) < 0.03 || (anim.dip > 0.89 && slope < 0) || (anim.dip < -0.24 && slope > 0)
+            if !can { anim.crouch *= max(0, 1 - 5 * dt) }
+            else if e < 0 || bottom { anim.crouch = max(0, min(DogAnimator.crouchMax, anim.crouch + max(-1.2, min(1.2, e * 20)) * dt)) }
+            lowering = can && e > 0.008 && anim.crouch < DogAnimator.crouchMax - 0.01
+            if lowering { dipLowest = false }
+        } else { anim.dip *= max(0, 1 - 5 * dt); anim.crouch *= max(0, 1 - 5 * dt); dipLowest = false; lowering = false }
         if dropAt > 0 && s.now >= dropAt { dropCarry(soft: true) }
         // 0.13.45 덮치기 한 규칙: 덮치기 동작(pounce)은 제자리 동작이고, 몸이 앞으로 나가는 것은 여기서 실제 자리로 — 뛰어오르는 때(.38초)부터
         // 내려앉는 때(.56초)까지. 얼마나 나갈지는 부른 쪽이 정하고(벌레·깃털까지), 정하지 않았으면 몸 길이 반(12cm × 크기)
@@ -9054,6 +9076,8 @@ extension Dog {
         // 0.14.56: 끊겼다(멈춤 지킴이 등) 1분 안에 같은 매트로 돌아오면, 두고 가기로 한 간식과 120초 한도를 그대로 이어 감. 전엔 다시 올 때마다
         // 둘 다 지워, 못 먹는 간식을 처음부터 다시 맡아 스스로 그만두는 장치가 하나도 듣지 않았음 (시뮬레이션 snuffle_restart: 두고 간 간식 2 → 0,
         // 80초 동안 세 번 다시 시작, '짧은 동작 되풀이' 55초). 종·팸마다 따로 둔 값 없음
+        // 곁에 다른 팸이 붙어 있어 못 닿은 것일 수 있으면 30초만, 아니면 3분 (멀쩡한 간식을 오래 피하지 않게)
+        let leaveFor: Double = others.contains(where: { simd_distance($0.xz, c) < 0.55 }) ? 30 : 180
         if phase == 0 {
             if sniffMat != m.uid || s.now - sniffSeen > 60 {
                 sniffMat = m.uid; sniffSkip = []; sniffFails = 0; sniffEatTries = 0; sniffEnd = 0
@@ -9063,8 +9087,8 @@ extension Dog {
         sniffSeen = s.now
         switch phase {
         case 0:
-            // 남은 것이 모두 두고 가기로 한 간식이면 다시 맡지 않고 3분 둠
-            if nearest(c) == nil, !m.hiddenFor(kind).isEmpty { giveUpOn[m.uid] = s.now + 180; begin(.idle, for: 1); return }
+            // 남은 것이 모두 두고 가기로 한 간식이면 다시 맡지 않고 둠
+            if nearest(c) == nil, !m.hiddenFor(kind).isEmpty { giveUpOn[m.uid] = s.now + leaveFor; begin(.idle, for: 1); return }
             // 매트 가장자리 바로 바깥(앞발이 매트 끝) — 내 쪽에서 가까운 빈 곳
             guard let st = approachSpot(m, dist: { d in self.edgeDistMat(m, d) + 0.10 * self.g }, prefer: nearest(c)?.w) else { begin(.idle, for: 1); return }
             let r = travel(dt, to: st, reach: 0.05, fast: 0)
@@ -9103,7 +9127,7 @@ extension Dog {
                 // 다 먹었음: 두세 곳 더 훑고 떠남
                 if sniffN >= 3 {
                     anim.stop(); anim.overlay("lick_lips")
-                    if !m.hiddenFor(kind).isEmpty { giveUpOn[m.uid] = s.now + 180 }      // 닿지 않는 간식만 남음 — 3분 동안은 냄새로 다시 오지 않음
+                    if !m.hiddenFor(kind).isEmpty { giveUpOn[m.uid] = s.now + leaveFor }      // 닿지 않는 간식만 남음 — 그동안은 냄새로 다시 오지 않음
                     begin(.idle, for: Double.random(in: 1.5...3, using: &Rng.g)); return
                 }
                 sniffAt = onMat(mouth + SIMD2<Float>(Float.random(in: -0.12...0.12, using: &Rng.g), Float.random(in: -0.12...0.12, using: &Rng.g)))
@@ -9201,8 +9225,8 @@ extension Dog {
             // 0.14.56 기록: 찾은 간식을 왜 못 먹는지 (입이 옆으로 어긋남 / 높이 / 고개를 더 못 숙임) — 코카가 간식 1~2cm 옆까지 가고도 못 먹는 까닭을 가리려고
             let noBite = { (why: String) in
                 let q = self.mouthWorld
-                self.dbg(String(format: "간식 매트: 못 먹음 · %@ (옆 %.1fcm 높이 %.1fcm 숙임 %.2f 더 못 내려감 %@)", why,
-                                simd_distance(SIMD2<Float>(q.x, q.z), SIMD2<Float>(w.x, w.z)) * 100, (q.y - w.y) * 100, self.anim.dip, self.dipLowest ? "예" : "아니오"))
+                self.dbg(String(format: "간식 매트: 못 먹음 · %@ (옆 %.1fcm 입술 높이 %.1fcm 숙임 %.2f 몸 낮춤 %.2f 더 못 내려감 %@)", why,
+                                simd_distance(SIMD2<Float>(q.x, q.z), SIMD2<Float>(w.x, w.z)) * 100, (self.lipY - w.y) * 100, self.anim.dip, self.anim.crouch, self.dipLowest ? "예" : "아니오"))
             }
             // 0.13.93: 입을 간식에 대고(닫힌 고리) → 고개를 숙여 → 실제 입이 간식에 닿는 순간 먹음
             if !sniffEating {
@@ -10702,7 +10726,7 @@ extension Dog {
         func f(_ v: Float?) -> String { v.map { String(format: "%.3f", $0) } ?? "-" }
         let mc = SIMD2<Float>(m.pos.x, m.pos.z)
         return "\(pet.name) p\(phase) t\(String(format: "%.1f", actT)) n\(sniffN) best \(f(sniffBest)) stall \(sniffStall) skip \(sniffSkip.count) 간식까지 \(f(ds.min())) 남음 \(ds.count)/\(m.hiddenTreats)"
-            + " 입높이 \(f(mouthWorld.y - pos.y)) 간식높이 \(f(m.hiddenFor(kind).first.map { m.hiddenWorld($0).y - pos.y }))" + " 몸-매트 \(f(simd_distance(xz, mc))) 입-매트 \(f(simd_distance(mouth, mc))) 설자리 \(f(sniffStand.map { simd_distance(xz, $0) })) reach \(reachN)\(reachMoving ? "+" : "") [\(reachLog)] 걷기 \(lastTravR) \(travWhy) 동작 \(anim.current) 걸음 \(anim.gait ?? "-") | \(dbgEvents.map { $0.0 }.joined(separator: " / "))"
+            + " 입높이 \(f(mouthWorld.y - pos.y)) 입술 \(f(lipY - pos.y)) 숙임 \(f(anim.dip)) 낮춤 \(f(anim.crouch)) 간식높이 \(f(m.hiddenFor(kind).first.map { m.hiddenWorld($0).y - pos.y }))" + " 몸-매트 \(f(simd_distance(xz, mc))) 입-매트 \(f(simd_distance(mouth, mc))) 설자리 \(f(sniffStand.map { simd_distance(xz, $0) })) reach \(reachN)\(reachMoving ? "+" : "") [\(reachLog)] 걷기 \(lastTravR) \(travWhy) 동작 \(anim.current) 걸음 \(anim.gait ?? "-") | \(dbgEvents.map { $0.0 }.joined(separator: " / "))"
     }
 }
 

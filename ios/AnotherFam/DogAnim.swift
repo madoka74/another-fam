@@ -75,6 +75,11 @@ final class DogAnimator {
     /// 자세가 자리 잡았는지 (이음 동작·한 번 하는 동작이 끝남)
     var settled: Bool { queue.isEmpty && !oneShot && gait == nil && cur.name == posture && fade >= 1 }
     var dip: Float = 0                                // 고개를 더 숙이는 양 (라디안, + 가 아래)
+    /// 0.14.56 몸 낮추기 (0 = 동작 그대로, 1 = 줍기 동작의 가장 낮은 때만큼): 목·머리만으로는 입이 먹을 것까지 내려가지 못할 때 앞가슴을 낮추고
+    /// 목을 앞으로 뻗음. Dog 가 실제 입 높이를 보며 모자란 만큼만 둠
+    var crouch: Float = 0
+    static let crouchMax: Float = 1.4
+    private lazy var lowPose: Pose? = D.clips["pick_up"].map { D.sample($0, min(0.36, $0.dur * 0.5)) }
     /// 0.14.36 턱을 더 벌리는 양 (라디안, 바라는 값 — 0.1초 남짓에 따라감). Dog 가 무는 물건 두께만큼 둠 (형선님 12/21 7번)
     var jawOpen: Float = 0
     private var jawNow: Float = 0
@@ -363,6 +368,11 @@ final class DogAnimator {
         extras(&p, dt)
         guardHead(&p, base: base, dt)
         guardBody(&p, dt)
+        // 0.14.56 몸 낮추기 더하기 (먹기·마시기·냄새 맡기 — 모든 종 한 규칙). 귀·꼬리·턱은 하던 동작 그대로
+        if crouch > 1e-3, let lo = lowPose {
+            p.root += (lo.root - p.root) * crouch
+            for j in 0..<J.count where j < J.jaw || j >= J.FL0 { p.q[j] = Q.nlerp(p.q[j], lo.q[j], crouch) }
+        }
         // 고개 숙이기 더하기 (먹기·물기에서 입을 그릇·물건 높이에 맞춤 — Dog 가 조절)
         if abs(dip) > 1e-3 {
             p.q[J.neck] = p.q[J.neck] * Q.rx(dip * 0.55)
