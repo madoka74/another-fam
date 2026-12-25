@@ -80,7 +80,7 @@ jobs:
           xcodebuild build-for-testing -project ios/AnotherFamSim.xcodeproj -scheme FamSim -configuration Debug \
             -destination "id=$UDID" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/sim.log" 2>&1 || st=$?
           case "$PART" in
-            1) TESTS="testScenes testWaterOnlyFromTouchedBowl testEatAllBreeds testPottyAlone testCareAllBreeds testNurseAllBreeds";;
+            1) TESTS="testScenes testWaterOnlyFromTouchedBowl testLowFountain testEatAllBreeds testPottyAlone testCareAllBreeds testNurseAllBreeds";;
             2) TESTS="testReplays";;
             3) TESTS="testHoldAllToys testAgeAndBodyBehaviour testBodyOnGroundAllBreeds testCatLeap testCuesAllBreeds testTricksAllBreeds testTimeLapse12h testDrawHold";;
             *) TESTS="$ONLY";;

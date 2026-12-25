@@ -60,6 +60,26 @@ final class Dog {
     private var nextVoice: Double = 0
     private var mealFail: [String: Double] = [:]  // 0.14.12: 그릇 곁까지 못 간 뒤 스스로 다시 안 가는 때까지 · 0.14.48: 그릇마다 따로 (분수에 못 가면 제 물그릇으로)
     private func mealOK(_ b: Prop) -> Bool { s.now > (mealFail[b.uid] ?? 0) }
+    // 0.14.58 입이 닿지 않는 물: 마셔 보니 다 숙여도 입술이 물에 못 닿은 그릇 (그때 물 높이·내 몸 크기). 종·나이로 나누지 않고 실제로 닿았는지로 봄 —
+    // 물을 더 붓거나(5% 넘게) 몸이 자라면(4%) 다시 마셔 봄
+    private var waterFar: [String: (fill: Float, g: Float)] = [:]
+    private var lipLow: Float = 9, lipT: Float = 0
+    private func waterReach(_ b: Prop) -> Bool { waterFar[b.uid].map { b.fill > $0.fill + 0.05 || g > $0.g * 1.04 } ?? true }
+    /// 마실 물: 닿는 흐르는 물그릇(일찍) → 닿는 제 물그릇 → (제 물은 있는데 닿지 않을 때) 닿는 다른 물그릇 → 닿는 물이 없으면 전처럼 흐르는 물그릇·제 물그릇
+    private func waterPick(_ p: PetState, now thirsty: Bool = false) -> Prop? {
+        guard age >= 21 else { return nil }
+        let free = { (b: Prop) -> Bool in
+            b.heldBy == nil && b.fill > 0.05 && self.mealOK(b) && simd_distance(b.pos, self.pos) < 8 && !self.others.contains(where: { $0.act == .drink && $0.drinkingFrom === b })
+        }
+        let founts = s.props.filter { $0.base == "fountain" && free($0) }
+        if thirsty || p.water < (cat ? 0.62 : 0.55), let f = founts.first(where: { waterReach($0) }) { return f }
+        guard thirsty || p.water < 0.5 else { return nil }
+        let own = s.own("bowl_water", pid).flatMap { mealOK($0) && $0.fill > 0.05 ? $0 : nil }
+        if let b = own, waterReach(b) { return b }
+        if !founts.isEmpty || own != nil,
+           let b = s.props.filter({ $0.base == "bowl_water" && $0 !== own && free($0) && waterReach($0) }).min(by: { simd_distance($0.pos, pos) < simd_distance($1.pos, pos) }) { return b }
+        return founts.first ?? own
+    }
     private var mealFrom: (b: Prop, fill: Float)?  // 0.14.48 기록: 입을 댄 그릇과 그때 양
     private var pottyHoldUntil: Double = 0, pottyMiss = 0   // 0.14.48: 패드·화장실이 있는데 길이 막혀 못 갔을 때 참는 때까지·못 간 번 수
     private var nextFidget: Double = 0
@@ -3841,9 +3861,7 @@ final class Dog {
             if p.food < 0.3 && now > nextVoice { nextVoice = now + 25; target = b; begin(.eat); return }       // 빈 그릇 앞에서 조름
         }
         // 흐르는 물그릇 (0.13.84): 있으면 거기서 — 흐르는 물을 좋아해 더 일찍(고양이 62%·강아지 55%) 마시러 감 (고양이가 물을 더 마시게 하는 까닭)
-        if p.water < (cat ? 0.62 : 0.55), age >= 21, let f = s.props.first(where: { $0.base == "fountain" && $0.heldBy == nil && $0.fill > 0.05 }), mealOK(f),
-           simd_distance(f.pos, pos) < 8, !others.contains(where: { $0.act == .drink && $0.drinkingFrom === f }) { target = f; begin(.drink); return }
-        if p.water < 0.5, let b = s.own("bowl_water", pid), mealOK(b), b.fill > 0.05, age >= 21 { target = b; begin(.drink); return }
+        if let b = waterPick(p) { target = b; begin(.drink); return }                 // 0.14.58 입이 닿는 물부터
         // 0.13.85: 목마른데 물그릇이 비었으면 밥그릇처럼 빈 그릇 앞에 가서 코로 밀고 사람을 보며 조름 (전엔 그냥 사람에게 와서 낑낑만)
         if p.water < 0.3, age >= 21, now > nextVoice, let b = s.own("bowl_water", pid), b.fill <= 0.05,
            !s.props.contains(where: { $0.base == "fountain" && $0.fill > 0.05 && mealOK($0) }) { nextVoice = now + 25; target = b; begin(.drink); return }
@@ -4633,7 +4651,7 @@ final class Dog {
             if !anim.settled && anim.busy { return }
             anim.hold(eat ? "eat" : "drink")
             nextChewAt = s.now + Double.random(in: 2.5...5, using: &Rng.g)
-            phase = 2; rimLift = 0; bowlDeep = 0; crouchMin = 0; crouchCap = DogAnimator.crouchMax
+            phase = 2; rimLift = 0; bowlDeep = 0; crouchMin = 0; crouchCap = DogAnimator.crouchMax; lipT = 0; lipLow = 9
             mealFrom = (b, b.fill)
         case 2, 3:
             if mealAway(b, bc) { return }
@@ -4667,7 +4685,27 @@ final class Dog {
                 if !anim.busy { anim.hold(eat ? "eat" : "drink"); phase = 2; nextChewAt = s.now + Double.random(in: 2.5...5.5, using: &Rng.g) }
                 return
             }
+            // 0.14.58 입이 물에 닿는지: 고개·가슴을 다 낮춘 뒤(1.8초부터) 가장 낮았던 입술 높이로 봄
+            if !eat && anim.current == "drink" {
+                lipT += dt
+                if lipT > 1.8 { lipLow = min(lipLow, lipY - (b.pos.y + b.contentY)) }
+            }
             if s.now > nextChewAt {
+                if !eat {
+                    let far = lipT > 2.3 && lipLow > 0.02
+                    lipT = 0; lipLow = 9
+                    if far {
+                        waterFar[b.uid] = (b.fill, g)
+                        // 닿는 다른 물이 있을 때만 그리로 감 — 없으면 여기서 그대로 마심 (목마른 채 두지 않고, 오가지도 않음)
+                        if pet.water < 0.95, let o = waterPick(pet, now: true), o !== b, waterReach(o) {
+                            noteMeal()
+                            dbg("물에 입이 안 닿음 → 다른 물그릇")
+                            s.simLog?.append("\(pet.name) 물에 입이 안 닿음 \(b.item) → \(o.item)")
+                            anim.stop()
+                            target = o; begin(.drink); return
+                        }
+                    }
+                }
                 nextChewAt = s.now + 99
                 phase = 3
                 anim.play(eat ? "eat_lift" : "drink_lift", then: standName)
@@ -4684,7 +4722,10 @@ final class Dog {
             } else {
                 let take = min(b.fill, rate * 0.34)
                 b.fill -= take
-                if b.base != "fountain" { p.waterBowl = b.fill }
+                if b.base != "fountain" {
+                    if let o = s.ownerPet(b), o.id != pid, let i = s.idx(o.id) { s.fam.pets[i].waterBowl = b.fill }       // 다른 팸 물그릇이면 그 팸 것이 줄어듦
+                    else { p.waterBowl = b.fill }
+                }
                 p.water = min(1, p.water + rate * 0.6)
             }
             let done = b.fill <= 0.01 || (eat ? p.food >= 0.99 : p.water >= 0.99)
@@ -4760,7 +4801,7 @@ final class Dog {
         guard let m = mealFrom else { return }
         mealFrom = nil
         guard m.fill - m.b.fill > 0.02 else { return }
-        let what = m.b.base == "fountain" ? "물 · 흐르는 물그릇" : (m.b.base == "bowl_water" ? "물 · 제 물그릇" : "밥 · 제 밥그릇")
+        let what = m.b.base == "fountain" ? "물 · 흐르는 물그릇" : (m.b.base == "bowl_water" ? (s.own("bowl_water", pid) === m.b ? "물 · 제 물그릇" : "물 · 다른 물그릇") : "밥 · 제 밥그릇")
         s.noteCare(String(format: "%@ · %@ %ld%% → %ld%%", pet.name, what, Int((m.fill * 100).rounded()), Int((m.b.fill * 100).rounded())))
     }
 
@@ -9541,9 +9582,7 @@ extension Dog {
             if p.food < 0.3 && now > nextVoice { nextVoice = now + 25; target = b; begin(.eat); return }
         }
         // 흐르는 물그릇 (0.13.84): 있으면 거기서 — 흐르는 물을 좋아해 더 일찍(고양이 62%·강아지 55%) 마시러 감 (고양이가 물을 더 마시게 하는 까닭)
-        if p.water < (cat ? 0.62 : 0.55), age >= 21, let f = s.props.first(where: { $0.base == "fountain" && $0.heldBy == nil && $0.fill > 0.05 }), mealOK(f),
-           simd_distance(f.pos, pos) < 8, !others.contains(where: { $0.act == .drink && $0.drinkingFrom === f }) { target = f; begin(.drink); return }
-        if p.water < 0.5, let b = s.own("bowl_water", pid), mealOK(b), b.fill > 0.05, age >= 21 { target = b; begin(.drink); return }
+        if let b = waterPick(p) { target = b; begin(.drink); return }                 // 0.14.58 입이 닿는 물부터
         // 0.13.85: 목마른데 물그릇이 비었으면 밥그릇처럼 빈 그릇 앞에 가서 코로 밀고 사람을 보며 조름 (전엔 그냥 사람에게 와서 낑낑만)
         if p.water < 0.3, age >= 21, now > nextVoice, let b = s.own("bowl_water", pid), b.fill <= 0.05,
            !s.props.contains(where: { $0.base == "fountain" && $0.fill > 0.05 && mealOK($0) }) { nextVoice = now + 25; target = b; begin(.drink); return }

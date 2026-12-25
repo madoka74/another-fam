@@ -913,6 +913,60 @@ final class FamSimTests: XCTestCase {
         XCTAssertTrue(fails.isEmpty, fails.joined(separator: " / "))
     }
 
+    /// 0.14.58 물이 적은 흐르는 물그릇: 두 달 여섯 종을 하나씩 — ① 흐르는 물그릇(물 30%)과 제 물그릇 ② 흐르는 물그릇만 ③ 가득 찬 흐르는 물그릇과 제 물그릇.
+    /// 물이 끝내 차는지, 닿지 않으면 제 물그릇으로 한 번만 옮기고 다음엔 곧장 가는지(오가기 없음), 닿는 물이 없으면 그대로 마시는지
+    func testLowFountain() async throws {
+        let now = Date().timeIntervalSince1970
+        let dt: Float = 1.0 / 60
+        var fails: [String] = []
+        for (bi, b) in Breeds.all.enumerated() {
+            for way in 1...3 {
+                Rng.seed(UInt64(bi * 10 + way) &* 7919)
+                var f = Self.family(now: now, ages: [60])
+                f.pets = f.pets.filter { $0.species == b.id }
+                guard !f.pets.isEmpty else { continue }
+                f.active = f.pets[0].id
+                f.pets[0].food = 0.95; f.pets[0].water = 0.4; f.pets[0].potty = 1; f.pets[0].energy = 1; f.pets[0].waterBowl = 0.8
+                let key = f.pets[0].key
+                let s = PlaySession()
+                guard s.simBegin(f, t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+                try await host(s.root)
+                guard let d = s.dogs.first else { XCTFail("팸이 없음"); return }
+                s.home.fountain = way == 3 ? 1 : 0.3
+                let fo = s.simAdd("fountain", at: SIMD3<Float>(0.6, 0, -1.7), yaw: 0)
+                fo.fill = way == 3 ? 1 : 0.3
+                if way != 2 { let o = s.simAdd(Own.key("bowl_water", key), at: SIMD3<Float>(-0.6, 0, -1.7), yaw: 0); o.fill = 0.8 }
+                var line = "\(b.name) \(["", "적은 분수+제 그릇", "적은 분수만", "가득 분수+제 그릇"][way])"
+                var moves: [Int] = []
+                for turn in 1...2 {
+                    if let i = s.fam.pets.firstIndex(where: { $0.id == d.pid }) { s.fam.pets[i].water = 0.4; s.fam.pets[i].potty = 1; s.fam.pets[i].food = 0.95; s.fam.pets[i].energy = 1 }
+                    var from: [String] = [], n = 0, ok = false
+                    while n < 120 * 60 {
+                        if way != 3, fo.fill < 0.27 { fo.fill = 0.3 }              // 적은 채로 둠 (다 마시면 못 채움)
+                        s.simStep(dt); n += 1
+                        if let w = d.simEat, w.lip < 9, let t = d.drinkingFrom, from.last != t.base { from.append(t.base) }
+                        if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                        if (s.fam.pet(d.pid)?.water ?? 0) >= 0.98 { ok = true; break }
+                    }
+                    line += " · \(turn)번째 \(ok ? "다 마심" : "못 채움") \(n / 60)초 [\(from.map { $0 == "fountain" ? "분수" : "그릇" }.joined(separator: "→"))]"
+                    moves.append(max(0, from.count - 1))
+                    if !ok { fails.append("\(b.name) \(way)-\(turn): 120초 안에 물을 못 채움") }
+                    if from.count > 2 { fails.append("\(b.name) \(way)-\(turn): 물그릇 사이를 오감 \(from.count - 1)번") }
+                    if way == 2, from.contains(where: { $0 != "fountain" }) { fails.append("\(b.name) 없는 그릇에서 마심") }
+                    for _ in 0..<(4 * 60) { s.simStep(dt) }
+                    try await Task.sleep(nanoseconds: 1_000_000)
+                }
+                if way == 1, moves.count == 2, moves[1] > 0 { fails.append("\(b.name): 안 닿는 줄 알면서 다시 분수부터 감") }
+                print("SIMWATER 낮은 분수 " + line)
+                for l in (s.simLog ?? []) where l.contains("안 닿음") || l.contains("되풀이") { print("SIMWATER   " + l) }
+                s.simEnd()
+            }
+        }
+        Rng.unseed()
+        for l in fails { print("SIMWATER 실패 " + l) }
+        XCTAssertTrue(fails.isEmpty, "낮은 분수: " + fails.joined(separator: " / "))
+    }
+
     /// 0.14.56 먹는 자세 시험: 여섯 종을 어린 몸(120일)·다 큰 몸(900일)으로 하나씩 혼자 두고, 밥 → 물 → 간식 매트를 끝까지 먹는지, 걸린 시간,
     /// 먹는 동안 입술이 뜬 높이·겉면이 테두리나 매트에 묻힌 깊이(가운데값·가장 큼), 다가가기를 다시 한 수(되풀이)를 잼
     func testEatAllBreeds() async throws {
