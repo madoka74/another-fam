@@ -2175,7 +2175,10 @@ final class Dog {
         nav.extra = []
         let walk = !nav.ready || nav.open || nav.walkable(np.x, np.y)
         nav.extra = exSaved
-        if !walk || intoFixed(np, goal: g2) || intoUser(np) || intoPack(np) { stopMoving(); return -1 }
+        if !walk || intoFixed(np, goal: g2) || intoUser(np) || intoPack(np) {
+            if Dog.simWhy { reachLog += !walk ? " 길밖" : intoFixed(np, goal: g2) ? " 물건" : intoUser(np) ? " 사람" : " 팸" }
+            stopMoving(); return -1
+        }
         pos.x = np.x; pos.z = np.y
         return 0
     }
@@ -2436,8 +2439,11 @@ final class Dog {
 
     // MARK: 테스트 모드 (0.13.68) — 설정에서 켜면 머리 위에 지금 하는 일·자세·걸음·최근 판단을 작게 보여 줌 (문제 영상에서 원인을 바로 짚게)
     private var dbgEvents: [(String, Double)] = []
+    /// 시뮬레이션 시험에서만 켬 (testEatAllBreeds): 간식 매트에서 막힌 까닭을 모두 적음
+    static var simWhy = false
     func dbg(_ t: String) {
         dbgEvents.append((t, s.now))
+        if Dog.simWhy, t.hasPrefix("간식 매트") { s.simLog?.append(String(format: "%@ %.0f초 %@ · 맞춤 %ld [%@] · 두고 감 %ld", pet.name, s.now, t, reachN, reachLog, sniffSkip.count)) }
         if dbgEvents.count > 3 { dbgEvents.removeFirst() }
     }
     /// 0.14.13: 이상 동작 기록에 함께 적을 이 팸의 최근 까닭 글(8초 안, 같은 글은 한 번, '이상:' 표시는 뺌) — 테스트 모드(머리 위 글)를
@@ -9125,7 +9131,7 @@ extension Dog {
             if Float.random(in: 0...1, using: &Rng.g) < dt * 2.2 { fx("sniff", gain: -20) }
             // 0.14.11: 킁킁 땐 코를 술 끝(간식 높이 +2cm)까지 숙임 — 동작만으론 코가 매트 위 5~8cm 에 떠 '냄새 맡는 흉내'로 보였음
             if let n = nearest(mouth) { eatDipY = m.hiddenWorld(n.i).y + 0.02 }
-            if s.now > until { anim.stop(); giveUpOn[m.uid] = s.now + 180; begin(.idle, for: 2); return }
+            if s.now > until { dbg("간식 매트: 120초 넘어 그만둠"); anim.stop(); giveUpOn[m.uid] = s.now + 180; begin(.idle, for: 2); return }
             if foundHere() { return }
             guard s.now > snuffleNext else { return }
             sniffN += 1
@@ -9142,7 +9148,7 @@ extension Dog {
                 // 다 먹었음: 두세 곳 더 훑고 떠남
                 if sniffN >= 3 {
                     anim.stop(); anim.overlay("lick_lips")
-                    if !m.hiddenFor(kind).isEmpty { giveUpOn[m.uid] = s.now + leaveFor }      // 닿지 않는 간식만 남음 — 그동안은 냄새로 다시 오지 않음
+                    if !m.hiddenFor(kind).isEmpty { dbg("간식 매트: 남은 간식 두고 감"); giveUpOn[m.uid] = s.now + leaveFor }      // 닿지 않는 간식만 남음 — 그동안은 냄새로 다시 오지 않음
                     begin(.idle, for: Double.random(in: 1.5...3, using: &Rng.g)); return
                 }
                 sniffAt = onMat(mouth + SIMD2<Float>(Float.random(in: -0.12...0.12, using: &Rng.g), Float.random(in: -0.12...0.12, using: &Rng.g)))

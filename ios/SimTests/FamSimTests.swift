@@ -920,9 +920,13 @@ final class FamSimTests: XCTestCase {
         var fails: [String] = []
         let dt: Float = 1.0 / 60
         func mid(_ a: [Float]) -> Float { a.isEmpty ? -1 : a.sorted()[a.count / 2] * 100 }
+        // SIM_REPLAY=mat 이면 간식 매트만, 어린 몸 위주로 씨앗 셋씩 (까닭을 볼 때)
+        let matOnly = ProcessInfo.processInfo.environment["SIM_REPLAY"] == "mat"
+        Dog.simWhy = true
+        defer { Dog.simWhy = false }
         for (bi, b) in Breeds.all.enumerated() {
-            for age in [120.0, 900.0] {
-                Rng.seed(UInt64(bi * 10 + (age < 200 ? 1 : 2)) &* 7919)
+            for (ai, age) in (matOnly ? [120.0, 120.0, 120.0, 900.0] : [120.0, 900.0]).enumerated() {
+                Rng.seed(UInt64(bi * 10 + (matOnly ? ai * 100 : 0) + (age < 200 ? 1 : 2)) &* 7919)
                 var f = Self.family(now: now, ages: [age])
                 f.pets = f.pets.filter { $0.species == b.id }
                 guard !f.pets.isEmpty else { continue }
@@ -959,6 +963,7 @@ final class FamSimTests: XCTestCase {
                     if !lip.isEmpty && mid(lip) > 4 { fails.append(String(format: "%@ %@: 입술이 %.1fcm 떠서 먹음", who, what, mid(lip))) }
                     if mid(sunk) > 2.5 { fails.append(String(format: "%@ %@: 몸이 %.1fcm 묻힌 채 먹음", who, what, mid(sunk))) }
                 }
+                if !matOnly {
                 let food = s.simAdd(Own.key("bowl_food", key), at: SIMD3<Float>(0.6, 0, -1.7), yaw: 0)
                 food.fill = 0.6
                 try await run("밥", 150, done: { food.fill <= 0.011 || (s.fam.pet(d.pid)?.food ?? 0) >= 0.985 }, left: { "\(Int(food.fill * 100))% 배 \(Int((s.fam.pet(d.pid)?.food ?? 0) * 100))%" })
@@ -968,12 +973,13 @@ final class FamSimTests: XCTestCase {
                 water.fill = 0.6
                 try await run("물", 120, done: { water.fill <= 0.011 || (s.fam.pet(d.pid)?.water ?? 0) >= 0.985 }, left: { "\(Int(water.fill * 100))% 목 \(Int((s.fam.pet(d.pid)?.water ?? 0) * 100))%" })
                 s.removeProp(water)
+                }
                 if let i = s.fam.pets.firstIndex(where: { $0.id == d.pid }) { s.fam.pets[i].water = 0.9; s.fam.pets[i].food = 0.6; s.fam.pets[i].potty = 1; s.fam.pets[i].energy = 1 }
                 let mat = s.simAdd("snuffle", at: SIMD3<Float>(-0.3, 0, -1.9), yaw: 0.3)
                 let it = d.kind == .cat ? "cat_treat" : "treat"
                 s.simRestore(mat, spots: [0.08, 0.05, -0.10, -0.04, 0.02, -0.08], items: [it, it, it])
                 try await run("매트 간식", 150, done: { mat.hiddenFor(d.kind).isEmpty }, left: { "\(mat.hiddenFor(d.kind).count)/3" })
-                for l in (s.simLog ?? []) where l.contains("되풀이") || l.contains("못 먹음") || l.contains("묻힘") { print("SIMEAT   " + l) }
+                for l in (s.simLog ?? []) where l.contains("되풀이") || l.contains("간식 매트") || l.contains("묻힘") { print("SIMEAT   " + l) }
                 let p = d.simProbe; if !p.isEmpty { print("SIMEAT   끝 " + p) }
                 s.simEnd()
             }
