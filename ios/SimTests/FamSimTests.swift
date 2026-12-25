@@ -959,7 +959,7 @@ final class FamSimTests: XCTestCase {
                     try await Task.sleep(nanoseconds: 1_000_000)
                 }
                 moved += moves.first ?? 0
-                if way == 1, moves.count == 2, moves[1] > 0 { fails.append("\(b.name): 안 닿는 줄 알면서 다시 분수부터 감") }
+                if way == 1, moves.reduce(0, +) > 1 { fails.append("\(b.name): 안 닿는 줄 알면서 다시 분수부터 감") }      // 둘째 번에 처음 알게 된 것은 됨
                 print("SIMWATER 낮은 분수 " + line)
                 for l in (s.simLog ?? []) where l.contains("입술 최저") || l.contains("안 닿음") || l.contains("되풀이") { print("SIMWATER   " + l) }
                 s.simEnd()
