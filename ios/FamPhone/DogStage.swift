@@ -487,6 +487,7 @@ final class PetScene {
     private static let fov: Float = 34
     private var lastX: CGFloat = 0
     private let cuts = [CutFloor(), CutFloor()]
+    private var warm = 10
 
     init() {
         front = stages[0]
@@ -522,7 +523,11 @@ final class PetScene {
         let cut = x != 0
         front.place(a, scale: 1, cut: cut)
         front.camPos = eye - a
-        guard cut else { for c in cuts { c.hide() }; return }
+        guard cut else {
+            // 자른 바닥도 처음 한 번은 보이지 않게 그려 둠 — 처음 미는 순간에 그리는 준비(셰이더)를 하며 멎지 않게
+            if warm > 0 { warm -= 1; for c in cuts { c.show(SIMD3(0, -0.004, 0), 0.002, eye: eye, keep: []) } } else { for c in cuts { c.hide() } }
+            return
+        }
         // 페이지 가운데가 c(pt)일 때 그 페이지 왼쪽·오른쪽 끝(사이 틈의 반까지)을 지나는 면
         let fwd = simd_normalize(front.target - eye), per = 2 * tan(PetScene.fov * .pi / 360) / Float(max(1, height))
         func sides(_ c: CGFloat) -> [SIMD3<Float>] { [right - fwd * (Float(c - W / 2) * per), fwd * (Float(c + W / 2) * per) - right] }
