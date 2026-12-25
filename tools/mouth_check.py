@@ -64,12 +64,15 @@ def mix(q, lo, u):
     return o
 
 
-def feed(B, age, clip, y, secs=4., after=False, keep=None, rim=None):
+def feed(B, age, clip, y, secs=4., after=False, keep=None, rim=None, lag=0, bouts=False):
     """after = 0.14.56 (실제 입술 높이로 재고, 모자라면 몸을 낮춤). → 마지막 1초 동안의 (점 높이, 입술 높이, 살 높이, 숙임, 더 못 내려감, 목 든 각) 표"""
-    rig, I = B.rig, B.I; g = gsize(B.look, age, rig.growth(age)["g"]); c = B.A[clip]; dip = u = up_ = 0.; y0 = y; out = []; lo_q, lo_p = low_pose(B); at = None
+    rig, I = B.rig, B.I; g = gsize(B.look, age, rig.growth(age)["g"]); c = B.A[clip]; dip = u = up_ = 0.; y0 = y; hist = []; out = []; lo_q, lo_p = low_pose(B); at = None
     pf, ph = np.asarray(rig.PAW_FRONT, float), np.asarray(rig.PAW_HIND, float); nk, hd, jw = I["neck"], I["head"], I["jaw"]
     for n in range(int(secs * 60)):
-        k = int(n / 2) % c["n"] if clip != "pick_up" else min(c["n"] - 1, int(c["n"] * .55))
+        lifting = bouts and n % 326 >= 220                     # 3.7초 먹고 고개 들어 씹기(eat_lift 1.8초)를 되풀이
+        if bouts: c = B.A["eat_lift" if lifting else clip]; n_ = (n % 326 - 220) if lifting else n
+        else: n_ = n
+        k = min(c["n"] - 1, int(n_ / 2)) if lifting else int(n_ / 2) % c["n"] if clip != "pick_up" else min(c["n"] - 1, int(c["n"] * .55))
         q, p = c["q"][k].copy(), c["p"][k]
         if u > 1e-3: q, p = mix(q, lo_q, u), p + (lo_p - p) * u
         q[nk] = qm(q[nk], rx(dip * .55)); q[hd] = qm(q[hd], rx(dip * .45)); up = 0.
@@ -87,7 +90,11 @@ def feed(B, age, clip, y, secs=4., after=False, keep=None, rim=None):
             P = (B.pts(R, T, S, B.over) + [0, want, 0]) * g; d = np.hypot(P[:, 0], P[:, 2] - cz) - rim[0]; on = (d > -.014) & (d < .010)
             nd = rim[1] + .002 - P[on, 1].min() if on.any() else -.01
             up_ = float(np.clip(up_ + np.clip(nd * 6, -.03, .08) / 60, 0, .04)); y = y0 + up_
-        dn = np.cross(R[nk][:, 0], jl - T[nk]); dh = np.cross(R[hd][:, 0], jl - T[hd]); sl = (dn * .55 + dh * .45)[1]
+        dn = np.cross(R[nk][:, 0], jl - T[nk]); dh = np.cross(R[hd][:, 0], jl - T[hd]); sl = (dn * .55 + dh * .45)[1]; real = my
+        if lag:                                        # 몸 그물(skin)이 늦게 오는 것 (시뮬레이션 0.3초 = 18장)
+            hist.append((my, sl)); my, sl = hist[max(0, len(hist) - 1 - lag)]
+        if lifting:                                    # 고개 들고 씹는 동안 숙임·낮춤이 초당 5 로 풀림
+            f = max(0, 1 - 5 / 60); dip *= f; u *= f; continue
         dip = float(np.clip(dip + (my - (y + .004)) * 9 / 60 * (-sl / max(abs(sl), .03)), -.25, .9))
         low = my > y + .009 and (abs(sl) < .012 or (dip > .89 and sl < 0) or (dip < -.24 and sl > 0))
         if after:
@@ -96,9 +103,9 @@ def feed(B, age, clip, y, secs=4., after=False, keep=None, rim=None):
             if at is None and my < y + .025: at = n / 60
             if u < CROUCH - .01 and e > .008: low = False
         if keep is not None and n >= (secs - 1) * 60: keep.append((q, p, want))
-        if n >= (secs - 1) * 60:
+        if n >= (secs - (10 if secs > 6 else 1)) * 60:
             lp = lip; fl = B.pts(R, T, S, B.full)[:, 1].min() if n % 6 == 0 else np.nan
-            out.append((my, (lp[1] + want) * g, (fl + want) * g, dip, low, up, sl, jl[2] * g, lp[2] * g, u, hi * g, at if at is not None else np.nan))
+            out.append((real, (lp[1] + want) * g, (fl + want) * g, dip, low, up, sl, jl[2] * g, lp[2] * g, u, hi * g, at if at is not None else np.nan))
     return np.array(out, float)
 
 

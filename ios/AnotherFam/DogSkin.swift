@@ -675,6 +675,14 @@ final class DogSkin {
             apply(Self.compute(D, job, buf, paintReady))
             return
         }
+        // 0.14.56 자동 시험만: 뼈 자리를 그 장면에서 바로 냄. 시험은 화면을 기다리지 않고 0.5초치를 한꺼번에 돌려, 뒤에서 만든 몸이 늘 0.3~0.5초 늦었고
+        // 그 늦은 입 높이를 보고 고개를 맞추느라 입이 위아래로 크게 출렁였음 (기기는 한두 장면만 늦음 — tools/mouth_check.py 로 같은 출렁임 확인)
+        if DogSkin.noDraw {
+            (R, T, S) = D.fkAll(job.pose, job.growth, lift: job.lift)
+            headPivot.transform = DogSkin.xform(R[J.head], S[J.head], T[J.head])
+            jawPivot.transform = DogSkin.xform(R[J.jaw], S[J.jaw], T[J.jaw])
+            return
+        }
         if busy { pending = job; return }
         busy = true
         lastJob = job
