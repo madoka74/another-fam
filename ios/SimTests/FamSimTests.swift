@@ -836,6 +836,7 @@ final class FamSimTests: XCTestCase {
                 s.removeProp(b)
                 s.simAdd(Own.key("bowl_water", p.key), at: at, yaw: 0)
             }
+            XCTAssertEqual(Set(s.fam.pets.map(\.key)).count, s.fam.pets.count, "팸 열쇠가 겹쳐 그릇을 함께 씀")
             for i in s.fam.pets.indices { s.fam.pets[i].water = 0.45; s.fam.pets[i].waterBowl = 1 }
             s.home.fountain = 1
             let bowls = s.props.filter { $0.base == "bowl_water" || $0.base == "fountain" }
@@ -845,12 +846,13 @@ final class FamSimTests: XCTestCase {
             let dt: Float = 1.0 / 60
             for n in 0..<(60 * 60) {
                 if n < 20 * 60, n % 60 == 0 { doka?.simDrop(at: at) }          // 도카가 20초 동안 곁을 막고 있음 (기기 장면처럼)
+                let was = bowls.map { b in s.dogs.filter { $0.drinkingFrom === b } }      // 다 마신 화면엔 물이 줄면서 곧바로 '쉬기' 로 바뀌므로 걸음 앞에서 마시던 팸도 봄
                 s.simStep(dt)
                 for (i, b) in bowls.enumerated() {
                     if b.fill < last[i] - 1e-6 {
                         drank += 1
                         let xz = SIMD2<Float>(b.pos.x, b.pos.z)
-                        let by = s.dogs.filter { $0.drinkingFrom === b }
+                        let by = s.dogs.filter { d in d.drinkingFrom === b || was[i].contains { $0 === d } }
                         if by.contains(where: { s.fam.pet($0.pid)?.name == "타샤" }) { tashaDrank += 1 }
                         let near = by.contains { d in Feed.reaches(simd_distance(SIMD2<Float>(d.pos.x, d.pos.z), xz), stand: b.placed?.spec.feedStand(d.petBody) ?? 0.2) }
                         if !near && fails.count < 5 {

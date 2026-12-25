@@ -30,7 +30,7 @@ enum Rng {
     static func uid() -> String {
         guard g.seeded else { return UUID().uuidString }
         uidN += 1
-        return String(format: "seed-%06d", uidN)
+        return String(format: "%06d-seed", uidN)      // 팸 열쇠(PetState.key)가 앞 여섯 글자라 번호가 앞 — 전엔 모든 팸이 'seed00' 로 그릇을 함께 썼음 (시험에서만)
     }
 }
 
