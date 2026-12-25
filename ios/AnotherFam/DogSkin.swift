@@ -90,6 +90,7 @@ final class DogSkin {
     private var whiskerEnts: [ModelEntity] = []
     private var tongue: ModelEntity?
     private var mouthWall: ModelEntity?
+    private var palate: ModelEntity?, throatBall: ModelEntity?, palateK: Float = 1      // 0.14.53
     private var busy = false
     private var pending: SkinJob?
     private let buf = SkinBuf()
@@ -636,11 +637,11 @@ final class DogSkin {
         let mouth = ModelEntity(mesh: .generateSphere(radius: 1), materials: [mm])
         mouth.position = D.mouthP - hr
         mouth.scale = D.mouthS
-        headPivot.addChild(mouth)
+        headPivot.addChild(mouth); palate = mouth
         let throat = ModelEntity(mesh: .generateSphere(radius: 1), materials: [thm])
         throat.position = D.mouthP - hr - SIMD3<Float>(0, 0, D.mouthS.z * 0.62)
         throat.scale = SIMD3<Float>(D.mouthS.x * 0.6, D.mouthS.y * 1.08, D.mouthS.z * 0.36)
-        headPivot.addChild(throat)
+        headPivot.addChild(throat); throatBall = throat
         // 벌린 입 안 벽 (0.14.38): 위턱·아래턱 사이 틈을 입꼬리 쪽부터 메우는 납작 공 — 턱을 벌린 만큼 키우고 두 턱 가운데 각으로 기울임 (update).
         // 없으면 크게 벌린 입(하품) 옆·뒤로 목과 바깥이 들여다보여, 아래턱이 얼굴에서 떨어져 매달린 조각처럼 보였음 (형선님 12/22 20:36 1번)
         var wm = PhysicallyBasedMaterial()
@@ -732,6 +733,16 @@ final class DogSkin {
             // 머리 기준 턱 돌림 (턱 크기 = 머리 크기라 머리 쉬는 자세 좌표에서 바로 셈)
             let Rrel = simd_transpose(r.R[J.head]) * r.R[J.jaw]
             let a = atan2(Rrel[1][2], Rrel[1][1])
+            // 0.14.53 입을 다물면 입천장·목구멍 덩어리를 위로 접음: 다문 입술 사이로 분홍이 비치던 것 (preview.mouth_parts 와 같은 셈)
+            let ko = min(1, max(0.05, abs(a) / 0.12))
+            if abs(ko - palateK) > 0.01 {
+                palateK = ko
+                let c = D.mouthP - D.rest[J.head] + SIMD3<Float>(0, D.mouthS.y * (1 - ko), 0)
+                palate?.position = c
+                palate?.scale = D.mouthS * SIMD3<Float>(1, ko, 1)
+                throatBall?.position = c - SIMD3<Float>(0, 0, D.mouthS.z * 0.62)
+                throatBall?.scale = SIMD3<Float>(D.mouthS.x * 0.6, D.mouthS.y * 1.08 * ko, D.mouthS.z * 0.36)
+            }
             if abs(a) < 0.06 { if wall.isEnabled { wall.isEnabled = false } }
             else {
                 let jr = D.rest[J.jaw], hr = D.rest[J.head]

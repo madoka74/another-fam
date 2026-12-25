@@ -121,8 +121,10 @@ def mouth_parts(m, R, T, S):
         return T[j] + R[j] @ ((np.asarray(q, float) - REST[j]) * S[j])
     out = []
     mP = np.array(m.get('mouth', [0, .2165, .176])); mS = np.array(m.get('mouthS', [.0135, .0055, .017]))
-    out.append((W(hd, mP), mS * S[hd], R[hd], [.62, .32, .34]))
-    out.append((W(hd, mP - [0, 0, mS[2] * .62]), np.array([mS[0] * .6, mS[1] * 1.08, mS[2] * .36]) * S[hd], R[hd], [.20, .06, .07]))
+    # 0.14.53 입을 다물면 입천장·목구멍 덩어리를 위로 접음 (입술 사이로 비치지 않게) — 앱 DogSkin 과 같은 셈
+    Rr = R[hd].T @ R[jw]; ko = float(np.clip(abs(np.arctan2(Rr[2, 1], Rr[1, 1])) / .12, .05, 1)); up = np.array([0, mS[1] * (1 - ko), 0])
+    out.append((W(hd, mP + up), mS * [1, ko, 1] * S[hd], R[hd], [.62, .32, .34]))
+    out.append((W(hd, mP + up - [0, 0, mS[2] * .62]), np.array([mS[0] * .6, mS[1] * 1.08 * ko, mS[2] * .36]) * S[hd], R[hd], [.20, .06, .07]))
     if 'mouthLow' in m:
         out.append((W(jw, m['mouthLow']), np.array(m['mouthLowS']) * S[jw], R[jw], [.48, .21, .23]))
     tP = np.array(m.get('tongue', [0, .2215, .176])); tS = np.array(m.get('tongueS', [.0078, .0028, .014]))
