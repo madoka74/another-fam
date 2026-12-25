@@ -3188,7 +3188,12 @@ final class Dog {
             if carryBlend < 1 { carryBlend = min(1, carryBlend + dt / 0.15); at = carryFrom + (at - carryFrom) * carryBlend }   // 입으로 들어오는 0.15초
             c.entity.setPosition(at, relativeTo: entity.parent)
             c.entity.setOrientation(pl.rot, relativeTo: entity.parent)
-            holdGap = [Float(0.5), 0.7, 0.85, 1].map { c.shapeDist(apex + bis * (Lm * $0), frame: entity.parent) }.min() ?? 0
+            var gap: Float = 9
+            for k: Float in [0.5, 0.7, 0.85, 1] {
+                let q: SIMD3<Float> = apex + bis * (Lm * k)
+                gap = min(gap, c.shapeDist(q, frame: entity.parent))
+            }
+            holdGap = gap
         }
         _ = now
     }
