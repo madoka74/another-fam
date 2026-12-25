@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import famload, pose_audit as PA
 
 SIZE = {"cocker": 1.55, "dachshund": 1.3}                      # Species 몸 크기 배율 (성체)
-CAT_ROUND = ("ball", "ball_mini", "squeak_ball", "rope_ring", "frisbee", "antler", "chewbone")      # Dog.catRound: 고양이는 물지 않음
+CAT_ROUND = ("ball", "ball_mini", "squeak_ball", "rope_ring", "frisbee", "antler", "chewbone")      # Dog.pawOnly: 고양이는 길쭉하지 않은 것·씹는 뼈를 물지 않음
 
 
 def ball(c, r, n=14):

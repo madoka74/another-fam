@@ -2018,7 +2018,7 @@ final class Dog {
     /// 물건 길이가 제 몸길이의 75% 를 넘지 않을 것(Hold.canLift — 새끼 고양이가 제 몸만 한 인형을 통째로 들고 다녔음). 못 물면 앞발·코로 치고 놂
     /// 0.14.38 (형선님 12/22 2번): 고양이는 공처럼 둥근 것은 물지 않음 (앞발·몸으로 침)
     func fitsMouth(_ p: Prop) -> Bool {
-        if cat && Self.catRound.contains(p.base) { return false }
+        if cat && pawOnly(p) { return false }
         return Hold.fits(p.hold, len: mouthLenW) && Hold.canLift(p.hold, bodyLen: petBody.length)
     }
     private var cheekW: Float { anim.D.cheekZ * skin.S[J.head].z * g }
@@ -2046,7 +2046,9 @@ final class Dog {
         if sec > Hold.maxSec && (act == .toy || act == .fetch) { anim.stop(); begin(.idle, for: 2) }
     }
     /// 고양이가 물지 않고 앞발로만 치는 둥근 장난감 (toyCatStep 과 같은 목록)
-    static let catRound: Set<String> = ["ball", "ball_mini", "squeak_ball", "rope_ring", "treatball", "frisbee", "antler", "chewbone"]
+    static let catRound: Set<String> = ["ball", "treatball", "chewbone"]
+    /// 0.14.52: 길쭉하지 않은 것(공·고리·원반)은 모두 — 전엔 갈래 이름만 봐, 고양이가 삑삑이 공·링 터그를 물어 들었음
+    func pawOnly(_ p: Prop) -> Bool { !p.hold.long || Self.catRound.contains(p.base) }
 
     private func pickUp(_ p: Prop) {
         if !fitsMouth(p) {
@@ -2356,7 +2358,7 @@ final class Dog {
     }
 
     /// 화면 없는 시뮬레이션 (0.14.51): 장난감을 바로 물림 / 어느 길(begin)도 거치지 않고 하는 일만 바꿈 — 문 것을 꼭 내려놓는지
-    func simHold(_ p: Prop, posture: String) { grab(p); target = p; act = .toy; phase = 2; shakeIt = false; until = s.now + 90; spot = xz; carryBlend = 1; anim.stop(); anim.setPosture(posture) }
+    func simHold(_ p: Prop, posture: String) { grab(p); target = p; act = .toy; phase = cat ? 3 : 2; shakeIt = false; until = s.now + 90; spot = xz; carryBlend = 1; anim.stop(); anim.setPosture(posture) }
     /// 화면 찍기 (SceneDemo): 한 자리에 정한 자세로 세워 두고 하는 일을 멈춤
     func simStand(_ p: SIMD3<Float>, yaw y: Float, posture: String) { simPlace(p, yaw: y, act: "", goal: nil); anim.setPosture(posture) }
     func simFreeze(hold: Bool, at p: SIMD3<Float>, yaw y: Float, posture: String) {
@@ -9694,7 +9696,7 @@ extension Dog {
         // 공처럼 둥근 것은 거의 늘 앞발로만, 쥐·로프처럼 물 만한 것만 가끔 물어 옆으로 누워 뒷발 차기. 사람에게 물어 오지는 않음.
         // 전엔 강아지처럼 다가가 25% 는 바로 물었고, 앞발로 친다면서 앞발이 닿기 전에 공이 먼저 굴러갔음(닿지 않은 반응)
         let tp = SIMD2<Float>(t.pos.x, t.pos.z)
-        let round = Self.catRound.contains(t.base)
+        let round = pawOnly(t)
         let tr = min(0.06, t.radius * 0.7)
         let pawReach: Float = 0.17 * g                                   // 몸 가운데 → bat 앞발 끝 (뼈로 잰 값, 0.13.98)
         switch phase {
