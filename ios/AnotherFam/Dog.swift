@@ -7170,6 +7170,8 @@ final class Dog {
     /// 냄새 맡으며 설 몸 자리 · 입이 닿지 않아 두고 가는 간식 자리 · 그 자리로 못 간 수 (0.13.91)
     private var sniffStand: SIMD2<Float>?, sniffSkip: [SIMD2<Float>] = [], sniffFails = 0
     private var sniffBest: Float = 9, sniffStall = 0, sniffEating = false, sniffEatT: Float = 0, sniffEatTries = 0
+    /// 0.14.56: 간식 매트 찾기의 기억 (어느 매트·마지막으로 찾던 때·그만둘 때) — 중간에 끊겼다 1분 안에 같은 매트로 돌아오면 이어서 찾음
+    private var sniffMat = "", sniffSeen: Double = -999, sniffEnd: Double = 0
     /// 하우스 안에 있다가 다른 일(부름·밥 등)로 바뀌면 먼저 입구로 걸어 나옴 (벽을 뚫고 길찾기로 나가지 않게)
     private var houseExit: SIMD2<Float>?
     private var stairPend: Perch?
@@ -8041,6 +8043,8 @@ extension Dog {
         let list = s.props.filter { m in
             guard m.base == "snuffle" || m.base == "treatball", m.heldBy == nil, !m.inMouth, m.entity.isEnabled, simd_distance(m.pos, pos) < r else { return false }
             if let u = giveUpOn[m.uid], u > s.now { return false }
+            // 0.14.56: 멈춤 지킴이가 둔 '20초 동안 다시 고르지 않음'을 냄새로 찾아가는 길도 지킴 (전엔 할 일 고르기만 봐, 막힌 매트로 1~2초 뒤 곧바로 다시 갔음)
+            if let b = blockedUntil[.scratch], s.now < b { return false }
             let mine = m.hiddenFor(kind)
             guard !mine.isEmpty else { return false }
             let users = others.filter { $0.usingProp === m }
@@ -9047,10 +9051,21 @@ extension Dog {
             phase = 4; actT = 0
             return true
         }
+        // 0.14.56: 끊겼다(멈춤 지킴이 등) 1분 안에 같은 매트로 돌아오면, 두고 가기로 한 간식과 120초 한도를 그대로 이어 감. 전엔 다시 올 때마다
+        // 둘 다 지워, 못 먹는 간식을 처음부터 다시 맡아 스스로 그만두는 장치가 하나도 듣지 않았음 (시뮬레이션 snuffle_restart: 두고 간 간식 2 → 0,
+        // 80초 동안 세 번 다시 시작, '짧은 동작 되풀이' 55초). 종·팸마다 따로 둔 값 없음
+        if phase == 0 {
+            if sniffMat != m.uid || s.now - sniffSeen > 60 {
+                sniffMat = m.uid; sniffSkip = []; sniffFails = 0; sniffEatTries = 0; sniffEnd = 0
+            }
+            sniffStand = nil; sniffEating = false
+        }
+        sniffSeen = s.now
         switch phase {
         case 0:
+            // 남은 것이 모두 두고 가기로 한 간식이면 다시 맡지 않고 3분 둠
+            if nearest(c) == nil, !m.hiddenFor(kind).isEmpty { giveUpOn[m.uid] = s.now + 180; begin(.idle, for: 1); return }
             // 매트 가장자리 바로 바깥(앞발이 매트 끝) — 내 쪽에서 가까운 빈 곳
-            if actT < 0.05 { sniffSkip = []; sniffStand = nil }
             guard let st = approachSpot(m, dist: { d in self.edgeDistMat(m, d) + 0.10 * self.g }, prefer: nearest(c)?.w) else { begin(.idle, for: 1); return }
             let r = travel(dt, to: st, reach: 0.05, fast: 0)
             if r == -1 { begin(.idle, for: 1); return }
@@ -9062,7 +9077,8 @@ extension Dog {
             snuffleFound = 0; sniffN = 0; sniffHit = -1; sniffBest = 9; sniffStall = 0
             sniffAt = onMat(mouth)
             snuffleNext = s.now + Double.random(in: 1.0...1.8, using: &Rng.g)
-            phase = 2; until = s.now + 120
+            if sniffEnd == 0 { sniffEnd = s.now + 120 }
+            phase = 2; until = sniffEnd
         case 2:
             // 한 곳에서 킁킁
             pet.fun = min(1, pet.fun + 0.006 * dt)
@@ -9182,18 +9198,25 @@ extension Dog {
             if actT < 0.5 { return }
             let w = m.hiddenWorld(sniffHit)
             if actT < 1.4 { _ = face(SIMD3<Float>(w.x, pos.y, w.z), dt, rate: 3); if actT - Float(dt) < 0.6 { anim.overlay("ear_perk") }; return }
+            // 0.14.56 기록: 찾은 간식을 왜 못 먹는지 (입이 옆으로 어긋남 / 높이 / 고개를 더 못 숙임) — 코카가 간식 1~2cm 옆까지 가고도 못 먹는 까닭을 가리려고
+            let noBite = { (why: String) in
+                let q = self.mouthWorld
+                self.dbg(String(format: "간식 매트: 못 먹음 · %@ (옆 %.1fcm 높이 %.1fcm 숙임 %.2f 더 못 내려감 %@)", why,
+                                simd_distance(SIMD2<Float>(q.x, q.z), SIMD2<Float>(w.x, w.z)) * 100, (q.y - w.y) * 100, self.anim.dip, self.dipLowest ? "예" : "아니오"))
+            }
             // 0.13.93: 입을 간식에 대고(닫힌 고리) → 고개를 숙여 → 실제 입이 간식에 닿는 순간 먹음
             if !sniffEating {
                 // 0.14.11: 꺼낸 간식은 술 위로 올라와 있어 입이 4.5cm 안이면 닿음 (전엔 3cm — 맞추기를 여러 번 되풀이하다 막힘이 잦았음)
                 switch reachMouth(SIMD2<Float>(w.x, w.z), y: w.y + 0.004, tol: 0.045, dt: dt) {
                 case .going: return
-                case .blocked: sniffSkip.append(SIMD2<Float>(w.x, w.z)); sniffHit = -1; phase = 5; actT = 0; return
+                case .blocked: noBite("맞추기 막힘"); sniffSkip.append(SIMD2<Float>(w.x, w.z)); sniffHit = -1; phase = 5; actT = 0; return
                 case .there: sniffEating = true; sniffEatT = 0; sniffEatTries += 1     // 코를 댄 채(냄새 맡기 붙듦) 고개를 더 숙여 집음
                 }
             }
             sniffEatT += dt
             if !mouthOn(w, r: 0.045) {
                 if sniffEatT < 1.8 { return }
+                noBite("안 닿음 \(sniffEatTries)번째")
                 sniffEating = false                     // 고개를 숙여도 닿지 않음 — 다시 맞춤 (두 번까지, 그래도 안 되면 두고 감)
                 if sniffEatTries >= 2 { sniffSkip.append(SIMD2<Float>(w.x, w.z)); sniffHit = -1; sniffEatTries = 0; phase = 5; actT = 0 }
                 else { reachKey = SIMD2<Float>(9e9, 9e9) }
