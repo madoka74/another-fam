@@ -29,6 +29,9 @@ jobs:
           echo "$P"; s2=0
           xcrun --sdk iphoneos swiftc -typecheck -swift-version 5 -parse-as-library -module-name FamPhone -target arm64-apple-ios18.0 $P > p.log 2>&1 || s2=1
           echo "아이폰 $s2"; grep -E "error:" p.log | sort -u | head -30
+          PL=$(xcrun --sdk xrsimulator --show-sdk-platform-path)/Developer
+          mkdir -p t; xcrun --sdk xrsimulator swiftc -emit-module -enable-testing -swift-version 5 -parse-as-library -module-name AnotherFam -target x86_64-apple-xros2.0-simulator -emit-module-path t/AnotherFam.swiftmodule $V > m.log 2>&1 || xcrun --sdk xrsimulator swiftc -emit-module -enable-testing -swift-version 5 -parse-as-library -module-name AnotherFam -target arm64-apple-xros2.0-simulator -emit-module-path t/AnotherFam.swiftmodule $V > m.log 2>&1 || true
+          xcrun --sdk xrsimulator swiftc -typecheck -swift-version 5 -target arm64-apple-xros2.0-simulator -I t -F $PL/Library/Frameworks -I $PL/usr/lib ios/SimTests/*.swift > t.log 2>&1 || echo "시뮬 시험 오류"; grep -E "error:" t.log | sort -u | head -20
           exit $((st+s2))
   st:
     runs-on: macos-15-intel
@@ -43,3 +46,4 @@ jobs:
           swift test --package-path ios/Spec 2>&1 | tail -60; test ${PIPESTATUS[0]} -eq 0
 # 2
 # 3
+# 4
