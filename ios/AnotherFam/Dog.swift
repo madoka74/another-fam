@@ -7212,7 +7212,7 @@ final class Dog {
     private var sniffAt = SIMD2<Float>(0, 0), sniffN = 0, sniffHit = -1
     /// 냄새 맡으며 설 몸 자리 · 입이 닿지 않아 두고 가는 간식 자리 · 그 자리로 못 간 수 (0.13.91)
     private var sniffStand: SIMD2<Float>?, sniffSkip: [SIMD2<Float>] = [], sniffFails = 0
-    private var sniffBest: Float = 9, sniffStall = 0, sniffEating = false, sniffEatT: Float = 0, sniffEatTries = 0
+    private var sniffBest: Float = 9, sniffStall = 0, sniffEating = false, sniffNear = false, sniffEatT: Float = 0, sniffEatTries = 0
     /// 0.14.56: 간식 매트 찾기의 기억 (어느 매트·마지막으로 찾던 때·그만둘 때) — 중간에 끊겼다 1분 안에 같은 매트로 돌아오면 이어서 찾음
     private var sniffMat = "", sniffSeen: Double = -999, sniffMatEnd: Double = 0
     /// 하우스 안에 있다가 다른 일(부름·밥 등)로 바뀌면 먼저 입구로 걸어 나옴 (벽을 뚫고 길찾기로 나가지 않게)
@@ -9254,12 +9254,16 @@ extension Dog {
                 // 0.14.11: 꺼낸 간식은 술 위로 올라와 있어 입이 4.5cm 안이면 닿음 (전엔 3cm — 맞추기를 여러 번 되풀이하다 막힘이 잦았음)
                 switch reachMouth(SIMD2<Float>(w.x, w.z), y: w.y + 0.004, tol: 0.045, dt: dt) {
                 case .going: return
+                // 0.14.56: 다 맞추고도 1cm 남짓 모자란 채 막히면(곁 팸·물건에 걸음이 막힘) 두고 가지 않고 그 자리에서 고개를 숙여 집음 —
+                // 냄새로 찾는 거리(6cm)와 같음. 전엔 5.2cm 앞(기준 4.5)에서 막혔다고 그 간식을 3분 동안 두고 갔음 (앱 안 시험의 '맞추기 막힘' 8번 모두)
+                case .blocked where simd_distance(mouth, SIMD2<Float>(w.x, w.z)) < 0.06:
+                    sniffEating = true; sniffEatT = 0; sniffEatTries += 1; sniffNear = true
                 case .blocked: noBite("맞추기 막힘"); sniffSkip.append(SIMD2<Float>(w.x, w.z)); sniffHit = -1; phase = 5; actT = 0; return
-                case .there: sniffEating = true; sniffEatT = 0; sniffEatTries += 1     // 코를 댄 채(냄새 맡기 붙듦) 고개를 더 숙여 집음
+                case .there: sniffEating = true; sniffEatT = 0; sniffEatTries += 1; sniffNear = false     // 코를 댄 채(냄새 맡기 붙듦) 고개를 더 숙여 집음
                 }
             }
             sniffEatT += dt
-            if !mouthOn(w, r: 0.045) {
+            if !mouthOn(w, r: sniffNear ? 0.065 : 0.045) {
                 if sniffEatT < 1.8 { return }
                 noBite("안 닿음 \(sniffEatTries)번째")
                 sniffEating = false                     // 고개를 숙여도 닿지 않음 — 다시 맞춤 (두 번까지, 그래도 안 되면 두고 감)
