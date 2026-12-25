@@ -1950,7 +1950,9 @@ final class Dog {
             begin(.idle, for: Double.random(in: 2...4, using: &Rng.g))
             return
         }
-        if act == .tug || act == .toy || act == .fetch { if a != .toy && a != .fetch && a != .tug { dropCarry() } }
+        // 0.14.51: 하던 일이 무엇이었든 물고 노는 일이 아닌 것으로 바뀌면 내려놓음 — 전엔 장난감 놀이·물어 오기·당기기에서 바뀔 때만 내려놓아,
+        // 장난감 바구니에서 꺼내 옮기는 중(scratch)에 딴 일로 바뀌면 문 채로 끝없이 있었음. 이 함수를 거치지 않는 길은 holdCheck 가 화면마다 봄
+        if a != .toy && a != .fetch && a != .tug { dropCarry(soft: dropAt > 0 || act == .scratch) }
         if act == .eat || act == .drink || act == .nurse { anim.stop() }
         noteMeal()
         // 0.13.66: 붙든 되풀이 동작(조르기 엉덩이 들기·꾹꾹이·배 비비기 등)은 그 일이 끝나면 함께 끝냄 — 전엔 다음 일로 넘어가도 계속 붙들고 있어
@@ -2012,16 +2014,36 @@ final class Dog {
     /// 입 크기 (0.14.37): 몸 파일의 입 가른 면(입천장 덩어리 mouthP·mouthS)에서 — 턱 관절에서 입 앞끝까지 길이, 입술 선 높이 (지금 크기, m)
     private var mouthLenW: Float { let D = anim.D; return max(0.01, (D.mouthP.z + D.mouthS.z + 0.0016) - D.rest[J.jaw].z) * skin.S[J.head].z * g }
     private var lipYW: Float { let D = anim.D; return ((D.mouthP.y - D.mouthS.y * 0.5) - D.rest[J.jaw].y) * skin.S[J.head].y * g }
-    /// 입에 물 수 있는 크기인지 (0.14.37, 형선님 12/22 5번 '얼굴 앞에 장난감이 달려 있음'): 턱을 가장 크게(0.95 rad) 벌렸을 때 위·아래 이 사이에
-    /// 물건 뒤쪽이 들어갈 만큼. 아기 고양이·강아지(입 길이 2cm 남짓)는 테니스공(지름 5.4cm)을 물지 못해, 물면 공이 입 앞에 매달린 꼴이 됐음 —
-    /// 실제 아기·고양이도 큰 공은 물지 않고 코·앞발로 밂. 인형(늘어뜨림)·원반(가장자리를 묾)은 크기와 상관없이 묾
+    /// 입에 물 수 있는지 (0.14.37 → 0.14.51 물건마다 예외 없음): 무는 자리 굵기가 가장 크게 벌린 이 사이에 들어가고(Hold.fits),
+    /// 물건 길이가 제 몸길이의 75% 를 넘지 않을 것(Hold.canLift — 새끼 고양이가 제 몸만 한 인형을 통째로 들고 다녔음). 못 물면 앞발·코로 치고 놂
+    /// 0.14.38 (형선님 12/22 2번): 고양이는 공처럼 둥근 것은 물지 않음 (앞발·몸으로 침)
     func fitsMouth(_ p: Prop) -> Bool {
-        // 0.14.38 (형선님 12/22 2번 '아주 어린 샴이 큰 공을 물었는데 코에 붙어 있음'): 고양이는 공처럼 둥근 것은 물지 않음 (앞발·몸으로 침) —
-        // 장난감 바구니에서 꺼낼 때 이 검사를 거치지 않아 어린 고양이가 공을 물고 나왔음
         if cat && Self.catRound.contains(p.base) { return false }
-        let lim: Float = mouthLenW * 0.4573 * 1.4                    // sin(0.475) = 0.4573
-        let need: Float = 0.85 * p.biteThick * 0.5
-        return p.base == "blanky" || p.item == "frisbee" || need <= lim
+        return Hold.fits(p.hold, len: mouthLenW) && Hold.canLift(p.hold, bodyLen: petBody.length)
+    }
+    private var cheekW: Float { anim.D.cheekZ * skin.S[J.head].z * g }
+    private var cornerW: Float { let D = anim.D; return max(0, D.mouthP.z - D.mouthS.z - D.rest[J.jaw].z) * skin.S[J.head].z * g }
+    /// 지금 물고 있는 긴 쪽 자리 · 좌우 뒤집어 물었는지 · 문 때 · 입에서 떨어진 거리 (0.14.51)
+    private var holdS: Float = 0, holdFlip: Bool?, holdSince: Double = 0, holdGap: Float = 0
+    /// 문 것 (이름, 문 시간, 입에서 떨어진 거리) — 이상 동작 기록·시뮬레이션이 씀
+    var mouthItem: (item: String, sec: Double, gap: Float)? { carry.map { ($0.item, s.now - holdSince, holdGap) } }
+
+    /// 화면마다: 물고 있어도 되는 때가 아니면 어느 길로 왔든 내려놓음 (Hold.may — 하는 일·자세·문 시간)
+    private func holdCheck() {
+        guard let c = carry else { return }
+        if c.heldBy != nil || !c.inMouth || !s.props.contains(where: { $0 === c }) {
+            // 사람이 가져갔거나 치워진 것: 놓기만
+            carry = nil; dropAt = 0
+            if c.heldBy == nil { c.inMouth = false }
+            anim.overlay(nil); return
+        }
+        if dropAt > 0 && s.now < dropAt + 0.5 { return }           // 내려놓는 동작 중
+        let sec = s.now - holdSince
+        if Hold.may(act: String(describing: act), phase: phase, box: target?.base == "toybox", posture: anim.posture, cat: cat, held: sec) { return }
+        s.simLog?.append("\(pet.name) 문 것 내려놓음: \(c.item) \(Int(sec))초 · \(act) \(phase) · \(anim.posture)")
+        dbg("문 것 내려놓음 \(c.item) \(Int(sec))초")
+        dropCarry(soft: true)
+        if sec > Hold.maxSec && (act == .toy || act == .fetch) { anim.stop(); begin(.idle, for: 2) }
     }
     /// 고양이가 물지 않고 앞발로만 치는 둥근 장난감 (toyCatStep 과 같은 목록)
     static let catRound: Set<String> = ["ball", "ball_mini", "squeak_ball", "rope_ring", "treatball", "frisbee", "antler", "chewbone"]
@@ -2321,10 +2343,11 @@ final class Dog {
     }
 
     /// 머리의 세계 방향 (물고 있는 것이 고개를 따라 움직이게)
-    private var headRotWorld: simd_quatf { entity.orientation(relativeTo: nil) * simd_quatf(skin.R[J.head]) }
+    private var headRotWorld: simd_quatf { entity.orientation(relativeTo: entity.parent) * simd_quatf(skin.R[J.head]) }
 
     private func grab(_ p: Prop) {
         carry = p
+        holdSince = s.now; holdFlip = nil; holdS = p.hold.s0; holdGap = 0
         p.inMouth = true
         p.heldBy = nil
         p.setMode(.kinematic)
@@ -2332,6 +2355,17 @@ final class Dog {
         if p.base == "squeak" { fx("squeak", gain: -8) }
     }
 
+    /// 화면 없는 시뮬레이션 (0.14.51): 장난감을 바로 물림 / 어느 길(begin)도 거치지 않고 하는 일만 바꿈 — 문 것을 꼭 내려놓는지
+    func simHold(_ p: Prop, posture: String) { grab(p); target = p; act = .toy; phase = 2; shakeIt = false; until = s.now + 90; spot = xz; carryBlend = 1; anim.stop(); anim.setPosture(posture) }
+    /// 화면 찍기 (SceneDemo): 한 자리에 정한 자세로 세워 두고 하는 일을 멈춤
+    func simStand(_ p: SIMD3<Float>, yaw y: Float, posture: String) { simPlace(p, yaw: y, act: "", goal: nil); anim.setPosture(posture) }
+    func simFreeze(hold: Bool, at p: SIMD3<Float>, yaw y: Float, posture: String) {
+        if !hold && act != .idle { begin(.idle, for: 60) }
+        until = s.now + 60; actT = 0; holdSince = s.now; pos = p; yaw = y
+        if hold { spot = xz }
+        if anim.posture != posture { anim.stop(); anim.setPosture(posture) }
+    }
+    func simForce(_ a: Act, phase p: Int = 0) { act = a; phase = p; actT = 0; until = s.now + 90 }
     /// 화면 없는 시뮬레이션 (0.14.11): 손으로 안아 올렸다가 그 자리(p)에서 놓은 것과 같게 — 안김 → 떨어짐 → 아래 면에 내려앉음
     func simDrop(at p: SIMD3<Float>) {
         onPerch = nil
@@ -3119,8 +3153,14 @@ final class Dog {
         // 입 안 55% 깊이로 물고 원반 면은 두 턱 사이 가운데 면을 따라 가로로. 전엔 무엇이든 아래턱 한 점 앞 + 두께의 1/4 앞에 두어
         // 공이 코 앞에 걸렸고, 원반은 세로로 세워 아래로 늘어뜨렸음
         let Lm = mouthLenW
-        func gapAngle(_ thick: Float, _ dc: Float) -> Float { 2 * asin(min(0.999, 0.85 * thick * 0.5 / max(0.005, dc))) }
-        func jawFor(_ p: Prop) -> Float { min(0.95, max(0.12, gapAngle(p.biteThick, Lm * (p.biteOff > 0 ? 0.55 : 0.7)))) }
+        // 0.14.51 문 자리·벌림은 모든 물건이 같은 셈 (FamCore/Hold.swift). 전엔 인형만 입보다 3cm 아래·몸통 폭만큼 앞에 두었고, 엎드리면
+        // 바닥에 안 닿게 통째로 들어 올려 입 앞에 떠 있었음 (형선님 12/25 409 타샤)
+        holdCheck()
+        let corner = cornerW, cheek = cheekW, headNow = headRotWorld
+        func jawFor(_ p: Prop) -> Float {
+            let it = p.hold
+            return Hold.jaw(it, carry === p ? holdS : it.s0, len: Lm, corner: corner, cheek: cheek, w: carry === p ? Hold.endWeight(it, head: headNow) : 0)
+        }
         if let c = carry { anim.jawOpen = max(0, jawFor(c) - 0.24) }
         else if let t = pickTarget, pickStarted { anim.jawOpen = max(0, jawFor(t) + 0.1 - 0.38) }
         else if act == .tug && phase >= 1, let t = target { anim.jawOpen = max(0, jawFor(t) - 0.22) }
@@ -3128,44 +3168,32 @@ final class Dog {
         if let c = carry {
             let hq = headRotWorld
             let fwdH = hq.act(SIMD3<Float>(0, 0, 1)), upH = hq.act(SIMD3<Float>(0, 1, 0))
-            let jq = entity.orientation(relativeTo: nil) * simd_quatf(skin.R[J.jaw])
+            let jq = entity.orientation(relativeTo: entity.parent) * simd_quatf(skin.R[J.jaw])
             let jawDir = jq.act(SIMD3<Float>(0, 0, 1))
             let th = max(0.05, acos(min(1, max(-1, simd_dot(fwdH, jawDir)))))       // 지금 실제로 벌어진 각
             let bis = simd_normalize(fwdH + jawDir)
-            let tilt = simd_quatf(from: fwdH, to: bis)
             let apex = entity.convert(position: skin.T[J.jaw], to: entity.parent) + upH * lipYW
-            var at: SIMD3<Float>
-            var ori: simd_quatf
-            if c.biteOff > 0 {
-                at = apex + bis * (Lm * 0.55 + c.biteOff)
-                ori = tilt * hq
-            } else {
-                let r = c.biteThick * 0.5
-                let sh: Float = sin(th * 0.5), ch: Float = cos(th * 0.5)
-                let rr: Float = 0.85 * r
-                let tang: Float = rr / max(0.05, sh)                                     // 두 턱에 닿는 깊이
-                let half: Float = Lm * sh                                                // 두 턱 끝 사이 반
-                let tip: Float = Lm * ch + max(0, rr * rr - half * half).squareRoot()      // 입보다 크면: 두 턱 끝이 뒤쪽을 뭄
-                let drop: Float = c.base == "blanky" ? 0.03 : 0
-                // 0.14.49 (형선님 12/25 400 '닥스가 문 장난감 끝이 목 안을 통과해서 보임'): 길쭉한 것은 물건의 가장 긴 축을 고개 좌우로 — 개처럼 가운데를
-                // 가로로 묾. 전엔 물건 모양과 상관없이 세로축 둘레로 90° 돌려, 긴 쪽이 좌우(x)인 뼈다귀·로프·삑삑이·사슴뿔은 도리어 고개 앞뒤로
-                // 놓였음 → 뒤쪽 절반(6~10cm)이 입 안에서 목·볼을 뚫고 나옴. 두 방향(좌우 뒤집힘) 중 지금 놓인 쪽에 가까운 것으로 — 물 때 안 돎.
-                // 가로로 물려도 입꼬리 뒤 볼 속으로 들어가지 않게 입꼬리보다 앞 (물건 굵기 반만큼)
-                let D = anim.D
-                let corner: Float = max(0, D.mouthP.z - D.mouthS.z - D.rest[J.jaw].z) * skin.S[J.head].z * g
-                // 납작하고 넓은 것(캣닢 쿠션)은 뒤 가장자리가 입꼬리에 오게 — 가운데를 물면 뒤쪽이 목 속으로 들어감
-                let depth: Float = c.biteLong ? max(min(tang, tip), min(corner + r, Lm)) : max(min(tang, tip), c.biteFlat > 0 ? corner + c.biteFlat : 0)
-                at = apex + bis * depth - SIMD3<Float>(0, drop, 0)
-                let across = tilt * hq * c.biteTurn
-                let flip = across * Q.ry(.pi)
-                ori = c.biteLong && abs(simd_dot(c.entity.orientation(relativeTo: nil), flip)) > abs(simd_dot(c.entity.orientation(relativeTo: nil), across)) ? flip : across
+            let it = c.hold
+            let m = Hold.Mouth(apex: apex, bis: bis, head: hq, th: th, len: Lm, corner: corner, cheek: cheek)
+            if holdFlip == nil {
+                // 두 방향(좌우 뒤집힘) 중 물 때 놓여 있던 쪽에 가까운 것으로 — 물면서 돌지 않게
+                let now0 = c.entity.orientation(relativeTo: entity.parent)
+                let a = Hold.place(it, it.s0, m, flip: false, floor: pos.y).rot, b = Hold.place(it, it.s0, m, flip: true, floor: pos.y).rot
+                holdFlip = it.long && abs(simd_dot(now0, b)) > abs(simd_dot(now0, a))
+                holdS = it.s0
             }
+            let pl = Hold.place(it, holdS, m, flip: holdFlip ?? false, floor: pos.y)
+            holdS += max(-0.35 * dt, min(0.35 * dt, pl.want - holdS))          // 문 자리 옮기기 (바닥·옆으로 눕기): 초당 35cm
+            var at = pl.at
             if carryBlend < 1 { carryBlend = min(1, carryBlend + dt / 0.15); at = carryFrom + (at - carryFrom) * carryBlend }   // 입으로 들어오는 0.15초
-            c.entity.setPosition(at, relativeTo: nil)
-            c.entity.setOrientation(ori, relativeTo: nil)
-            // 물고 있는 것이 바닥(팸이 딛고 있는 면)을 뚫지 않게 (0.13.18: 블랭키씨 인형을 문 채 엎드리면 입이 바닥 가까이 내려와 인형이 바닥 속으로 들어갔음)
-            let low = c.entity.visualBounds(relativeTo: nil).min.y
-            if low < pos.y + 0.003 { c.entity.setPosition(at + SIMD3<Float>(0, pos.y + 0.003 - low, 0), relativeTo: nil) }
+            c.entity.setPosition(at, relativeTo: entity.parent)
+            c.entity.setOrientation(pl.rot, relativeTo: entity.parent)
+            var gap: Float = 9
+            for k: Float in [0.5, 0.7, 0.85, 1] {
+                let q: SIMD3<Float> = apex + bis * (Lm * k)
+                gap = min(gap, c.shapeDist(q, frame: entity.parent))
+            }
+            holdGap = gap
         }
         _ = now
     }
@@ -3797,8 +3825,10 @@ final class Dog {
         let ageNear: [Stage: Float] = [.social: 0.12, .juvenile: 0.05, .adolescent: -0.05, .adult: 0, .mature: 0.05, .senior: 0.1]
         // 코카(0.13.8 자료): 사람을 좋아하고 관심받기를 무척 좋아함 — 곁에 오려는 마음이 더 큼
         // 0.13.55 종마다 뚜렷하게: 말티즈 = 사람 껌딱지(곁에 오려는 마음 가장 큼), 코카 = 사람도 좋지만 돌아다니고 노는 게 먼저
-        let want = max(0.05, min(0.9, 0.32 + by(breed.romp, 0.04, 0.16) + (ageNear[stage] ?? 0) + 0.5 * (p.love - 0.55) + 0.15 * p.bond
-                                      + min(0.35, awayT / 150) - min(0.45, nearT / 100)))
+        let nearBase: Float = 0.32 + by(breed.romp, 0.04, 0.16) + (ageNear[stage] ?? 0)
+        let nearLove: Float = 0.5 * (p.love - 0.55) + 0.15 * p.bond
+        let nearTime: Float = min(0.35, awayT / 150) - min(0.45, nearT / 100)
+        let want: Float = max(0.05, min(0.9, nearBase + nearLove + nearTime))
         // 내가 움직이면 따라옴 — 알아채는 때를 팸마다 다르게 (0.3~2.8초 뒤부터 4초 동안) (0.13.50: 다 같이 동시에 왔음)
         let noticeAt = 0.3 + 2.5 * nature
         if now - userMovedAt > noticeAt && now - userMovedAt < noticeAt + 4 && dUser > 1.1 && p.energy > 0.2 && Float.random(in: 0...1, using: &Rng.g) < want * (0.4 + 0.4 * p.bond) { begin(.come); return }
@@ -10728,6 +10758,7 @@ extension Dog {
         w.restful = restActs.contains(act) || anim.posture != standName
         // 0.14.12: 사람이 이끄는 일은 되풀이로 세지 않음 (쓰다듬기·당기기·내민 손·간식 재주·안기·깃털 사냥)
         w.userLed = [.petted, .tug, .hand, .trick, .held, .hunt].contains(act)
+        if let h = mouthItem { w.item = h.item; w.itemSec = h.sec; w.itemGap = h.gap }       // 0.14.51 문 물건
         return w
     }
 }
@@ -10763,6 +10794,7 @@ extension Dog {
         if stuckN > 0 { why.append("막힘 \(stuckN)") }
         if let e = dbgEvents.last, s.now - e.1 < 3, !e.0.hasPrefix("이상:") { why.append(e.0) }
         if let m = movedLately() { why.append(m) }
+        if !w.itemText.isEmpty { why.append(w.itemText) }
         f.why = why.joined(separator: " / ")
         // 곁: 1.2m 안 물건 (가까운 차례), 막힌 칸(가구·벽), 1m 안 다른 팸
         var near: [SceneRecorder.Near] = []

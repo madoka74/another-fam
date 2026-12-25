@@ -39,6 +39,12 @@ struct AnotherFamApp: App {
         }
         .defaultSize(width: 1500, height: 820)
 
+        // 0.14.51 몸 자세·문 물건 화면 확인 (화면 찍기 -afScreens scene-… 일 때만 열림)
+        WindowGroup(id: "scene") {
+            SceneDemoView()
+        }
+        .defaultSize(width: 1500, height: 820)
+
         // 현실이 그대로 보이는 섞인 공간 — 강아지가 현실 바닥·가구 사이를 다님
         ImmersiveSpace(id: "play") {
             PlayView()
