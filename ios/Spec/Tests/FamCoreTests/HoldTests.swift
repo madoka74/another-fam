@@ -65,9 +65,8 @@ final class HoldTests: XCTestCase {
         XCTAssertTrue(ok("scratch", 5, box: true)); XCTAssertFalse(ok("scratch", 5)); XCTAssertFalse(ok("scratch", 0, box: true))
         for a in ["idle", "wander", "sleep", "eat", "drink", "potty", "greet", "come", "ask", "petted", "held", "hand", "trick", "nurse", "perch", "watch", "zoom", "heel", "fall", "social", "hunt", "prey", "gate"] { XCTAssertFalse(ok(a), a) }
         XCTAssertTrue(ok("toy", 3, "side")); XCTAssertFalse(ok("toy", 3, "side", cat: false))
-        XCTAssertFalse(ok("toy", 3, Hold.maxSec + 1 as Double))
+        XCTAssertFalse(ok("toy", 3, "stand", Hold.maxSec + 1))
     }
-    private func ok(_ a: String, _ p: Int, _ t: Double) -> Bool { Hold.may(act: a, phase: p, box: false, posture: "stand", cat: true, held: t) }
 
     /// 기록: 문 물건 이름·시간·거리가 남고, 떨어져 있거나 너무 오래면 이상으로 셈
     func testWatch() {
