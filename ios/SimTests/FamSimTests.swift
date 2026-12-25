@@ -148,9 +148,13 @@ final class FamSimTests: XCTestCase {
             guard !s.dogs.isEmpty, !ps.isEmpty else { return }
             let d = s.dogs[k % s.dogs.count]
             let it = ps[(k / s.dogs.count) % min(4, ps.count)]
-            let a = Float(k) * 2.4
-            let dir = SIMD2<Float>(sin(a), cos(a))
             let c = SIMD2<Float>(it.pos.x, it.pos.z)
+            // 0.14.56: 다른 팸에게서 가장 먼 쪽에 내려놓음 — 416 뒤 판의 겹침 6번 가운데 5번이 다른 팸 바로 곁에 내려놓은 0.4초 뒤였음 (앱이 아니라 시험 탓)
+            let others = s.dogs.filter { $0 !== d }.map { SIMD2<Float>($0.pos.x, $0.pos.z) }
+            func room(_ q: SIMD2<Float>) -> Float { min(0.55, others.map { simd_distance($0, q) }.min() ?? 9) }
+            let dirs = (0..<8).map { i -> SIMD2<Float> in let a = Float(k) * 2.4 + Float(i) * .pi / 4; return SIMD2<Float>(sin(a), cos(a)) }
+            var dir = dirs[0]
+            for t in dirs where room(c - t * 0.48) > room(c - dir * 0.48) + 0.01 { dir = t }
             let from = c - dir * 0.48, to = c + dir * 0.48
             d.simPlace(SIMD3<Float>(from.x, 0, from.y), yaw: atan2(dir.x, dir.y), act: "wander", goal: to)
         }
