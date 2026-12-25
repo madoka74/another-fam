@@ -8,6 +8,8 @@ import os, sys, json, struct, importlib
 import numpy as np
 from scipy.spatial import cKDTree
 from scipy.ndimage import gaussian_filter1d
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import famload
 import mouth_inside as MI
@@ -34,7 +36,7 @@ def fix(look):
     tail = b[nv * 84 + nt * 12:]; uv = np.frombuffer(tail, '<f4').reshape(-1, 2).copy() if tail else None
     Z = np.repeat(np.arange(len(m['zones'])), m['zones']); V = X[:, :3].astype(float); W = (X[:, 17:21] * (np.rint(X[:, 13:17]) == J)).sum(1).astype(float)
     pink = Z == mz; c = V[T].mean(1); sub = np.nonzero(np.linalg.norm(c - c[pink].mean(0), axis=1) < .05)[0]; Ts = T[sub]
-    P = opened(V, W, R, .45); dp = cKDTree(P[np.unique(T[pink])]).query(P[Ts].mean(1))[0]; ci = np.nonzero(pink[sub] | (dp < .012))[0]; fi_ = ci[~pink[sub][ci]]      # 재 볼 살: 분홍과 그 둘레 8mm
+    P = opened(V, W, R, .45); dp = cKDTree(P[np.unique(T[pink])]).query(P[Ts].mean(1))[0]; ci = np.nonzero(pink[sub] | (dp < .012))[0]; cset = set(ci.tolist()); fi_ = ci[~pink[sub][ci]]      # 재 볼 살: 분홍과 그 둘레 8mm
     def look_(Q, i): r_ = np.zeros(len(sub)); r_[i] = MI.visible(Q, Ts, i, D, .2)[:len(i)] if len(i) else 0; return r_
     v0 = look_(V, ci); v6 = np.maximum(*[look_(opened(V, W, R, a), fi_) for a in (.35, .7)])
     ar = np.linalg.norm(np.cross(V[Ts[:, 1]] - V[Ts[:, 0]], V[Ts[:, 2]] - V[Ts[:, 0]]), axis=1) / 2 * 1e6
@@ -47,13 +49,39 @@ def fix(look):
     hid = ~pink[sub] & (v0 < .12) & (v6 > .02) & (dp < .012)
     if lip: hid |= ~pink[sub] & ~np.isin(Z[sub], [q[0] for q in m['zoneShade']]) & (dp < .0038) & (v6 > .02) & (X[Ts, 11].max(1) < .2 * np.quantile(X[Ts, 11], .9))      # 분홍 바로 곁인데 입술 띠에서 빠져 털 빛이던 것
     dark = np.zeros(nt, bool); dark[sub[hid]] = True
+    pt_uv = {}
     if uv is not None:                                              # 털 살인데 그림에서 입 안 분홍을 집던 것
         from PIL import Image
         im = np.asarray(Image.open(os.path.join(famload.MODEL, look + '_paint.png')).convert('RGB')).astype(float); hh, ww = im.shape[:2]
-        for i in np.nonzero(~pink[sub] & (np.abs(c[sub][:, 1] - m['mouth'][1]) < .008) & (c[sub][:, 2] > m['mouth'][2]))[0]:
-            for wb in ((1 / 3, 1 / 3, 1 / 3), (.7, .15, .15), (.15, .7, .15), (.15, .15, .7)):
-                u = np.array(wb) @ uv[Ts[i]]; q = im[min(hh - 1, max(0, int((1 - u[1]) * hh))), min(ww - 1, max(0, int(u[0] * ww)))]
-                if q[0] > 1.3 * q[1] and q[2] > .95 * q[1]: dark[sub[i]] = True
+        WB = np.array([(1 / 3, 1 / 3, 1 / 3), (.7, .15, .15), (.15, .7, .15), (.15, .15, .7), (.45, .45, .1), (.45, .1, .45), (.1, .45, .45)])
+        def rosy(U3):                                               # 그림에서 분홍을 집나
+            u = WB @ U3; q = im[np.clip(((1 - u[:, 1]) * hh).astype(int), 0, hh - 1), np.clip((u[:, 0] * ww).astype(int), 0, ww - 1)]; return bool(((q[:, 0] > 1.3 * q[:, 1]) & (q[:, 2] > .95 * q[:, 1])).any())
+        fr = np.nonzero(~pink[sub] & (np.abs(c[sub][:, 1] - m['mouth'][1]) < .012) & (c[sub][:, 2] > m['mouth'][2] - .004))[0]; bad = np.array([rosy(uv[Ts[i]]) for i in fr])
+        dn = np.ptp(uv[Ts[fr]], axis=1).max(1) / (np.ptp(V[Ts[fr]], axis=1).max(1) + 1e-9); bad |= dn < .35 * np.median(dn)      # 여러 장이 그림 한 점만 집어 한 빛 덩어리로 도드라지던 것 (벵갈 왼쪽 입꼬리)
+        near_ = np.abs(c[sub][fr][:, 1] - m['mouth'][1]) < .008
+        # 다물어도 보이는 겉살이면 짙은 한 빛으로 덮지 않고 (새끼는 얼굴 털이 옅어 네모난 얼룩으로 도드라졌음) 맞은편 같은 자리의 털 빛을 가져옴
+        g = fr[~bad]; g = g[(v0[g] > .12) | (np.isin(g, ci) == False)]; gt = Ts[g]; ch = connected_components(coo_matrix((np.ones(nt * 2), (np.r_[T[:, 0], T[:, 1]], np.r_[T[:, 1], T[:, 2]])), shape=(nv, nv)), False)[1]
+        def take(p3, fl):                                           # 세 점 → 깨끗한 겉살 조각 하나의 그림 좌표
+            q3 = p3 * [fl, 1, 1]; k_ = np.argsort(np.linalg.norm(c[sub][g] - q3.mean(0), axis=1))[:12]
+            for h0 in dict.fromkeys(ch[gt[k_, 0]].tolist()):
+                cand = np.nonzero(ch[gt[:, 0]] == h0)[0]; o_ = np.zeros((3, 2))
+                for a_, q_ in enumerate(q3):
+                    bst = 9.
+                    for t_ in cand[np.argsort(np.linalg.norm(c[sub][g[cand]] - q_, axis=1))[:10]]:
+                        A, e1, e2 = V[gt[t_, 0]], V[gt[t_, 1]] - V[gt[t_, 0]], V[gt[t_, 2]] - V[gt[t_, 0]]; be, ga = np.linalg.lstsq(np.stack([e1, e2], 1), q_ - A, rcond=None)[0]
+                        b3 = np.clip([1 - be - ga, be, ga], 0, 1); b3 /= b3.sum(); d_ = np.linalg.norm(b3 @ V[gt[t_]] - q_)
+                        if d_ < bst: bst = d_; o_[a_] = b3 @ uv[gt[t_]]
+                if not rosy(o_) and np.ptp(o_, axis=0).max() < .03: return o_
+            return None
+        for i in fr[bad & near_]:
+            o_ = None
+            if (v0[i] >= .12 or i not in cset) and not (rosy(uv[Ts[i]]) and W[Ts[i]].mean() > .5): o_ = take(V[Ts[i]], -1); o_ = take(V[Ts[i]], 1) if o_ is None else o_
+            if o_ is None: dark[sub[i]] = dark[sub[i]] or rosy(uv[Ts[i]])
+            else: pt_uv[int(sub[i])] = o_; dark[sub[i]] = False
+        for i in np.nonzero(pink[sub] & (v0 > .45) & (W[Ts].mean(1) < .5))[0]:   # 다물어도 훤히 보이는 분홍 (윗입술 겉)
+            o_ = take(V[Ts[i]], -1); o_ = take(V[Ts[i]], 1) if o_ is None else o_
+            if o_ is not None: pt_uv[int(sub[i])] = o_
+        print(look, '분홍을 집던 겉살', int((bad & near_).sum()), '→ 털 빛', len(pt_uv), end=' · ')
     # ① 분홍 가장자리에서 잴 깊이
     _, U = np.unique(np.round(V / 2e-6).astype(np.int64), axis=0, return_inverse=True); U = U.ravel(); n = U.max() + 1
     a = np.zeros(n, bool); a[U[T[pink]].ravel()] = True; b_ = np.zeros(n, bool); b_[U[T[~pink]].ravel()] = True; bd = (a & b_)
@@ -93,6 +121,7 @@ def fix(look):
                 if len(l) != 2: continue
                 e_ = Pu[k[1]] - Pu[k[0]]; g = (at(l[0]) + at(l[1])) / 2; nw[k] = min(.97, max(.03, .5 * tv_[k] + .5 * float((g - Pu[k[0]]) @ e_ / (e_ @ e_ + 1e-15))))
             tv_.update(nw)
+    own = []
     nX, nU, T2, Z2, mk, cut = [], [], [], [], [], {}; cnt = nv
     def split(i, j):
         nonlocal cnt
@@ -105,9 +134,14 @@ def fix(look):
             if uv is not None: nU.append(uv[i] * (1 - t) + uv[j] * t)
         return cut[i, j]
     for i, t in enumerate(T):
+        if i in pt_uv: own.append((len(T2), pt_uv[i]))
         if not pink[i] or before < .05: T2.append(tuple(t)); Z2.append(dk if dark[i] else Z[i]); mk.append(dark[i]); continue
         s = f[U[t]] > 0
-        if s.all() or not s.any(): T2.append(tuple(t)); Z2.append(mz if s[0] else dk); mk.append(not s[0]); continue
+        if s.all() or not s.any(): T2.append(tuple(t)); Z2.append(mz if s[0] else dk); mk.append(not s[0])
+        if s.all() or not s.any():
+            if s[0] and i in pt_uv: own.pop()
+            elif i in pt_uv: mk[-1] = False
+            continue
         q = int(np.nonzero(s == (s.sum() == 1))[0][0]); x, y, z = t[q], t[(q + 1) % 3], t[(q + 2) % 3]; u, v = split(x, y), split(x, z); zx, zo = (mz, dk) if s[q] else (dk, mz)
         T2 += [(x, u, v), (u, y, z), (u, z, v)]; Z2 += [zx, zo, zo]; mk += [zx == dk, zo == dk, zo == dk]
     T2, Z2 = np.array(T2), np.array(Z2)
@@ -123,6 +157,11 @@ def fix(look):
     if uv is not None:
         use = np.zeros(N, bool); use[T2[~new].ravel()] = True; on = np.unique(T2[new]); mp = np.arange(N); sh = on[use[on]]; mp[sh] = N + np.arange(len(sh)); rep = float(np.median(X[:, 6:8].sum(1) / np.maximum(uv.sum(1), 1e-6)))
         X = np.r_[X, X[sh]]; uv = np.r_[uv, uv[sh]]; T2[new] = mp[T2[new]]; q = np.unique(T2[new]); uv[q] = duv; X[q, 6:8] = duv * rep; X[N:, 11] = np.minimum(X[N:, 11], 0)
+    if own:                                                         # 겉살 조각: 점을 따로 두고 그림 좌표만 바꿈 (털·결은 그대로)
+        rep = float(np.median(X[:, 6:8].sum(1) / np.maximum(uv.sum(1), 1e-6)))
+        for k, u3 in own:
+            n0 = len(X); y = X[T2[k]].copy(); y[:, 6:8] = u3 * rep; X = np.r_[X, y]; uv = np.r_[uv, u3.astype(uv.dtype)]; T2[k] = [n0, n0 + 1, n0 + 2]
+        used = np.zeros(len(X), bool); used[T2.ravel()] = True
     o = np.argsort(Z2, kind='stable'); T2, Z2 = T2[o], Z2[o]; m['nv'], m['nt'] = len(X), len(T2); m['zones'] = np.bincount(Z2, minlength=len(m['zones'])).tolist(); m['mouthTone'] = 1
     print(look, '짙은 구역', dk, '· 다물 때 비치는 분홍 %.2f → %.2f㎟' % (before, after), '· 안쪽 털 빛 면 %.1f㎟ 칠함' % float((ar * hid).sum()), '· 점', nv, '→', len(X), '땅 맞춤 간격', nv // 400, len(X) // 400)
     so, sn, N = max(1, nv // 400), max(1, len(X) // 400), len(X)
