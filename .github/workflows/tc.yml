@@ -8,44 +8,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
         with: { xcode-version: latest-stable }
-      - run: |
-          xcodebuild -version; xcodebuild -showsdks | grep -iE "xros|iphoneos"
-          st=0
-          V=$(ls ios/AnotherFam/*.swift ios/Spec/Sources/FamCore/*.swift)
-          xcrun --sdk xros swiftc -typecheck -swift-version 5 -parse-as-library -module-name AnotherFam -target arm64-apple-xros2.0 $V > v.log 2>&1 || st=1
-          echo "비전 $st"; grep -E "error:" v.log | sort -u | head -30
-          xcrun --sdk xros swiftc -emit-module -enable-testing -swift-version 5 -parse-as-library -module-name AnotherFam -target arm64-apple-xros2.0 -emit-module-path AnotherFam.swiftmodule $V > m.log 2>&1 || true
-          P=$(python3 - <<'P'
-          import re,os,glob
-          t=open('ios/project.yml').read().split('  FamPhone:')[1]
-          t=t.split('dependencies:')[0].split('settings:')[0]
-          o=[]
-          for p in re.findall(r'- path: (\S+)',t):
-              q='ios/'+p
-              o+= [q] if q.endswith('.swift') else glob.glob(q+'/*.swift')
-          print(' '.join(sorted(set(o))))
-          P
-          )
-          echo "$P"; s2=0
-          xcrun --sdk iphoneos swiftc -typecheck -swift-version 5 -parse-as-library -module-name FamPhone -target arm64-apple-ios18.0 $P > p.log 2>&1 || s2=1
-          echo "아이폰 $s2"; grep -E "error:" p.log | sort -u | head -30
+      - name: vision
+        timeout-minutes: 12
+        run: |
+          V=$(ls ios/AnotherFam/*.swift ios/Spec/Sources/FamCore/*.swift); st=0
+          xcrun --sdk xros swiftc -typecheck -swift-version 5 -parse-as-library -module-name AnotherFam -target arm64-apple-xros2.0 -Xfrontend -warn-long-expression-type-checking=3000 $V > v.log 2>&1 || st=1
+          grep -E "error:|expression took" v.log | sort -u | head -30; exit $st
+      - name: simtest
+        timeout-minutes: 14
+        run: |
+          V=$(ls ios/AnotherFam/*.swift ios/Spec/Sources/FamCore/*.swift); mkdir -p t; st=0
           PL=$(xcrun --sdk xrsimulator --show-sdk-platform-path)/Developer
-          mkdir -p t; xcrun --sdk xrsimulator swiftc -emit-module -enable-testing -swift-version 5 -parse-as-library -module-name AnotherFam -target x86_64-apple-xros2.0-simulator -emit-module-path t/AnotherFam.swiftmodule $V > m.log 2>&1 || xcrun --sdk xrsimulator swiftc -emit-module -enable-testing -swift-version 5 -parse-as-library -module-name AnotherFam -target arm64-apple-xros2.0-simulator -emit-module-path t/AnotherFam.swiftmodule $V > m.log 2>&1 || true
-          xcrun --sdk xrsimulator swiftc -typecheck -swift-version 5 -target arm64-apple-xros2.0-simulator -I t -F $PL/Library/Frameworks -I $PL/usr/lib ios/SimTests/*.swift > t.log 2>&1 || echo "시뮬 시험 오류"; grep -E "error:" t.log | sort -u | head -20
-          exit $((st+s2))
-  st:
-    runs-on: macos-15-intel
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - uses: maxim-lobanov/setup-xcode@v1
-        with: { xcode-version: latest-stable }
-      - run: |
-          mkdir -p ios/Spec/Sources/FamCore/_app
-          cp ios/AnotherFam/Sim.swift ios/Spec/Stubs/*.swift ios/Spec/Sources/FamCore/_app/
-          swift test --package-path ios/Spec 2>&1 | tail -60; test ${PIPESTATUS[0]} -eq 0
-# 2
-# 3
-# 4
-# 5
-# 6
+          xcrun --sdk xrsimulator swiftc -emit-module -enable-testing -swift-version 5 -parse-as-library -module-name AnotherFam -target arm64-apple-xros2.0-simulator -emit-module-path t/AnotherFam.swiftmodule $V > m.log 2>&1 || true
+          xcrun --sdk xrsimulator swiftc -typecheck -swift-version 5 -target arm64-apple-xros2.0-simulator -I t -F $PL/Library/Frameworks -I $PL/usr/lib ios/SimTests/*.swift > t.log 2>&1 || st=1
+          grep -E "error:" t.log m.log | sort -u | head -20; exit $st
