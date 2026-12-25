@@ -156,9 +156,12 @@ struct PhoneView: View {
                         VStack(spacing: 12) {
                             stageCard(p, stages[si], current: k == 0)
                             needsCard(p, current: k == 0)
+                                .modifier(PageHide(pager: pager, k: k, n: stageN))
                         }
-                        .modifier(PageShift(pager: pager, k: k, two: stageN == 2))
+                        .modifier(PageShift(pager: pager, k: k, n: stageN))
+                        .zIndex(k == 0 ? 1 : 0)
                         .allowsHitTesting(k == 0)
+                        .accessibilityHidden(k != 0)
                     }
                 }
             }
@@ -483,14 +486,22 @@ final class Pager {
     }
 }
 
-/// 페이지 하나를 제자리로 (k = −1 왼쪽 · 0 가운데 · 1 오른쪽). 팸이 둘이면 옆 페이지 하나가 미는 쪽 반대편에서 들어옴
+/// 페이지 하나를 제자리로 (k = −1 왼쪽 · 0 가운데 · 1 오른쪽). 팸이 둘이면 옆 페이지 하나가 미는 쪽 반대편에서 들어옴.
+/// 드러나지 않은 옆 페이지는 화면 밖이 아니라 가운데 페이지 바로 뒤에 숨겨 둠 — 3D 화면이 화면 밖에 있으면 그리는 쪽이 다음 그림판을 1초씩 기다리며
+/// 앱 전체가 멎을 수 있음 (docs/WORKLOG-0.14.md 0.14.60)
 private struct PageShift: ViewModifier {
     let pager: Pager
-    let k: Int
-    let two: Bool
+    let k: Int, n: Int
     func body(content: Content) -> some View {
-        content.offset(x: CGFloat(two && k == 1 && pager.x > 0 ? -1 : k) * pager.w + pager.x)
+        let shown = k != 0 && pager.side(n) == k
+        content.offset(x: pager.x + (shown ? (pager.x > 0 ? -pager.w : pager.w) : 0))
     }
+}
+/// 뒤에 숨은 옆 페이지의 상태 칸은 안 보이게 (가운데 페이지의 상태 칸이 비치는 바탕이라)
+private struct PageHide: ViewModifier {
+    let pager: Pager
+    let k: Int, n: Int
+    func body(content: Content) -> some View { content.opacity(k == 0 || pager.side(n) == k ? 1 : 0) }
 }
 
 struct Ring: View {
