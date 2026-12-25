@@ -1,0 +1,63 @@
+# 아이폰 넘기기 재기 (0.14.59): 아이폰 시뮬레이터에서 진짜 손가락 끌기로 팸을 넘기며 지연·끊김을 잼. 손으로만 돌림, TestFlight 와 따로
+name: Phone pager
+on:
+  workflow_dispatch:
+    inputs:
+      src: { description: '잴 커밋 (빈칸이면 main)', default: '' }
+      pets: { description: '팸 수 (여럿은 빈칸으로)', default: '6' }
+      runner: { description: '돌릴 맥', default: macos-15, type: choice, options: [macos-15, macos-26, macos-15-intel] }
+      video: { description: '화면 녹화 담기', default: true, type: boolean }
+concurrency: { group: 'pager-${{ inputs.src }}', cancel-in-progress: false }
+jobs:
+  pager:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.src }}' }
+      - uses: maxim-lobanov/setup-xcode@v1
+        with: { xcode-version: latest-stable }
+      - name: 준비
+        run: |
+          brew install xcodegen ffmpeg > /dev/null 2>&1 || true
+          (cd ios && mkdir -p AnotherFam/WalkAssets && xcodegen generate --spec phone-project.yml)
+          xcrun simctl list runtimes; xcrun simctl list devices available | grep iPhone | head -20
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json,sys
+          d=json.load(sys.stdin)["devices"]
+          c=[(rt,x["name"],x["udid"]) for rt,v in d.items() if "iOS" in rt for x in v if x["name"].startswith("iPhone")]
+          c=[a for a in c if "Pro" in a[1] and "Max" not in a[1]] or c
+          print(sorted(c, key=lambda a:[int(n) for n in a[0].split("iOS-")[1].split("-")])[-1][2])')
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl boot "$UDID"; xcrun simctl bootstatus "$UDID" -b
+      - name: 짓기
+        run: |
+          xcodebuild build-for-testing -project ios/FamPhoneProbe.xcodeproj -scheme PhoneProbe -configuration Release \
+            -destination "id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/build.log" 2>&1 \
+            || { grep -E "error:|FAILED" "$RUNNER_TEMP/build.log" | head -40; tail -20 "$RUNNER_TEMP/build.log"; exit 1; }
+      - name: 재기
+        env: { PETS: '${{ inputs.pets }}' }
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          for n in $PETS; do
+            xcrun simctl io "$UDID" recordVideo --codec h264 --force "$RUNNER_TEMP/out/$n.mov" & V=$!
+            sleep 2
+            TEST_RUNNER_PAGER_PETS=$n xcodebuild test-without-building -project ios/FamPhoneProbe.xcodeproj -scheme PhoneProbe -configuration Release \
+              -destination "id=$UDID" -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/test.log" 2>&1 || { echo "시험 실패"; grep -E "error|crash|Fail" "$RUNNER_TEMP/test.log" | head -20; }
+            kill -INT $V; wait $V || true
+            D=$(xcrun simctl get_app_container "$UDID" com.blankishworks.another-fam data)
+            cp "$D/Documents/pager.log" "$RUNNER_TEMP/out/$n.log" || true
+            echo "===== 팸 $n마리"; python3 -I tools/pager_report.py "$RUNNER_TEMP/out/$n.log" || true
+          done
+          ls -t ~/Library/Logs/DiagnosticReports/*.ips 2>/dev/null | head -4 | while read -r f; do python3 -I tools/ips_brief.py "$f" || true; done
+      - name: 녹화 담기
+        if: inputs.video
+        run: |
+          cd "$RUNNER_TEMP/out"
+          for f in *.mov; do
+            n=${f%.mov}
+            ffmpeg -v error -y -i "$f" -vf "scale=300:-2" -c:v libx264 -crf 30 -preset slow -an "$n.mp4" || continue
+            ls -la "$n.mp4"
+            echo "SHOT-BEGIN $n.mp4"; base64 -i "$n.mp4" | fold -w 4000; echo "SHOT-END $n.mp4"
+          done
+          for f in *.log; do echo "SHOT-BEGIN $f.gz"; gzip -c "$f" | base64 | fold -w 4000; echo "SHOT-END $f.gz"; done

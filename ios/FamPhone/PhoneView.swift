@@ -22,6 +22,7 @@ struct PhoneView: View {
     var body: some View {
         // 0.13.9: 스크롤 없이 한 화면 — 위: 팸 이름들 + 오른쪽 설정, 가운데: 3D 팸(남는 높이 전부), 아래: 상태 고리.
         // 고리를 눌러 나오는 글·건강 관리 알림은 새 자리를 차지하지 않고 3D 위 아래쪽에 겹쳐 보임. 알림 설정·버전은 설정 화면으로
+        let _ = PagerProbe.body()
         ZStack {
             ground.ignoresSafeArea()
             VStack(spacing: 12) {
@@ -110,6 +111,8 @@ struct PhoneView: View {
     /// 무대 si 가 지금 몇 칸 옆을 맡는지 (−1·0·1)
     private func slot(_ si: Int) -> Int { let k = ((si - base) % 3 + 3) % 3; return k == 2 ? -1 : k }
     private func refreshStages() {
+        let t0 = PagerProbe.now
+        defer { PagerProbe.span("refresh", t0) }
         for si in 0..<3 {
             let k = slot(si)
             if let p = petAt(k) { stages[si].show(p, m.doing(of: p)) }
@@ -142,17 +145,20 @@ struct PhoneView: View {
         DragGesture(minimumDistance: 14, coordinateSpace: .global)
             .onChanged { v in
                 guard multi, abs(v.translation.width) > abs(v.translation.height) * 1.2 || paging else { return }
+                PagerProbe.drag(v.translation.width)
                 if !paging { paging = true; for st in stages { st.focused = true }; info = nil }
                 dragX = v.translation.width
             }
             .onEnded { v in
                 guard paging else { return }
+                PagerProbe.mark("release")
                 let W = pageW
                 let goal = v.predictedEndTranslation.width
                 let dir = (dragX < -W * 0.22 || goal < -W * 0.5) ? 1 : ((dragX > W * 0.22 || goal > W * 0.5) ? -1 : 0)
                 withAnimation(.easeOut(duration: 0.26)) {
                     dragX = dir == 0 ? 0 : (dir > 0 ? -W : W)
                 } completion: {
+                    PagerProbe.mark("done \(dir)")
                     if dir != 0, let next = petAt(dir) {
                         base = ((base + dir) % 3 + 3) % 3
                         dragX = 0
@@ -173,6 +179,7 @@ struct PhoneView: View {
         PetStrip(m.pets, key: \.id, selected: sel) { q, _ in
             let on = q.id == sel
             Button {
+                PagerProbe.mark("tag \(q.name)")
                 m.sel = q.id
                 info = nil
             } label: {

@@ -29,6 +29,7 @@ struct FamPhoneApp: App {
 /// 클라우드킷 조용한 푸시: 비전 앱이 상태를 올리면 iOS 가 이 앱을 백그라운드에서 깨움 → 새 상태로 알림을 다시 맞춤 (0.8.0)
 final class PhoneDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        if PagerProbe.on { return true }                    // 0.14.59 넘기기 재기(CI 시뮬레이터)에서는 클라우드·알림을 쓰지 않음
         application.registerForRemoteNotifications()
         UNUserNotificationCenter.current().delegate = self
         Task { await CloudSync.subscribe(); await CloudSync.subscribeShared() }
@@ -191,6 +192,7 @@ final class PhoneModel {
     }
 
     func update() async {
+        if PagerProbe.on { PagerProbe.fill(self); return }
         NSUbiquitousKeyValueStore.default.synchronize()
         let center = UNUserNotificationCenter.current()
         var st = await center.notificationSettings()

@@ -44,6 +44,8 @@ final class DogStage {
         let pair: (anim: DogAnimator, skin: DogSkin)
         if let c = built[b.model] { pair = c }
         else {
+            let t0 = PagerProbe.now
+            defer { PagerProbe.span("build \(b.model)", t0) }
             guard let d = DogData.of(b), let sk = DogSkin(d) else { return }
             pair = (DogAnimator(d), sk)
             built[b.model] = pair
@@ -248,7 +250,8 @@ final class DogStage {
     /// 화면 가운데 페이지인지 (0.13.44 넘겨 보기): 옆 페이지는 넘기는 동안만 보임.
     /// 0.14.30 (형선님 1번 '켜자마자 폰이 뜨거움'): 옆 페이지는 넘기지 않는 동안 아예 그리지도 셈하지도 않음 — 전엔 화면 밖에서도
     /// 무대 셋이 다 그려지고 옆 둘도 0.15초마다 털 18겹을 다시 셈했음. 넘기기 시작하면(focused) 바로 다시 그림
-    var focused = true { didSet { root.isEnabled = focused } }
+    var focused = true { didSet { root.isEnabled = focused; if focused, !oldValue { waking = true } } }
+    private var waking = false                           // 0.14.59 재기용: 켠 뒤 첫 그림까지
     /// 털 다시 셈하기 간격 (0.14.30): 몸 움직임은 화면마다 셈하되 털(점 수 × 18겹)은 1/30초마다 — 화면마다(60번) 셈해 한 코어가 쉬지 못했음.
     /// 카메라(손가락으로 돌려 보기)는 화면마다 그대로라 돌려 볼 때 부드러움
     private var skinAcc: Float = 1
@@ -257,6 +260,9 @@ final class DogStage {
     func tick(_ dt0: Float) {
         guard focused, let a = anim, let sk = skin else { return }
         let dt = min(0.1, dt0)
+        if waking { waking = false; PagerProbe.mark("wake \(pet.name)") }
+        let probe0 = PagerProbe.now
+        defer { PagerProbe.span("tick", probe0) }
         t += dt
         a.sizeMul = pet.breed.sizeMul(male: pet.male)        // 0.14.13 암컷은 조금 작게 (같은 몸을 팸마다 돌려 씀)
         a.age = pet.age()
