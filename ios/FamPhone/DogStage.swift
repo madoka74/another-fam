@@ -71,20 +71,31 @@ final class DogBodies {
 /// 무엇을 하고 있는지(Doing)에 맞는 자세·작은 동작을 되풀이함. 보기만 하는 화면 — 여기서 상태를 바꾸지 않음
 @MainActor
 final class DogStage {
-    let root = Entity()
+    /// 팸과 그 바닥 — PetScene 이 페이지 자리에 놓음 (0.14.60: 3D 화면·카메라·빛은 PetScene 하나)
+    let node = Entity()
     private let dog = Entity()
-    private let cam = PerspectiveCamera()
+    private let floor: ModelEntity
     private var body: DogBody?
     private var anim: DogAnimator? { body?.anim }
-    var sub: EventSubscription?
-    private(set) var ready = false
 
     // 보는 방향 (손가락으로 바꿈)
     private var yaw: Float = 0.55
     private var pitch: Float = 0.28
     private var zoom: Float = 1
     private var yaw0: Float = 0.55, pitch0: Float = 0.28, zoom0: Float = 1
-    private var camPos = SIMD3<Float>(0, 0.3, 1)
+    /// 이 팸 자리에서 본 카메라 (PetScene 이 매 화면 넣음)
+    var camPos = SIMD3<Float>(0, 0.3, 1)
+
+    init() {
+        // 깔개 (그림자가 떨어질 바닥)
+        var mm = PhysicallyBasedMaterial()
+        mm.baseColor = .init(tint: UIColor(red: 0.50, green: 0.43, blue: 0.37, alpha: 1))
+        mm.roughness = .init(floatLiteral: 1)
+        floor = ModelEntity(mesh: .generateBox(width: 0.62, height: 0.012, depth: 0.62, cornerRadius: 0.006), materials: [mm])
+        floor.position = SIMD3<Float>(0, -0.006, 0)
+        node.addChild(dog)
+        node.addChild(floor)
+    }
 
     private var pet = PetState()
     private var doing: Doing = .calm
@@ -115,30 +126,8 @@ final class DogStage {
         dog.addChild(b.skin.entity)
         nextAt = t + 2.5
         dog.scale = SIMD3<Float>(repeating: b.anim.growth.g)
-        placeCamera()
+        yaw = 0.55; pitch = 0.28; zoom = 1; dragEnd(); pinchEnd()
         air()
-    }
-
-    func setup() {
-        guard !ready else { return }
-        ready = true
-        root.addChild(dog)
-        // 깔개 (그림자가 떨어질 바닥)
-        var mm = PhysicallyBasedMaterial()
-        mm.baseColor = .init(tint: UIColor(red: 0.50, green: 0.43, blue: 0.37, alpha: 1))
-        mm.roughness = .init(floatLiteral: 1)
-        let mat = ModelEntity(mesh: .generateBox(width: 0.62, height: 0.012, depth: 0.62, cornerRadius: 0.006), materials: [mm])
-        mat.position = SIMD3<Float>(0, -0.006, 0)
-        root.addChild(mat)
-        // 빛: 앞 왼쪽 위에서 (그림자 있음) — 둘레 빛은 RealityView 기본값
-        let sun = DirectionalLight()
-        sun.light.intensity = 1400
-        sun.shadow = DirectionalLightComponent.Shadow(maximumDistance: 3, depthBias: 2)
-        sun.look(at: SIMD3<Float>(0, 0, 0), from: SIMD3<Float>(0.7, 1.6, 0.9), relativeTo: nil)
-        root.addChild(sun)
-        cam.camera.fieldOfViewInDegrees = 34
-        root.addChild(cam)
-        placeCamera()
     }
 
     /// 이 팸을 맡음: 지어 둔 몸을 붙이고(없으면 다 지어진 뒤 다시 불림), 하는 일이 달라졌으면 자세를 새로 잡음
@@ -192,14 +181,19 @@ final class DogStage {
     func pinch(_ m: CGFloat) { zoom = min(2.2, max(0.6, zoom0 / Float(m))) }
     func pinchEnd() { zoom0 = zoom }
 
-    private func placeCamera() {
-        let g = anim?.growth.g ?? 1
-        let size: Float = 0.30 + 0.70 * g                      // 강아지가 작으면 가까이
-        let dist: Float = 1.05 * size * zoom
-        let target = SIMD3<Float>(0, 0.13 * g, 0)
-        let p = SIMD3<Float>(sin(yaw) * cos(pitch), sin(pitch), cos(yaw) * cos(pitch)) * dist + target
-        camPos = p
-        cam.look(at: target, from: p, relativeTo: nil)
+    var view: SIMD3<Float> { SIMD3(yaw, pitch, zoom) }
+    private var g: Float { anim?.growth.g ?? 1 }
+    /// 강아지가 작으면 가까이 (이 크기 × 1.05 × 당김 = 카메라 거리)
+    var reach: Float { 0.30 + 0.70 * g }
+    /// 카메라가 보는 곳
+    var target: SIMD3<Float> { SIMD3(0, 0.13 * g, 0) }
+
+    /// 페이지 자리에 놓음. seen = 이 페이지가 화면에 든 만큼 (0~1): 다 밀려나기 직전·막 들어올 때 바닥을 흐리게 해,
+    /// 옆 페이지 바닥이 이 페이지로 넘어와 보이다 툭 사라지지 않게
+    func place(_ at: SIMD3<Float>, scale: Float, seen: Float) {
+        node.transform = Transform(scale: SIMD3(repeating: scale), translation: at)
+        let o = min(1, seen * 4)
+        if o < 1 { floor.components.set(OpacityComponent(opacity: o)) } else if floor.components.has(OpacityComponent.self) { floor.components.remove(OpacityComponent.self) }
     }
 
     // MARK: 하고 있는 일에 맞는 자세
@@ -356,17 +350,22 @@ final class DogStage {
         guard focused != f else { return }
         focused = f
         if f { waking = true } else if moved, let b = body { moved = false; still(b) }
-        root.isEnabled = f || airing > 0
+        node.isEnabled = f || airing > 0
+        if f, airing > 0 { endAir() }
     }
     private var moved = false                            // 가운데에 있다가 물러났는지 (숨을 때 자세를 다시 잡음)
     private var waking = false                           // 재기용: 켠 뒤 첫 그림까지
-    /// 옆 팸을 새로 붙이면 화면 밖에서 몇 번 미리 그려 둠 (그림 그리는 쪽 준비를 넘기기 전에 끝내 둠) → 끝나면 끔
+    /// 옆 팸을 새로 붙이면 몇 번 미리 그려 둠 (그림 그리는 쪽 준비를 넘기기 전에 끝내 둠) → 끝나면 끔.
+    /// 보이지 않게 가운데 팸의 바닥판(두께 12mm) 속에 0.2% 크기로
     private var airing = 0
     private func air() {
         guard !focused else { return }
-        airing = 12
-        root.isEnabled = true
+        airing = 6
+        floor.isEnabled = false
+        node.transform = Transform(scale: SIMD3(repeating: 0.002), translation: SIMD3(0, -0.006, 0))
+        node.isEnabled = true
     }
+    private func endAir() { airing = 0; floor.isEnabled = true }
     /// 털 다시 셈하기 간격 (0.14.30): 몸 움직임은 화면마다 셈하되 털(점 수 × 18겹)은 1/30초마다 — 화면마다(60번) 셈해 한 코어가 쉬지 못했음.
     /// 카메라(손가락으로 돌려 보기)는 화면마다 그대로라 돌려 볼 때 부드러움
     private var skinAcc: Float = 1
@@ -375,7 +374,7 @@ final class DogStage {
     func tick(_ dt0: Float) {
         if airing > 0 {
             airing -= 1
-            if airing == 0, !focused { root.isEnabled = false; body?.skin.rest() }
+            if airing == 0 { endAir(); node.isEnabled = focused; body?.skin.rest() }
         }
         guard focused, let b = body else { return }
         if waking { waking = false; PagerProbe.mark("wake \(pet.name)") }
@@ -406,7 +405,62 @@ final class DogStage {
             b.skin.update(job)
         }
         dog.scale = SIMD3<Float>(repeating: g)
-        placeCamera()
+    }
+}
+
+/// 3D 화면 하나 (0.14.60). 전엔 페이지마다 3D 화면(RealityView)이 하나씩 셋이라, 화면 밖 둘도 화면마다 그림판을 받아 갔고,
+/// 하나라도 막히면 셋이 함께 1초씩 멎었음 (시뮬레이터에서 확인). 이제 화면은 늘 하나 — 카메라는 가운데 팸을 보고, 미는 동안 옆 팸을 그 옆에 놓아
+/// 페이지와 함께 옮김. 옆 팸은 제 페이지에 섰을 때와 같은 크기로 보이게 카메라를 중심으로 크기를 맞춤
+@MainActor
+final class PetScene {
+    let root = Entity()
+    let stages = [DogStage(), DogStage(), DogStage()]
+    /// 가운데 팸과, 미는 동안 드러나는 옆 팸
+    var front: DogStage
+    var beside: DogStage?
+    var sub: EventSubscription?
+    /// 3D 화면 높이 (pt)
+    var height: CGFloat = 500
+    private let cam = PerspectiveCamera()
+    private static let fov: Float = 34
+    private var lastX: CGFloat = 0
+
+    init() {
+        front = stages[0]
+        // 빛: 앞 왼쪽 위에서 (그림자 있음) — 둘레 빛은 RealityView 기본값
+        let sun = DirectionalLight()
+        sun.light.intensity = 1400
+        sun.shadow = DirectionalLightComponent.Shadow(maximumDistance: 3, depthBias: 2)
+        sun.look(at: SIMD3<Float>(0, 0, 0), from: SIMD3<Float>(0.7, 1.6, 0.9), relativeTo: nil)
+        root.addChild(sun)
+        cam.camera.fieldOfViewInDegrees = PetScene.fov
+        root.addChild(cam)
+        for s in stages { root.addChild(s.node); s.focus(s === front, live: s === front) }
+    }
+
+    func tick(_ dt: Float, _ pager: Pager) {
+        // 3D 는 화면에 뜨기까지 한 장면 더 걸림 → 지금 빠르기로 한 장면 앞자리에 놓아 페이지와 어긋나지 않게
+        var x = pager.x
+        let dx = x - lastX
+        lastX = x
+        if pager.moving, abs(dx) < pager.w * 0.5, x * (x + dx) > 0 { x = max(-pager.w, min(pager.w, x + dx)) }
+        for s in stages { s.tick(dt) }
+        let W = max(1, pager.w), f = Float(min(1, abs(x) / W))
+        var v = front.view
+        if let b = beside { v += (b.view - v) * f }              // 돌려 보던 방향은 미는 만큼 다음 팸의 것으로
+        let dir = SIMD3<Float>(sin(v.x) * cos(v.y), sin(v.y), cos(v.x) * cos(v.y)) * (1.05 * v.z)
+        let eye = dir * front.reach + front.target
+        cam.look(at: front.target, from: eye, relativeTo: nil)
+        // 화면 1pt 가 팸 자리에서 몇 m 인지
+        let pt = 2 * simd_length(dir) * front.reach * tan(PetScene.fov * .pi / 360) / Float(max(1, height))
+        let right = SIMD3<Float>(cos(v.x), 0, -sin(v.x))
+        let a = right * (Float(x) * pt)
+        front.place(a, scale: 1, seen: 1 - f)
+        front.camPos = eye - a
+        if let b = beside {
+            let k = front.reach / b.reach
+            b.place(eye - (dir * b.reach + b.target) * k + right * (Float(x + (x > 0 ? -W : W)) * pt), scale: k, seen: f)
+        }
     }
 }
 

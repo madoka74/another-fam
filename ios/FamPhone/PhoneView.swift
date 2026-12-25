@@ -4,8 +4,9 @@ import RealityKit
 /// 아이폰 화면: 지금의 팸(손가락으로 돌려 보는 3D) + 하고 있는 일 + 상태 + 다음 알림. 보기만 하는 화면
 struct PhoneView: View {
     private var m: PhoneModel { PhoneModel.shared }
-    /// 넘겨 보기 (0.13.44): 무대 셋을 돌려 씀 — 가운데(지금 팸)·왼쪽(앞 팸)·오른쪽(다음 팸). 넘기면 이미 그려 둔 옆 무대가 가운데가 됨
-    @State private var stages = [DogStage(), DogStage(), DogStage()]
+    /// 넘겨 보기 (0.13.44): 무대 셋을 돌려 씀 — 가운데(지금 팸)·왼쪽(앞 팸)·오른쪽(다음 팸). 0.14.60: 3D 화면은 하나 (PetScene)
+    @State private var scene3 = PetScene()
+    private var stages: [DogStage] { scene3.stages }
     @State private var base = 0
     /// 페이지 자리 (0.14.60): 손가락을 따라 바뀌는 값은 여기 — 페이지를 옮기는 곳(PageShift)만 이것을 읽어, 미는 동안 화면 전체를 다시 셈하지 않음
     @State private var pager = Pager()
@@ -133,6 +134,7 @@ struct PhoneView: View {
         // 이름표로 고른 팸이 이미 옆 무대에 있으면 그 무대를 가운데로 (다시 붙이지 않게)
         if base >= n || stages[base].petID != cur.id { base = (0..<n).first { stages[$0].petID == cur.id } ?? base % n }
         for si in 0..<3 where si >= n { stages[si].drop(); stages[si].focus(false, live: false) }
+        aim()
         for si in 0..<n {
             let k = slot(si)
             stages[si].focus(k == 0 || (pager.moving && k == pager.side(n)), live: k == 0)
@@ -147,26 +149,70 @@ struct PhoneView: View {
         bodies.order(list)
     }
 
+    private struct Page: Identifiable { let id: Int, k: Int, pet: PetState }
+    private var pages: [Page] { (0..<stageN).compactMap { si in petAt(slot(si)).map { Page(id: si, k: slot(si), pet: $0) } } }
+
     private var pagerView: some View {
-        GeometryReader { geo in
+        let ps = pages, two = stageN == 2
+        return VStack(spacing: 12) {
+            GeometryReader { geo in
+                stageArea(ps, two)
+                    .onAppear { fit(geo.size); refreshStages() }
+                    .onChange(of: geo.size) { _, z in fit(z) }
+            }
             ZStack {
-                ForEach(0..<stageN, id: \.self) { si in
-                    let k = slot(si)
-                    if let p = petAt(k) {
-                        VStack(spacing: 12) {
-                            stageCard(p, stages[si], current: k == 0)
-                            needsCard(p, current: k == 0)
-                                .modifier(PageHide(pager: pager, k: k, n: stageN))
-                        }
-                        .modifier(PageShift(pager: pager, k: k, n: stageN))
-                        .zIndex(k == 0 ? 1 : 0)
-                        .allowsHitTesting(k == 0)
-                        .accessibilityHidden(k != 0)
-                    }
+                ForEach(ps) { q in
+                    needsCard(q.pet, current: q.k == 0)
+                        .modifier(PageShift(pager: pager, k: q.k, two: two))
+                        .allowsHitTesting(q.k == 0).accessibilityHidden(q.k != 0)
                 }
             }
-            .onAppear { pager.w = geo.size.width + 16; refreshStages() }
-            .onChange(of: geo.size.width) { _, w in pager.w = w + 16 }
+        }
+    }
+    private func fit(_ z: CGSize) { pager.w = z.width + 16; scene3.height = z.height }
+
+    // MARK: 지금 모습 — 페이지마다: 바탕 카드와 글. 3D 는 그 사이에 하나 (카드 자리만큼만 보임)
+    private func stageArea(_ ps: [Page], _ two: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        let sc = scene3, pg = pager
+        return ZStack {
+            ForEach(ps) { q in
+                shape.fill(LinearGradient(colors: [Color(red: 0.30, green: 0.27, blue: 0.25), Color(red: 0.16, green: 0.15, blue: 0.15)],
+                                          startPoint: .top, endPoint: .bottom))
+                    .modifier(PageShift(pager: pager, k: q.k, two: two))
+            }
+            RealityView { content in
+                content.camera = .virtual                       // 카메라 화면(AR)이 아니라 화면 안의 무대
+                content.add(sc.root)
+                sc.sub = content.subscribe(to: SceneEvents.Update.self) { e in sc.tick(Float(e.deltaTime), pg) }
+            }
+            .padding(.horizontal, -16)                          // 미는 동안 화면 끝까지
+            .mask {
+                ZStack { ForEach(ps) { q in shape.modifier(PageShift(pager: pager, k: q.k, two: two)) } }
+            }
+            .contentShape(Rectangle())
+            // 한 손가락으로 돌리고, 두 손가락으로 당겨 보기
+            .gesture(DragGesture(minimumDistance: 2)
+                .onChanged { sc.front.drag($0.translation.width, $0.translation.height) }
+                .onEnded { _ in sc.front.dragEnd() })
+            .simultaneousGesture(MagnifyGesture()
+                .onChanged { sc.front.pinch($0.magnification) }
+                .onEnded { _ in sc.front.pinchEnd() })
+            // 톡 건드리면 지금 상태에 맞게 작게 반응 (소리와 함께)
+            .simultaneousGesture(SpatialTapGesture().onEnded { _ in sc.front.poke() })
+            ForEach(ps) { q in
+                stageText(q.pet, current: q.k == 0)
+                    .modifier(PageShift(pager: pager, k: q.k, two: two))
+                    .allowsHitTesting(false).accessibilityHidden(q.k != 0)
+            }
+            if multi {
+                // 양쪽 가장자리: 밀어 넘기기 (가운데는 돌려 보기)
+                HStack {
+                    Color.clear.frame(width: 28).contentShape(Rectangle()).gesture(pageDrag)
+                    Spacer()
+                    Color.clear.frame(width: 28).contentShape(Rectangle()).gesture(pageDrag)
+                }
+            }
         }
     }
 
@@ -205,6 +251,7 @@ struct PhoneView: View {
             base = ((base + (n == 2 ? 1 : dir)) % n + n) % n
             pager.x = max(-W, min(W, pager.x + CGFloat(dir) * W))
             stages[base].focus(true, live: true)
+            aim()
             m.sel = next.id
         }
         pager.settle(velocity: vx) {
@@ -214,10 +261,16 @@ struct PhoneView: View {
         }
         pager.stale = true
     }
-    /// 미는 쪽 옆 무대만 켬 (반대쪽은 화면 밖)
+    /// 미는 쪽 옆 무대만 켬
     private func wakeSide() {
+        aim()
+        for si in 0..<stageN where slot(si) != 0 { stages[si].focus(stages[si] === scene3.beside, live: false) }
+    }
+    /// 3D 화면에 가운데 팸과 드러나는 옆 팸을 알림
+    private func aim() {
         let n = stageN, s = pager.side(n)
-        for si in 0..<n { let k = slot(si); if k != 0 { stages[si].focus(k == s, live: false) } }
+        scene3.front = stages[base]
+        scene3.beside = s == 0 ? nil : (0..<n).first { slot($0) == s }.map { stages[$0] }
     }
 
     // MARK: 우리 집 팸들 (0.10.15): 둘 이상이면 위에 이름 줄 — 누르면 그 팸을 봄 (알림은 모든 팸 것)
@@ -249,28 +302,10 @@ struct PhoneView: View {
         }
     }
 
-    // MARK: 지금 모습
-    private func stageCard(_ p: PetState, _ stage: DogStage, current: Bool) -> some View {
+    private func stageText(_ p: PetState, current: Bool) -> some View {
         let doing = m.doing(of: p)
         let info = current ? self.info : nil
         return ZStack {
-            RealityView { content in
-                content.camera = .virtual                       // 카메라 화면(AR)이 아니라 화면 안의 무대
-                stage.setup()
-                content.add(stage.root)
-                stage.sub = content.subscribe(to: SceneEvents.Update.self) { e in stage.tick(Float(e.deltaTime)) }
-            }
-            .background(LinearGradient(colors: [Color(red: 0.30, green: 0.27, blue: 0.25), Color(red: 0.16, green: 0.15, blue: 0.15)],
-                                       startPoint: .top, endPoint: .bottom))
-            // 한 손가락으로 돌리고, 두 손가락으로 당겨 보기
-            .gesture(DragGesture(minimumDistance: 2)
-                .onChanged { stage.drag($0.translation.width, $0.translation.height) }
-                .onEnded { _ in stage.dragEnd() })
-            .simultaneousGesture(MagnifyGesture()
-                .onChanged { stage.pinch($0.magnification) }
-                .onEnded { _ in stage.pinchEnd() })
-            // 톡 건드리면 지금 상태에 맞게 작게 반응 (소리와 함께)
-            .simultaneousGesture(SpatialTapGesture().onEnded { _ in stage.poke() })
             if bodies.ready[p.id] == nil { ProgressView().controlSize(.large).tint(.white) }      // 켜자마자 몸을 짓는 잠깐
             VStack(alignment: .leading, spacing: 0) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -301,18 +336,8 @@ struct PhoneView: View {
                 }
             }
             .padding(18)
-            .allowsHitTesting(false)
-            if multi {
-                // 양쪽 가장자리: 밀어 넘기기 (가운데는 돌려 보기)
-                HStack {
-                    Color.clear.frame(width: 28).contentShape(Rectangle()).gesture(pageDrag)
-                    Spacer()
-                    Color.clear.frame(width: 28).contentShape(Rectangle()).gesture(pageDrag)
-                }
-            }
         }
-        .frame(maxHeight: .infinity)
-        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: 상태
@@ -486,22 +511,14 @@ final class Pager {
     }
 }
 
-/// 페이지 하나를 제자리로 (k = −1 왼쪽 · 0 가운데 · 1 오른쪽). 팸이 둘이면 옆 페이지 하나가 미는 쪽 반대편에서 들어옴.
-/// 드러나지 않은 옆 페이지는 화면 밖이 아니라 가운데 페이지 바로 뒤에 숨겨 둠 — 3D 화면이 화면 밖에 있으면 그리는 쪽이 다음 그림판을 1초씩 기다리며
-/// 앱 전체가 멎을 수 있음 (docs/WORKLOG-0.14.md 0.14.60)
+/// 페이지 조각 하나를 제자리로 (k = −1 왼쪽 · 0 가운데 · 1 오른쪽). 팸이 둘이면 옆 페이지 하나가 미는 쪽 반대편에서 들어옴
 private struct PageShift: ViewModifier {
     let pager: Pager
-    let k: Int, n: Int
+    let k: Int
+    let two: Bool
     func body(content: Content) -> some View {
-        let shown = k != 0 && pager.side(n) == k
-        content.offset(x: pager.x + (shown ? (pager.x > 0 ? -pager.w : pager.w) : 0))
+        content.offset(x: CGFloat(two && k == 1 && pager.x > 0 ? -1 : k) * pager.w + pager.x)
     }
-}
-/// 뒤에 숨은 옆 페이지의 상태 칸은 안 보이게 (가운데 페이지의 상태 칸이 비치는 바탕이라)
-private struct PageHide: ViewModifier {
-    let pager: Pager
-    let k: Int, n: Int
-    func body(content: Content) -> some View { content.opacity(k == 0 || pager.side(n) == k ? 1 : 0) }
 }
 
 struct Ring: View {
