@@ -948,8 +948,12 @@ final class FamSimTests: XCTestCase {
                         if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
                         if done() { ok = true; break }
                     }
-                    let line = String(format: "%@ %@ %@ · 첫 입까지 %.0f초 · 끝까지 %.0f초 · 먹기 시작 %ld번 · 입술 뜸 가운데 %.1f 최소 %.1f cm · 묻힘 가운데 %.1f 최대 %.1f cm · 남음 %@", who, what, ok ? "다 먹음" : "못 다 먹음",
-                                      Float(max(0, t0)) / 60, Float(n) / 60, starts, mid(lip), (lip.min() ?? -0.01) * 100, mid(sunk), (sunk.max() ?? -0.01) * 100, left())
+                    let t1: Float = Float(max(0, t0)) / 60, t2: Float = Float(n) / 60
+                    let lo: Float = (lip.min() ?? -0.01) * 100, hi: Float = (sunk.max() ?? -0.01) * 100
+                    var line: String = "\(who) \(what) \(ok ? "다 먹음" : "못 다 먹음")"
+                    line += String(format: " · 첫 입까지 %.0f초 · 끝까지 %.0f초 · 먹기 시작 %ld번", t1, t2, starts)
+                    line += String(format: " · 입술 뜸 가운데 %.1f 최소 %.1f cm · 묻힘 가운데 %.1f 최대 %.1f cm", mid(lip), lo, mid(sunk), hi)
+                    line += " · 남음 \(left())"
                     print("SIMEAT " + line)
                     if !ok { fails.append("\(who) \(what): \(limit)초 안에 다 못 먹음 (남음 \(left()))") }
                     if !lip.isEmpty && mid(lip) > 4 { fails.append(String(format: "%@ %@: 입술이 %.1fcm 떠서 먹음", who, what, mid(lip))) }

@@ -7208,7 +7208,7 @@ final class Dog {
     private var sniffStand: SIMD2<Float>?, sniffSkip: [SIMD2<Float>] = [], sniffFails = 0
     private var sniffBest: Float = 9, sniffStall = 0, sniffEating = false, sniffEatT: Float = 0, sniffEatTries = 0
     /// 0.14.56: 간식 매트 찾기의 기억 (어느 매트·마지막으로 찾던 때·그만둘 때) — 중간에 끊겼다 1분 안에 같은 매트로 돌아오면 이어서 찾음
-    private var sniffMat = "", sniffSeen: Double = -999, sniffEnd: Double = 0
+    private var sniffMat = "", sniffSeen: Double = -999, sniffMatEnd: Double = 0
     /// 하우스 안에 있다가 다른 일(부름·밥 등)로 바뀌면 먼저 입구로 걸어 나옴 (벽을 뚫고 길찾기로 나가지 않게)
     private var houseExit: SIMD2<Float>?
     private var stairPend: Perch?
@@ -9095,7 +9095,7 @@ extension Dog {
         let leaveFor: Double = others.contains(where: { simd_distance($0.xz, c) < 0.55 }) ? 30 : 180
         if phase == 0 {
             if sniffMat != m.uid || s.now - sniffSeen > 60 {
-                sniffMat = m.uid; sniffSkip = []; sniffFails = 0; sniffEatTries = 0; sniffEnd = 0
+                sniffMat = m.uid; sniffSkip = []; sniffFails = 0; sniffEatTries = 0; sniffMatEnd = 0
             }
             sniffStand = nil; sniffEating = false
         }
@@ -9116,8 +9116,8 @@ extension Dog {
             snuffleFound = 0; sniffN = 0; sniffHit = -1; sniffBest = 9; sniffStall = 0
             sniffAt = onMat(mouth)
             snuffleNext = s.now + Double.random(in: 1.0...1.8, using: &Rng.g)
-            if sniffEnd == 0 { sniffEnd = s.now + 120 }
-            phase = 2; until = sniffEnd
+            if sniffMatEnd == 0 { sniffMatEnd = s.now + 120 }
+            phase = 2; until = sniffMatEnd
         case 2:
             // 한 곳에서 킁킁
             pet.fun = min(1, pet.fun + 0.006 * dt)
