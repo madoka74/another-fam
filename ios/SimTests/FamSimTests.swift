@@ -172,7 +172,8 @@ final class FamSimTests: XCTestCase {
         let s = PlaySession()
         guard s.simBegin(Self.family(now: Date().timeIntervalSince1970), t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
         try await host(s.root)
-        for _ in 0..<900 where FurPaint.status == nil { try await Task.sleep(nanoseconds: 100_000_000) }
+        // 빛깔 그림은 몸을 처음 그릴 때 굽기 시작함 → 엔진을 돌리며 기다림 (가만히 기다리면 영영 안 구워짐)
+        for _ in 0..<900 where FurPaint.status == nil { s.simStep(0.02); try await Task.sleep(nanoseconds: 100_000_000) }
         func say(_ t: String) { FileHandle.standardError.write(Data((t + "\n").utf8)); print(t) }
         XCTAssertEqual(FurPaint.status, "빛깔 그림 구움", "샴·벵갈 빛깔 그림을 굽지 못함")
         say("SIMDRAW 시작 재질 \(FurPaint.status ?? "없음")")
