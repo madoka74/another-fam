@@ -248,10 +248,13 @@ jobs:
   # 0.14.50: 맥을 못 받아 취소된 일이 있으면 그 일만 다시 걸어 달라고 부탁 (again.yml — 이 판이 끝난 뒤에만 다시 걸 수 있어 따로 돎. 조건·한도는 tools/ci_again.sh)
   again:
     needs: [spec, vision, phone]
-    if: ${{ always() && github.ref == 'refs/heads/main' && contains(needs.*.result, 'cancelled') }}
+    # 맥을 못 받은 일은 기록엔 cancelled 로 보이지만 needs 에는 failure 로 옴 (414 첫 시도: 판은 failure, 이 일은 건너뜀) → 둘 다 부르고, 진짜 오류·손으로 취소는 ci_again.sh 가 가려 냄
+    if: ${{ always() && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: { actions: write }
     steps:
       - env: { GH_TOKEN: '${{ github.token }}', GH_REPO: '${{ github.repository }}' }
-        run: gh workflow run again.yml --ref main -f run_id=${{ github.run_id }}
+        run: |
+          echo "검사 ${{ needs.spec.result }} · 비전 ${{ needs.vision.result }} · 아이폰 ${{ needs.phone.result }}"
+          gh workflow run again.yml --ref main -f run_id=${{ github.run_id }}
