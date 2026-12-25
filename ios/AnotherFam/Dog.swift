@@ -9294,7 +9294,10 @@ extension Dog {
                 // 냄새로 찾는 거리(6cm)와 같음. 전엔 5.2cm 앞(기준 4.5)에서 막혔다고 그 간식을 3분 동안 두고 갔음 (앱 안 시험의 '맞추기 막힘' 8번 모두)
                 case .blocked where simd_distance(mouth, SIMD2<Float>(w.x, w.z)) < 0.06:
                     sniffEating = true; sniffEatT = 0; sniffEatTries += 1; sniffNear = true
-                case .blocked: noBite("맞추기 막힘"); sniffSkip.append(SIMD2<Float>(w.x, w.z)); sniffHit = -1; phase = 5; actT = 0; return
+                case .blocked where sniffEatTries < 1:
+                    // 0.14.57: 한 번 막혔다고 바로 두고 가지 않고 처음부터 한 번 더 맞춤 ('안 닿음'이 두 번인 것과 같게) — 두 달 페르시안이 7.5cm 앞에서 막혀 하나를 남겼음
+                    noBite("맞추기 막힘, 한 번 더"); sniffEatTries += 1; reachKey = SIMD2<Float>(9e9, 9e9); return
+                case .blocked: noBite("맞추기 막힘"); sniffEatTries = 0; sniffSkip.append(SIMD2<Float>(w.x, w.z)); sniffHit = -1; phase = 5; actT = 0; return
                 case .there: sniffEating = true; sniffEatT = 0; sniffEatTries += 1; sniffNear = false     // 코를 댄 채(냄새 맡기 붙듦) 고개를 더 숙여 집음
                 }
             }
