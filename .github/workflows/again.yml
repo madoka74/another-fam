@@ -1,0 +1,16 @@
+# 0.14.50: 맥을 못 받아 취소된 TestFlight 판을 저절로 다시 걺 (tools/ci_again.sh — 조건·한도는 거기). ios.yml 의 마지막 일이 부름. 맥은 쓰지 않음
+name: Build again
+on:
+  workflow_dispatch:
+    inputs:
+      run_id: { description: '다시 볼 TestFlight 판', required: true }
+permissions: { contents: read, actions: write, checks: read }
+concurrency: { group: again, cancel-in-progress: false }
+jobs:
+  again:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - env: { GH_TOKEN: '${{ github.token }}', RUN: '${{ inputs.run_id }}' }
+        run: bash tools/ci_again.sh "$RUN"
