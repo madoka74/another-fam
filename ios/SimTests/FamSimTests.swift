@@ -955,6 +955,7 @@ final class FamSimTests: XCTestCase {
                         if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
                         if done() { ok = true; break }
                     }
+                    if !d.simBites.isEmpty { lip = d.simBites; starts = lip.count }      // 매트는 닿는 그 화면에 집으므로 집은 순간의 높이로
                     let t1: Float = Float(max(0, t0)) / 60, t2: Float = Float(n) / 60
                     let lo: Float = (lip.min() ?? -0.01) * 100, hi: Float = (sunk.max() ?? -0.01) * 100
                     var line: String = "\(who) \(what) \(ok ? "다 먹음" : "못 다 먹음")"

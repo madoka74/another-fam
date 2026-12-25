@@ -2441,6 +2441,7 @@ final class Dog {
     private var dbgEvents: [(String, Double)] = []
     /// 시뮬레이션 시험에서만 켬 (testEatAllBreeds): 간식 매트에서 막힌 까닭을 모두 적음
     static var simWhy = false
+    var simBites: [Float] = []                       // 매트 간식을 집은 순간 입술 높이 (시험에서만)
     func dbg(_ t: String) {
         dbgEvents.append((t, s.now))
         if Dog.simWhy, t.hasPrefix("간식 매트") { s.simLog?.append(String(format: "%@ %.0f초 %@ · 맞춤 %ld [%@] · 두고 감 %ld", pet.name, s.now, t, reachN, reachLog, sniffSkip.count)) }
@@ -9275,6 +9276,7 @@ extension Dog {
             // 입이 간식에 닿는 순간 사라짐 (먹음) → 고개를 들어 씹음. 0.14.11: 전엔 eat_lift(숙였다 드는 동작)를 먼저 틀고 그 사이에 닿기를
             // 봐, 고개가 올라가는 동안만 재다 못 닿음 — 이제 숙인 채 닿고, 든 뒤 씹음
             anim.play("eat_lift", then: standName)
+            if Dog.simWhy { simBites.append(lipY - w.y) }
             m.takeHidden(sniffHit)
             s.syncHidden(m)
             snuffleFound += 1
@@ -9287,6 +9289,9 @@ extension Dog {
             if actT < 1.4 { return }
             anim.hold("sniff_ground")
             sniffN = 0
+            // 0.14.56: 다음 간식은 '얼마나 가까워졌나'를 새로 잼 — 전엔 앞 간식에 1cm 까지 갔던 기록이 남아, 다음 간식에는 아무리 다가가도
+            // '여섯 번 맡아도 안 가까워짐'이 되어 마지막 간식을 두고 갔음 (앱 안 시험: 남긴 다섯 번 모두 이 까닭)
+            sniffBest = 9; sniffStall = 0
             snuffleNext = s.now + Double.random(in: 1.0...1.8, using: &Rng.g)
             phase = 2
         }
