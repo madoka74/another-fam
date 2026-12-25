@@ -1666,7 +1666,7 @@ final class Prop {
         switch item {
         case "rope": return 0.022
         case "squeak", "chewbone", "antler": return 0.018
-        default: return max(0.008, min(0.07, 2 * half.y))
+        default: return max(0.008, 2 * half.y)
         }
     }
 
@@ -1737,7 +1737,7 @@ final class Prop {
         case "ball": return SIMD3<Float>(0.027, 0.027, 0.027)
         case "rope": return SIMD3<Float>(0.105, 0.02, 0.02)
         case "squeak", "chewbone": return SIMD3<Float>(0.06, 0.013, 0.022)
-        case "blanky": return SIMD3<Float>(0.035, 0.10, 0.025)
+        case "blanky": return SIMD3<Float>(0.030, 0.10, 0.016)          // 0.14.52 그물에서 잰 값 (전엔 어림 3.5·10·2.5cm)
         case "bottle": return SIMD3<Float>(0.02, 0.057, 0.02)
         case "brush": return SIMD3<Float>(0.023, 0.014, 0.085)
         case "shampoo": return SIMD3<Float>(0.024, 0.06, 0.024)

@@ -702,7 +702,14 @@ final class DogSkin {
         return t
     }
 
+    /// 화면 찍기 기록용: 이번에 그린 몸 그물이 멀쩡한지 (숫자가 깨진 점 수 · 켠 겹 · 감싸는 상자)
+    private(set) var stats = "-"
     private func apply(_ r: SkinResult) {
+        if ScreenDemo.name != nil {
+            var bad = 0
+            for v in r.buf.v where !(v.p.x.isFinite && v.p.y.isFinite && v.p.z.isFinite && v.n.x.isFinite && v.uv.x.isFinite) { bad += 1 }
+            stats = "점 \(r.buf.v.count) 깨짐 \(bad) 겹 \(r.ks.count) 상자 \(r.lo) \(r.hi) 재질 \(shells.first?.model?.materials.count ?? -1) 조각 \(meshes.first?.parts.count ?? -1)"
+        }
         T = r.T; R = r.R; S = r.S
         // 0.14.47 빛깔 그림이 다 구워졌으면(앱을 켜고 처음 잠깐) 점 좌표가 그림 좌표로 바뀐 이 그림에서 재질도 함께 바꿈
         if r.painted != shownPaint { shownPaint = r.painted; dress() }

@@ -412,7 +412,7 @@ final class FamSimTests: XCTestCase {
     /// 0.14.51 (형선님 12/25 409 '입에 문 것도 아니고 저렇게 앞이야 … 꽤 오래'): 앱이 실제로 그리는 자리로 — 모든 종 × 물 수 있는 장난감 전부 ×
     /// 서기·엎드리기(고양이는 옆으로 눕기도)에서 입에서 떨어진 거리를 화면마다 재고, 하던 일이 어느 길로 바뀌어도 내려놓는지, 끝없이 물고 있지 않는지
     func testHoldAllToys() async throws {
-        var bad: [String] = [], n = 0
+        var bad: [String] = [], n = 0, let_go = 0
         for age in [60.0, 280.0] {
             let s = PlaySession()
             guard s.simBegin(Self.family(now: Date().timeIntervalSince1970, ages: [age]), t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
@@ -430,9 +430,9 @@ final class FamSimTests: XCTestCase {
                     let ds = who.filter { post != "side" || $0.0.kind == .cat }
                     for (d, p) in ds { d.simHold(p, posture: post) }
                     try await run(1.2)                                   // 자세가 자리 잡음
-                    var worst: [Float] = ds.map { _ in 0 }
-                    try await run(0.8) { for (i, e) in ds.enumerated() { worst[i] = max(worst[i], e.0.mouthItem?.gap ?? 1) } }
-                    for (i, e) in ds.enumerated() { n += 1; if worst[i] > 0.012 { bad.append("\(nm(e.0)) \(Int(age))일 \(id) \(post) 입에서 \(Int(worst[i] * 1000))mm") } }
+                    var worst: [Float] = ds.map { _ in -1 }          // -1 = 재는 동안 물고 있지 않았음 (제 뜻으로 다른 일을 시작해 내려놓음 — 떠 있는 것이 아님)
+                    try await run(0.8) { for (i, e) in ds.enumerated() { if let h = e.0.mouthItem { worst[i] = max(worst[i], h.gap) } } }
+                    for (i, e) in ds.enumerated() { n += 1; if worst[i] < 0 { let_go += 1 }; if worst[i] > 0.012 { bad.append("\(nm(e.0)) \(Int(age))일 \(id) \(post) 입에서 \(Int(worst[i] * 1000))mm") } }
                 }
                 // 끊김: 하는 일을 바로 바꿈 → 0.7초 안에 내려놓아야
                 for a: Dog.Act in [.idle, .wander, .petted, .scratch] {
@@ -452,7 +452,8 @@ final class FamSimTests: XCTestCase {
             s.simEnd()
         }
         for b in bad.prefix(60) { print("SIMLINE 물기 " + b) }
-        print("SIMRESULT hold n=\(n) bad=\(bad.count)")
+        if let_go * 20 > n { bad.append("재는 동안 스스로 내려놓은 것이 너무 많음 \(let_go)/\(n)") }
+        print("SIMRESULT hold n=\(n) let_go=\(let_go) bad=\(bad.count)")
         XCTAssertTrue(bad.isEmpty, "물기 실패 \(bad.count)/\(n): \(bad.prefix(8).joined(separator: " | "))")
     }
 

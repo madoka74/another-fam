@@ -45,6 +45,7 @@ struct FaceDemoView: View {
                         job.eyeOpen = Float(min(1, max(0, (r.age - 10) / 4)))          // DogAnim 과 같은 셈 (갓난 눈 감김)
                         sk.update(job)
                         FaceDemoView.keep.append(sk)
+                        if ri == 0 { FaceDemoView.say("FACEDEMO \(b.id) \(sk.stats)") }
                         let holder = Entity()                                         // 창 끝(가운데서 0.57m 쯤)에서 잘리지 않게 여섯이 ±0.52m 안에
                         let head = d.rest[J.head] * g.g
                         // 머리가 칸 가운데에 오게, 앞에서 조금 비스듬히 (입 옆모습도 보이게)
