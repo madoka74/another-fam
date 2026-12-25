@@ -4692,7 +4692,8 @@ final class Dog {
             }
             if s.now > nextChewAt {
                 if !eat {
-                    let far = lipT > 2.3 && lipLow > 0.02
+                    let far = lipT > 2.3 && lipLow > 0.015
+                    if Dog.simWhy, lipT > 2.3 { s.simLog?.append(String(format: "%@ 물 입술 최저 %.1fcm %@ 물 %ld%% %@", pet.name, lipLow * 100, b.item, Int(b.fill * 100), far ? "안 닿음" : "닿음")) }
                     lipT = 0; lipLow = 9
                     if far {
                         waterFar[b.uid] = (b.fill, g)
