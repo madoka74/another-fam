@@ -7,9 +7,26 @@ on:
       pets: { description: '팸 수 (여럿은 빈칸으로)', default: '6' }
       runner: { description: '돌릴 맥', default: macos-15, type: choice, options: [macos-15, macos-26, macos-15-intel] }
       video: { description: '화면 녹화 담기', default: true, type: boolean }
-concurrency: { group: 'pager-${{ inputs.src }}', cancel-in-progress: false }
+      only_build: { description: '짓기만 (컴파일 확인, 인텔 맥)', default: false, type: boolean }
+concurrency: { group: 'pager-${{ inputs.src }}-${{ inputs.only_build }}', cancel-in-progress: false }
 jobs:
+  build:
+    if: ${{ inputs.only_build }}
+    runs-on: macos-15-intel
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.src }}' }
+      - uses: maxim-lobanov/setup-xcode@v1
+        with: { xcode-version: latest-stable }
+      - run: |
+          brew install xcodegen > /dev/null 2>&1 || true
+          cd ios && mkdir -p AnotherFam/WalkAssets && xcodegen generate --spec phone-project.yml
+          xcodebuild build -project FamPhoneProbe.xcodeproj -target FamPhone -configuration Release -sdk iphonesimulator ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/build.log" 2>&1 \
+            || { grep -E "error:|FAILED" "$RUNNER_TEMP/build.log" | sort -u | head -60; tail -15 "$RUNNER_TEMP/build.log"; exit 1; }
+          echo "짓기 통과"
   pager:
+    if: ${{ !inputs.only_build }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 50
     steps:
