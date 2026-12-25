@@ -98,8 +98,11 @@ final class DogStage {
 
     /// 몸을 내려놓음 (다른 무대가 가져가거나 팸이 없어짐)
     func drop() {
-        body?.skin.entity.removeFromParent()
-        body?.stage = nil
+        guard let b = body else { return }
+        if live { b.posed = nil }                              // 움직이던 채 내려온 몸은 다음에 보이기 전에 자세를 다시 잡음
+        b.skin.entity.removeFromParent()
+        b.skin.rest()
+        b.stage = nil
         body = nil
     }
 

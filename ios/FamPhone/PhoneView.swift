@@ -102,7 +102,7 @@ struct PhoneView: View {
     // MARK: 넘겨 보기 (0.13.44)
     // 팸이 둘 이상이면 좌우로 밀어 다음·앞 팸으로 — 끝없이 돎(마지막 다음은 처음). 미는 동안 옆 팸 페이지가 함께 따라 들어옴.
     // 미는 곳: 아래 상태 고리 칸·3D 화면 양쪽 가장자리(28pt). 3D 화면 가운데의 한 손가락 끌기는 지금처럼 팸 돌려 보기,
-    // 고리 누르기는 그대로 (14pt 넘게 옆으로 밀 때만 넘김)
+    // 고리 누르기는 그대로 (10pt 넘게 옆으로 밀 때만 넘김)
     // 0.13.45: ① 끌기 거리를 '같이 움직이는 페이지' 안의 좌표로 재서, 페이지가 손을 따라 움직일 때마다 거리가 줄었다 늘었다
     //   → 천천히 밀면 화면이 떨리고 반대쪽으로 넘어가기도 했음 → 화면 전체(global) 좌표로 잼.
     // ② 고리(버튼) 위에서 밀기 시작하면 손을 뗄 때 버튼이 눌린 것으로 쳤음 → 넘기기 끌기가 버튼보다 먼저(highPriority),
@@ -187,8 +187,9 @@ struct PhoneView: View {
             .onEnded { v in
                 guard pager.dragging else { return }
                 let W = pager.w, dx = v.translation.width, vx = v.velocity.width
-                let dir = (dx < -W * 0.22 || (dx < 0 && vx < -350)) ? 1 : ((dx > W * 0.22 || (dx > 0 && vx > 350)) ? -1 : 0)
-                release(dir, vx)
+                // 충분히 밀었거나 빠르게 튕겼으면 넘김. 놓기 직전에 반대로 튕겼으면 제자리
+                let go = abs(dx) > W * 0.22 ? vx * dx > -350 * abs(dx) : vx * dx > 350 * abs(dx)
+                release(go && dx != 0 ? (dx < 0 ? 1 : -1) : 0, vx)
             }
     }
     /// 손을 놓음: dir 쪽 팸으로 (0 = 제자리)
