@@ -1623,7 +1623,10 @@ final class PlaySession {
         var r: Float = 0.04
         while r <= far {
             let n = max(8, Int(2 * Float.pi * r / 0.06))
-            let cands = (0..<n).map { want + SIMD2<Float>(cos(Float($0) / Float(n) * 2 * .pi), sin(Float($0) / Float(n) * 2 * .pi)) * r }
+            let cands: [SIMD2<Float>] = (0..<n).map { (k: Int) -> SIMD2<Float> in
+                let an: Float = Float(k) / Float(n) * 2 * .pi
+                return want + SIMD2<Float>(cos(an), sin(an)) * r
+            }
                 .sorted { simd_distance($0, me) < simd_distance($1, me) }
             if let q = cands.first(where: ok) { return q }
             r += 0.04

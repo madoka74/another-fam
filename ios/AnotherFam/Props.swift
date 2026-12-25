@@ -2223,8 +2223,13 @@ enum Geo {
             let p0 = c[i - 1], p1 = c[i], p2 = c[i + 1], p3 = c[i + 2]
             for k in 0..<per {
                 let t = Float(k) / Float(per), t2 = t * t, t3 = t2 * t
-                let a = 2 * p1, b = p2 - p0, cc = 2 * p0 - 5 * p1 + 4 * p2 - p3, d = -p0 + 3 * p1 - 3 * p2 + p3
-                pts.append(0.5 * (a + b * t + cc * t2 + d * t3))
+                // (한 줄에 다 셈하면 느린 맥에서 컴파일러가 시간을 넘김, 0.14.51)
+                let a: SIMD3<Float> = p1 * 2, b: SIMD3<Float> = p2 - p0
+                let c1: SIMD3<Float> = p0 * 2 - p1 * 5, c2: SIMD3<Float> = p2 * 4 - p3
+                let d1: SIMD3<Float> = p1 * 3 - p0, d2: SIMD3<Float> = p3 - p2 * 3
+                let lo: SIMD3<Float> = a + b * t
+                let hi: SIMD3<Float> = (c1 + c2) * t2 + (d1 + d2) * t3
+                pts.append((lo + hi) * 0.5)
             }
         }
         pts.append(ctrl[ctrl.count - 1])

@@ -3825,8 +3825,10 @@ final class Dog {
         let ageNear: [Stage: Float] = [.social: 0.12, .juvenile: 0.05, .adolescent: -0.05, .adult: 0, .mature: 0.05, .senior: 0.1]
         // 코카(0.13.8 자료): 사람을 좋아하고 관심받기를 무척 좋아함 — 곁에 오려는 마음이 더 큼
         // 0.13.55 종마다 뚜렷하게: 말티즈 = 사람 껌딱지(곁에 오려는 마음 가장 큼), 코카 = 사람도 좋지만 돌아다니고 노는 게 먼저
-        let want = max(0.05, min(0.9, 0.32 + by(breed.romp, 0.04, 0.16) + (ageNear[stage] ?? 0) + 0.5 * (p.love - 0.55) + 0.15 * p.bond
-                                      + min(0.35, awayT / 150) - min(0.45, nearT / 100)))
+        let nearBase: Float = 0.32 + by(breed.romp, 0.04, 0.16) + (ageNear[stage] ?? 0)
+        let nearLove: Float = 0.5 * (p.love - 0.55) + 0.15 * p.bond
+        let nearTime: Float = min(0.35, awayT / 150) - min(0.45, nearT / 100)
+        let want: Float = max(0.05, min(0.9, nearBase + nearLove + nearTime))
         // 내가 움직이면 따라옴 — 알아채는 때를 팸마다 다르게 (0.3~2.8초 뒤부터 4초 동안) (0.13.50: 다 같이 동시에 왔음)
         let noticeAt = 0.3 + 2.5 * nature
         if now - userMovedAt > noticeAt && now - userMovedAt < noticeAt + 4 && dUser > 1.1 && p.energy > 0.2 && Float.random(in: 0...1, using: &Rng.g) < want * (0.4 + 0.4 * p.bond) { begin(.come); return }
