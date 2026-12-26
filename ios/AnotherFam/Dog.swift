@@ -4849,8 +4849,9 @@ final class Dog {
         }
         // 0.14.1: 마지막에도 쉬는 곳·먹는 곳 둘레 밖에서 고름 (전엔 여기서 둘레 검사 없이 골라, 담요·쿠션 위가 볼일 자리가 되기도 했음)
         if let q = s.pottySpot(near: xz, margin: m, maxR: 3) { return q }
-        let r = s.room.nav.randomSpot(near: xz, rMin: 0.4, rMax: 1.6) ?? xz
-        return s.clearSpot(near: r, half: 0.08, within: 0.8) ?? r
+        // 0.14.65: 여기서도 둘레를 안 보고 고르던 마지막 줄을 없앰 — 더 멀리 찾고, 없으면 지금 자리 (쉬는 곳 곁이면 볼일을 시작하지 않고,
+        // 흔적은 어떤 경우에도 PlaySession.messPlace 가 쉬는 곳 밖에 놓음)
+        return s.pottySpot(near: xz, margin: m, maxR: 8) ?? xz
     }
     /// 볼일 볼 엉덩이 자리 (몸 가운데에서 뒤로 10cm × 크기)
     private var pottyRear: SIMD2<Float> { SIMD2<Float>(pos.x - fwd.x * 0.10 * g, pos.z - fwd.z * 0.10 * g) }
@@ -4871,13 +4872,6 @@ final class Dog {
         anim.stop()
         begin(.idle, for: 4)
         return false
-    }
-    /// 흔적을 남길 자리: 엉덩이 자리가 쉬는 곳·먹는 곳 위면(앉아 있는 동안 밀림 등) 가장 가까운 괜찮은 바닥으로 (0.14.1)
-    private func pottyMessAt(_ back: SIMD3<Float>) -> SIMD3<Float> {
-        let q = SIMD2<Float>(back.x, back.z)
-        if s.pottyOK(q, margin: 0.02) { return back }
-        guard let ok = s.pottySpot(near: q, margin: 0.04, maxR: 0.5) else { return back }
-        return SIMD3<Float>(ok.x, back.y, ok.y)
     }
     /// 0.14.48 (400 기록: 도카·스타가 바닥에 봄): 쓸 수 있는 패드·화장실이 있는데 길이 막혀 못 갔으면 바로 바닥에 보지 않고 참았다가 25초 뒤 다시 —
     /// 네 번 못 가거나 더 못 참으면(게이지 4% 아래) 바닥. 켠 직후 방을 아직 덜 훑었거나 다른 팸·물건에 잠깐 막힌 때가 많았음.
@@ -4971,7 +4965,7 @@ final class Dog {
                     if pad.fill >= 0.99 { s.padFull(pad) }
                 }
             } else {
-                s.addMess(poop ? "poop" : "pee", at: pottyMessAt(back), by: pid)
+                s.addMess(poop ? "poop" : "pee", at: back, by: pid)
                 p.clean = max(0, p.clean - 0.03)
             }
             let onPad = target != nil && simd_distance(SIMD2<Float>(target!.pos.x, target!.pos.z), xz) < 0.24
@@ -9868,7 +9862,7 @@ extension Dog {
                 s.useLitter(b)                      // 모래 속이라 치울 것이 바닥에 생기지 않음
                 s.noteCare("\(pet.name) · \(poop ? "똥" : "쉬") · 모래 화장실 (남은 \(s.home.litterUses)번)")
             } else {
-                s.addMess(poop ? "poop" : "pee", at: pottyMessAt(pos - fwd * (0.10 * g)), by: pid)
+                s.addMess(poop ? "poop" : "pee", at: pos - fwd * (0.10 * g), by: pid)
                 p.clean = max(0, p.clean - 0.03)
                 s.noteCare("\(pet.name) · \(poop ? "똥" : "쉬") · 바닥 · " + (s.propBase("litterbox") == nil ? "화장실 없음" : (s.home.litterUses <= 0 ? "모래 더러움" : "화장실까지 못 감" + (litterMiss.isEmpty ? "" : " (\(litterMiss))"))))
                 litterMiss = ""

@@ -1365,7 +1365,10 @@ enum Catalog {
     static let litterPer = 8
     /// 볼일을 보지 않는 곳 (0.13.91): 쉬는 곳(잠자리·담요·쿠션·하우스·캣타워·해먹)과 먹는 곳(그릇·물그릇·노즈워크) — 실제 개·고양이는 제 잠자리·밥자리를
     /// 더럽히지 않음. 화장실·패드 위에서 쉬지 않는 것(0.13.x)과 짝
-    static let noPotty: Set<String> = ["bed", "blanket", "cushion", "house", "cattower", "hammock", "bowl_food", "bowl_water", "fountain", "snuffle", "toybox", "scratcher", "catwheel"]
+    /// 0.14.65: 이름을 하나씩 적던 것(계단·터널이 빠져 있었음) → 꺼내 놓는 것 중 장난감·손 도구·볼일 보는 곳이 아닌 모든 바닥 살림
+    static var noPotty: Set<String> { placeable.subtracting(toys).subtracting(["catnip", "wand", "laser"]).subtracting(pottyPlaces) }
+    /// 볼일 보는 곳 — 바닥 살림 중 자국이 놓여도 되는 것은 이것뿐
+    static let pottyPlaces: Set<String> = ["pad", "litterbox"]
     /// 공간에 꺼내 놓는 것
     static let placeable: Set<String> = ["bowl_food", "bowl_water", "blanket", "bed", "pad", "ball", "rope", "squeak", "chewbone", "blanky", "steps",
                                          "cushion", "ball_mini", "frisbee", "squeak_ball", "rope_ring", "antler", "litterbox", "scratcher", "wand",

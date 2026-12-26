@@ -1301,13 +1301,74 @@ final class PlaySession {
         return nil
     }
 
-    /// 여기에 볼일을 봐도 되는지 (0.13.91): 쉬는 곳·먹는 곳(Catalog.noPotty) 둘레 margin 밖이어야 — 쿠션·하우스 위에 쌌음
+    /// 볼일·자국 금지 물건 (0.14.65): 볼일 보는 곳(패드·화장실)만 빼고 모든 바닥 살림. 산책·탐험으로 숨긴 동안에도 셈 (돌아오면 그 자리에 있으므로)
+    private func messBan(_ p: Prop) -> Bool { p.kind == .fixed && !Catalog.pottyPlaces.contains(p.base) }
+    /// 바닥 살림이 차지하는 네모 (놓인 방향대로, 그린 모양 크기 그대로)
+    private func messArea(_ p: Prop) -> Mess.Area {
+        let b = p.entity.visualBounds(relativeTo: p.entity)
+        let m = p.entity.transformMatrix(relativeTo: nil)
+        let c = m * SIMD4<Float>((b.min.x + b.max.x) / 2, 0, (b.min.z + b.max.z) / 2, 1)
+        return Mess.Area(c: SIMD2<Float>(c.x, c.z), yaw: PlaySession.yawOf(m), h: SIMD2<Float>(max(0, b.max.x - b.min.x), max(0, b.max.z - b.min.z)) / 2)
+    }
+    private func messAreas() -> [Mess.Area] { props.filter { $0.heldBy == nil && messBan($0) }.map { messArea($0) } }
+
+    /// 여기에 볼일을 봐도 되는지 (0.13.91): 쉬는 곳·먹는 곳 둘레 margin 밖이어야 — 쿠션·하우스 위에 쌌음
+    /// (자리 고르기가 한 화면에 수백 번 물으므로 살림 네모는 화면마다 한 번만 잼)
     func pottyOK(_ q: SIMD2<Float>, margin: Float) -> Bool {
-        for p in props where p.heldBy == nil && !p.inMouth && p.entity.isEnabled && (Catalog.noPotty.contains(p.base) || Catalog.noPotty.contains(p.item)) {
-            let b = p.entity.visualBounds(relativeTo: nil)
-            if q.x > b.min.x - margin && q.x < b.max.x + margin && q.y > b.min.z - margin && q.y < b.max.z + margin { return false }
+        if messAreasAt != now { messAreasAt = now; messAreasNow = messAreas() }
+        return Mess.clear(q, r: margin, messAreasNow)
+    }
+    @ObservationIgnored private var messAreasAt: Double = -1
+    @ObservationIgnored private var messAreasNow: [Mess.Area] = []
+
+    /// 자국을 놓을 자리 (0.14.65 — 모든 길이 여기를 지남): 쉬는 곳·먹는 곳 위면 가장 가까운 빈 바닥. keep = 이미 정해진 자리라 괜찮으면 그대로
+    func messPlace(_ id: String, _ want: SIMD2<Float>, keep: Bool, except me: Prop? = nil) -> SIMD2<Float> {
+        let nav = room.nav
+        return Mess.place(want, r: Mess.radius(id), rest: messAreas(),
+                          avoid: props.filter { $0.heldBy == nil && Catalog.pottyPlaces.contains($0.base) }.map { messArea($0) },
+                          others: props.filter { $0.kind == .mess && $0 !== me }.map { SIMD2<Float>($0.pos.x, $0.pos.z) }, keep: keep,
+                          walk: { q in nav.open || nav.walkable(q.x, q.y) },
+                          open: { q in
+            guard let fy = self.room.floorY else { return true }
+            for (dx, dz) in [(Float(0), Float(0)), (0.06, 0.06), (-0.06, 0.06), (0.06, -0.06), (-0.06, -0.06)] {
+                if let top = self.surfaceBelow(SIMD3<Float>(q.x + dx, fy, q.y + dz), from: fy + 1.5, roomOnly: true), top > fy + 0.04 { return false }
+            }
+            return true
+        })
+    }
+
+    /// 놓인 자국이 쉬는 곳·먹는 곳 위가 되지 않게 (0.14.65): 살림이나 자국의 자리가 달라진 화면마다 다시 봄 — 사람이 잠자리를 똥 위에 놓음,
+    /// 팸이 잠자리를 끌어 옮김, 고정점을 늦게 찾거나 집 자리가 고쳐져 살림이 옮겨짐, 새 살림이 생김, 장소를 바꿈. 어느 길이든 결과로 걸림
+    @ObservationIgnored private var messSig: [SIMD4<Float>] = []
+    private func keepMessOff() {
+        guard props.contains(where: { $0.kind == .mess }) else { return }
+        var sig: [SIMD4<Float>] = []
+        for p in props where p.heldBy == nil && (p.kind == .mess || messBan(p)) {
+            let m = p.entity.transformMatrix(relativeTo: nil)
+            sig.append(SIMD4<Float>(m.columns.3.x, m.columns.3.z, m.columns.2.x, m.columns.2.z))
         }
-        return true
+        if sig == messSig { return }
+        messSig = sig
+        let rest = messAreas()
+        var moved = false
+        for p in props.filter({ $0.kind == .mess }) where p.heldBy == nil {
+            if scoops.contains(where: { $0.poop === p }) { continue }                       // 봉투로 들어가는 중
+            let c = SIMD2<Float>(p.pos.x, p.pos.z)
+            if Mess.clear(c, r: Mess.radius(p.id), rest) { continue }
+            // 닦는 중인 웅덩이는 손을 따라 조금 끌림 — 다 닦거나 손을 뗀 뒤 봄
+            if p.id == "pee", props.contains(where: { $0.id == "padsheet" && $0.heldBy != nil && simd_distance(SIMD2<Float>($0.pos.x, $0.pos.z), c) < 0.25 }) { messSig = []; continue }
+            let q = messPlace(p.id, c, keep: true, except: p)
+            noteMess(p.id, "놓인 뒤 살림이 그 위로 옴", c, q)
+            p.entity.setPosition(SIMD3<Float>(q.x, restY(p, q.x, q.y), q.y), relativeTo: nil)
+            moved = true
+        }
+        if moved { messSig = []; saveLayout() }
+    }
+    /// 자국 자리를 옮겼으면 어느 길이었는지 기록 (돌봄·배변 칸)
+    private func noteMess(_ id: String, _ why: String, _ a: SIMD2<Float>, _ b: SIMD2<Float>) {
+        guard simd_distance(a, b) > 0.005 else { return }
+        let on = props.first { $0.heldBy == nil && messBan($0) && messArea($0).dist(a) < Mess.radius(id) }
+        noteCare("\(id == "poop" ? "똥" : "오줌") 자리 · \(why) → \(on.map { placeName($0) + " 위라 " } ?? "")\(Int((simd_distance(a, b) * 100).rounded()))cm 옮김")
     }
 
     /// 볼일 봐도 되는 가장 가까운 바닥 (0.14.1): c 에서 8cm 씩 넓혀 가며, 쉬는 곳·먹는 곳 둘레 밖이고 걸을 수 있는 자리
@@ -1577,12 +1638,11 @@ final class PlaySession {
         // 치우지 않은 똥: 저장된 자리 그대로. 자리가 없는 것(앱을 끈 동안 생긴 것)은 잠자리 곁의 위가 트인 빈 바닥에 한 번 정해 저장
         // (0.7.0 까지: 켤 때마다 '내 앞 1.4m' 둘레 아무 곳에 새로 놓아 매번 자리가 바뀌고 가구 밑에도 생겼음)
         for i in 0..<min(6, home.poops) {
-            if let l = home.layout["_poop\(i)"], let w = toWorld(l) { addMessProp("poop", at: SIMD3<Float>(w.0.x, fy, w.0.z)); continue }
+            if let l = home.layout["_poop\(i)"], let w = toWorld(l) { addMessProp("poop", at: SIMD3<Float>(w.0.x, fy, w.0.z), why: "저장된 자리로 되살림"); continue }
             let c = propBase("bed")?.pos ?? propBase("blanket")?.pos ?? base
             let a = Float(i) * 2.1 + 0.7
-            let want = SIMD2<Float>(c.x + cos(a) * 0.55, c.z + sin(a) * 0.55)
-            let q = clearSpot(near: want, half: 0.06, within: 0.8) ?? want
-            addMessProp("poop", at: SIMD3<Float>(q.x, fy, q.y))
+            // 0.14.65: 방 가구만 보고 놓아 둔 살림은 안 봐, 곁의 다른 팸 잠자리·담요·그릇 위가 되기도 했음 → 자리는 addMessProp 한 곳에서 정함
+            addMessProp("poop", at: SIMD3<Float>(c.x + cos(a) * 0.55, fy, c.z + sin(a) * 0.55), keep: false, why: "앱을 끈 동안")
         }
         // 똥마다 누구 것인지 (0.13.55): 생긴 차례대로
         let poopProps = props.filter { $0.id == "poop" }
@@ -2208,14 +2268,17 @@ final class PlaySession {
             if h.poopBy.count > h.poops { h.poopBy.removeFirst(h.poopBy.count - h.poops) }
             home = h
         }
-        addMessProp(id, at: at)
+        addMessProp(id, at: at, why: "팸이 직접")
         if id == "poop", let q = props.last(where: { $0.id == "poop" }) { q.messBy = pid }
         if id == "poop" { saveLayout() }
     }
 
-    private func addMessProp(_ id: String, at: SIMD3<Float>) {
+    /// 자국을 만드는 단 하나의 곳 — 자리는 언제나 messPlace 가 정함 (검사 MessTests 가 다른 곳에서 만드는지 봄)
+    private func addMessProp(_ id: String, at: SIMD3<Float>, keep: Bool = true, why: String) {
+        let want = SIMD2<Float>(at.x, at.z), ok = messPlace(id, want, keep: keep)
+        if keep { noteMess(id, why, want, ok) }
         let p = Prop(id)
-        var q = at
+        var q = SIMD3<Float>(ok.x, at.y, ok.y)
         q.y = room.floorY ?? at.y
         add(p, at: q, yaw: Float.random(in: 0...6, using: &Rng.g))
         q.y = restY(p, q.x, q.z)
@@ -2512,6 +2575,7 @@ final class PlaySession {
                 }
             }
         }
+        keepMessOff()
         if now > publishAt { publish() }
         if now > saveAt { saveAt = now + 15; saveLayout(); Store.save(family: fam) }
         retryPins()
@@ -2649,9 +2713,7 @@ final class PlaySession {
             let c = propBase("bed")?.pos ?? propBase("blanket")?.pos ?? userPos
             for i in poopsBefore..<min(6, home.poops) {
                 let a = Float(i) * 2.1 + 0.7
-                let want = SIMD2<Float>(c.x + cos(a) * 0.55, c.z + sin(a) * 0.55)
-                let q = clearSpot(near: want, half: 0.06, within: 0.8) ?? want
-                addMessProp("poop", at: SIMD3<Float>(q.x, fy, q.y))
+                addMessProp("poop", at: SIMD3<Float>(c.x + cos(a) * 0.55, fy, c.z + sin(a) * 0.55), keep: false, why: "멈춘 동안")
                 if i < home.poopBy.count, let m = props.last(where: { $0.id == "poop" }) { m.messBy = home.poopBy[i] }
             }
             saveLayout()

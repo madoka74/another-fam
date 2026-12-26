@@ -856,6 +856,55 @@ final class FamSimTests: XCTestCase {
         XCTAssertTrue(fails.isEmpty, "혼자 볼일 시험: " + fails.joined(separator: " / "))
     }
 
+    /// 0.14.65 형선님 12/27 1번 '쿠션 위에 또 똥': 앱 엔진 그대로, 자국이 놓이는 길마다 — 저장된 자리가 잠자리 위 · 앱을 끈 동안 · 팸이 직접 ·
+    /// 잠자리를 똥 위에 놓음 · 새 살림을 그 위에 꺼냄 · 팸이 잠자리를 끎. 한 화면 뒤 바닥 살림(패드·화장실 빼고) 네모 위에 자국이 0번이어야
+    func testMessOffBeds() async throws {
+        let now = Date().timeIntervalSince1970
+        let kinds = ["bed", "cushion", "blanket", "house", "hammock", "cattower", "steps", "tunnel", "snuffle", "toybox", "scratcher", "catwheel", "fountain", "bowl_food"]
+        var bad: [String] = [], checks = 0, moved = 0
+        func look(_ s: PlaySession, _ why: String) {
+            for m in s.props where m.kind == .mess {
+                checks += 1
+                for p in s.props where p.kind == .fixed && !Catalog.pottyPlaces.contains(p.base) {
+                    let b = p.entity.visualBounds(relativeTo: p.entity), l = p.entity.convert(position: m.pos, from: nil)
+                    if l.x > b.min.x && l.x < b.max.x && l.z > b.min.z && l.z < b.max.z { bad.append("\(why): \(m.id) 가 \(p.id) 위") }
+                }
+            }
+        }
+        for k in 1...8 {
+            Rng.seed(UInt64(k) &* 7919)
+            var f = Self.family(now: now)
+            f.home.poops = 4
+            f.home.layout = ["_poop0": [0, 0, 0, 0], "_poop1": [0.1, 0, 0.1, 0]]       // 저장된 둘은 첫 잠자리 자리 위, 나머지 둘은 끈 동안 생긴 것
+            let s = PlaySession()
+            guard s.simBegin(f, t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+            try await host(s.root)
+            for (i, id) in kinds.enumerated() {
+                let a = Float(i) * 2.4 + Float(k), r: Float = 0.3 + 0.12 * Float(i)
+                s.simAdd(id, at: SIMD3<Float>(cos(a) * r, 0, -1.2 + sin(a) * r), yaw: a)
+            }
+            s.simStep(1.0 / 60); look(s, "켤 때")
+            // 팸이 직접: 살림마다 그 한가운데에 봄
+            for p in s.props where p.kind == .fixed { for id in ["poop", "pee"] { s.addMess(id, at: p.pos, by: s.dogs.first?.pid ?? "") } }
+            s.simStep(1.0 / 60); look(s, "팸이 직접")
+            // 살림을 자국 위로 옮김·끎·새로 꺼냄
+            for (i, m) in s.props.filter({ $0.kind == .mess }).enumerated() {
+                let was = m.pos
+                let beds = s.props.filter { ["bed", "blanket", "house"].contains($0.base) }
+                guard !beds.isEmpty else { break }
+                let b = beds[i % beds.count]
+                if i % 3 == 0 { s.messBed(b, from: b.pos + (b.pos - was)) } else { b.entity.setPosition(SIMD3<Float>(was.x, 0, was.z), relativeTo: nil) }
+                s.simStep(1.0 / 60); look(s, "살림을 옮김")
+                if simd_distance(was, m.pos) > 0.01 { moved += 1 }
+            }
+            s.simEnd()
+        }
+        print("SIMPOTTY 자국 자리: 본 것 \(checks) · 옮겨진 자국 \(moved) · 쉬는 곳 위 \(bad.count)")
+        for l in Set(bad).prefix(20) { print("SIMPOTTY 실패 " + l) }
+        XCTAssertGreaterThan(moved, 0, "살림이 자국 위로 온 적이 없으면 시험이 아님")
+        XCTAssertTrue(bad.isEmpty, "쉬는 곳 위 자국 \(bad.count)번")
+    }
+
     /// 0.14.48 형선님 12/25 4번 '제 물그릇에서 마셔도 분수 물이 줄어듦': 기기 장면(device-20261225-02) 그대로 — 제 그릇·쿠션·도카 사이에 낀 타샤가 목마름.
     /// 매 화면, 물이 줄어든 그릇마다 그 곁(설 자리 + 17cm)에서 마시는 팸이 있어야 함. 다른 팸도 모두 목마르게 두어 분수·제 그릇을 같이 씀
     func testWaterOnlyFromTouchedBowl() async throws {
