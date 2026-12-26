@@ -690,7 +690,9 @@ final class Dog {
     /// 시킨 재주(엎드려·기어 등)도 뺌 — 재주가 자리를 봄(0.14.23 기어: 앞이 막히면 트인 쪽으로 돌아 김). 시뮬레이션 첫 판에서 코카가 상자 앞에서
     /// '기어'를 받고 엎드리려다 이 검사에 막혀 딴 데로 걸어가 재주를 못 함 (testTricksAllBreeds '기어(앞 막힘)')
     private var mayCheckLie: Bool {
-        onPerch == nil && !baby && ![Act.held, .fall, .nurse, .heel, .gate, .perch, .scratch, .trick].contains(act) && s.walkWorld?.hidesReal != true
+        onPerch == nil && !baby && ![Act.held, .fall, .nurse, .heel, .gate, .perch, .scratch, .trick].contains(act)
+            && !(act == .ask && phase >= 20)          // 0.14.62: 말로 시킨 재주는 .ask 20 — 여기 빠져 있어, 트인 쪽으로 돌아선 코카가 엎드리지 못해 기지 않았음 (420 전체 시험)
+            && s.walkWorld?.hidesReal != true
     }
     /// 누우려는데 자리가 없음: 가까운(몸 크기 비례 40cm 안) 누워도 닿지 않는 자리를 찾아 다음 화면에 그리로 옮겨 감. 15초 안에 또 막히면 선 채로 둠
     private func lieBlocked(_ n: String) {
@@ -1574,6 +1576,32 @@ final class Dog {
         // 전엔 travel 이 3.5초(못 다가감 지킴이) 동안 화면마다 돌기·걷기를 시도하고 되돌려져 발만 구르는 '렉 걸린 듯한' 떨림이 보였음
         if s.now - jamLast > 0.25 { jamSince = s.now }
         jamLast = s.now
+    }
+    /// 0.14.62 제자리에서 돌 때 곁의 다른 팸 (420 뒤 전체 시험 '12/20-01 도카·스타': 엎드린 스타 45cm 곁에서 돌아 머리가 4cm 들어간 채 2.8초 섬):
+    /// 걷기(intoPack)와 물건(poseGuard)은 막는데 돌기만 다른 팸을 보지 않았음. 도는 바람에 다른 팸 몸에 더 들어가면 가슴·엉덩이를 축으로 돌거나
+    /// 조금 비켜 디디며 돎. 비킬 데가 없으면 그대로 돎 — 돌기를 막거나 되돌리지는 않음(막으면 돌다 멈춘 채 발만 구를 수 있음).
+    /// 모든 종·나이 같은 식 — 몸 크기만 씀
+    private func packTurnGuard(_ x0: SIMD2<Float>, _ y0: Float, _ dt: Float) {
+        guard act != .held, act != .fall, act != .perch || onGroundForPerch, onPerch == nil, hopMove == nil, s.walkWorld?.hidesReal != true,
+              abs(Q.adiff(yaw, y0)) > 1e-5 else { return }
+        if act == .scratch && target?.base == "catwheel" && phase >= 2 { return }
+        let near = others.filter { ($0.act != .held || heldInMyWay($0)) && $0.act != .fall && !(act == .social && mate === $0 && social == .wrestle)
+            && abs($0.pos.y - pos.y) < 0.12 && simd_distance($0.xz, xz) < 0.4 * (size + $0.size) }
+        guard !near.isEmpty else { return }
+        func room(_ q: SIMD2<Float>, _ y: Float) -> Float { near.map { gap(to: $0, at: q, yaw: y) }.min() ?? 9 }
+        let now = room(xz, yaw), was = room(x0, y0)
+        guard now < 0, now < was - 1e-4 else { return }
+        let p0 = solidScan(at: xz, yaw: yaw).pen
+        func ok(_ q: SIMD2<Float>) -> Bool { solidScan(at: q, yaw: yaw).pen <= max(0.002, p0 + 0.0005) && !intoUser(q) && roomStandOK(q) && !intoRoomSolid(xz, q) }
+        let f0 = SIMD2<Float>(sin(y0), cos(y0)), f1 = SIMD2<Float>(sin(yaw), cos(yaw))
+        var best = xz, bestRoom = now
+        func test(_ q: SIMD2<Float>) { let r = room(q, yaw); if r > bestRoom + 1e-5, ok(q) { best = q; bestRoom = r } }
+        for (k, r) in [(Float(1), 0.12 * g), (-1, 0.13 * g)] { test(xz + (f0 - f1) * (k * r)) }
+        if bestRoom < min(0, was), let o = near.min(by: { gap(to: $0) < gap(to: $1) }) {
+            let d = best - o.xz
+            if simd_length(d) > 1e-4 { test(best + simd_normalize(d) * min(-bestRoom + 0.002, 0.35 * dt)) }
+        }
+        pos.x = best.x; pos.z = best.y
     }
     private var jamSince: Double = 0, jamLast: Double = -9
     /// 몸 막기가 0.6초 넘게 줄곧 되돌리는 중 (끼어 있음)
@@ -2791,6 +2819,7 @@ final class Dog {
         }
         let m2 = xz
         poseGuard(g0.0, g0.1, g0.2)
+        packTurnGuard(g0.0, g0.1, dt)
         noteMove("poseGuard", from: m2)
         let m3 = xz
         leashPull(dt)
@@ -4628,6 +4657,7 @@ final class Dog {
             // 0.14.48: 걷기가 '도착'이라 해도(내 몸·다른 팸 앞에서 멈춤 등) 입이 닿을 거리가 아니면 못 간 것 — 그 그릇만 20초 쉬고 다른 그릇은 바로 감
             if r == -1 || (r == 1 && !Feed.reaches(simd_distance(xz, bc), stand: rim)) {
                 if r == 1 { dbg(String(format: "그릇까지 못 미침 %.0fcm", simd_distance(xz, bc) * 100)) }
+                if Dog.simWhy { s.simLog?.append(String(format: "%@ 못 감 %@ %.0fcm · %@", pet.name, b.item, simd_distance(xz, bc) * 100, r == 1 ? "못 미침" : travWhy)) }
                 mealFail[b.uid] = s.now + 20; begin(.idle, for: 3); return
             }
             if r == 1 { phase = 1 }
@@ -7686,9 +7716,9 @@ extension Dog {
     var size: Float { anim.growth.g }
 
     /// 몸 캡슐 (바닥 위 선분 엉덩이~머리 앞 + 반폭). 옆으로 누우면 폭이 넓어짐
-    private func capsule(at q: SIMD2<Float>? = nil) -> (SIMD2<Float>, SIMD2<Float>, Float) {
-        let c = q ?? xz
-        let f = SIMD2<Float>(sin(yaw), cos(yaw))
+    private func capsule(at q: SIMD2<Float>? = nil, yaw y: Float? = nil) -> (SIMD2<Float>, SIMD2<Float>, Float) {
+        let c = q ?? xz, y = y ?? yaw
+        let f = SIMD2<Float>(sin(y), cos(y))
         let gg = size
         let wide = anim.posture == "side" || anim.posture == "belly" || anim.posture == "curl"
         return (c - f * (0.15 * gg), c + f * (0.19 * gg), (wide ? 0.09 : 0.06) * gg)
@@ -7711,8 +7741,8 @@ extension Dog {
     }
 
     /// 다른 팸 몸과의 틈 (음수 = 겹침). q 를 주면 내가 그 자리로 옮겼을 때
-    func gap(to o: Dog, at q: SIMD2<Float>? = nil) -> Float {
-        let a = capsule(at: q), b = o.capsule()
+    func gap(to o: Dog, at q: SIMD2<Float>? = nil, yaw y: Float? = nil) -> Float {
+        let a = capsule(at: q, yaw: y), b = o.capsule()
         return Dog.segDist(a.0, a.1, b.0, b.1) - a.2 - b.2
     }
 
