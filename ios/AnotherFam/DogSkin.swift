@@ -79,6 +79,7 @@ final class DogSkin {
     static var noDraw = false
     let entity = Entity()
     private let D: DogData
+    var data: DogData { D }
     private var meshes: [LowLevelMesh] = []
     private var shells: [ModelEntity] = []
     private let headPivot = Entity(), jawPivot = Entity()
@@ -131,31 +132,76 @@ final class DogSkin {
         let mk = "\(fur)|\(key)"
         if let t = masks[mk] { return t }
         if hBytes[fur] == nil {
-            guard let url = Bundle.main.url(forResource: fur + "_h", withExtension: "png", subdirectory: "Model"),
-                  let src = CGImageSourceCreateWithURL(url as CFURL, nil),
-                  let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
-            let w = cg.width, h = cg.height
-            var buf = [UInt8](repeating: 0, count: w * h)
-            let ok = buf.withUnsafeMutableBytes { raw -> Bool in
-                guard let ctx = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
-                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
-                ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
-                return true
-            }
-            guard ok else { return nil }
-            hBytes[fur] = buf; hW[fur] = w; hH[fur] = h
+            guard let r = heightBytes(fur) else { return nil }
+            hBytes[fur] = r.p; hW[fur] = r.w; hH[fur] = r.h
         }
-        guard let hb = hBytes[fur], let W = hW[fur], let H = hH[fur] else { return nil }
-        let cut = UInt8(min(255, max(0, Float(key) * 2.55)))
-        var out = [UInt8](repeating: 0, count: W * H)
-        for i in 0..<out.count where hb[i] >= cut { out[i] = 255 }
-        guard let prov = CGDataProvider(data: Data(out) as CFData),
-              let img = CGImage(width: W, height: H, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: W,
-                                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
-                                provider: prov, decode: nil, shouldInterpolate: false, intent: .defaultIntent),
+        guard let hb = hBytes[fur], let W = hW[fur], let H = hH[fur],
+              let img = maskImage(hb, W, H, key),
               let tex = try? TextureResource.generate(from: img, options: .init(semantic: .raw)) else { return nil }
         masks[mk] = tex
         return tex
+    }
+
+    nonisolated private static func heightBytes(_ fur: String) -> (p: [UInt8], w: Int, h: Int)? {
+        guard let url = Bundle.main.url(forResource: fur + "_h", withExtension: "png", subdirectory: "Model"),
+              let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+        let w = cg.width, h = cg.height
+        var buf = [UInt8](repeating: 0, count: w * h)
+        let ok = buf.withUnsafeMutableBytes { raw -> Bool in
+            guard let ctx = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        return ok ? (buf, w, h) : nil
+    }
+
+    nonisolated private static func maskImage(_ hb: [UInt8], _ W: Int, _ H: Int, _ key: Int) -> CGImage? {
+        let cut = UInt8(min(255, max(0, Float(key) * 2.55)))
+        var out = [UInt8](repeating: 0, count: W * H)
+        for i in 0..<out.count where hb[i] >= cut { out[i] = 255 }
+        guard let prov = CGDataProvider(data: Data(out) as CFData) else { return nil }
+        return CGImage(width: W, height: H, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: W,
+                       space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue),
+                       provider: prov, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }
+
+    /// 겹 k 의 털 가닥 문턱 (구역 재질 shellMat 과 같은 식 — 미리 만들기 warm 도 이것을 씀)
+    nonisolated private static func cutoff(_ k: Int, clean: Float, thin: Float) -> Float {
+        let t = Float(k) / Float(SkinK.N - 1)
+        let g = Q.interp(clean, [0, 0.25, 0.5, 0.75, 1], [0.86, 0.64, 0.34, 0.06, 0])
+        return min(0.95, 0.08 + 0.84 * t * t + thin * 0.12 * t + g * g * 0.22 * t)
+    }
+
+    /// 0.14.60 (아이폰): 이 몸이 이 깨끗함·성김으로 그려질 때 쓸 무늬를 메인 스레드 밖에서 미리 만들어 둠.
+    /// 전엔 처음 그리는 순간 메인 스레드가 무늬 17장을 한꺼번에 만들며 화면을 세웠음
+    static func warm(_ d: DogData, clean: Float, thin: Float, age: Double) async {
+        let fur = d.furTex
+        if texC[fur] == nil { texC[fur] = await textureLater(fur + "_c", raw: false) }
+        if texH[fur] == nil { texH[fur] = await textureLater(fur + "_h", raw: true) }
+        let cq = Float(PetState.cleanStep(clean)) / 20
+        if let a = FurPaint.Ask(d, dark: darkOf(d, age), clean: cq), await FurPaint.bake(a) != nil { return }       // 빛깔 그림 몸은 문턱 무늬를 쓰지 않음
+        if hBytes[fur] == nil, let r = await Task.detached(priority: .userInitiated, operation: { DogSkin.heightBytes(fur) }).value {
+            hBytes[fur] = r.p; hW[fur] = r.w; hH[fur] = r.h
+        }
+        guard let hb = hBytes[fur], let W = hW[fur], let H = hH[fur] else { return }
+        for k in 1..<N {
+            let key = Int((cutoff(k, clean: cq, thin: thin) * 100).rounded()), mk = "\(fur)|\(key)"
+            if masks[mk] != nil { continue }
+            guard let img = await Task.detached(priority: .userInitiated, operation: { DogSkin.maskImage(hb, W, H, key) }).value else { continue }
+            if let t = try? await TextureResource(image: img, options: .init(semantic: .raw)) { masks[mk] = t }
+        }
+    }
+
+    private static func textureLater(_ name: String, raw: Bool) async -> TextureResource? {
+        let img: CGImage? = await Task.detached(priority: .userInitiated) {
+            guard let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Model"),
+                  let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+            return CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+        }.value
+        guard let img else { return nil }
+        return try? await TextureResource(image: img, options: .init(semantic: raw ? .raw : .color))
     }
 
     /// 단색 재질 (아이폰 앱에도 들어가는 파일이라 Props 의 Geo 를 쓰지 않음)
@@ -248,7 +294,7 @@ final class DogSkin {
             // 털 가닥 = 높이 무늬가 문턱을 넘는 곳. 그 자리는 완전히 불투명(0 아니면 1인 겹마다의 무늬)
             // 0.5.0 까지: 높이 무늬를 그대로 불투명도로 써서, 문턱을 넘은 가닥도 높이값(0.1~0.9)만큼 반투명 → 몸이 비쳐 보였음
             // 더러우면 털이 뭉쳐 가닥이 듬성해 보임 (빨강에선 뚜렷이 엉킨 털)
-            let thr = min(0.95, 0.08 + 0.84 * t * t + thin * 0.12 * t + grimeA * grimeA * 0.22 * t)
+            let thr = cutoff(k, clean: clean, thin: thin)
             _ = dirty
             m.baseColor = .init(tint: color(c), texture: pc)
             if let mk = mask(thr, fur) {
@@ -345,15 +391,64 @@ final class DogSkin {
 
     /// 겹마다 지금 빛깔의 재질을 입힘
     private func dress() {
-        for k in 0..<DogSkin.N { shells[k].model?.materials = mats(k, clean: lastClean, thin: lastThin) }
+        for k in shells.indices { shells[k].model?.materials = mats(k, clean: lastClean, thin: lastThin) }
     }
     /// 아기 고양이 끝털 짙음 (0 ~ 1)
     private var dark: Float = 0
 
-    init?(_ d: DogData) {
+    /// 0.14.60 (아이폰): 화면을 세우지 않고 몸을 짓기 — 무늬·재료는 warm 이 미리 만들고, 겹은 한 장씩 사이사이 화면에 자리를 내주며 지음.
+    /// 빛깔·눈도 그 팸 것으로 맞춰 두고 첫 자세까지 놓은 뒤 돌려줌 (붙이는 순간 할 일이 남지 않게)
+    static func make(_ d: DogData, clean: Float, thin: Float, age: Double, pose: SkinJob) async -> DogSkin? {
+        await warm(d, clean: clean, thin: thin, age: age)
+        guard let s = DogSkin(d, later: true) else { return nil }
+        s.dark = darkOf(d, age)
+        s.setTone(clean: clean, thin: thin, age: age)               // 겹이 아직 없어 값과 빛깔 그림만 맞춤
+        s.shownPaint = s.paintReady
+        for k in 0..<N {
+            guard s.addShell(k) else { return nil }
+            await Task.yield()
+        }
+        s.finish()
+        s.setEyeAge(Growth.old(Float(age), d.kind), age: age)
+        await s.prime(pose)
+        return s
+    }
+
+    /// 첫 자세를 메인 스레드 밖에서 셈해 놓음
+    func prime(_ job: SkinJob) async {
+        guard !busy else { return }
+        first = false; busy = true; lastJob = job
+        let d = D, b = buf, pr = paintReady
+        let r: SkinResult = await withCheckedContinuation { c in skinQueue.async { c.resume(returning: Self.compute(d, job, b, pr)) } }
+        apply(r)
+        busy = false
+        if let p = pending { pending = nil; update(p) }
+    }
+
+    /// 화면에 없는 동안 털 점을 담는 그릇(벵갈 14MB)을 비움 — 다시 움직이면 새로 만듦
+    func rest() { if !busy { buf.v = [] } }
+
+    /// 재질을 다시 입혀야 하는지 (그렇다면 먼저 warm)
+    func toneChanges(clean: Float, thin: Float, age: Double) -> Bool { toneKey(clean, thin, age) != tone }
+
+    init?(_ d: DogData, later: Bool = false) {
         D = d
         if DogSkin.texC[d.furTex] == nil { DogSkin.texC[d.furTex] = DogSkin.texture(d.furTex + "_c", raw: false) }
         if DogSkin.texH[d.furTex] == nil { DogSkin.texH[d.furTex] = DogSkin.texture(d.furTex + "_h", raw: true) }
+        if later { return }
+        for k in 0..<DogSkin.N where !addShell(k) { return nil }
+        finish()
+    }
+
+    private func finish() {
+        entity.addChild(headPivot)
+        entity.addChild(jawPivot)
+        buildFace()
+    }
+
+    /// 털 겹 하나 (k 차례로 불러야 함)
+    private func addShell(_ k: Int) -> Bool {
+        let d = D
         let attrs = [LowLevelMesh.Attribute(semantic: .position, format: .float3, offset: MemoryLayout<DogVert>.offset(of: \DogVert.p) ?? 0),
                      LowLevelMesh.Attribute(semantic: .normal, format: .float3, offset: MemoryLayout<DogVert>.offset(of: \DogVert.n) ?? 16),
                      LowLevelMesh.Attribute(semantic: .uv0, format: .float2, offset: MemoryLayout<DogVert>.offset(of: \DogVert.uv) ?? 32)]
@@ -361,22 +456,18 @@ final class DogSkin {
                                            vertexLayouts: [LowLevelMesh.Layout(bufferIndex: 0, bufferStride: MemoryLayout<DogVert>.stride)],
                                            indexCapacity: d.idx.count)
         let ids = d.idx
-        for k in 0..<DogSkin.N {
-            guard let m = try? LowLevelMesh(descriptor: desc) else { return nil }
-            m.withUnsafeMutableIndices { raw in
-                ids.withUnsafeBytes { src in raw.copyMemory(from: UnsafeRawBufferPointer(rebasing: src[0..<min(src.count, raw.count)])) }
-            }
-            // 털 끝 빛깔 구역마다 한 덩어리 (구역마다 재질이 다름 — 말티즈는 하나). indexOffset 은 바이트
-            m.parts.replaceAll(parts(BoundingBox(min: SIMD3<Float>(-0.25, -0.05, -0.4), max: SIMD3<Float>(0.25, 0.45, 0.35))))
-            guard let res = try? MeshResource(from: m) else { return nil }
-            let e = ModelEntity(mesh: res, materials: mats(k, clean: 1, thin: 0))
-            if k == 10 { e.components.set(GroundingShadowComponent(castsShadow: true)) }
-            meshes.append(m); shells.append(e)
-            entity.addChild(e)
+        guard let m = try? LowLevelMesh(descriptor: desc) else { return false }
+        m.withUnsafeMutableIndices { raw in
+            ids.withUnsafeBytes { src in raw.copyMemory(from: UnsafeRawBufferPointer(rebasing: src[0..<min(src.count, raw.count)])) }
         }
-        entity.addChild(headPivot)
-        entity.addChild(jawPivot)
-        buildFace()
+        // 털 끝 빛깔 구역마다 한 덩어리 (구역마다 재질이 다름 — 말티즈는 하나). indexOffset 은 바이트
+        m.parts.replaceAll(parts(BoundingBox(min: SIMD3<Float>(-0.25, -0.05, -0.4), max: SIMD3<Float>(0.25, 0.45, 0.35))))
+        guard let res = try? MeshResource(from: m) else { return false }
+        let e = ModelEntity(mesh: res, materials: mats(k, clean: lastClean, thin: lastThin))
+        if k == 10 { e.components.set(GroundingShadowComponent(castsShadow: true)) }
+        meshes.append(m); shells.append(e)
+        entity.addChild(e)
+        return true
     }
 
     /// 털 끝 빛깔 구역마다 한 덩어리 (구역마다 재질이 다름 — 말티즈는 하나). indexOffset 은 바이트.
@@ -430,12 +521,17 @@ final class DogSkin {
 
     /// 털 빛깔 (깨끗함·노견 성김·아기 고양이 끝털 짙음)
     private var lastClean: Float = 1, lastThin: Float = 0
+    private static func darkOf(_ d: DogData, _ age: Double) -> Float {
+        d.kind == .cat ? (Q.interp(Float(age), [0, 90, 365], [1, 0.5, 0]) * 4).rounded() / 4 : 0
+    }
+    private func toneKey(_ clean: Float, _ thin: Float, _ age: Double) -> Float {
+        Float(PetState.cleanStep(clean)) + (thin * 4).rounded() * 100 + DogSkin.darkOf(D, age) * 10000                 // 0.13.85: 게이지와 같은 20단계 (전엔 10단계)
+    }
     func setTone(clean: Float, thin: Float, age: Double = 400) {
-        let dk: Float = D.kind == .cat ? (Q.interp(Float(age), [0, 90, 365], [1, 0.5, 0]) * 4).rounded() / 4 : 0
-        let step = Float(PetState.cleanStep(clean))                 // 0.13.85: 게이지와 같은 20단계 (전엔 10단계)
-        let key = step + (thin * 4).rounded() * 100 + dk * 10000
+        let dk = DogSkin.darkOf(D, age)
+        let key = toneKey(clean, thin, age)
         guard key != tone else { return }
-        let cq = step / 20
+        let cq = Float(PetState.cleanStep(clean)) / 20
         tone = key
         dark = dk
         lastClean = cq; lastThin = thin

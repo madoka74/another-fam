@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// 0.14.59 아이폰 넘기기 재기 (CI '아이폰 넘기기 재기' .github/workflows/pager.yml 이 시뮬레이터에서 실행 인자 `-afPager <팸 수>` 로 켬).
+/// 0.14.60 아이폰 넘기기 재기 (CI '아이폰 넘기기 재기' .github/workflows/pager.yml 이 시뮬레이터에서 실행 인자 `-afPager <팸 수>` 로 켬).
 /// 인자가 없으면(기기·TestFlight 는 늘) 아무것도 하지 않음. 손가락이 닿은 때·첫 움직임·손 뗀 때·넘김 끝, 화면 사이가 벌어진 곳,
 /// 메인 스레드가 쉬지 못한 토막을 Documents/pager.log 에 적음 → tools/pager_report.py 가 표로
 @MainActor enum PagerProbe {
@@ -30,20 +30,31 @@ import UIKit
     static func line(_ t: Double, _ s: String) { buf += String(format: "%.4f %@\n", t, s) }
 
     /// 본보기 팸 (여섯 종을 차례로)
-    static func fill(_ m: PhoneModel) {
-        guard m.pets.isEmpty else { return }
+    static func fill(_ m: PhoneModel) async {
+        guard file == nil else { return }
+        start()
         let now = Date().timeIntervalSince1970
         let six: [(String, String, Double)] = [("maltese", "도카", 400), ("cocker", "깨몽", 160), ("dachshund", "소시", 90),
                                                ("persian_chinchilla", "타샤", 280), ("siamese", "은비", 120), ("bengal", "호두", 60)]
-        m.pets = six.prefix(count).map { s, n, days in
+        var f = Family()
+        f.pets = six.prefix(count).map { s, n, days in
             var p = PetState()
             p.species = s; p.name = n
             p.born = now - days / p.breed.rate * 86400
-            p.lastSim = now
+            p.lastSim = now - 1800
             return p
         }
-        m.sel = m.pets[0].id
-        start()
+        f.active = f.pets[0].id
+        m.sel = f.active
+        let fam = f
+        // 앱을 열 때와 1분마다 하던 셈이 얼마나 걸리는지 (전엔 메인 스레드에서)
+        let ms = await Task.detached(priority: .userInitiated) { () -> Int in
+            let t = CACurrentMediaTime()
+            _ = PhoneModel.plan(fam, [], now, false)
+            return Int((CACurrentMediaTime() - t) * 1000)
+        }.value
+        mark("plan \(ms)")
+        await m.reckon(fam)
     }
 
     private static func start() {

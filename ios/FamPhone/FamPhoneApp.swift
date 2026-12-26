@@ -29,7 +29,7 @@ struct FamPhoneApp: App {
 /// 클라우드킷 조용한 푸시: 비전 앱이 상태를 올리면 iOS 가 이 앱을 백그라운드에서 깨움 → 새 상태로 알림을 다시 맞춤 (0.8.0)
 final class PhoneDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        if PagerProbe.on { return true }                    // 0.14.59 넘기기 재기(CI 시뮬레이터)에서는 클라우드·알림을 쓰지 않음
+        if PagerProbe.on { return true }                    // 0.14.60 넘기기 재기(CI 시뮬레이터)에서는 클라우드·알림을 쓰지 않음
         application.registerForRemoteNotifications()
         UNUserNotificationCenter.current().delegate = self
         Task { await CloudSync.subscribe(); await CloudSync.subscribeShared() }
@@ -118,6 +118,7 @@ final class PhoneModel {
     /// 펫시터 화면 열기 (위 단추·알림 누르기)
     var showSitter = false
     @ObservationIgnored private var lastFam: Family?
+    @ObservationIgnored private var gen = 0                // 알림 계획 셈의 차례 (reckon)
     var allowed: Bool?
     var night: Bool = UserDefaults.standard.bool(forKey: "af.night") {
         didSet { UserDefaults.standard.set(night, forKey: "af.night"); refresh() }
@@ -192,7 +193,7 @@ final class PhoneModel {
     }
 
     func update() async {
-        if PagerProbe.on { PagerProbe.fill(self); return }
+        if PagerProbe.on { await PagerProbe.fill(self); return }
         NSUbiquitousKeyValueStore.default.synchronize()
         let center = UNUserNotificationCenter.current()
         var st = await center.notificationSettings()
@@ -226,47 +227,28 @@ final class PhoneModel {
             lastFam = nil
             return
         }
-        var list: [PetState] = []
-        var plan: [PlannedAlert] = []
+        await reckon(fam)
+    }
+
+    /// 0.14.60: 시간 따라잡기와 앞으로 하루 알림 계획(팸마다 10분씩 수백 번 흘려 봄)은 메인 스레드 밖에서 — 앱을 열 때와 1분마다 화면이 잠깐씩 멎던 것
+    func reckon(_ fam: Family) async {
+        let center = UNUserNotificationCenter.current()
         let t0 = Date().timeIntervalSince1970
         // 0.14.32 펫시터: 비전이 아직 반영하지 않은 부탁 (내 소식일 때만 — 가족이 나눠 준 소식엔 부탁할 수 없음)
         if source == .own { SitterBox.prune(fam) }
         let asks = source == .own ? SitterBox.pending(fam) : []
-        // 지금까지 따라잡기 (팸마다, 패드·똥은 가족이 함께 씀 — 0.11.0). 부탁은 부탁한 때에 맞춰 (비전과 같은 계산)
-        var caught = fam
-        caught.catchUp(t0, risk: false, sitter: asks.filter { $0.at <= t0 })
+        gen += 1
+        let g = gen, night = self.night
+        let r = await Task.detached(priority: .userInitiated) { PhoneModel.plan(fam, asks, t0, night) }.value
+        guard g == gen else { return }                       // 그 사이 더 새 소식(또는 펫시터 부탁)으로 다시 셈하는 중 — 그쪽이 끝냄
         lastFam = fam
-        home = caught.home
+        home = r.home
         kinds = Set(fam.pets.map { $0.breed.kind })
-        for saved in fam.pets {
-            seen[saved.id] = saved.lastSim
-            guard let c = caught.pet(saved.id) else { continue }
-            var now = caught.view(c)
-            if saved.together { now.together = true }
-            list.append(now)
-            // 비전에서 함께하는 동안은 그 팸의 폰 알림을 울리지 않음 (알릴 일은 비전 안에서). 비전 소식이 끊겨도 2시간 뒤부터는 다시 알림
-            // 방금 비전에서 나왔으면 30분은 쉬었다가 (나오자마자 폰이 울리지 않게)
-            let quiet = saved.together ? saved.lastSim + 2 * 3600 : (t0 - saved.lastSim < 1800 ? saved.lastSim + 1800 : 0)
-            // 0.13.65: 소식 그대로(그 소식이 셈한 때부터) 앞으로를 셈 — 같은 소식을 받은 폰은 언제 다시 셈해도 같은 알림 (지난 것은 뺌)
-            plan += Forecast.plan(from: fam.view(saved), now: t0, night: night, quietUntil: quiet).map { var a = $0; a.pet = saved.id; a.name = saved.name; return a }
-        }
-        // 0.14.32: 패드·모래가 다 찼을 때 알림은 가족 살림 하나로 (팸마다 따로 셈하면 함께 쓰는 패드를 저마다 따로 써서 때가 어긋났음).
-        // 함께하는 중이거나 막 나왔으면 쉬었다가 (팸 알림과 같은 규칙)
-        let quietHome = fam.pets.map { $0.together ? $0.lastSim + 2 * 3600 : (t0 - $0.lastSim < 1800 ? $0.lastSim + 1800 : 0) }.max() ?? 0
-        plan += Forecast.household(from: fam, sitter: asks, now: t0, night: night, quietUntil: quietHome)
-        pets = list
-        if !list.contains(where: { $0.id == sel }) { sel = fam.active.isEmpty ? list[0].id : fam.active }
+        for saved in fam.pets { seen[saved.id] = saved.lastSim }
+        pets = r.list
+        if !pets.contains(where: { $0.id == sel }) { sel = fam.active.isEmpty ? pets[0].id : fam.active }
         clock = t0
-        // 여러 팸 알림을 한데 모아 때 순서로 (같은 때 몰리지 않게 10분 간격, iOS 예약 한도 64 안)
-        plan.sort { $0.at < $1.at }
-        var res: [PlannedAlert] = []
-        var lastAt = -1e9
-        for var a in plan {
-            if a.at - lastAt < 600 { a.at = lastAt + 600 }
-            lastAt = a.at
-            res.append(a)
-            if res.count >= 60 { break }
-        }
+        let res = r.res
         upcoming = res
         guard allowed == true else { return }
         for (i, a) in res.enumerated() {
@@ -283,6 +265,41 @@ final class PhoneModel {
 }
 
 extension PhoneModel {
+    /// 화면에 보일 지금 모습과 알림 계획 (어느 스레드에서나)
+    nonisolated static func plan(_ fam: Family, _ asks: [Sitter.Request], _ t0: Double, _ night: Bool) -> (list: [PetState], home: Household, res: [PlannedAlert]) {
+        var list: [PetState] = []
+        var plan: [PlannedAlert] = []
+        // 지금까지 따라잡기 (팸마다, 패드·똥은 가족이 함께 씀 — 0.11.0). 부탁은 부탁한 때에 맞춰 (비전과 같은 계산)
+        var caught = fam
+        caught.catchUp(t0, risk: false, sitter: asks.filter { $0.at <= t0 })
+        for saved in fam.pets {
+            guard let c = caught.pet(saved.id) else { continue }
+            var now = caught.view(c)
+            if saved.together { now.together = true }
+            list.append(now)
+            // 비전에서 함께하는 동안은 그 팸의 폰 알림을 울리지 않음 (알릴 일은 비전 안에서). 비전 소식이 끊겨도 2시간 뒤부터는 다시 알림
+            // 방금 비전에서 나왔으면 30분은 쉬었다가 (나오자마자 폰이 울리지 않게)
+            let quiet = saved.together ? saved.lastSim + 2 * 3600 : (t0 - saved.lastSim < 1800 ? saved.lastSim + 1800 : 0)
+            // 0.13.65: 소식 그대로(그 소식이 셈한 때부터) 앞으로를 셈 — 같은 소식을 받은 폰은 언제 다시 셈해도 같은 알림 (지난 것은 뺌)
+            plan += Forecast.plan(from: fam.view(saved), now: t0, night: night, quietUntil: quiet).map { var a = $0; a.pet = saved.id; a.name = saved.name; return a }
+        }
+        // 0.14.32: 패드·모래가 다 찼을 때 알림은 가족 살림 하나로 (팸마다 따로 셈하면 함께 쓰는 패드를 저마다 따로 써서 때가 어긋났음).
+        // 함께하는 중이거나 막 나왔으면 쉬었다가 (팸 알림과 같은 규칙)
+        let quietHome = fam.pets.map { $0.together ? $0.lastSim + 2 * 3600 : (t0 - $0.lastSim < 1800 ? $0.lastSim + 1800 : 0) }.max() ?? 0
+        plan += Forecast.household(from: fam, sitter: asks, now: t0, night: night, quietUntil: quietHome)
+        // 여러 팸 알림을 한데 모아 때 순서로 (같은 때 몰리지 않게 10분 간격, iOS 예약 한도 64 안)
+        plan.sort { $0.at < $1.at }
+        var res: [PlannedAlert] = []
+        var lastAt = -1e9
+        for var a in plan {
+            if a.at - lastAt < 600 { a.at = lastAt + 600 }
+            lastAt = a.at
+            res.append(a)
+            if res.count >= 60 { break }
+        }
+        return (list, caught.home, res)
+    }
+
     /// 0.14.32 펫시터에게 부탁할 수 없는 까닭 (nil = 부탁할 수 있음) — 화면 단추와 같은 셈
     func sitterBlocked(_ s: Sitter.Service) -> String? {
         guard var f = lastFam else { return "아직 비전 프로 소식이 없어요" }
@@ -298,6 +315,7 @@ extension PhoneModel {
         let r = Sitter.Request(id: UUID().uuidString, service: s.id, at: Date().timeIntervalSince1970)
         SitterBox.send(r)
         sitterJust = (s.id, r.at)
+        gen += 1                                             // 이 부탁을 모른 채 셈하던 것은 버림
         // 화면은 바로 새것으로 (새로 셈하기 전에 또 눌려 두 번 부탁되지 않게)
         if var f = lastFam { f.home = home; _ = Sitter.apply(r, to: &f); home = f.home }
         Task { await update() }

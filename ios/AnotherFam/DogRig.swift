@@ -519,6 +519,16 @@ final class DogData: @unchecked Sendable {
         return d
     }
 
+    /// 0.14.60 (아이폰): 파일 읽기를 메인 스레드 밖에서
+    @MainActor static func later(_ b: Breed) async -> DogData? {
+        if let d = cache[b.model] { return d }
+        let name = b.model, kind = b.kind
+        guard let d = await Task.detached(priority: .userInitiated, operation: { DogData.load(name, kind) }).value else { return nil }
+        if let c = cache[name] { return c }
+        cache[name] = d
+        return d
+    }
+
     private init(kind: Kind, look: String, zones: [Int], mouthP: SIMD3<Float>, mouthS: SIMD3<Float>, tongueP: SIMD3<Float>, tongueS: SIMD3<Float>, furTex: String, nv: Int, nt: Int, pos: [SIMD3<Float>], nrm: [SIMD3<Float>], comb: [SIMD3<Float>], uv: [SIMD2<Float>], fur: [Float], lng: [Float],
                  bi: [Int32], bw: [Float], idx: [UInt32], parent: [Int], rest: [SIMD3<Float>], group: [Int], eye: SIMD3<Float>, eyeR: Float,
                  nose: SIMD3<Float>, noseS: SIMD3<Float>, pawFront: SIMD3<Float>, pawHind: SIMD3<Float>, hipY: Float, stride: Int, frames: [Int16], clips: [String: Clip],

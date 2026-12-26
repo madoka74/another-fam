@@ -1,6 +1,6 @@
 import XCTest
 
-/// 0.14.59 아이폰 넘기기 재기: 진짜 손가락 끌기로 넘기고(아래 고리 칸), 이름표도 누름. 시간은 앱(PagerProbe)이 적음
+/// 0.14.60 아이폰 넘기기 재기: 진짜 손가락 끌기로 넘기고(아래 고리 칸), 이름표도 누름. 시간은 앱(PagerProbe)이 적음
 final class PagerUITests: XCTestCase {
     func testPager() {
         let app = XCUIApplication()
