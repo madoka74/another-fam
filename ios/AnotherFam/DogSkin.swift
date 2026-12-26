@@ -616,7 +616,7 @@ final class DogSkin {
             if cat {
                 // 고양이 눈 (0.12.0, tools/preview.py 와 같음): 앞이 납작한 초록 홍채 + 세로로 긴 검은 동공 + 눈 둘레 검은 테(친칠라의 '아이라인').
                 // 홍채·동공은 감을 때 더 빨리 납작해져, 다 감으면 검은 테만 가는 선으로 남음
-                holder.orientation = Q.ry(s * 0.10) * Q.rz(s * D.paint.eyeTilt)      // 0.14.16 눈꼬리 올림 (샴 아몬드 눈 — 다른 고양이 0)
+                holder.orientation = Q.ry(s * D.paint.eyeYaw) * Q.rx(-D.paint.eyePitch) * Q.rz(s * D.paint.eyeTilt)      // 0.14.16 눈꼬리 올림 (샴 아몬드 눈 — 다른 고양이 0)
                 // 0.13.26: 눈을 85% 크기로 — 사진 속 친칠라보다 눈이 얼굴에서 너무 커 보였음 (눈 자리·감기 계산은 그대로)
                 // 0.13.81: 85%·아몬드 꼴 → 92%·거의 둥글게 (사진 2장: 친칠라 눈은 얼굴에서 크고 동그랗게 앞을 봄 — 작은 아몬드 눈이 털에 묻혀
                 // 옆을 보는 구슬처럼 보였음). 눈 지름도 tools/dogrig.py EYE_R .0115 → .0128
@@ -626,7 +626,10 @@ final class DogSkin {
                 iris.scale = SIMD3<Float>(1, 1, 0.6)
                 holder.addChild(iris)
                 let pupil = ModelEntity(mesh: .generateSphere(radius: 1), materials: [DogSkin.plain(SIMD3<Float>(0.02, 0.02, 0.02), rough: 0.1)])
-                pupil.position = SIMD3<Float>(0, 0, D.eyeR * 0.52)
+                // 0.14.67 눈알을 얼굴 비탈만큼 기울인 대신 눈동자는 정면을 보게 되돌림 (tools/eyelids.py gaze)
+                let gz = Q.ry(s * D.paint.eyeGaze.x) * Q.rx(-D.paint.eyeGaze.y) * Q.rz(s * D.paint.eyeGaze.z)
+                pupil.orientation = gz
+                pupil.position = gz.act(SIMD3<Float>(0, 0, D.eyeR * 0.52))
                 pupil.scale = SIMD3<Float>(D.eyeR * 0.30, D.eyeR * 0.62, D.eyeR * 0.16)      // 0.14.44 .44 → .62: 전엔 매 화면 감기 계산이 .62 로 덮어써 실제론 .62 였음 (이제 감기가 눈을 누르지 않음)      // 0.13.84: 0.13.81 의 큰 동공(.40·.50)은 테가 얇게 남아 장난감 눈처럼 보였음 → 홍채가 더 보이게      // 0.13.26: 사진처럼 작은 동공 (밝은 곳의 고양이)      // 0.13.6: 실내 사진처럼 둥근 편 (가는 세로 동공은 뱀눈처럼 보였음)
                 holder.addChild(pupil)
                 // 0.14.46 눈 둘레 검은 테 공은 몸 파일에 눈꺼풀(lids)이 없을 때만 — 이제 테는 눈꺼풀 가장자리 살의 짙은 띠 (형선님 12/24 '떴을 땐 눈 테두리가 흐린 검정')
@@ -937,7 +940,7 @@ final class DogSkin {
             lidP.reserveCapacity(ls.vid.count); lidN.reserveCapacity(ls.vid.count); lidW.reserveCapacity(ls.vid.count)
             for j in 0..<ls.vid.count {
                 let v = Int(ls.vid[j])
-                let q = ls.pos(j, lidv)
+                let q = ls.pos(j, D.pos[v], lidv)
                 lidP.append(q)
                 lidN.append(ls.normal(j, D.nrm[v], lidv))
                 // 움직인 만큼 머리 뼈만 따름 (tools/eyelids.py lid_rigid): 새끼는 목·머리 크기가 달라, 목 무게가 있는 눈 둘레 살이

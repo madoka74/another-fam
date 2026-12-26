@@ -29,11 +29,13 @@ def eye_spec(eye, R, shape=(1, 1, 1), tilt=0., k=.78, yaw=.10, base=(.92, .9, .9
 
 
 def _eye_frame(sp, s):
+    """눈 받침 틀: 가운데, 축 (칸). 0.14.67 pitch = 위로 기울기 (얼굴이 비스듬한 만큼 — 없으면 0)"""
     c = np.array([s * sp['eye'][0], sp['eye'][1], sp['eye'][2] - sp['zshift']])
-    a1, a2 = s * sp['yaw'], s * sp['tilt']
+    a1, a2 = s * sp['yaw'], s * sp['tilt']; a3 = sp.get('pitch', 0.)
     Ry = np.array([[np.cos(a1), 0, np.sin(a1)], [0, 1, 0], [-np.sin(a1), 0, np.cos(a1)]])
     Rz = np.array([[np.cos(a2), -np.sin(a2), 0], [np.sin(a2), np.cos(a2), 0], [0, 0, 1]])
-    return c, Ry @ Rz
+    Rx = np.array([[1, 0, 0], [0, np.cos(a3), np.sin(a3)], [0, -np.sin(a3), np.cos(a3)]])
+    return c, Ry @ Rx @ Rz
 
 
 def _to_eye(P, sp, s):
@@ -64,6 +66,13 @@ def eye_front(sp, nx, ny):
     return f * ez
 
 
+def gaze(g, s):
+    """0.14.67 눈동자 돌림 (몸 파일 eyeGaze = 옆·위·구름 라디안): 받침을 기울인 만큼 되돌려 정면을 보고, 세로 동공이 앞에서 곧게 섬 — 앱 DogSkin.buildFace 와 같음"""
+    a, b, c = s * g[0], g[1], s * (g[2] if len(g) > 2 else 0.)
+    return np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]]) @ np.array([[1, 0, 0], [0, np.cos(b), np.sin(b)], [0, -np.sin(b), np.cos(b)]]) \
+        @ np.array([[np.cos(c), -np.sin(c), 0], [np.sin(c), np.cos(c), 0], [0, 0, 1]])
+
+
 def lid_dome(sp, nx, ny):
     """감은 살이 지나는 매끈한 둥근 면 (정규 nz): 눈알 앞면(동공 볼록 포함)보다 늘 LID_GAP 넘게 앞 — 동공 둘레 좁은 볼록을 따라가면
     그물 삼각형이 그 사이로 처져 동공 끝이 뚫고 나왔음"""
@@ -86,7 +95,8 @@ def lid_pos(Q, sp, t):
     yc = -.15 * ky                                        # 만나는 선: 가운데보다 조금 아래 (윗눈꺼풀이 더 많이 내려옴)
     ov = LID_OV
     up = ye > yc                                          # 위·아래 눈꺼풀 (lid_morph 가 가장자리를 yc 위·아래로 갈라 둠 — 눈꼬리 가까이 윗살 가장자리가 0 아래일 수 있음)
-    ym = ye + np.where(up, LID_BAND, -LID_BAND)
+    bd = sp.get('band', LID_BAND)                         # 0.14.67 고양이는 짧게 (eye_fit.py)
+    ym = ye + np.where(up, bd, -bd)
     f = np.clip((ym - ny) / (ym - ye), 0, 1)              # 가장자리 1 → 띠 끝 0 (가장자리 안쪽 벽은 1)
     tgt = np.where(up, yc - ov, yc + ov)
     y1 = ny + f * (tgt - ye)
@@ -152,13 +162,22 @@ def lid_morph(V, N, T, PT, sp):
         nk = N[idx] + (_vnormals(W, T)[idx] - n0)        # 갈린 같은 자리 점은 원래 법선의 갈림을 그대로, 바뀐 만큼만 더함
         ns.append(nk / np.linalg.norm(nk, axis=1, keepdims=True))
     r = lambda a, d=6: [round(float(x), d) for x in np.asarray(a).ravel()]
-    spec = {"eye": r(sp['eye']), "R": sp['R'], "es": r(sp['es']), "tilt": sp['tilt'], "kx": round(sp['kx'], 5), "ky": round(sp['ky'], 5), "yaw": sp['yaw'], "zshift": sp['zshift'],
-            "flat": int(sp['flat']), "gap": LID_GAP, "band": LID_BAND, "domeR": LID_DOME_R, "ov": LID_OV, "rigid": LID_RIGID}
+    spec = {"eye": r(sp['eye']), "R": sp['R'], "es": r(sp['es']), "tilt": sp['tilt'], "kx": round(sp['kx'], 5), "ky": round(sp['ky'], 5), "yaw": sp['yaw'], "pitch": sp.get('pitch', 0.), "zshift": sp['zshift'],
+            "flat": int(sp['flat']), "gap": LID_GAP, "band": sp.get('band', LID_BAND), "domeR": LID_DOME_R, "ov": LID_OV, "rigid": LID_RIGID}
     return {"spec": spec, "i": [int(x) for x in idx], "s": [int(x) for x in side], "q": r(Qs, 5), "nm": r(ns[0], 4), "n1": r(ns[1], 4)}
 
 
 LID_RIGID = .30        # 감을 때 이만큼(눈 반지름 단위) 움직인 눈꺼풀 살은 머리 뼈만 따름 — 새끼는 목·머리 크기가 달라, 목 무게가 있는 눈 둘레 살이
                        # 눈알(머리를 따름)보다 덜 커져 다 감아도 눈이 반쯤 보였음. 뜬 눈(움직임 0)은 원래 무게 그대로라 튀지 않음
+
+
+def lid_arc(P0, P1, s, eye, t):
+    """0.14.67 접힌 눈꺼풀 줄 (tools/eye_patch.py): 눈 가운데에서 본 방향을 뜬 자리 P0 → 감은 자리 P1 로 고르게 돌리고 거리는 이어서 — 앱 LidSet.pos 와 같은 셈"""
+    c = np.asarray(s, float)[:, None] * [1, 0, 0] * eye[0] + np.array([0, eye[1], eye[2]])
+    a, b = P0 - c, P1 - c; la = np.linalg.norm(a, axis=1, keepdims=True); lb = np.linalg.norm(b, axis=1, keepdims=True); a = a / la; b = b / lb
+    th = np.arccos(np.clip((a * b).sum(1, keepdims=True), -1, 1)); st = np.sin(th); f = st > 1e-3; sd = np.where(f, st, 1)
+    d = np.where(f, (np.sin((1 - t) * th) * a + np.sin(t * th) * b) / sd, (1 - t) * a + t * b)
+    return c + d * ((1 - t) * la + t * lb)
 
 
 def lid_rigid(lids, V, W):
@@ -170,13 +189,16 @@ def lid_rigid(lids, V, W):
 def lid_apply(V, N, lids, t):
     """몸 파일 "lids" 로 쉬는 자세 점·법선을 감은 정도 t 로 (그림기 — 앱 DogSkin.compute 와 같은 셈)"""
     if not lids or t <= 1e-4: return V, N
-    sp = lids['spec']; sp = dict(eye=np.array(sp['eye']), R=sp['R'], es=np.array(sp['es']), tilt=sp['tilt'], kx=sp['kx'], ky=sp['ky'], yaw=sp['yaw'], zshift=sp['zshift'], flat=bool(sp['flat']))
-    i = np.array(lids['i']); s = np.array(lids['s']); Q = np.array(lids['q']).reshape(-1, 4)
+    sp = lids['spec']; sp = dict(eye=np.array(sp['eye']), R=sp['R'], es=np.array(sp['es']), tilt=sp['tilt'], kx=sp['kx'], ky=sp['ky'], yaw=sp['yaw'], pitch=sp.get('pitch', 0.), arc=sp.get('arc', 0), band=sp.get('band', LID_BAND), zshift=sp['zshift'], flat=bool(sp['flat']))
+    i = np.array(lids['i']); s = np.array(lids['s'])
     nm = np.array(lids['nm']).reshape(-1, 3); n1 = np.array(lids['n1']).reshape(-1, 3)
     V = V.copy(); N = N.copy()
-    for sd in (1, -1):
-        m = s == sd
-        V[i[m]] = _from_eye(lid_pos(Q[m], sp, t), sp, sd)
+    if sp['arc']: V[i] = lid_arc(V[i], np.array(lids['p1']).reshape(-1, 3), s, sp['eye'], t)
+    else:
+        Q = np.array(lids['q']).reshape(-1, 4)
+        for sd in (1, -1):
+            m = s == sd
+            V[i[m]] = _from_eye(lid_pos(Q[m], sp, t), sp, sd)
     n0 = N[i]
     n = n0 + t * (4 * nm - 3 * n0 - n1) + t * t * (2 * n1 + 2 * n0 - 4 * nm)
     N[i] = n / np.linalg.norm(n, axis=1, keepdims=True)

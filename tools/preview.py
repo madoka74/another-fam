@@ -158,7 +158,7 @@ def export(name, rot, root_pos=(0, 0, 0), age=None, extra=None):
     def hp(q): return (T[hd] + R[hd] @ ((np.array(q) - REST[hd]) * sc)).tolist()
     d = {"nsh": len(sh), "nv": sh.shape[1], "g": g, "eyeR": (float(C['EYER']) if 'EYER' in C.files else (.0102 if LOOK == "cocker" else EYE_R)) * sc[0],
          "eyes": [hp(EY), hp((-EY[0], EY[1], EY[2]))], "nose": hp(NS), "noseS": float(sc[0]), "joints": T.tolist(),
-         "eyeSc": (np.asarray(sc) / sc[0]).tolist(), "headR": np.asarray(R[hd]).tolist()}      # 0.14.46 앱처럼 눈도 머리 뼈 크기(가로·세로·앞뒤 따로)와 돌림을 따름
+         "eyeSc": (np.asarray(sc) / sc[0]).tolist(), "headR": np.asarray(R[hd]).tolist(), "eyeYaw": _meta().get("eyeYaw", .10), "eyePitch": _meta().get("eyePitch", 0.), "eyeGaze": _meta().get("eyeGaze", [0, 0])}      # 0.14.46 앱처럼 눈도 머리 뼈 크기(가로·세로·앞뒤 따로)와 돌림을 따름
     if CAT:
         d["cat"] = 1; d["zones"] = np.bincount(C['TZ'], minlength=5).tolist()
         d["age"] = age; d["dark"] = float(np.interp(age if age is not None else 400, [0, 90, 365], [1, .5, 0]))

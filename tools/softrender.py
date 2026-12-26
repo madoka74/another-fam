@@ -9,6 +9,7 @@ import os, json, math
 import numpy as np
 import numba
 from PIL import Image
+import eyelids as EL
 
 PV = '/home/claude/prev'
 _Z2 = np.zeros((1, 2)); _Z3 = np.zeros((1, 1, 3))
@@ -217,10 +218,11 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
                 # 홍채 = 반지름 R 의 공을 z 로 0.6, 동공 = z R·.52 에 (.30,.44,.16)R, 테 = z −.32R 에 1.13R 공 z 0.6
                 sgn = 1 if ep[0] > 0 else -1
                 R0 = J['eyeR'] * g; es3 = np.array([.92, .9, .92]) * np.array(J.get('eyeShape') or [1, 1, 1])
-                a1, a2 = sgn * .10, sgn * J.get('eyeTilt', 0)
+                a1, a2, a3 = sgn * J.get('eyeYaw', .10), sgn * J.get('eyeTilt', 0), J.get('eyePitch', 0.)      # 0.14.67 옆·위 기울기 (몸 파일 eyeYaw·eyePitch)
                 Ry = np.array([[np.cos(a1), 0, np.sin(a1)], [0, 1, 0], [-np.sin(a1), 0, np.cos(a1)]])
                 Rz = np.array([[np.cos(a2), -np.sin(a2), 0], [np.sin(a2), np.cos(a2), 0], [0, 0, 1]])
-                Mx = Ry @ Rz @ np.diag(es3)
+                Rx = np.array([[1, 0, 0], [0, np.cos(a3), np.sin(a3)], [0, -np.sin(a3), np.cos(a3)]])
+                Mx = Ry @ Rx @ Rz @ np.diag(es3)
                 if J.get('eyeSc'):                                  # 0.14.46 앱처럼 머리 뼈 크기(앞뒤 따로)와 돌림을 따름
                     Hr = np.array(J['headR']); Mx = Hr @ np.diag(J['eyeSc']) @ Mx
                 c0 = ep + [0, 0, -.0012 * g]
@@ -228,8 +230,9 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
                 for off, rad, scl, col in (((0, 0, 0), R0, (1, 1, .6), eyecol),
                                            ((0, 0, R0 * .52), 1., (R0 * .30, R0 * .62, R0 * .16), [float(os.environ.get("AF_PUPR", ".02")), .02, .02])):
                     p0, n0, tr0 = _sphere([0, 0, 0], rad, scl)
-                    pw = c0 + (p0 + np.array(off)) @ Mx.T
-                    nw = n0 @ np.linalg.inv(Mx); nw /= np.linalg.norm(nw, axis=1, keepdims=True)
+                    Gz = EL.gaze(J.get('eyeGaze', [0, 0]), sgn) if off[2] else np.eye(3)      # 0.14.67 눈동자는 정면으로 되돌림
+                    pw = c0 + (p0 + np.array(off)) @ (Mx @ Gz).T
+                    nw = n0 @ np.linalg.inv(Mx @ Gz); nw /= np.linalg.norm(nw, axis=1, keepdims=True)
                     parts.append((pw, nw, tr0, col))
                 continue
             op = J.get('open', 1); op = max(.12, op if op is not None else 1)

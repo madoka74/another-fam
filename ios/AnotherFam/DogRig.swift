@@ -195,6 +195,10 @@ struct DogPaint: Sendable {
     /// 눈 꼴 (가로·세로·깊이 비 — 고양이 기본 눈 크기에 곱함) · 눈꼬리 올림 (라디안, 바깥이 위로)
     var eyeShape: SIMD3<Float>?
     var eyeTilt: Float = 0
+    /// 0.14.67 눈 받침 옆·위 기울기 (형선님 12/27 '타샤 눈알 아래쪽이 푹 들어가' — 얼굴이 비스듬한 만큼 눈도), 눈동자를 정면으로 되돌리는 돌림 (옆·위·구름 라디안)
+    var eyeYaw: Float = 0.10
+    var eyePitch: Float = 0
+    var eyeGaze = SIMD3<Float>(0, 0, 0)
     /// 털 겉 거칠기 (0.14.28 — 없으면 0.92): 짧고 매끈한 털의 윤기 (닥스훈트·벵갈)
     var furRough: Float?
     /// 털 끝 빛 (0.14.28): 털 끝으로 갈수록 이 빛을 곱함 — 닥스훈트 푸르스름한 광택, 벵갈 금빛 글리터
@@ -375,9 +379,12 @@ enum Toes {
 /// 0.14.46 눈꺼풀 = 얼굴 피부: 몸 파일 "lids" (tools/eyelids.py lid_morph). 점마다 눈 받침 정규 좌표 (nx, ny, nz) 와 그 점 쪽 눈꺼풀 가장자리 높이 ye,
 /// 감은 정도 .5 · 1 의 법선. 자리는 매 화면 pos(t) 로 셈 — tools/eyelids.py lid_pos 와 같은 식 (고치면 둘 다)
 struct LidSet: Sendable {
-    let eye: SIMD3<Float>, R: Float, es: SIMD3<Float>, tilt: Float, kx: Float, ky: Float, yaw: Float, zshift: Float, flat: Bool
+    let eye: SIMD3<Float>, R: Float, es: SIMD3<Float>, tilt: Float, kx: Float, ky: Float, yaw: Float, pitch: Float, zshift: Float, flat: Bool
     let gap: Float, band: Float, domeR: Float, ov: Float, rigid: Float
     let vid: [Int32], side: [Float], q: [SIMD4<Float>], nm: [SIMD3<Float>], n1: [SIMD3<Float>]
+    /// 0.14.67 접힌 눈꺼풀 줄 (형선님 12/27 '바로 위에 있는 접힌 꺼풀이 펴지면서 덮여지는 게 아니라 저 위에서 털이 내려와서'): 코카 —
+    /// 눈 가장자리에 접힌 살 줄을 몸 그물에 따로 두고(tools/eye_patch.py), 감으면 점마다 감은 자리(p1)까지 눈알 겉을 따라 돌림. 비어 있으면 옛 식(q)
+    let p1: [SIMD3<Float>]
     /// 점 번호 → lids 안 번호 (−1 = 눈꺼풀 아님)
     let of: [Int32]
 
@@ -389,23 +396,25 @@ struct LidSet: Sendable {
             return SIMD3<Float>(a[0].floatValue, a[1].floatValue, a[2].floatValue)
         }
         guard let e = a3("eye"), let es = a3("es"), let ii = l["i"] as? [NSNumber], let ss = l["s"] as? [NSNumber],
-              let qq = l["q"] as? [NSNumber], let mm = l["nm"] as? [NSNumber], let oo = l["n1"] as? [NSNumber] else { return nil }
+              let mm = l["nm"] as? [NSNumber], let oo = l["n1"] as? [NSNumber] else { return nil }
         let n = ii.count
-        guard n > 0, ss.count == n, qq.count == n * 4, mm.count == n * 3, oo.count == n * 3 else { return nil }
-        eye = e; self.es = es; R = f("R", 0.01); tilt = f("tilt", 0); kx = f("kx", 0.8); ky = f("ky", 0.8); yaw = f("yaw", 0); zshift = f("zshift", 0)
+        let qq = l["q"] as? [NSNumber] ?? [], pp = l["p1"] as? [NSNumber] ?? []
+        guard n > 0, ss.count == n, qq.count == n * 4 || pp.count == n * 3, mm.count == n * 3, oo.count == n * 3 else { return nil }
+        eye = e; self.es = es; R = f("R", 0.01); tilt = f("tilt", 0); kx = f("kx", 0.8); ky = f("ky", 0.8); yaw = f("yaw", 0); pitch = f("pitch", 0); zshift = f("zshift", 0)
         flat = f("flat", 0) > 0.5; gap = f("gap", 0.10); band = f("band", 1.4); domeR = f("domeR", 1.5); ov = f("ov", 0.14); rigid = max(0.05, f("rigid", 0.3))
         var of = [Int32](repeating: -1, count: nv)
-        var vid: [Int32] = [], side: [Float] = [], q: [SIMD4<Float>] = [], nm: [SIMD3<Float>] = [], n1: [SIMD3<Float>] = []
+        var vid: [Int32] = [], side: [Float] = [], q: [SIMD4<Float>] = [], p1: [SIMD3<Float>] = [], nm: [SIMD3<Float>] = [], n1: [SIMD3<Float>] = []
         for j in 0..<n {
             let v = ii[j].intValue
             guard v >= 0, v < nv else { return nil }
             of[v] = Int32(j)
             vid.append(Int32(v)); side.append(ss[j].floatValue < 0 ? -1 : 1)
-            q.append(SIMD4<Float>(qq[j * 4].floatValue, qq[j * 4 + 1].floatValue, qq[j * 4 + 2].floatValue, qq[j * 4 + 3].floatValue))
+            if pp.count == n * 3 { p1.append(SIMD3<Float>(pp[j * 3].floatValue, pp[j * 3 + 1].floatValue, pp[j * 3 + 2].floatValue)) }
+            else { q.append(SIMD4<Float>(qq[j * 4].floatValue, qq[j * 4 + 1].floatValue, qq[j * 4 + 2].floatValue, qq[j * 4 + 3].floatValue)) }
             nm.append(SIMD3<Float>(mm[j * 3].floatValue, mm[j * 3 + 1].floatValue, mm[j * 3 + 2].floatValue))
             n1.append(SIMD3<Float>(oo[j * 3].floatValue, oo[j * 3 + 1].floatValue, oo[j * 3 + 2].floatValue))
         }
-        self.of = of; self.vid = vid; self.side = side; self.q = q; self.nm = nm; self.n1 = n1
+        self.of = of; self.vid = vid; self.side = side; self.q = q; self.p1 = p1; self.nm = nm; self.n1 = n1
     }
 
     private static func ss(_ x: Float, _ a: Float, _ b: Float) -> Float {
@@ -419,8 +428,17 @@ struct LidSet: Sendable {
         return zmax * max(0, 1 - (nx * nx + ny * ny) / (domeR * domeR)).squareRoot()
     }
 
-    /// lids 안 j 번 점의 감은 정도 t 쉬는 자세 자리 (tools/eyelids.py lid_pos · _from_eye)
-    func pos(_ j: Int, _ t: Float) -> SIMD3<Float> {
+    /// lids 안 j 번 점의 감은 정도 t 쉬는 자세 자리 (tools/eyelids.py lid_pos · _from_eye, 접힌 줄은 lid_arc). p0 = 그 점의 뜬 눈 자리
+    func pos(_ j: Int, _ p0: SIMD3<Float>, _ t: Float) -> SIMD3<Float> {
+        if !p1.isEmpty {
+            let c = SIMD3<Float>(side[j] * eye.x, eye.y, eye.z)
+            let a = p0 - c, b = p1[j] - c
+            let la = max(1e-6, simd_length(a)), lb = max(1e-6, simd_length(b))
+            let ua = a / la, ub = b / lb
+            let th = acos(max(-1, min(1, simd_dot(ua, ub)))), st = sin(th)
+            let d: SIMD3<Float> = st > 1e-3 ? (ua * sin((1 - t) * th) + ub * sin(t * th)) / st : ua * (1 - t) + ub * t
+            return c + d * ((1 - t) * la + t * lb)
+        }
         let Q = q[j], nx = Q.x, ny = Q.y, nz = Q.z, ye = Q.w
         let wx = 1 - LidSet.ss(abs(nx), kx * 0.95, max(kx, 1) + 0.55)
         let yc = -0.15 * ky
@@ -440,10 +458,11 @@ struct LidSet: Sendable {
         let s = side[j]
         let c = SIMD3<Float>(s * eye.x, eye.y, eye.z - zshift)
         let L = SIMD3<Float>(nx * es.x * R, yt * es.y * R, zt * R)
-        // M = Ry(s·yaw) · Rz(s·tilt)
+        // M = Ry(s·yaw) · Rx(위로 pitch) · Rz(s·tilt)
         let a1 = s * yaw, a2 = s * tilt
         let rz = SIMD3<Float>(cos(a2) * L.x - sin(a2) * L.y, sin(a2) * L.x + cos(a2) * L.y, L.z)
-        let ry = SIMD3<Float>(cos(a1) * rz.x + sin(a1) * rz.z, rz.y, -sin(a1) * rz.x + cos(a1) * rz.z)
+        let rx = SIMD3<Float>(rz.x, cos(pitch) * rz.y + sin(pitch) * rz.z, -sin(pitch) * rz.y + cos(pitch) * rz.z)
+        let ry = SIMD3<Float>(cos(a1) * rx.x + sin(a1) * rx.z, rx.y, -sin(a1) * rx.x + cos(a1) * rx.z)
         return c + ry
     }
 
@@ -782,6 +801,9 @@ final class DogData: @unchecked Sendable {
         paint.eyeRGB = v3o("eyeRGB"); paint.eyeRGBYoung = v3o("eyeRGBYoung"); paint.noseRGB = v3o("noseRGB")
         paint.eyeShape = v3o("eyeShape")
         if let r = m["eyeTilt"] as? NSNumber { paint.eyeTilt = r.floatValue }
+        if let r = m["eyeYaw"] as? NSNumber { paint.eyeYaw = r.floatValue }
+        if let r = m["eyePitch"] as? NSNumber { paint.eyePitch = r.floatValue }
+        if let r = m["eyeGaze"] as? [NSNumber], r.count == 3 { paint.eyeGaze = SIMD3<Float>(r[0].floatValue, r[1].floatValue, r[2].floatValue) }
         if let r = m["furRough"] as? NSNumber { paint.furRough = r.floatValue }
         paint.tipTint = v3o("tipTint")
         var ex: [ExtraJoint] = []
