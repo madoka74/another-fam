@@ -861,11 +861,17 @@ final class FamSimTests: XCTestCase {
     func testTightGaps() async throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("scenes/tight-20261227.txt")
         let cases = ReplayCase.parse(try String(contentsOf: url, encoding: .utf8))
-        XCTAssertEqual(cases.count, 3)
-        let plan: [(name: String, at: SIMD2<Float>)] = [("은비", SIMD2<Float>(1.86, -2.78)), ("쿤스", SIMD2<Float>(0.12, -2.36)), ("쿤스", SIMD2<Float>(0.12, -2.2))]
-        var fails: [String] = []
-        for (ci, rc) in cases.enumerated() where ci < plan.count {
-            for k in 1...3 {
+        guard cases.count == 3 else { XCTFail("장면 셋이어야 함"); return }
+        let plan: [(scene: Int, name: String, at: SIMD2<Float>)] = [(0, "은비", SIMD2<Float>(1.86, -2.78)), (1, "쿤스", SIMD2<Float>(0.12, -2.36)), (2, "쿤스", SIMD2<Float>(0.12, -2.2)), (2, "도카", SIMD2<Float>(0.12, -2.2))]
+        var fails: [String] = [], got = [false: 0, true: 0], used = 0
+        Dog.simWhy = true
+        defer { Dog.tightOn = true; Dog.simWhy = false }
+        // 같은 씨앗으로 고치기 전(끔)과 뒤(켬)를 견줌
+        for on in [false, true] {
+        Dog.tightOn = on
+        for ci in plan.indices {
+            let rc = cases[plan[ci].scene]
+            for k in 1...2 {
                 Rng.seed(UInt64(k) &* 7919)
                 let s = PlaySession()
                 guard s.simBeginReplay(rc) else { XCTFail("팸 몸을 만들지 못함"); return }
@@ -885,16 +891,21 @@ final class FamSimTests: XCTestCase {
                 }
                 let ok = cat ? s.home.litterUses < 8 : s.home.padUses < 3
                 let sunk = (s.simLog ?? []).filter { $0.contains(plan[ci].name) && $0.contains("물건에 묻힘") }.count
-                print("SIMPOTTY 좁은 틈 \(plan[ci].name)#\(ci) 씨앗 \(k): \(ok ? "갔음" : "못 감") · 물건에 묻힘 \(sunk)")
+                if ok { got[on, default: 0] += 1 }
+                used += d.tightN
+                print("SIMPOTTY \(on ? "뒤" : "전") 좁은 틈 \(plan[ci].name)#\(ci) 씨앗 \(k): \(ok ? "갔음" : "못 감") · 좁은 틈 길 \(d.tightN)번, 그 길에서 걸침 \(Int(d.tightPen * 1000))mm · 물건에 묻힘 \(sunk)")
                 for l in (s.simLog ?? []) where l.hasPrefix("돌봄 \(plan[ci].name)") || (l.contains("물건에 묻힘") && l.contains(plan[ci].name)) { print("SIMPOTTY   " + l) }
-                if !ok || sunk > 0 {
+                if !ok || d.tightPen > 0.03 {
                     for l in trail { print("SIMPOTTY   자취 " + l) }
                     for l in (s.simScenes ?? []).prefix(60) where !l.contains("@replay") { print("SIMPOTTY   장면 " + l) }
                 }
-                if !ok { fails.append("\(plan[ci].name)#\(ci)/\(k)") }
+                if on && (!ok || d.tightPen > 0.03) { fails.append("\(plan[ci].name)#\(ci)/\(k)") }
                 s.simEnd()
             }
         }
+        }
+        print("SIMPOTTY 좁은 틈 견줌: 전 \(got[false]!) → 뒤 \(got[true]!) / \(plan.count * 2) · 좁은 틈 길 \(used)번")
+        XCTAssertGreaterThan(used, 0, "좁은 틈 길을 한 번도 안 썼으면 시험이 아님")
         XCTAssertTrue(fails.isEmpty, "좁은 틈을 못 지남: " + fails.joined(separator: ", "))
     }
 

@@ -27,6 +27,9 @@ final class Dog {
     private var pathGoal = SIMD2<Float>(9e9, 9e9)
     private var repathAt: Double = 0
     private var stuckN = 0
+    /// 시험에서만 끔 (고치기 전과 견주기) · 좁은 틈 길을 고른 번 수와 그 길을 걷는 동안 물건에 걸친 가장 깊은 값
+    static var tightOn = true
+    private(set) var tightN = 0, tightPen: Float = 0
     private var pathPad: Float?            // 0.14.66 지금 길이 좁은 틈 길이면 그 여유 (몸 폭에서 셈, 보통 여유면 nil)
     private var pathFailAt: Double = -9, pathFailFrom = SIMD2<Float>(0, 0), pathFailTo = SIMD2<Float>(0, 0)
     private var pathShort = false                    // 길이 목표에 못 미쳐 끝남 (목표 자리가 막힘)
@@ -871,7 +874,7 @@ final class Dog {
             var tight: Float?
             if found == nil && nav.ready && !nav.open && !failFresh {
                 let wide = nav.extra
-                for pad in Fit.tightPads(petBody) where found == nil {
+                for pad in Fit.tightPads(petBody) where found == nil && Dog.tightOn {
                     nav.extra = mine(s.navTight(pad))
                     for o in others where !(act == .social && mate === o) {
                         let r = min(0.17 * o.size + 0.12 * g, simd_distance(xz, o.xz) - 0.04)
@@ -899,7 +902,7 @@ final class Dog {
                 return stuckN > 2 ? -1 : 0
             }
             path = p; pathGoal = t; repathAt = s.now + 1.5; crumbTail = tail
-            if let pad = tight { navX.extra = mine(s.navTight(pad)); if pathPad == nil { dbg("길: 좁은 틈으로") } }
+            if let pad = tight { navX.extra = mine(s.navTight(pad)); if pathPad == nil { tightN += 1; dbg("길: 좁은 틈으로") } }
             pathPad = tight
             pathOut = out
             pathShort = !out && (p.last.map { simd_distance($0, t) } ?? 0) > reach + 0.05
@@ -1024,6 +1027,7 @@ final class Dog {
         } else if (nav.open || nav.walkable(np.x, np.y) || escapes(np) || (retracing && !inSavedFurniture(np))) && !intoFixed(np, goal: t) {
             pos.x = np.x; pos.z = np.y
             stuckN = 0
+            if pathPad != nil, Dog.simWhy { tightPen = max(tightPen, solidScan(at: xz, yaw: yaw, goal: t).pen) }
         } else if step > 0, !intoPack(np), let q = slideAlongSolid(dir, step, goal: t) {
             slideFace(q - xz, dt, omega)
             pos.x = q.x; pos.z = q.y
