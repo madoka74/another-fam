@@ -7822,6 +7822,16 @@ extension Dog {
         return similar && Bool.random(using: &Rng.g) ? .wrestle : .chase
     }
 
+    /// 0.14.64 어울릴 자리가 있나: 처음부터 머리가 안 닿을 만큼 떨어져 있고(두 몸 앞 길이의 합), 다가가 설 자리가 물건·벽에 안 닿을 때만.
+    /// 이미 코앞에 붙어 있거나 물건 사이에 끼어 있으면 서로 보며 도는 것만으로 겹치거나 물건으로 밀림 (12/21-08 씨앗 4: 27cm 앞 물그릇 곁)
+    func socialRoom(with o: Dog, _ k: Social) -> Bool {
+        guard simd_distance(xz, o.xz) > 0.25 * (size + o.size) + 0.02 else { return false }
+        guard k != .chase else { return true }
+        let q = spotNear(o, k == .sniff || k == .ignore ? 0 : 1), v = o.xz - q
+        let nav = s.room.nav
+        return (!nav.ready || nav.open || nav.walkable(q.x, q.y)) && solidScan(at: q, yaw: atan2(v.x, v.y)).pen < 0.005
+    }
+
     func startSocial(with o: Dog, _ k: Social, lead: Bool) {
         begin(.social)
         mate = o
