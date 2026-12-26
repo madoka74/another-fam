@@ -1372,8 +1372,12 @@ final class PlaySession {
     }
 
     /// 볼일 봐도 되는 가장 가까운 바닥 (0.14.1): c 에서 8cm 씩 넓혀 가며, 쉬는 곳·먹는 곳 둘레 밖이고 걸을 수 있는 자리
-    func pottySpot(near c: SIMD2<Float>, margin: Float, maxR: Float = 1.5) -> SIMD2<Float>? {
-        func ok(_ q: SIMD2<Float>) -> Bool { pottyOK(q, margin: margin) && (room.nav.open || room.nav.walkable(q.x, q.y)) }
+    /// area: 이 칸들 안에서만 (0.14.66 — 걸어서 닿을 수 있는 칸)
+    func pottySpot(near c: SIMD2<Float>, margin: Float, maxR: Float = 1.5, area: Set<Int>? = nil) -> SIMD2<Float>? {
+        func ok(_ q: SIMD2<Float>) -> Bool {
+            if let area { guard let k = room.nav.index(q.x, q.y), area.contains(k) else { return false } }
+            return pottyOK(q, margin: margin) && (room.nav.open || room.nav.walkable(q.x, q.y))
+        }
         if ok(c) { return c }
         var r: Float = 0.08
         while r <= maxR {
@@ -1386,6 +1390,14 @@ final class PlaySession {
             r += 0.08
         }
         return nil
+    }
+
+    /// 0.14.66 좁은 틈용 비켜 갈 원: 물건 여유를 모든 팸 같은 14cm 대신 그 팸 몸 폭에 맞춤 (Dog.travelCore 가 보통 여유로 길이 없을 때만 씀)
+    @ObservationIgnored private var navItems: [Placed] = []
+    @ObservationIgnored private var navOther: [(c: SIMD2<Float>, r: Float)] = []
+    func navTight(_ b: PetBody) -> [(c: SIMD2<Float>, r: Float)] {
+        let pad = Fit.tightPad(b)
+        return navOther + navItems.flatMap { Fit.navCircles($0, pad: pad) }
     }
 
     private func note(_ s: String) {
@@ -2483,15 +2495,18 @@ final class PlaySession {
         }
         // 그릇·계단은 길찾기에서 비켜 감
         var ex: [(c: SIMD2<Float>, r: Float)] = []
+        var dirt: [(c: SIMD2<Float>, r: Float)] = []
+        navItems = []
         for p in props where p.heldBy == nil {
             // 길찾기에선 그릇 둘레 + 강아지 몸 반폭만큼 비켜 감 (0.10.3: 0.09 라 몸이 그릇을 걸치고 지나갔음 — 몸은 Dog.clearBody 가 마저 밀어냄)
-            if p.id == "poop" { ex.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.07)); continue }
+            if p.id == "poop" { dirt.append((SIMD2<Float>(p.pos.x, p.pos.z), 0.07)); continue }
             guard p.kind != .toy && p.kind != .tool && !p.inMouth, !["bed", "litterbox"].contains(p.base), let pl = p.placed else { continue }
             // 0.13.90: 모든 바닥 물건은 정의서 조각을 몸 반폭 + 걸음 여유만큼 넓힌 원들로 (Fit.navCircles — 자동 검사가 이 원 밖을 걷는 몸이
             // 물건에 묻히지 않는지 봄). 입구가 있는 물건(하우스·터널)은 바깥 둘레 전체 — 드나들기는 입구 길로만.
             // 0.13.96: 그릇·물그릇도 다른 물건과 같은 여유 — 전엔 '머리가 위로 넘어간다'며 3cm 만 둬, 길이 그릇 바로 곁(몸 반폭보다 가까이)을
             // 지나 몸이 그릇을 걸치고 지나갔음. 먹으러 갈 땐 travel 이 목표가 든 원을 목표까지 줄여 그릇 앞에 섬
-            ex.append(contentsOf: Fit.navCircles(pl, pad: 0.14))
+            ex.append(contentsOf: Fit.navCircles(pl, pad: Fit.navPad))
+            navItems.append(pl)
         }
         // 내 몸 (0.12.8 다시 씀): 스캔 그물에 사람은 안 잡히므로 몸 캡슐(updateBody)을 길찾기에서 비켜 갈 원으로 (뿌리 자리 + 5cm)
         var bodyCircles: [(c: SIMD2<Float>, r: Float)] = []
@@ -2533,7 +2548,8 @@ final class PlaySession {
             }
         }
         // 가상 산책 안쪽 블랭키씨·그 팸 몸은 비켜 감 (0.13.6)
-        room.nav.extra = ex + (walkWorld?.blankyBodies ?? [])
+        room.nav.extra = ex + dirt + (walkWorld?.blankyBodies ?? [])
+        navOther = dirt + (walkWorld?.blankyBodies ?? [])
         // 가림 그물: 강아지를 안고 있을 때만 끔 (안은 강아지는 늘 내 앞이라 가릴 것이 없고, 내 몸 스캔 면에 잘리지 않게).
         // 0.10.3 까지는 강아지가 75cm 안이거나 만지기만 해도 방 전체의 가림을 꺼서, 소파에 앉아 곁에 강아지가 있으면
         // 소파·가구 뒤의 그릇·패드·강아지까지 모두 가구를 뚫고 보였음. 속의 눈·혀가 보이던 진짜 원인(눈앞 잘림)은 0.10.1 에서 고침
