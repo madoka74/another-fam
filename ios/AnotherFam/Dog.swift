@@ -2178,17 +2178,6 @@ final class Dog {
     /// 0.14.11 (22): 못 닿는다고 본 때도 같이 둠 — 그 뒤 다시 던져진 장난감은 잊음 (canReach)
     private var unreachSince: [String: Double] = [:]
     private func markUnreachable(_ p: Prop, until: Double) { unreachable[p.uid] = until; unreachSince[p.uid] = s.now }
-    /// 0.14.68 걸어갈 길이 없던 물건(장난감·장난감 바구니): 그 물건도 나도 그 자리 그대로면 2분 동안 고르지 않음 — 물건이 10cm 넘게 옮겨지거나 내가
-    /// 1m 넘게 옮겨 가면(적어도 20초 뒤) 다시 고를 수 있음. 전엔 바구니까지 길이 없어도 바구니에는 아무 표시가 없어, 그 안의 장난감을 하나씩
-    /// 다시 골라 돌아섰다 그만두기를 되풀이했음 (기록 'idle 0→toy 0 8번/60초': 삑삑이·로프·씹는 뼈·간식 공이 모두 한 바구니 안). 종·나이 구분 없음
-    private var noWay: [String: (item: SIMD3<Float>, me: SIMD2<Float>, at: Double)] = [:]
-    private func markNoWay(_ p: Prop) { noWay[p.uid] = (p.pos, xz, s.now) }
-    private func wayBlocked(_ p: Prop) -> Bool {
-        guard let n = noWay[p.uid] else { return false }
-        if s.now - n.at < 120, simd_distance(n.item, p.pos) < 0.10, p.thrownAt <= n.at, s.now - n.at < 20 || simd_distance(n.me, xz) < 1 { return true }
-        noWay[p.uid] = nil
-        return false
-    }
     /// 놀 수 있는 장난감: 닿지 못했던 것·내 몸 안(앉은 다리 위 등)에 있는 것은 뺌
     private func canReach(_ p: Prop) -> Bool {
         if let u = unreachable[p.uid], u > s.now {
@@ -2200,9 +2189,6 @@ final class Dog {
             if s.now < n.until && simd_distance(n.at, p.pos) < 0.05 && p.thrownAt <= n.until - 900 { return false }
             noReach[p.uid] = nil
         }
-        if wayBlocked(p) { return false }
-        if p.kind == .toy, let bx = s.props.first(where: { $0.base == "toybox" && $0.heldBy == nil && inBox(p, $0) }),
-           wayBlocked(bx), p.thrownAt <= (noWay[bx.uid]?.at ?? 0) { return false }
         return s.userDepth(SIMD2<Float>(p.pos.x, p.pos.z), 0.02) <= 0
     }
     private var carryFrom = SIMD3<Float>(0, 0, 0), carryBlend: Float = 1
@@ -5236,7 +5222,6 @@ final class Dog {
                 // 0.14.31 (형선님 12/20 8번, 기록 'idle 0→toy 0 8번/60초'): 길을 못 찾아(-1) 그만둔 장난감도 20초 동안 다시 고르지 않음 —
                 // 전엔 길 실패만 표시하지 않아 같은 장난감을 곧장 다시 골라 다가가다 그만두기를 되풀이했음('가서 쳐다보다 딴 데로')
                 markUnreachable(t, until: s.now + 20)
-                if r == -1 { markNoWay(t) }
                 s.simLog?.append(String(format: "%@ 장난감 그만둠: 걷기 %ld %@ · 닿음 %@", pet.name, r, travWhy, canReach(t) ? "예" : "아니오"))
                 begin(.idle, for: 2); return
             }
@@ -8425,7 +8410,7 @@ extension Dog {
             add(young ? 0.14 : (senior ? 0.02 : 0.06), "tunnel", t.pos) { self.target = t; self.begin(.scratch) }
         }
         // 장난감 바구니: 심심한데 둘레에 갖고 놀 게 없으면 하나 골라 물고 나옴
-        if let bx = s.props.first(where: { $0.base == "toybox" && free($0) && !wayBlocked($0) }), p.fun < 0.65, p.energy > 0.25, s.now > boxAskCool,
+        if let bx = s.props.first(where: { $0.base == "toybox" && free($0) }), p.fun < 0.65, p.energy > 0.25, s.now > boxAskCool,
            !s.props.contains(where: { $0.kind == .toy && $0.heldBy == nil && !$0.inMouth && !inBox($0, bx) && simd_distance($0.pos, pos) < 3 }),
            s.props.contains(where: { $0.kind == .toy && inBox($0, bx) && Catalog.forKind($0.item, kind) }) {
             add(0.3, "toybox", bx.pos) { self.target = bx; self.begin(.scratch) }
@@ -9172,7 +9157,7 @@ extension Dog {
             choose()
             if boxToy == nil {
                 // 닿는 장난감이 없음 — 그래도 바구니 곁까지 가서 들여다보고 건드려 봄 (바로 조르지 않음)
-                guard let st = approachSpot(bx, dist: { d in Fit.standOff(self.petBody, pl, d) }) else { markNoWay(bx); begin(.idle, for: 1); return }
+                guard let st = approachSpot(bx, dist: { d in Fit.standOff(self.petBody, pl, d) }) else { begin(.idle, for: 1); return }
                 boxAt = st; boxYaw = atan2(c.x - st.x, c.y - st.y)
                 phase = 1
             } else { phase = 2 }
@@ -9180,7 +9165,7 @@ extension Dog {
         case 1, 2:
             // 1: 못 꺼낼 바구니 곁으로 · 2: 꺼낼 자리로
             let r = travel(dt, to: boxAt, reach: phase == 2 ? 0.02 : 0.05, fast: 0)
-            if r == -1 { if phase == 2, let t = boxToy { boxMiss.insert(t.uid); phase = 0; actT = 0.1 } else { markNoWay(bx); begin(.idle, for: 1) }; return }
+            if r == -1 { if phase == 2, let t = boxToy { boxMiss.insert(t.uid); phase = 0; actT = 0.1 } else { begin(.idle, for: 1) }; return }
             if r == 0 { return }
             if phase == 1 {
                 if !face(SIMD3<Float>(c.x, pos.y, c.y), dt, rate: 4) { return }
@@ -10037,7 +10022,7 @@ extension Dog {
             dir = simd_length(dir) > 1e-3 ? simd_normalize(dir) : SIMD2<Float>(fwd.x, fwd.z)
             let stand = tp - dir * (pawReach + tr * 0.5)
             let r = travel(dt, to: moving ? tp : stand, reach: moving ? 0.25 + 0.1 * g : 0.03, fast: moving ? 2 : 0)
-            if r == -1 || !canReach(t) { if r == -1 { markNoReach(t); markNoWay(t) }; stalking = false; begin(.idle, for: 2); return }
+            if r == -1 || !canReach(t) { if r == -1 { markNoReach(t) }; stalking = false; begin(.idle, for: 2); return }
             if r == 1 && !moving {
                 if simd_distance(xz, stand) > 0.012, shuffle(dt, to: stand) == 0 { return }
                 stalking = false
