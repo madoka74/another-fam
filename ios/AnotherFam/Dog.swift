@@ -1599,9 +1599,35 @@ final class Dog {
         for (k, r) in [(Float(1), 0.12 * g), (-1, 0.13 * g)] { test(xz + (f0 - f1) * (k * r)) }
         if bestRoom < min(0, was), let o = near.min(by: { gap(to: $0) < gap(to: $1) }) {
             let d = best - o.xz
-            if simd_length(d) > 1e-4 { test(best + simd_normalize(d) * min(-bestRoom + 0.002, 0.35 * dt)) }
+            // 비키는 쪽 8cm 앞에 물건이 있으면 그리로는 비키지 않음 — 그릇과 상대 사이에 끼어 제자리에서 5초 발을 굴렀음 (422 견줌, 12/20-09 타샤)
+            if simd_length(d) > 1e-4, ok(best + simd_normalize(d) * 0.08 * g) { test(best + simd_normalize(d) * min(-bestRoom + 0.002, 0.35 * dt)) }
         }
         pos.x = best.x; pos.z = best.y
+    }
+    private var wedgeSince: Double = 0, wedgeAt = SIMD2<Float>(0, 0)
+    /// 0.14.63 다른 팸과 1cm 넘게 겹친 채 못 벗어남: 밀어 떼기(clearBody)가 물건·벽에 막히거나 양쪽에서 밀려 제자리면(0.6초 동안 2cm 도 못 옮김)
+    /// 하던 어울리기를 접고 가까운 빈자리(물건·다른 팸·사람에 닿지 않는 곳)로 걸어 나감. 자리가 없으면 그대로 두고 1초 뒤 다시 봄. 모든 종 같은 식
+    private func leaveWedge() {
+        guard onPerch == nil, !baby, hopMove == nil, anim.posture == standName, !anim.busy, s.walkWorld?.hidesReal != true,
+              [Act.idle, .watch, .social, .greet].contains(act), !(act == .social && (social == .wrestle || social == .chase)) else { wedgeSince = 0; return }
+        let near = others.filter { ($0.act != .held || heldInMyWay($0)) && $0.act != .fall && abs($0.pos.y - pos.y) < 0.12 && simd_distance($0.xz, xz) < 0.4 * (size + $0.size) }
+        guard near.contains(where: { gap(to: $0) < -0.01 }) else { wedgeSince = 0; return }
+        if wedgeSince == 0 || simd_distance(xz, wedgeAt) > 0.02 { wedgeSince = s.now; wedgeAt = xz; return }
+        guard s.now - wedgeSince > 0.6 else { return }
+        wedgeSince = s.now + 0.4
+        let nav = s.room.nav
+        for d in Swift.stride(from: Float(0.08), through: 0.64, by: 0.08) {
+            for k in 0..<12 {
+                let a = yaw + Float(k) * .pi / 6, dir = SIMD2<Float>(sin(a), cos(a)), q = xz + dir * d * max(0.6, g)
+                guard nav.open || nav.walkable(q.x, q.y), roomStandOK(q), !intoUser(q), solidScan(at: q, yaw: a).pen < 0.004,
+                      !near.contains(where: { gap(to: $0, at: q, yaw: a) < 0.01 }) else { continue }
+                dbg("다른 팸과 겹친 채 끼임 — 빈자리로 나감")
+                s.simLog?.append(String(format: "%@ 끼임에서 나감 %.0fcm · %@", pet.name, simd_distance(q, xz) * 100, String(describing: act)))
+                if act == .social { endSocial(rest: 6) }
+                begin(.wander); lieGoal = q
+                return
+            }
+        }
     }
     private var jamSince: Double = 0, jamLast: Double = -9
     /// 몸 막기가 0.6초 넘게 줄곧 되돌리는 중 (끼어 있음)
@@ -2870,6 +2896,7 @@ final class Dog {
         }
         var mk = xz
         clearBody()
+        leaveWedge()
         noteMove("clearBody", from: mk); mk = xz
         kickToys()
         unstack(dt)
