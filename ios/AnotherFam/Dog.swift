@@ -2210,6 +2210,7 @@ final class Dog {
     private var reachKey = SIMD2<Float>(9e9, 9e9), reachN = 0, reachGoal = SIMD2<Float>(0, 0), reachMoving = false, reachSettle: Double = 0
     private var reachLowAt: Double = 0, lowering = false      // 0.14.56 몸을 낮추는 중 (다 낮춘 뒤 입 자리를 잼)
     private var reachYaw: Float?
+    private var reachTurn = false, reachTurned = false         // 0.14.64 크게 어긋난 만큼 제자리 돌기 걸음으로 도는 중 · 이 점에 한 번 돌았음
     /// 0.14.11 (20): 숙인 고개(sniff_ground)가 흔들리는 동안 잰 입 자리를 모아 평균 (한 화면만 재면 2~10cm 씩 달라 맞추기가 헛돌았음)
     private var reachAcc = SIMD2<Float>(0, 0), reachAccN = 0
     /// 시뮬레이션 기록용: 마지막으로 잰 입 어긋남(m)·입 방향과 점 방향 차(rad)·고른 맞춤(돌기 r · 앞뒤 f · 그대로 e · 걸음 결과 -1/1)
@@ -2219,10 +2220,18 @@ final class Dog {
     /// 0.14.11 먹을 것 높이 — 이번 화면에 입을 이 높이까지 숙임 (mouthOn 이 둠, tick 이 쓰고 지움)
     private var eatDipY: Float?
     private func reachMouth(_ t: SIMD2<Float>, y: Float? = nil, tol: Float, dt: Float) -> Reach {
-        if simd_distance(reachKey, t) > 0.008 { reachKey = t; reachN = 0; reachMoving = false; reachSettle = 0; reachYaw = nil; reachAccN = 0; reachLowAt = s.now; if Dog.simWhy { reachHist = [] } }
+        if simd_distance(reachKey, t) > 0.008 { reachKey = t; reachN = 0; reachMoving = false; reachSettle = 0; reachYaw = nil; reachAccN = 0; reachLowAt = s.now; reachTurn = false; reachTurned = false; if Dog.simWhy { reachHist = [] } }
         // 0.14.11 (20): 맞추는 동안에도 먹을 때와 같은 높이(y)로 고개를 숙임 — 전엔 맞출 땐 냄새 맡는 고개(입이 바닥 위 8~25cm, 몸 앞 24~34cm)로
         // 재고, 먹을 땐(mouthOn) 간식 높이까지 숙여, 숙이면 입이 몸 쪽으로 몇 cm 들어와 '맞췄는데 안 닿음'·'입이 너무 앞 → 뒷걸음'이 되풀이됐음
         if let y { eatDipY = y }
+        if reachTurn {
+            turning = true                         // face 가 '이만하면 됐다'며 시작을 안 하지 않게 (가까운 점은 60° 어긋나도 다 본 것으로 침)
+            if !face(SIMD3<Float>(t.x, pos.y, t.y), dt, rate: 4) { return .going }
+            reachTurn = false; turning = false
+            anim.hold("sniff_ground")
+            reachSettle = s.now + 0.5; reachAccN = 0; reachLowAt = s.now
+            return .going
+        }
         // 0.14.11: 입이 옆으로 어긋난 만큼 몸을 제자리에서 조금 돌림 (고개 숙인 채, 디딘 발은 발 고정이 옮겨 디딤)
         if let ry = reachYaw {
             let dy = Q.adiff(ry, yaw)
@@ -2277,7 +2286,15 @@ final class Dog {
             let dA = Q.adiff(atan2(v.x, v.y), atan2(m.x, m.y))
             reachLog += String(format: " 각 %.2f 입 %.2f 점 %.2f", dA, ml, vl)
             if y != nil && ml > 0.08 && ml < 0.7 { downReach = ml }     // 0.14.11 (23): 숙인 입 거리를 재어 둠 (다음 설 자리에 씀)
-            if abs(dA) * ml > tol * 0.6 && abs(dA) < 0.8 {
+            // 0.14.64: 46°(0.8) 넘게 옆이면 제자리 돌기 걸음으로 먼저 돎. 전엔 그때 '앞뒤'로만 옮겨, 점이 입과 비슷한 거리에 비스듬히 있으면
+            // 옮길 거리가 0 이라 다섯 번 내내 제자리 → '막힘' (가까운 점은 face 가 60°까지 다 본 것으로 쳐 그대로 남음. 기록: 각 0.96 입 9cm 점 8cm
+            // '앞뒤' → 어긋남 6~8cm 그대로 — 넉 달 샴이 매트 간식을 두고 간 까닭. 모든 종·나이 같은 셈)
+            if abs(dA) >= 0.8 && !reachTurned {
+                reachTurned = true; reachTurn = true; turnStartAt = s.now
+                reachLog += " 크게 돌기"
+                return .going
+            }
+            if abs(dA) * ml > tol * 0.6 {
                 reachYaw = yaw + dA
                 reachLog += " 돌기"
                 return .going
