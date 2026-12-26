@@ -608,11 +608,11 @@ struct PetState: Codable, Equatable {
                 // 전엔 안 켠 동안 흐르는 물그릇은 전혀 줄지 않았고, 보관함에 넣어 둔 물그릇에서도 마셨음
                 let ft = placed.contains("fountain") && fountain > 0.05
                 if ft, water < (sleeping ? 0.3 : (kd == .cat ? 0.62 : 0.55)) {
-                    let take = Feed.sip(water: water, left: fountain)
-                    water = PetState.clamp(water + 0.6 * take / 0.34); fountain = max(0, fountain - take)
+                    let d = Feed.sip(water: water, left: fountain, fountain: true)          // 0.14.61: 흐르는 물그릇 한 통 = 물그릇 두 통
+                    water = PetState.clamp(water + d.gain); fountain = max(0, fountain - d.take)
                 } else if water < (sleeping ? 0.3 : 0.5), placed.contains("bowl_water"), waterBowl > 0.05 {
-                    let take = Feed.sip(water: water, left: waterBowl)
-                    water = PetState.clamp(water + 0.6 * take / 0.34); waterBowl = max(0, waterBowl - take)
+                    let d = Feed.sip(water: water, left: waterBowl, fountain: false)
+                    water = PetState.clamp(water + d.gain); waterBowl = max(0, waterBowl - d.take)
                 }
             }
             // 0.14.27 (형선님 6번 '새벽에 모래를 갈았는데 오후에 8번 다 참 — 고양이는 한 마리'): 갓난·눈 뜨는 시기(생후 3주 전) 팸도

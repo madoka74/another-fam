@@ -4721,13 +4721,13 @@ final class Dog {
                 p.foodBowl = b.fill
                 p.food = min(1, p.food + stage.meal * take)
             } else {
-                let take = min(b.fill, rate * 0.34)
-                b.fill -= take
+                let d = Feed.drink(rate, left: b.fill, fountain: b.base == "fountain")          // 0.14.61: 흐르는 물그릇 한 통 = 물그릇 두 통
+                b.fill -= d.take
                 if b.base != "fountain" {
                     if let o = s.ownerPet(b), o.id != pid, let i = s.idx(o.id) { s.fam.pets[i].waterBowl = b.fill }       // 다른 팸 물그릇이면 그 팸 것이 줄어듦
                     else { p.waterBowl = b.fill }
                 }
-                p.water = min(1, p.water + rate * 0.6)
+                p.water = min(1, p.water + d.gain)
             }
             let done = b.fill <= 0.01 || (eat ? p.food >= 0.99 : p.water >= 0.99)
             if done {

@@ -12,7 +12,17 @@ enum Feed {
     static func arrived(_ d: Float, reach: Float, short: Bool) -> Bool {
         d <= reach + 0.12 || (short && d < (reach <= 0.08 ? reach + 0.25 : 1.4))
     }
-    /// 앱을 안 켠 동안 한 번에 마시는 양 (그릇 기준): 물 게이지 0.6 이 그릇의 0.34. 목마른 만큼만, 남은 만큼만.
+    /// 흐르는 물그릇 한 통 = 물그릇 몇 통 (0.14.61, 형선님 12/26 '분수는 물그릇 2배 정도면 될거 같아')
+    static let fountainBowls: Float = 2
+    /// 물 마시기 — 켠 동안·안 켠 동안·아이폰이 모두 이 셈 하나를 씀. part: 한 번 실컷(물 게이지 0.6) 마시는 것의 몇 분의 몇.
+    /// 게이지 0.6 이 물그릇의 0.34, 흐르는 물그릇에서는 통이 큰 만큼 덜 줄어듦. 남은 물이 모자라면 줄어든 만큼만 참.
+    /// - Returns: take 그 그릇에서 줄어드는 양(그 그릇 가득 = 1), gain 물 게이지가 차는 양
+    static func drink(_ part: Float, left: Float, fountain: Bool) -> (take: Float, gain: Float) {
+        let full: Float = 0.34 / (fountain ? fountainBowls : 1)
+        let take = min(max(0, left), full * min(1, max(0, part)))
+        return (take, 0.6 * take / full)
+    }
+    /// 앱을 안 켠 동안 한 번에: 목마른 만큼만, 남은 만큼만.
     /// 전엔 얼마나 목마르든 0.34 를 비워, 물 60% 인 고양이도 마신 것보다 많이 줄였음
-    static func sip(water: Float, left: Float) -> Float { min(left, 0.34 * min(1, max(0, (1 - water) / 0.6))) }
+    static func sip(water: Float, left: Float, fountain: Bool) -> (take: Float, gain: Float) { drink((1 - water) / 0.6, left: left, fountain: fountain) }
 }
