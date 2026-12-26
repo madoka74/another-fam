@@ -2242,6 +2242,8 @@ final class Dog {
     private var reachKey = SIMD2<Float>(9e9, 9e9), reachN = 0, reachGoal = SIMD2<Float>(0, 0), reachMoving = false, reachSettle: Double = 0
     private var reachLowAt: Double = 0, lowering = false      // 0.14.56 몸을 낮추는 중 (다 낮춘 뒤 입 자리를 잼)
     private var reachYaw: Float?
+    /// 0.14.64 매트 돌기를 켜는 곳 하나. 앱 안 매트 시험이 통과할 때까지 끔 (끄면 423 과 같은 셈)
+    private static let reachBigTurn = false
     private var reachTurn = false, reachTurned = false         // 0.14.64 크게 어긋난 만큼 제자리 돌기 걸음으로 도는 중 · 이 점에 한 번 돌았음
     /// 0.14.11 (20): 숙인 고개(sniff_ground)가 흔들리는 동안 잰 입 자리를 모아 평균 (한 화면만 재면 2~10cm 씩 달라 맞추기가 헛돌았음)
     private var reachAcc = SIMD2<Float>(0, 0), reachAccN = 0
@@ -2321,12 +2323,12 @@ final class Dog {
             // 0.14.64: 46°(0.8) 넘게 옆이면 제자리 돌기 걸음으로 먼저 돎. 전엔 그때 '앞뒤'로만 옮겨, 점이 입과 비슷한 거리에 비스듬히 있으면
             // 옮길 거리가 0 이라 다섯 번 내내 제자리 → '막힘' (가까운 점은 face 가 60°까지 다 본 것으로 쳐 그대로 남음. 기록: 각 0.96 입 9cm 점 8cm
             // '앞뒤' → 어긋남 6~8cm 그대로 — 넉 달 샴이 매트 간식을 두고 간 까닭. 모든 종·나이 같은 셈)
-            if abs(dA) >= 0.8 && !reachTurned {
+            if Dog.reachBigTurn && abs(dA) >= 0.8 && !reachTurned {
                 reachTurned = true; reachTurn = true; turnStartAt = s.now
                 reachLog += " 크게 돌기"
                 return .going
             }
-            if abs(dA) * ml > tol * 0.6 {
+            if abs(dA) * ml > tol * 0.6 && (Dog.reachBigTurn || abs(dA) < 0.8) {
                 reachYaw = yaw + dA
                 reachLog += " 돌기"
                 return .going
