@@ -27,7 +27,7 @@ final class Dog {
     private var pathGoal = SIMD2<Float>(9e9, 9e9)
     private var repathAt: Double = 0
     private var stuckN = 0
-    private var pathTight = false          // 0.14.66 지금 길이 몸 폭 여유로 찾은 좁은 틈 길
+    private var pathPad: Float?            // 0.14.66 지금 길이 좁은 틈 길이면 그 여유 (몸 폭에서 셈, 보통 여유면 nil)
     private var pathFailAt: Double = -9, pathFailFrom = SIMD2<Float>(0, 0), pathFailTo = SIMD2<Float>(0, 0)
     private var pathShort = false                    // 길이 목표에 못 미쳐 끝남 (목표 자리가 막힘)
     private var pathOut = false                      // 0.14.48: 막힌 칸에서 빠져나오기만 하는 길 (목표로 가는 길이 아님)
@@ -586,7 +586,9 @@ final class Dog {
         // 0.13.88: 들어가는 걸음만 막음 — 이미 몸이 걸쳐 있으면(돌다가 걸침·물건을 몸 위에 놓음) 막지 않고 clearBody 가 밀어냄.
         // 전엔 걸친 채로 '더 깊이 들어가는' 걸음을 다 막아, 터널 벽에 걸친 타샤가 어느 쪽으로도 못 나가고 갇혀 꼼지락거렸음
         let a = solidScan(at: xz, yaw: yaw, goal: goal).pen
-        if a > 0.003 { return false }
+        // 0.14.66: 좁은 틈 길에선 걸친 채로 더 깊이 들어가는 걸음은 안 디딤 (나오는 걸음은 됨) — 틈에선 몸을 돌리다 살짝 걸치기 쉬운데, 그때부터
+        // 막지 않으면 물건을 그대로 뚫고 지나감 (앱 안 시험: 쿤스 21~26cm)
+        if a > 0.003 { return pathPad != nil && solidScan(at: np, yaw: yaw, goal: goal).pen > a + 0.001 }
         return solidScan(at: np, yaw: yaw, goal: goal).pen > 0.003
     }
     /// 물건 모양에 막힌 걸음을 그 면을 따라 미끄러지는 걸음으로 (0.13.88) — 막히면 멈춰 0.35초 쉬고 다시 찾기를 되풀이해(세 번 움찔)
@@ -774,7 +776,7 @@ final class Dog {
         let navX = s.room.nav
         let exSaved = navX.extra
         let me = xz
-        // 0.14.66: 좁은 틈 길을 걷는 동안(pathTight)은 걸음마다 보는 여유도 그 길과 같은 몸 폭 여유로
+        // 0.14.66: 좁은 틈 길을 걷는 동안(pathPad)은 걸음마다 보는 여유도 그 길과 같은 몸 폭 여유로
         func mine(_ list: [(c: SIMD2<Float>, r: Float)]) -> [(c: SIMD2<Float>, r: Float)] {
             let tg = outsidePack(outsideUser(t0))
             return list.map { (e: (c: SIMD2<Float>, r: Float)) -> (c: SIMD2<Float>, r: Float) in
@@ -785,8 +787,8 @@ final class Dog {
                 return (c: e.c, r: r)
             }
         }
-        if pathTight && path.isEmpty { pathTight = false }
-        navX.extra = (pathTight ? s.navTight(petBody) : exSaved).map { (e: (c: SIMD2<Float>, r: Float)) -> (c: SIMD2<Float>, r: Float) in
+        if path.isEmpty { pathPad = nil }
+        navX.extra = (pathPad.map { s.navTight($0) } ?? exSaved).map { (e: (c: SIMD2<Float>, r: Float)) -> (c: SIMD2<Float>, r: Float) in
             let d = simd_distance(me, e.c)
             return d < e.r ? (c: e.c, r: max(0, d - 0.04)) : e
         }
@@ -844,7 +846,7 @@ final class Dog {
         if s.now - bestAt > 4 { bestAt = s.now; bestD = d; stopMoving(); stuckN = 0; return -1 }
         if !retracing && (path.isEmpty || simd_distance(pathGoal, t) > 0.2 || s.now > repathAt) {
             // 다른 팸 몸은 길찾기에서 비켜 감 (지금 붙어 있는 팸은 빼고 — 시작 자리가 막혀 길을 못 찾지 않게)
-            if pathTight { nav.extra = mine(exSaved) }          // 다시 찾을 땐 보통 여유부터
+            if pathPad != nil { nav.extra = mine(exSaved) }          // 다시 찾을 땐 보통 여유부터
             let saved = nav.extra
             // 0.13.71: 이미 그 팸 둘레 안에 들어와 있으면 둘레를 지금 거리만큼 줄여서라도 넣음 — 전엔 아예 빼서, 바로 곁의 팸을
             // 가로지르는 길이 나왔고 한 걸음 만에 그 팸 몸에 막혀 기다렸다 같은 길을 또 찾기를 되풀이했음(잠자리 곁에서 한참 못 감)
@@ -863,20 +865,22 @@ final class Dog {
             let failFresh = s.now - pathFailAt < 0.6 && simd_distance(pathFailFrom, xz) < 0.05 && simd_distance(pathFailTo, t) < 0.2
             var found = nav.ready && !failFresh ? nav.path(from: xz, to: t) : nil
             var tail = Int.max, out = false
-            // 0.14.66: 모든 물건 둘레 14cm(가장 큰 몸 기준)로 길이 없으면, 제 몸 폭 + 2cm 로 한 번 더 — 실제로 지나갈 수 있는 틈은 지나감.
+            // 0.14.66: 모든 물건 둘레 14cm(가장 큰 몸 기준)로 길이 없으면, 제 몸 폭 + 5 · 3.5 · 2cm 로 차례로 더 — 실제로 지나갈 수 있는 틈은 지나감.
             // 전엔 밥그릇 줄·캣휠·담요 사이에 있는 팸이 '길없음'만 되풀이하며 패드·화장실·장난감에 못 가고 그 자리 바닥에 봤음 (12/25·27 로그 장면으로 확인).
             // 몸이 물건에 들어가는지는 걸음마다 실제 모양으로 봄 (intoFixed)
-            var tight = false
+            var tight: Float?
             if found == nil && nav.ready && !nav.open && !failFresh {
                 let wide = nav.extra
-                nav.extra = mine(s.navTight(petBody))
-                for o in others where !(act == .social && mate === o) {
-                    let r = min(0.17 * o.size + 0.12 * g, simd_distance(xz, o.xz) - 0.04)
-                    if r > 0.06 { nav.extra.append((c: o.xz, r: r)) }
+                for pad in Fit.tightPads(petBody) where found == nil {
+                    nav.extra = mine(s.navTight(pad))
+                    for o in others where !(act == .social && mate === o) {
+                        let r = min(0.17 * o.size + 0.12 * g, simd_distance(xz, o.xz) - 0.04)
+                        if r > 0.06 { nav.extra.append((c: o.xz, r: r)) }
+                    }
+                    nav.extra += fixedRings(goal: t)
+                    found = nav.path(from: xz, to: t)
+                    if found != nil { tight = pad }
                 }
-                nav.extra += fixedRings(goal: t)
-                found = nav.path(from: xz, to: t)
-                tight = found != nil
                 nav.extra = wide
             }
             if found == nil && nav.ready && !nav.open && !failFresh, let r = retrace(to: t) { found = r.path; tail = r.tail }
@@ -895,8 +899,8 @@ final class Dog {
                 return stuckN > 2 ? -1 : 0
             }
             path = p; pathGoal = t; repathAt = s.now + 1.5; crumbTail = tail
-            if tight { navX.extra = mine(s.navTight(petBody)); if !pathTight { dbg("길: 좁은 틈으로") } }
-            pathTight = tight
+            if let pad = tight { navX.extra = mine(s.navTight(pad)); if pathPad == nil { dbg("길: 좁은 틈으로") } }
+            pathPad = tight
             pathOut = out
             pathShort = !out && (p.last.map { simd_distance($0, t) } ?? 0) > reach + 0.05
         }
@@ -4900,7 +4904,7 @@ final class Dog {
             let keep = nav.extra
             defer { nav.extra = keep }
             let me = xz
-            nav.extra = s.navTight(petBody).map { (e: (c: SIMD2<Float>, r: Float)) -> (c: SIMD2<Float>, r: Float) in (c: e.c, r: min(e.r, max(0, simd_distance(me, e.c) - 0.04))) }
+            nav.extra = s.navTight(petBody.halfW + 0.02).map { (e: (c: SIMD2<Float>, r: Float)) -> (c: SIMD2<Float>, r: Float) in (c: e.c, r: min(e.r, max(0, simd_distance(me, e.c) - 0.04))) }
             for o in others { nav.extra.append((c: o.xz, r: max(0, min(0.17 * o.size + 0.12 * g, simd_distance(me, o.xz) - 0.04)))) }
             nav.extra += fixedRings(goal: me)
             let area = nav.flood(from: me)
@@ -11071,6 +11075,16 @@ extension Dog {
 // MARK: - 이상 장면 기록 (0.14.25 — FamCore/AnomalyScene.swift)
 // 이상이 생긴 순간 앞뒤를 다시 볼 수 있게 0.25초마다 팸마다 한 줄 (종·팸마다 따로 정한 것 없음 — 새 종도 그대로 기록됨)
 extension Dog {
+    /// 시험 기록용: 지금 걸음이 어떤지 한 줄 (0.14.66)
+    var simWhyNow: String {
+        let at = Fit.Pose(at: xz, yaw: yaw, footY: pos.y)
+        let hit = solidItems(near: xz).filter { Fit.overlap(petBody, at, [$0]).pen > 0.003 }.map { $0.spec.base }
+        let pen = solidScan(at: xz, yaw: yaw).pen * 100
+        let gap = pathPad.map { String(format: " 좁은 틈 %.1fcm", $0 * 100) } ?? ""
+        let why = dbgEvents.map { $0.0 }.joined(separator: " / ")
+        return "\(phase)단계 \(travWhy)\(gap) · \(anim.gait ?? anim.current) · 걸침 \(Int(pen))cm \(hit.joined(separator: "·")) · \(why)"
+    }
+
     /// 이번 표본. detail 이면(장면을 만드는 중인 팸) 곁 물건마다 몸이 들어간 깊이를 하나하나 잼
     func sceneFrame(_ w: AnomalyWatch.Sample, t: Double, detail: Bool) -> SceneRecorder.Frame {
         var f = SceneRecorder.Frame(t: t, id: pid, name: pet.name, act: w.act, phase: phase, clip: anim.current, posture: anim.posture,

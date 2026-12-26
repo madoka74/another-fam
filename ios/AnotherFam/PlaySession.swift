@@ -1395,8 +1395,7 @@ final class PlaySession {
     /// 0.14.66 좁은 틈용 비켜 갈 원: 물건 여유를 모든 팸 같은 14cm 대신 그 팸 몸 폭에 맞춤 (Dog.travelCore 가 보통 여유로 길이 없을 때만 씀)
     @ObservationIgnored private var navItems: [Placed] = []
     @ObservationIgnored private var navOther: [(c: SIMD2<Float>, r: Float)] = []
-    func navTight(_ b: PetBody) -> [(c: SIMD2<Float>, r: Float)] {
-        let pad = Fit.tightPad(b)
+    func navTight(_ pad: Float) -> [(c: SIMD2<Float>, r: Float)] {
         return navOther + navItems.flatMap { Fit.navCircles($0, pad: pad) }
     }
 

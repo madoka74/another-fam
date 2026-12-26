@@ -876,15 +876,21 @@ final class FamSimTests: XCTestCase {
                 s.fam.pets[i].potty = 0.12; s.fam.pets[i].train = 1
                 s.home.litterUses = 8; s.home.padUses = 3; s.home.padTears = 0
                 s.simAdd(cat ? "litterbox" : "pad", at: SIMD3<Float>(plan[ci].at.x, 0, plan[ci].at.y), yaw: 0)
+                var trail: [String] = []
                 for n in 0..<(90 * 60) {
                     s.simStep(1.0 / 60)
                     if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                    if n % 90 == 0 { trail.append(String(format: "%.1f초 (%.2f, %.2f) %@ · %@", Float(n) / 60, d.pos.x, d.pos.z, "\(d.act)", d.simWhyNow)) }
                     if cat ? s.home.litterUses < 8 : s.home.padUses < 3 { break }
                 }
                 let ok = cat ? s.home.litterUses < 8 : s.home.padUses < 3
                 let sunk = (s.simLog ?? []).filter { $0.contains(plan[ci].name) && $0.contains("물건에 묻힘") }.count
                 print("SIMPOTTY 좁은 틈 \(plan[ci].name)#\(ci) 씨앗 \(k): \(ok ? "갔음" : "못 감") · 물건에 묻힘 \(sunk)")
                 for l in (s.simLog ?? []) where l.hasPrefix("돌봄 \(plan[ci].name)") || (l.contains("물건에 묻힘") && l.contains(plan[ci].name)) { print("SIMPOTTY   " + l) }
+                if !ok || sunk > 0 {
+                    for l in trail { print("SIMPOTTY   자취 " + l) }
+                    for l in (s.simScenes ?? []).prefix(60) where !l.contains("@replay") { print("SIMPOTTY   장면 " + l) }
+                }
                 if !ok { fails.append("\(plan[ci].name)#\(ci)/\(k)") }
                 s.simEnd()
             }
