@@ -919,6 +919,57 @@ final class FamSimTests: XCTestCase {
         XCTAssertTrue(fails.isEmpty, "좁은 틈을 못 지남: " + fails.joined(separator: ", "))
     }
 
+    /// 0.14.66 좁은 틈 길이 다른 장면에서 묻힘·끼임을 늘리지 않는지: 기기 장면 전부를 켜고 돌려 좁은 틈 길을 쓴 판만 같은 씨앗으로 끄고 다시 돌려 견줌
+    /// (안 쓴 판은 켬·끔이 같은 코드라 견줄 것이 없음)
+    func testTightReplays() async throws {
+        let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        let dir = here.appendingPathComponent("replays")
+        let all = (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        var files = all.filter { $0.pathExtension == "txt" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        files.append(here.appendingPathComponent("scenes/tight-20261227.txt"))
+        Dog.simWhy = true
+        defer { Dog.tightOn = true; Dog.simWhy = false; Rng.unseed() }
+        typealias Out = (used: Int, pen: Float, noWay: Int, counts: [String: Int])
+        func play(_ rc: ReplayCase, _ seed: UInt64, _ on: Bool) async throws -> Out {
+            Dog.tightOn = on
+            Rng.seed(seed &* 7919)
+            let s = PlaySession()
+            guard s.simBeginReplay(rc) else { XCTFail("팸 몸을 만들지 못함"); return (0, 0, 0, [:]) }
+            try await host(s.root)
+            try await Task.sleep(nanoseconds: 200_000_000)
+            for n in 0..<(40 * 60) {
+                s.simStep(1.0 / 60)
+                if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+            }
+            var o: Out = (0, 0, 0, [:])
+            for d in s.dogs { o.used += d.tightN; o.pen = max(o.pen, d.tightPen); o.noWay += d.noWayN }
+            for k in AnomalyWatch.Kind.allCases { o.counts[k.key] = s.watch.counts[k] ?? 0 }
+            if on && o.used > 0 { for l in (s.simLog ?? []) where l.contains("묻힘") || l.contains("끼") { print("SIMPOTTY   켬 " + l) } }
+            s.simEnd()
+            return o
+        }
+        var runs = 0, usedRuns = 0, sumOn: [String: Int] = [:], sumOff: [String: Int] = [:], noOn = 0, noOff = 0, worst: Float = 0
+        for fu in files {
+            guard let text = try? String(contentsOf: fu, encoding: .utf8) else { continue }
+            for (ci, rc) in ReplayCase.parse(text).enumerated() {
+                for seed in 1...2 {
+                    let a = try await play(rc, UInt64(seed), true)
+                    runs += 1
+                    guard a.used > 0 else { continue }
+                    let b = try await play(rc, UInt64(seed), false)
+                    usedRuns += 1; noOn += a.noWay; noOff += b.noWay; worst = max(worst, a.pen)
+                    sumOn.merge(a.counts) { $0 + $1 }
+                    sumOff.merge(b.counts) { $0 + $1 }
+                    let diff = a.counts.keys.sorted().filter { a.counts[$0] != b.counts[$0] }.map { "\($0) \(b.counts[$0] ?? 0)→\(a.counts[$0] ?? 0)" }.joined(separator: " ")
+                    print("SIMPOTTY 틈 견줌 \(fu.deletingPathExtension().lastPathComponent)#\(ci) 씨앗 \(seed): 좁은 틈 길 \(a.used)번 · 그 길에서 걸침 \(Int(a.pen * 1000))mm · 길없음 \(b.noWay)→\(a.noWay) · 이상(끔→켬) \(diff.isEmpty ? "같음" : diff)")
+                }
+            }
+        }
+        let sums = sumOn.keys.sorted().map { "\($0) \(sumOff[$0] ?? 0)→\(sumOn[$0] ?? 0)" }.joined(separator: " ")
+        print("SIMPOTTY 틈 견줌 모두: \(runs)판 중 \(usedRuns)판에서 씀 · 길없음 \(noOff)→\(noOn) · 가장 깊이 걸침 \(Int(worst * 1000))mm · 이상(끔→켬) \(sums)")
+        XCTAssertLessThan(worst, 0.03, "좁은 틈 길에서 물건에 3cm 넘게 걸침")
+    }
+
     /// 0.14.65 형선님 12/27 1번 '쿠션 위에 또 똥': 앱 엔진 그대로, 자국이 놓이는 길마다 — 저장된 자리가 잠자리 위 · 앱을 끈 동안 · 팸이 직접 ·
     /// 잠자리를 똥 위에 놓음 · 새 살림을 그 위에 꺼냄 · 팸이 잠자리를 끎. 한 화면 뒤 바닥 살림(패드·화장실 빼고) 네모 위에 자국이 0번이어야
     func testMessOffBeds() async throws {
