@@ -405,11 +405,7 @@ enum Fit {
     /// 길찾기에서 비켜 갈 원들 (세계): 바닥 가까운 조각(아래가 20cm 밑)을 몸 반폭 + 걸음 여유(pad)만큼 넓혀 원으로 덮음
     /// 입구가 있는 물건(하우스·터널)은 바깥 둘레 전체를 덮음 — 안으로 드나드는 건 입구 길(passage)로만.
     /// 높이: 아래가 45cm 밑인 조각 (가장 큰 팸 키 — 발판·해먹 천 밑으로 길을 내지 않음)
-    static let navPad: Float = 0.14
-    /// 0.14.66 (형선님 12/27 로그 '길없음 → 바닥에 봄'): 보통 여유로 길이 없을 때 쓰는 좁은 여유 — 그 몸의 실제 반폭 + 2cm.
-    /// 14cm 는 가장 큰 몸(코카) 기준이라, 물건이 많은 방에선 몸 폭 11cm 인 넉 달 고양이도 충분히 지나갈 틈이 모두 막힌 것으로 나와 갇힌 셈이 됐음
-    static func tightPad(_ b: PetBody) -> Float { min(navPad, b.halfW + 0.02) }
-    static func navCircles(_ it: Placed, pad: Float = navPad) -> [(c: SIMD2<Float>, r: Float)] {
+    static func navCircles(_ it: Placed, pad: Float = 0.14) -> [(c: SIMD2<Float>, r: Float)] {
         var out: [(c: SIMD2<Float>, r: Float)] = []
         var blocks = it.spec.blocks
         if !it.spec.doors.isEmpty, !blocks.isEmpty {
