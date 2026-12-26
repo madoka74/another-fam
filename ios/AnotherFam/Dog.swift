@@ -1978,7 +1978,19 @@ final class Dog {
         apSpot = b.q; apFor = c
         return b.q
     }
-    private func begin(_ a: Act, for dur: Double = 0) {
+    /// 0.14.68 시킨 재주가 하기 전에 다른 일로 바뀌면 무엇이 끊었는지 (바꾼 줄 번호) — '알아들었는데 하지 않음' 기록의 '앞서'에 함께 나옴
+    private var toyFrom: Double = 0
+    private func begin(_ a: Act, for dur: Double = 0, ln: Int = #line) {
+        if act == .ask, phase >= 20, let c = cmdCheck, a != .ask, (trickDone[c.k] ?? -99) < c.at {
+            dbg("재주 끊김: \(anim.posture) → \(String(describing: a)) (줄 \(ln))")
+        }
+        if s.simLog != nil {
+            if act != .toy, a == .toy { toyFrom = s.now }
+            if act == .toy, a != .toy {
+                s.simLog?.append(String(format: "%@ 장난감 놀이 끝: %@ %ld단계 → %@ (줄 %ld) · %.1f초 · 거리 %.0fcm %@ · 물려던 기록 %@", pet.name, target?.base ?? "-", phase, String(describing: a), ln, s.now - toyFrom,
+                                        target.map { simd_distance(SIMD2<Float>($0.pos.x, $0.pos.z), xz) * 100 } ?? -1, travWhy, pickLog))
+            }
+        }
         // 0.14.11 (24) 시뮬레이션 기록만: 높은 자리 위에서 쉬기(perch)가 다른 일로 바뀌는 때 (해먹 겹침 까닭 가리기)
         if act == .perch, a != .perch, a != .held, a != .fall, onPerch != nil, s.simLog != nil {
             s.simLog?.append("\(pet.name) 자리 위 perch \(phase) → \(String(describing: a))")
