@@ -1577,58 +1577,6 @@ final class Dog {
         if s.now - jamLast > 0.25 { jamSince = s.now }
         jamLast = s.now
     }
-    /// 0.14.62 제자리에서 돌 때 곁의 다른 팸 (420 뒤 전체 시험 '12/20-01 도카·스타': 엎드린 스타 45cm 곁에서 돌아 머리가 4cm 들어간 채 2.8초 섬):
-    /// 걷기(intoPack)와 물건(poseGuard)은 막는데 돌기만 다른 팸을 보지 않았음. 도는 바람에 다른 팸 몸에 더 들어가면 가슴·엉덩이를 축으로 돌거나
-    /// 조금 비켜 디디며 돎. 비킬 데가 없으면 그대로 돎 — 돌기를 막거나 되돌리지는 않음(막으면 돌다 멈춘 채 발만 구를 수 있음).
-    /// 모든 종·나이 같은 식 — 몸 크기만 씀
-    private func packTurnGuard(_ x0: SIMD2<Float>, _ y0: Float, _ dt: Float) {
-        guard act != .held, act != .fall, act != .perch || onGroundForPerch, onPerch == nil, hopMove == nil, s.walkWorld?.hidesReal != true,
-              abs(Q.adiff(yaw, y0)) > 1e-5 else { return }
-        if act == .scratch && target?.base == "catwheel" && phase >= 2 { return }
-        let near = others.filter { ($0.act != .held || heldInMyWay($0)) && $0.act != .fall && !(act == .social && mate === $0 && social == .wrestle)
-            && abs($0.pos.y - pos.y) < 0.12 && simd_distance($0.xz, xz) < 0.4 * (size + $0.size) }
-        guard !near.isEmpty else { return }
-        func room(_ q: SIMD2<Float>, _ y: Float) -> Float { near.map { gap(to: $0, at: q, yaw: y) }.min() ?? 9 }
-        let now = room(xz, yaw), was = room(x0, y0)
-        guard now < 0, now < was - 1e-4 else { return }
-        let p0 = solidScan(at: xz, yaw: yaw).pen
-        func ok(_ q: SIMD2<Float>) -> Bool { solidScan(at: q, yaw: yaw).pen <= max(0.002, p0 + 0.0005) && !intoUser(q) && roomStandOK(q) && !intoRoomSolid(xz, q) }
-        let f0 = SIMD2<Float>(sin(y0), cos(y0)), f1 = SIMD2<Float>(sin(yaw), cos(yaw))
-        var best = xz, bestRoom = now
-        func test(_ q: SIMD2<Float>) { let r = room(q, yaw); if r > bestRoom + 1e-5, ok(q) { best = q; bestRoom = r } }
-        for (k, r) in [(Float(1), 0.12 * g), (-1, 0.13 * g)] { test(xz + (f0 - f1) * (k * r)) }
-        if bestRoom < min(0, was), let o = near.min(by: { gap(to: $0) < gap(to: $1) }) {
-            let d = best - o.xz
-            // 비키는 쪽 8cm 앞에 물건이 있으면 그리로는 비키지 않음 — 그릇과 상대 사이에 끼어 제자리에서 5초 발을 굴렀음 (422 견줌, 12/20-09 타샤)
-            if simd_length(d) > 1e-4, ok(best + simd_normalize(d) * 0.08 * g) { test(best + simd_normalize(d) * min(-bestRoom + 0.002, 0.35 * dt)) }
-        }
-        pos.x = best.x; pos.z = best.y
-    }
-    private var wedgeSince: Double = 0, wedgeAt = SIMD2<Float>(0, 0)
-    /// 0.14.63 다른 팸과 1cm 넘게 겹친 채 못 벗어남: 밀어 떼기(clearBody)가 물건·벽에 막히거나 양쪽에서 밀려 제자리면(0.6초 동안 2cm 도 못 옮김)
-    /// 하던 어울리기를 접고 가까운 빈자리(물건·다른 팸·사람에 닿지 않는 곳)로 걸어 나감. 자리가 없으면 그대로 두고 1초 뒤 다시 봄. 모든 종 같은 식
-    private func leaveWedge() {
-        guard onPerch == nil, !baby, hopMove == nil, anim.posture == standName, !anim.busy, s.walkWorld?.hidesReal != true,
-              [Act.idle, .watch, .social, .greet].contains(act), !(act == .social && (social == .wrestle || social == .chase)) else { wedgeSince = 0; return }
-        let near = others.filter { ($0.act != .held || heldInMyWay($0)) && $0.act != .fall && abs($0.pos.y - pos.y) < 0.12 && simd_distance($0.xz, xz) < 0.4 * (size + $0.size) }
-        guard near.contains(where: { gap(to: $0) < -0.01 }) else { wedgeSince = 0; return }
-        if wedgeSince == 0 || simd_distance(xz, wedgeAt) > 0.02 { wedgeSince = s.now; wedgeAt = xz; return }
-        guard s.now - wedgeSince > 0.6 else { return }
-        wedgeSince = s.now + 0.4
-        let nav = s.room.nav
-        for d in Swift.stride(from: Float(0.08), through: 0.64, by: 0.08) {
-            for k in 0..<12 {
-                let a = yaw + Float(k) * .pi / 6, dir = SIMD2<Float>(sin(a), cos(a)), q = xz + dir * d * max(0.6, g)
-                guard nav.open || nav.walkable(q.x, q.y), roomStandOK(q), !intoUser(q), solidScan(at: q, yaw: a).pen < 0.004,
-                      !near.contains(where: { gap(to: $0, at: q, yaw: a) < 0.01 }) else { continue }
-                dbg("다른 팸과 겹친 채 끼임 — 빈자리로 나감")
-                s.simLog?.append(String(format: "%@ 끼임에서 나감 %.0fcm · %@", pet.name, simd_distance(q, xz) * 100, String(describing: act)))
-                if act == .social { endSocial(rest: 6) }
-                begin(.wander); lieGoal = q
-                return
-            }
-        }
-    }
     private var jamSince: Double = 0, jamLast: Double = -9
     /// 몸 막기가 0.6초 넘게 줄곧 되돌리는 중 (끼어 있음)
     private var jammed: Bool { s.now - jamLast < 1.5 && jamLast - jamSince > 0.6 }
@@ -2845,7 +2793,6 @@ final class Dog {
         }
         let m2 = xz
         poseGuard(g0.0, g0.1, g0.2)
-        packTurnGuard(g0.0, g0.1, dt)
         noteMove("poseGuard", from: m2)
         let m3 = xz
         leashPull(dt)
@@ -2896,7 +2843,6 @@ final class Dog {
         }
         var mk = xz
         clearBody()
-        leaveWedge()
         noteMove("clearBody", from: mk); mk = xz
         kickToys()
         unstack(dt)
@@ -7743,9 +7689,9 @@ extension Dog {
     var size: Float { anim.growth.g }
 
     /// 몸 캡슐 (바닥 위 선분 엉덩이~머리 앞 + 반폭). 옆으로 누우면 폭이 넓어짐
-    private func capsule(at q: SIMD2<Float>? = nil, yaw y: Float? = nil) -> (SIMD2<Float>, SIMD2<Float>, Float) {
-        let c = q ?? xz, y = y ?? yaw
-        let f = SIMD2<Float>(sin(y), cos(y))
+    private func capsule(at q: SIMD2<Float>? = nil) -> (SIMD2<Float>, SIMD2<Float>, Float) {
+        let c = q ?? xz
+        let f = SIMD2<Float>(sin(yaw), cos(yaw))
         let gg = size
         let wide = anim.posture == "side" || anim.posture == "belly" || anim.posture == "curl"
         return (c - f * (0.15 * gg), c + f * (0.19 * gg), (wide ? 0.09 : 0.06) * gg)
@@ -7768,8 +7714,8 @@ extension Dog {
     }
 
     /// 다른 팸 몸과의 틈 (음수 = 겹침). q 를 주면 내가 그 자리로 옮겼을 때
-    func gap(to o: Dog, at q: SIMD2<Float>? = nil, yaw y: Float? = nil) -> Float {
-        let a = capsule(at: q, yaw: y), b = o.capsule()
+    func gap(to o: Dog, at q: SIMD2<Float>? = nil) -> Float {
+        let a = capsule(at: q), b = o.capsule()
         return Dog.segDist(a.0, a.1, b.0, b.1) - a.2 - b.2
     }
 
