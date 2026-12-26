@@ -1372,10 +1372,8 @@ final class PlaySession {
     }
 
     /// 볼일 봐도 되는 가장 가까운 바닥 (0.14.1): c 에서 8cm 씩 넓혀 가며, 쉬는 곳·먹는 곳 둘레 밖이고 걸을 수 있는 자리
-    /// area: 이 칸들 안에서만 (0.14.66 — 걸어서 닿을 수 있는 칸)
-    func pottySpot(near c: SIMD2<Float>, margin: Float, maxR: Float = 1.5, area: Set<Int>? = nil) -> SIMD2<Float>? {
+    func pottySpot(near c: SIMD2<Float>, margin: Float, maxR: Float = 1.5) -> SIMD2<Float>? {
         func ok(_ q: SIMD2<Float>) -> Bool {
-            if let area { guard let k = room.nav.index(q.x, q.y), area.contains(k) else { return false } }
             return pottyOK(q, margin: margin) && (room.nav.open || room.nav.walkable(q.x, q.y))
         }
         if ok(c) { return c }

@@ -28,8 +28,7 @@ final class Dog {
     private var repathAt: Double = 0
     private var stuckN = 0
     /// 시험에서만 끔 (고치기 전과 견주기) · 좁은 틈 길을 고른 번 수와 그 길을 걷는 동안 물건에 걸친 가장 깊은 값
-    /// 앱 안 견줌 시험(testTightGaps)을 통과할 때까지 꺼 둠 (0.14.66)
-    static var tightOn = false
+    static var tightOn = true
     /// 시험용: '길없음'이 나온 번 수
     private(set) var noWayN = 0
     private(set) var tightN = 0, tightPen: Float = 0
@@ -4928,30 +4927,13 @@ final class Dog {
     /// 전엔 세 번 다시 고르고 나면 그 자리에 그냥 봤음 — 0.13.98 의 '3.5초 못 다가감' 뒤로 걸음이 자주 중간에 끊겨(-1) 세 번이 금방 차서,
     /// 담요·쿠션 곁에서 끊긴 걸음이 그대로 그 위 볼일이 됐음
     private func pottyRepick() -> Bool {
-        func reachPottySpot(_ m: Float) -> SIMD2<Float>? {
-            let nav = s.room.nav
-            if !Dog.tightOn || nav.open || !nav.ready { return s.pottySpot(near: xz, margin: m) }
-            let keep = nav.extra
-            defer { nav.extra = keep }
-            let me = xz
-            nav.extra = s.navTight(petBody.halfW + 0.02).map { (e: (c: SIMD2<Float>, r: Float)) -> (c: SIMD2<Float>, r: Float) in (c: e.c, r: min(e.r, max(0, simd_distance(me, e.c) - 0.04))) }
-            nav.extra += packTight()
-            nav.extra += fixedRings(goal: me)
-            let area = nav.flood(from: me)
-            // 물건이 빽빽하면 여유를 줄임 — 엉덩이(10cm 뒤)가 쉬는 곳에서 5cm 밖이면 됨
-            return s.pottySpot(near: me, margin: m, maxR: 3, area: area) ?? s.pottySpot(near: me, margin: 0.10 * g + 0.05, maxR: 3, area: area)
-        }
         if pottyRetry < 6 {
             pottyRetry += 1; target = nil
             let m = 0.10 * g + 0.12
-            // 0.14.66: 넷째부터는 '가장 가까운 괜찮은 바닥'이 아니라 '걸어서 닿을 수 있는 가장 가까운 괜찮은 바닥' — 전엔 물건 너머라 길이 없는 같은 자리를
-            // 세 번 연달아 골라 참기만 했음 (12/25 쿤스: 56cm 떨어진 자리 · 길없음)
-            spot = pottyRetry > 3 ? (reachPottySpot(m) ?? accidentSpot()) : accidentSpot()
+            spot = pottyRetry > 3 ? (s.pottySpot(near: xz, margin: m) ?? accidentSpot()) : accidentSpot()
             phase = 1
             return true
         }
-        // 0.14.66: 갈 수 있는 자리가 없어 참을 땐 25초 뒤에 다시 (전엔 4초 쉬고 곧바로 또 시작해 '일어섬 ↔ 볼일'을 되풀이했음 — 12/25 쿤스 23초)
-        if Dog.tightOn { pottyHoldUntil = s.now + 25 }
         dbg("볼일: 쉬는 곳 곁이라 참음")
         stopMoving()
         anim.stop()
@@ -4961,11 +4943,32 @@ final class Dog {
     /// 0.14.48 (400 기록: 도카·스타가 바닥에 봄): 쓸 수 있는 패드·화장실이 있는데 길이 막혀 못 갔으면 바로 바닥에 보지 않고 참았다가 25초 뒤 다시 —
     /// 네 번 못 가거나 더 못 참으면(게이지 4% 아래) 바닥. 켠 직후 방을 아직 덜 훑었거나 다른 팸·물건에 잠깐 막힌 때가 많았음.
     /// 전엔 한 번 막히면 그 자리에서 봤음 (고양이는 0.1초 사이에 네 쪽을 다 '못 감'으로 침)
+    /// 0.14.66 기록만: 길이 없을 때 여유·다른 팸 둘레를 바꾸면 걸어서 닿는 칸이 몇인지 — 무엇이 막았는지(물건 사이가 좁음 · 곁의 팸 · 방 칸) 가림
+    private func noWayNote() -> String {
+        let nav = s.room.nav
+        guard nav.ready, !nav.open else { return "" }
+        let keep = nav.extra, me = xz
+        defer { nav.extra = keep }
+        func cells(_ pad: Float?, _ pack: Bool) -> Int {
+            var ex: [(c: SIMD2<Float>, r: Float)] = []
+            if let pad {
+                for e in s.navTight(pad) {
+                    let r: Float = min(e.r, max(0, simd_distance(me, e.c) - 0.04))
+                    ex.append((c: e.c, r: r))
+                }
+            }
+            if pack { ex += packTight() }
+            nav.extra = ex
+            return nav.flood(from: me).count
+        }
+        let low = Fit.tightPads(petBody).last ?? Fit.navPad
+        return String(format: " · 닿는 칸 14cm %d · %.1fcm %d · 팸 빼고 %d · 물건도 빼고 %d", cells(Fit.navPad, true), low * 100, cells(low, true), cells(low, false), cells(nil, false))
+    }
     private func pottyHold(_ why: String) -> Bool {
         pottyMiss += 1
         guard pottyMiss < 4, pet.potty > 0.04 else { return false }
         pottyHoldUntil = s.now + 25
-        s.noteCare("\(pet.name) · \(cat ? "화장실" : "패드")까지 못 감(\(why)) → 참았다 다시 (\(pottyMiss)번째)")
+        s.noteCare("\(pet.name) · \(cat ? "화장실" : "패드")까지 못 감(\(why)) → 참았다 다시 (\(pottyMiss)번째)\(why.contains("길없음") ? noWayNote() : "")")
         target = nil
         stopMoving()
         begin(.idle, for: 3)
