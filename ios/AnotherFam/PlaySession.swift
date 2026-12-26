@@ -3933,6 +3933,7 @@ final class PlaySession {
         let a = pair.0.eagerness >= pair.1.eagerness ? pair.0 : pair.1
         let b = a === pair.0 ? pair.1 : pair.0
         let kind = Dog.chooseSocial(a, b, rel: fam.relation(a.pid, b.pid))
+        guard a.socialRoom(with: b, kind) else { return }          // 0.14.64 마주 설 자리가 없으면 다음 기회에
         a.startSocial(with: b, kind, lead: true)
         b.startSocial(with: a, kind, lead: false)
     }

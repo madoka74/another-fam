@@ -2210,17 +2210,28 @@ final class Dog {
     private var reachKey = SIMD2<Float>(9e9, 9e9), reachN = 0, reachGoal = SIMD2<Float>(0, 0), reachMoving = false, reachSettle: Double = 0
     private var reachLowAt: Double = 0, lowering = false      // 0.14.56 몸을 낮추는 중 (다 낮춘 뒤 입 자리를 잼)
     private var reachYaw: Float?
+    private var reachTurn = false, reachTurned = false         // 0.14.64 크게 어긋난 만큼 제자리 돌기 걸음으로 도는 중 · 이 점에 한 번 돌았음
     /// 0.14.11 (20): 숙인 고개(sniff_ground)가 흔들리는 동안 잰 입 자리를 모아 평균 (한 화면만 재면 2~10cm 씩 달라 맞추기가 헛돌았음)
     private var reachAcc = SIMD2<Float>(0, 0), reachAccN = 0
     /// 시뮬레이션 기록용: 마지막으로 잰 입 어긋남(m)·입 방향과 점 방향 차(rad)·고른 맞춤(돌기 r · 앞뒤 f · 그대로 e · 걸음 결과 -1/1)
     private var reachLog = ""
+    /// 시뮬레이션 기록용: 한 자리에 입을 맞추는 동안의 맞춤마다 (어긋남·각·고른 맞춤·걸음 결과·숙임·몸 낮춤·몸 방향) — 다섯 번에도 안 맞는 까닭을 가리려고 (12/26)
+    private(set) var reachHist: [String] = []
     /// 0.14.11 먹을 것 높이 — 이번 화면에 입을 이 높이까지 숙임 (mouthOn 이 둠, tick 이 쓰고 지움)
     private var eatDipY: Float?
     private func reachMouth(_ t: SIMD2<Float>, y: Float? = nil, tol: Float, dt: Float) -> Reach {
-        if simd_distance(reachKey, t) > 0.008 { reachKey = t; reachN = 0; reachMoving = false; reachSettle = 0; reachYaw = nil; reachAccN = 0; reachLowAt = s.now }
+        if simd_distance(reachKey, t) > 0.008 { reachKey = t; reachN = 0; reachMoving = false; reachSettle = 0; reachYaw = nil; reachAccN = 0; reachLowAt = s.now; reachTurn = false; reachTurned = false; if Dog.simWhy { reachHist = [] } }
         // 0.14.11 (20): 맞추는 동안에도 먹을 때와 같은 높이(y)로 고개를 숙임 — 전엔 맞출 땐 냄새 맡는 고개(입이 바닥 위 8~25cm, 몸 앞 24~34cm)로
         // 재고, 먹을 땐(mouthOn) 간식 높이까지 숙여, 숙이면 입이 몸 쪽으로 몇 cm 들어와 '맞췄는데 안 닿음'·'입이 너무 앞 → 뒷걸음'이 되풀이됐음
         if let y { eatDipY = y }
+        if reachTurn {
+            turning = true                         // face 가 '이만하면 됐다'며 시작을 안 하지 않게 (가까운 점은 60° 어긋나도 다 본 것으로 침)
+            if !face(SIMD3<Float>(t.x, pos.y, t.y), dt, rate: 4) { return .going }
+            reachTurn = false; turning = false
+            anim.hold("sniff_ground")
+            reachSettle = s.now + 0.5; reachAccN = 0; reachLowAt = s.now
+            return .going
+        }
         // 0.14.11: 입이 옆으로 어긋난 만큼 몸을 제자리에서 조금 돌림 (고개 숙인 채, 디딘 발은 발 고정이 옮겨 디딤)
         if let ry = reachYaw {
             let dy = Q.adiff(ry, yaw)
@@ -2233,6 +2244,7 @@ final class Dog {
             let r = shuffle(dt, to: reachGoal)
             if r == 0 { return .going }
             reachLog += " 걸음\(r)"
+            if Dog.simWhy { reachHist.append(String(format: "→걸음%ld 남음 %.3f", r, simd_distance(xz, reachGoal))) }
             reachMoving = false
             anim.hold("sniff_ground")
             reachSettle = s.now + 0.5; reachAccN = 0; reachLowAt = s.now
@@ -2256,6 +2268,11 @@ final class Dog {
         reachAccN = 0
         let err = t - mo
         reachLog = String(format: "어긋남 %.3f", simd_length(err))
+        if Dog.simWhy {
+            let mm = mo - xz, vv = t - xz
+            reachHist.append(String(format: "%.1f초 어긋 %.3f 입 %.3f 점 %.3f 각 %.2f 입옆 %.2f 숙임 %.2f 낮춤 %.2f 높이 %.3f", actT, simd_length(err), simd_length(mm), simd_length(vv),
+                                    Q.adiff(atan2(vv.x, vv.y), atan2(mm.x, mm.y)), Q.adiff(atan2(mm.x, mm.y), yaw), anim.dip, anim.crouch, y ?? -1))
+        }
         if simd_length(err) <= tol { return .there }
         reachN += 1
         if reachN > 5 { return .blocked }
@@ -2269,7 +2286,15 @@ final class Dog {
             let dA = Q.adiff(atan2(v.x, v.y), atan2(m.x, m.y))
             reachLog += String(format: " 각 %.2f 입 %.2f 점 %.2f", dA, ml, vl)
             if y != nil && ml > 0.08 && ml < 0.7 { downReach = ml }     // 0.14.11 (23): 숙인 입 거리를 재어 둠 (다음 설 자리에 씀)
-            if abs(dA) * ml > tol * 0.6 && abs(dA) < 0.8 {
+            // 0.14.64: 46°(0.8) 넘게 옆이면 제자리 돌기 걸음으로 먼저 돎. 전엔 그때 '앞뒤'로만 옮겨, 점이 입과 비슷한 거리에 비스듬히 있으면
+            // 옮길 거리가 0 이라 다섯 번 내내 제자리 → '막힘' (가까운 점은 face 가 60°까지 다 본 것으로 쳐 그대로 남음. 기록: 각 0.96 입 9cm 점 8cm
+            // '앞뒤' → 어긋남 6~8cm 그대로 — 넉 달 샴이 매트 간식을 두고 간 까닭. 모든 종·나이 같은 셈)
+            if abs(dA) >= 0.8 && !reachTurned {
+                reachTurned = true; reachTurn = true; turnStartAt = s.now
+                reachLog += " 크게 돌기"
+                return .going
+            }
+            if abs(dA) * ml > tol * 0.6 {
                 reachYaw = yaw + dA
                 reachLog += " 돌기"
                 return .going
@@ -2467,6 +2492,7 @@ final class Dog {
     func dbg(_ t: String) {
         dbgEvents.append((t, s.now))
         if Dog.simWhy, t.hasPrefix("간식 매트") { s.simLog?.append(String(format: "%@ %.0f초 %@ · 맞춤 %ld [%@] · 두고 감 %ld", pet.name, s.now, t, reachN, reachLog, sniffSkip.count)) }
+        if Dog.simWhy, reachN > 5, t.hasPrefix("간식 매트"), !reachHist.isEmpty { s.simLog?.append("\(pet.name) 간식 매트 맞춤 기록: " + reachHist.joined(separator: " / ")); reachHist = [] }
         if dbgEvents.count > 3 { dbgEvents.removeFirst() }
     }
     /// 0.14.13: 이상 동작 기록에 함께 적을 이 팸의 최근 까닭 글(8초 안, 같은 글은 한 번, '이상:' 표시는 뺌) — 테스트 모드(머리 위 글)를
@@ -7683,9 +7709,9 @@ extension Dog {
     var size: Float { anim.growth.g }
 
     /// 몸 캡슐 (바닥 위 선분 엉덩이~머리 앞 + 반폭). 옆으로 누우면 폭이 넓어짐
-    private func capsule(at q: SIMD2<Float>? = nil) -> (SIMD2<Float>, SIMD2<Float>, Float) {
-        let c = q ?? xz
-        let f = SIMD2<Float>(sin(yaw), cos(yaw))
+    private func capsule(at q: SIMD2<Float>? = nil, yaw yq: Float? = nil) -> (SIMD2<Float>, SIMD2<Float>, Float) {
+        let c = q ?? xz, y = yq ?? yaw
+        let f = SIMD2<Float>(sin(y), cos(y))
         let gg = size
         let wide = anim.posture == "side" || anim.posture == "belly" || anim.posture == "curl"
         return (c - f * (0.15 * gg), c + f * (0.19 * gg), (wide ? 0.09 : 0.06) * gg)
@@ -7708,8 +7734,8 @@ extension Dog {
     }
 
     /// 다른 팸 몸과의 틈 (음수 = 겹침). q 를 주면 내가 그 자리로 옮겼을 때
-    func gap(to o: Dog, at q: SIMD2<Float>? = nil) -> Float {
-        let a = capsule(at: q), b = o.capsule()
+    func gap(to o: Dog, at q: SIMD2<Float>? = nil, yaw yq: Float? = nil) -> Float {
+        let a = capsule(at: q, yaw: yq), b = o.capsule()
         return Dog.segDist(a.0, a.1, b.0, b.1) - a.2 - b.2
     }
 
@@ -7790,6 +7816,16 @@ extension Dog {
         return similar && Bool.random(using: &Rng.g) ? .wrestle : .chase
     }
 
+    /// 0.14.64 어울릴 자리가 있나: 처음부터 머리가 안 닿을 만큼 떨어져 있고(두 몸 앞 길이의 합), 다가가 설 자리가 물건·벽에 안 닿을 때만.
+    /// 이미 코앞에 붙어 있거나 물건 사이에 끼어 있으면 서로 보며 도는 것만으로 겹치거나 물건으로 밀림 (12/21-08 씨앗 4: 27cm 앞 물그릇 곁)
+    func socialRoom(with o: Dog, _ k: Social) -> Bool {
+        guard simd_distance(xz, o.xz) > 0.25 * (size + o.size) + 0.02 else { return false }
+        guard k != .chase else { return true }
+        let q = spotNear(o, k == .sniff || k == .ignore ? 0 : 1), v = o.xz - q
+        let nav = s.room.nav
+        return (!nav.ready || nav.open || nav.walkable(q.x, q.y)) && solidScan(at: q, yaw: atan2(v.x, v.y)).pen < 0.005
+    }
+
     func startSocial(with o: Dog, _ k: Social, lead: Bool) {
         begin(.social)
         mate = o
@@ -7813,10 +7849,30 @@ extension Dog {
         let f = SIMD2<Float>(sin(o.yaw), cos(o.yaw)), side = SIMD2<Float>(f.y, -f.x)
         let sgn: Float = simd_dot(xz - o.xz, side) >= 0 ? 1 : -1
         switch where_ {
-        case 0: return o.xz + side * sgn * (0.12 * o.size + 0.11 * size) - f * (0.06 * o.size)       // 옆구리 곁 (머리를 상대 엉덩이 쪽으로)
-        case 1: return o.xz + f * (0.21 * o.size + 0.2 * size)                                         // 정면, 코끝이 거의 닿게
+        // 0.14.64: 거리를 몸 캡슐(앞 0.19 + 반폭 0.06)에서 셈 — 코끝이 상대 옆구리·코끝에 닿을락 말락. 전엔 옆 0.23·앞 0.41(두 몸 크기 1 일 때)이라,
+        // 그 자리에서 상대를 보면 코가 옆구리로 8cm, 마주 보면 머리끼리 9cm 들어가는 거리였음 (꼭 겹치는 자리로 보냈음)
+        case 0: return o.xz + side * sgn * (0.06 * o.size + 0.25 * size + 0.01) - f * (0.06 * o.size)       // 옆구리 곁 (머리를 상대 엉덩이 쪽으로)
+        case 1: return o.xz + f * (0.25 * (o.size + size) + 0.01)                                      // 정면, 코끝이 거의 닿게
         default: return o.xz - f * (0.2 * o.size + 0.28 * size)                                       // 뒤따라
         }
+    }
+
+    /// 0.14.64 짝을 볼 때: 제자리에서 그쪽으로 도는 동안 내 머리·몸이 짝에게 들어가면 몸은 그대로 두고 고개로만 봄 (바라보기는 lookTarget 이 짝 머리로).
+    /// 비켜서지 않음 — 다가가는 쪽이 처음부터 안 닿는 거리(spotNear)에 섬
+    private func faceMate(_ o: Dog, _ p: SIMD3<Float>, _ dt: Float, rate: Float) -> Bool {
+        let dy = Q.adiff(atan2(p.x - pos.x, p.z - pos.z), yaw)
+        let ok = min(gap(to: o), social == .wrestle ? -0.025 * g : 0) - 0.005
+        var a: Float = 0.2
+        while a < abs(dy) + 0.2 {
+            let y = yaw + (dy > 0 ? 1 : -1) * min(a, abs(dy))
+            if gap(to: o, yaw: y) < ok {
+                if turnGait { turnGait = false; if path.isEmpty { anim.setGait(nil) } }
+                turning = false
+                return true
+            }
+            a += 0.2
+        }
+        return face(p, dt, rate: rate)
     }
 
     private func socialStep(_ dt: Float) {
@@ -7830,17 +7886,17 @@ extension Dog {
                     let r = travel(dt, to: spotNear(o, 0), reach: 0.05, fast: 0)
                     if r != 0 { phase = 1; socialNext = now + 2.6; fx("sniff", gain: -20); anim.overlay("sniff_air") }
                 } else {
-                    _ = face(o.pos - SIMD3<Float>(sin(o.yaw), 0, cos(o.yaw)) * (0.1 * o.size), dt, rate: 2)
+                    _ = faceMate(o, o.pos - SIMD3<Float>(sin(o.yaw), 0, cos(o.yaw)) * (0.1 * o.size), dt, rate: 2)
                     if now > socialNext { finishSocial(o) }
                 }
             } else {
-                _ = face(o.pos, dt, rate: 2)
+                _ = faceMate(o, o.pos, dt, rate: 2)
                 if phase == 0 && simd_distance(xz, o.xz) < 0.45 * max(size, o.size) + 0.1 { phase = 1; anim.overlay(o.pet.bond > 0 ? "sniff_air" : "ear_back") }
             }
         case .chase:
             if phase == 0 {
                 // 둘 다 서로 보며 엎드려 엉덩이 들기(같이 놀자) → 앞선 팸이 달아나고 다른 팸이 쫓음
-                if face(o.pos, dt, rate: 3) && anim.settled && !anim.busy { phase = 1; anim.play("bow_wiggle", then: standName); if leadSocial && !cat { bark() } }
+                if faceMate(o, o.pos, dt, rate: 3) && anim.settled && !anim.busy { phase = 1; anim.play("bow_wiggle", then: standName); if leadSocial && !cat { bark() } }
                 return
             }
             if phase == 1 && anim.busy { return }
@@ -7861,8 +7917,8 @@ extension Dog {
                 if travel(dt, to: spotNear(o, 1), reach: 0.06, fast: 1) != 0 { phase = 1 }
                 return
             }
-            if !leadSocial && phase == 0 { _ = face(o.pos, dt, rate: 3); if simd_distance(xz, o.xz) < 0.5 * max(size, o.size) + 0.12 { phase = 1 }; return }
-            _ = face(o.pos, dt, rate: 3)
+            if !leadSocial && phase == 0 { _ = faceMate(o, o.pos, dt, rate: 3); if simd_distance(xz, o.xz) < 0.5 * max(size, o.size) + 0.12 { phase = 1 }; return }
+            _ = faceMate(o, o.pos, dt, rate: 3)
             if now > socialNext && !anim.busy && anim.settled {
                 socialNext = now + Double.random(in: 0.7...1.4, using: &Rng.g)
                 let r = Float.random(in: 0...1, using: &Rng.g)
@@ -7879,7 +7935,7 @@ extension Dog {
                 if phase == 0 {
                     if travel(dt, to: spotNear(o, 1) + (xz - o.xz) * 0.25, reach: 0.12, fast: 0) != 0 { phase = 1; socialNext = now + 1.4 }
                 } else if phase == 1 {
-                    _ = face(o.pos, dt, rate: 2)
+                    _ = faceMate(o, o.pos, dt, rate: 2)
                     if now > socialNext { phase = 2; anim.play("cower", then: standName); socialNext = now + 1.2; if cat { anim.overlay("ear_back") } }
                 } else if phase == 2 && now > socialNext {
                     phase = 3
@@ -7889,7 +7945,7 @@ extension Dog {
                     if travel(dt, to: spot, reach: 0.15, fast: 1) != 0 { finishSocial(o) }
                 }
             } else {
-                _ = face(o.pos, dt, rate: 3)
+                _ = faceMate(o, o.pos, dt, rate: 3)
                 if phase == 0 && simd_distance(xz, o.xz) < 0.55 * max(size, o.size) + 0.25 {
                     phase = 1
                     if cat {
