@@ -937,6 +937,8 @@ final class FamSimTests: XCTestCase {
             guard s.simBeginReplay(rc) else { XCTFail("팸 몸을 만들지 못함"); return (0, 0, 0, [:]) }
             try await host(s.root)
             try await Task.sleep(nanoseconds: 200_000_000)
+            // 0.14.69: 좁은 틈 길은 볼일·밥·물에만 쓰므로 모두 곧 마렵고 배고프고 목마르게
+            for i in s.fam.pets.indices { s.fam.pets[i].potty = i % 2 == 0 ? 0.12 : 0.5; s.fam.pets[i].food = 0.2; s.fam.pets[i].water = 0.2; s.fam.pets[i].train = 1 }
             for n in 0..<(40 * 60) {
                 s.simStep(1.0 / 60)
                 if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }

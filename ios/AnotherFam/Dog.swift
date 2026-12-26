@@ -32,6 +32,10 @@ final class Dog {
     /// 시험용: '길없음'이 나온 번 수
     private(set) var noWayN = 0
     private(set) var tightN = 0, tightPen: Float = 0
+    private var tightPen0: Float = 0
+    /// 좁은 틈 길은 꼭 가야 할 때만 (0.14.69): 볼일·밥·물. 놀이·어울리기·돌아다니기는 길이 없으면 전처럼 다른 일을 고름 —
+    /// 모든 일에 쓰니(빌드 427) 팸들이 서로 바짝 붙어 겹침 2→6 · 발 묻힘 4→8 · 미끄러짐 0→3 (기기 장면 50판, 같은 씨앗 끔→켬)
+    private var needsWay: Bool { act == .potty || act == .eat || act == .drink }
     private var pathPad: Float?            // 0.14.66 지금 길이 좁은 틈 길이면 그 여유 (몸 폭에서 셈, 보통 여유면 nil)
     private var pathFailAt: Double = -9, pathFailFrom = SIMD2<Float>(0, 0), pathFailTo = SIMD2<Float>(0, 0)
     private var pathShort = false                    // 길이 목표에 못 미쳐 끝남 (목표 자리가 막힘)
@@ -593,7 +597,7 @@ final class Dog {
         let a = solidScan(at: xz, yaw: yaw, goal: goal).pen
         // 0.14.66: 좁은 틈 길에선 걸친 채로 더 깊이 들어가는 걸음은 안 디딤 (나오는 걸음은 됨) — 틈에선 몸을 돌리다 살짝 걸치기 쉬운데, 그때부터
         // 막지 않으면 물건을 그대로 뚫고 지나감 (앱 안 시험: 쿤스 21~26cm)
-        if a > 0.003 { return pathPad != nil && solidScan(at: np, yaw: yaw, goal: goal).pen > a + 0.001 }
+        if a > 0.003 { return pathPad != nil && solidScan(at: np, yaw: yaw, goal: goal).pen > a + 0.0001 }
         return solidScan(at: np, yaw: yaw, goal: goal).pen > 0.003
     }
     /// 물건 모양에 막힌 걸음을 그 면을 따라 미끄러지는 걸음으로 (0.13.88) — 막히면 멈춰 0.35초 쉬고 다시 찾기를 되풀이해(세 번 움찔)
@@ -874,7 +878,7 @@ final class Dog {
             // 전엔 밥그릇 줄·캣휠·담요 사이에 있는 팸이 '길없음'만 되풀이하며 패드·화장실·장난감에 못 가고 그 자리 바닥에 봤음 (12/25·27 로그 장면으로 확인).
             // 몸이 물건에 들어가는지는 걸음마다 실제 모양으로 봄 (intoFixed)
             var tight: Float?
-            if found == nil && nav.ready && !nav.open && !failFresh {
+            if found == nil && nav.ready && !nav.open && !failFresh && needsWay {
                 let wide = nav.extra
                 for pad in Fit.tightPads(petBody) where found == nil && Dog.tightOn {
                     nav.extra = mine(s.navTight(pad)) + packTight()
@@ -901,7 +905,7 @@ final class Dog {
                 return stuckN > 2 ? -1 : 0
             }
             path = p; pathGoal = t; repathAt = s.now + 1.5; crumbTail = tail
-            if let pad = tight { navX.extra = mine(s.navTight(pad)); if pathPad == nil { tightN += 1; dbg("길: 좁은 틈으로") } }
+            if let pad = tight { navX.extra = mine(s.navTight(pad)); if pathPad == nil { tightN += 1; tightPen0 = Dog.simWhy ? solidScan(at: xz, yaw: yaw, goal: t).pen : 0; dbg("길: 좁은 틈으로") } }
             pathPad = tight
             pathOut = out
             pathShort = !out && (p.last.map { simd_distance($0, t) } ?? 0) > reach + 0.05
@@ -1026,7 +1030,7 @@ final class Dog {
         } else if (nav.open || nav.walkable(np.x, np.y) || escapes(np) || (retracing && !inSavedFurniture(np))) && !intoFixed(np, goal: t) {
             pos.x = np.x; pos.z = np.y
             stuckN = 0
-            if pathPad != nil, Dog.simWhy { tightPen = max(tightPen, solidScan(at: xz, yaw: yaw, goal: t).pen) }
+            if pathPad != nil, Dog.simWhy { tightPen = max(tightPen, solidScan(at: xz, yaw: yaw, goal: t).pen - tightPen0) }
         } else if step > 0, !intoPack(np), let q = slideAlongSolid(dir, step, goal: t) {
             slideFace(q - xz, dt, omega)
             pos.x = q.x; pos.z = q.y
