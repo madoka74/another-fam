@@ -28,7 +28,10 @@ final class Dog {
     private var repathAt: Double = 0
     private var stuckN = 0
     /// 시험에서만 끔 (고치기 전과 견주기) · 좁은 틈 길을 고른 번 수와 그 길을 걷는 동안 물건에 걸친 가장 깊은 값
-    static var tightOn = true
+    /// 앱 안 견줌 시험(testTightGaps)을 통과할 때까지 꺼 둠 (0.14.66)
+    static var tightOn = false
+    /// 시험용: '길없음'이 나온 번 수
+    private(set) var noWayN = 0
     private(set) var tightN = 0, tightPen: Float = 0
     private var pathPad: Float?            // 0.14.66 지금 길이 좁은 틈 길이면 그 여유 (몸 폭에서 셈, 보통 여유면 nil)
     private var pathFailAt: Double = -9, pathFailFrom = SIMD2<Float>(0, 0), pathFailTo = SIMD2<Float>(0, 0)
@@ -875,11 +878,7 @@ final class Dog {
             if found == nil && nav.ready && !nav.open && !failFresh {
                 let wide = nav.extra
                 for pad in Fit.tightPads(petBody) where found == nil && Dog.tightOn {
-                    nav.extra = mine(s.navTight(pad))
-                    for o in others where !(act == .social && mate === o) {
-                        let r = min(0.17 * o.size + 0.12 * g, simd_distance(xz, o.xz) - 0.04)
-                        if r > 0.06 { nav.extra.append((c: o.xz, r: r)) }
-                    }
+                    nav.extra = mine(s.navTight(pad)) + packTight()
                     nav.extra += fixedRings(goal: t)
                     found = nav.path(from: xz, to: t)
                     if found != nil { tight = pad }
@@ -897,6 +896,7 @@ final class Dog {
             if found == nil && nav.ready && !failFresh { pathFailAt = s.now; pathFailFrom = xz; pathFailTo = t }
             guard let p = found else {
                 travWhy = "길없음"
+                if !failFresh { noWayN += 1 }
                 stuckN += 1
                 stopMoving()
                 return stuckN > 2 ? -1 : 0
@@ -4916,12 +4916,12 @@ final class Dog {
     private func pottyRepick() -> Bool {
         func reachPottySpot(_ m: Float) -> SIMD2<Float>? {
             let nav = s.room.nav
-            if nav.open || !nav.ready { return s.pottySpot(near: xz, margin: m) }
+            if !Dog.tightOn || nav.open || !nav.ready { return s.pottySpot(near: xz, margin: m) }
             let keep = nav.extra
             defer { nav.extra = keep }
             let me = xz
             nav.extra = s.navTight(petBody.halfW + 0.02).map { (e: (c: SIMD2<Float>, r: Float)) -> (c: SIMD2<Float>, r: Float) in (c: e.c, r: min(e.r, max(0, simd_distance(me, e.c) - 0.04))) }
-            for o in others { nav.extra.append((c: o.xz, r: max(0, min(0.17 * o.size + 0.12 * g, simd_distance(me, o.xz) - 0.04)))) }
+            nav.extra += packTight()
             nav.extra += fixedRings(goal: me)
             let area = nav.flood(from: me)
             // 물건이 빽빽하면 여유를 줄임 — 엉덩이(10cm 뒤)가 쉬는 곳에서 5cm 밖이면 됨
@@ -4937,7 +4937,7 @@ final class Dog {
             return true
         }
         // 0.14.66: 갈 수 있는 자리가 없어 참을 땐 25초 뒤에 다시 (전엔 4초 쉬고 곧바로 또 시작해 '일어섬 ↔ 볼일'을 되풀이했음 — 12/25 쿤스 23초)
-        pottyHoldUntil = s.now + 25
+        if Dog.tightOn { pottyHoldUntil = s.now + 25 }
         dbg("볼일: 쉬는 곳 곁이라 참음")
         stopMoving()
         anim.stop()
@@ -7776,6 +7776,17 @@ final class Dog {
 // 몸이 겹치지 않게: 길찾기에서 서로 비켜 감 + 다른 팸 몸으로 들어가는 걸음은 멈추고 기다림 + 겹치면 천천히 떼어 놓음.
 // 어울림: PlaySession.pack 이 둘을 골라 짝을 지어 줌 — 냄새 맡기(인사)·쫓고 쫓기·맞붙기(가벼운 놀이 싸움)·다툼(으르렁)·모른 척
 extension Dog {
+    /// 0.14.66 좁은 틈 길을 찾을 때 비켜 갈 다른 팸 둘레: 두 몸의 실제 반폭 + 2cm (평소 원은 이보다 넓어, 한 팸이 틈 곁에 서 있기만 해도 길이 없었음).
+    /// 정말 닿는 걸음은 걸음마다 몸 모양으로 막고 기다림 (intoPack)
+    private func packTight() -> [(c: SIMD2<Float>, r: Float)] {
+        var out: [(c: SIMD2<Float>, r: Float)] = []
+        let me: Float = petBody.halfW + 0.02
+        for o in others where !(act == .social && mate === o) {
+            let r: Float = min(o.petBody.halfW + me, simd_distance(xz, o.xz) - 0.04)
+            if r > 0.06 { out.append((c: o.xz, r: r)) }
+        }
+        return out
+    }
     var others: [Dog] { s.dogs.filter { $0 !== self && $0.entity.isEnabled } }
     /// 몸 크기 (성견 = 1)
     var size: Float { anim.growth.g }
@@ -11188,6 +11199,7 @@ extension Dog {
             spot = q
             begin(.wander)
         }
+        if a == "potty-now" { begin(.potty) }           // testTightGaps 에서만 (0.14.66)
     }
 }
 

@@ -406,10 +406,11 @@ enum Fit {
     /// 입구가 있는 물건(하우스·터널)은 바깥 둘레 전체를 덮음 — 안으로 드나드는 건 입구 길(passage)로만.
     /// 높이: 아래가 45cm 밑인 조각 (가장 큰 팸 키 — 발판·해먹 천 밑으로 길을 내지 않음)
     static let navPad: Float = 0.14
-    /// 0.14.66 (형선님 12/27 로그 '길없음 → 바닥에 봄'): 보통 여유로 길이 없을 때 쓰는 좁은 여유들 — 그 몸의 실제 반폭 + 5cm, 안 되면 3.5cm, 2cm.
+    /// 0.14.66 (형선님 12/27 로그 '길없음 → 바닥에 봄'): 보통 여유로 길이 없을 때 쓰는 여유들 — 14cm 부터 1.5cm 씩, 그 몸의 실제 반폭 + 5mm 까지.
+    /// 첫 단계(14cm 그대로)는 다른 팸 둘레만 실제 몸 폭으로 줄임. 코카(반폭 11.6cm)는 전엔 단계가 하나도 안 남아 아예 찾지 않았음
     /// 14cm 는 가장 큰 몸(코카) 기준이라, 물건이 많은 방에선 몸 폭 11cm 인 넉 달 고양이도 충분히 지나갈 틈이 모두 막힌 것으로 나와 갇힌 셈이 됐음
     /// 넓은 쪽부터 (꼭 필요한 만큼만 바짝 지나가게)
-    static func tightPads(_ b: PetBody) -> [Float] { [0.05, 0.035, 0.02].map { b.halfW + $0 }.filter { $0 < navPad - 0.004 } }
+    static func tightPads(_ b: PetBody) -> [Float] { (0..<6).map { navPad - 0.015 * Float($0) }.filter { $0 == navPad || $0 >= b.halfW + 0.005 } }
     static func navCircles(_ it: Placed, pad: Float = navPad) -> [(c: SIMD2<Float>, r: Float)] {
         var out: [(c: SIMD2<Float>, r: Float)] = []
         var blocks = it.spec.blocks

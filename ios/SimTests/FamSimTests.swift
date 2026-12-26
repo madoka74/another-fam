@@ -864,8 +864,11 @@ final class FamSimTests: XCTestCase {
         guard cases.count == 3 else { XCTFail("장면 셋이어야 함"); return }
         let plan: [(scene: Int, name: String, at: SIMD2<Float>)] = [(0, "은비", SIMD2<Float>(1.86, -2.78)), (1, "쿤스", SIMD2<Float>(0.12, -2.36)), (2, "쿤스", SIMD2<Float>(0.12, -2.2)), (2, "도카", SIMD2<Float>(0.12, -2.2))]
         var fails: [String] = [], got = [false: 0, true: 0], used = 0
+        // 전(끔)에서 '길없음'이 장면마다 나와야 기기 기록을 재현한 것 — 안 나오면 견줌이 뜻이 없음
+        var noWay: [Bool: [Int]] = [false: [0, 0, 0, 0], true: [0, 0, 0, 0]]
+        var took: [Bool: Float] = [false: 0, true: 0]
         Dog.simWhy = true
-        defer { Dog.tightOn = true; Dog.simWhy = false }
+        defer { Dog.tightOn = false; Dog.simWhy = false }
         // 같은 씨앗으로 고치기 전(끔)과 뒤(켬)를 견줌
         for on in [false, true] {
         Dog.tightOn = on
@@ -881,19 +884,24 @@ final class FamSimTests: XCTestCase {
                 let cat = d.kind == .cat
                 s.fam.pets[i].potty = 0.12; s.fam.pets[i].train = 1
                 s.home.litterUses = 8; s.home.padUses = 3; s.home.padTears = 0
+                let from = d.pos, face = d.yaw
                 s.simAdd(cat ? "litterbox" : "pad", at: SIMD3<Float>(plan[ci].at.x, 0, plan[ci].at.y), yaw: 0)
-                var trail: [String] = []
+                // 기록이 남은 바로 그 자리에서 곧장 볼일을 시작 (먼저 서성이다 우연히 빠져나오지 않게)
+                s.simStep(1.0 / 60)
+                d.simPlace(from, yaw: face, act: "potty-now", goal: nil)
+                var trail: [String] = [], sec: Float = 90
                 for n in 0..<(90 * 60) {
                     s.simStep(1.0 / 60)
                     if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
                     if n % 90 == 0 { trail.append(String(format: "%.1f초 (%.2f, %.2f) %@ · %@", Float(n) / 60, d.pos.x, d.pos.z, "\(d.act)", d.simWhyNow)) }
-                    if cat ? s.home.litterUses < 8 : s.home.padUses < 3 { break }
+                    if cat ? s.home.litterUses < 8 : s.home.padUses < 3 { sec = Float(n) / 60; break }
                 }
                 let ok = cat ? s.home.litterUses < 8 : s.home.padUses < 3
                 let sunk = (s.simLog ?? []).filter { $0.contains(plan[ci].name) && $0.contains("물건에 묻힘") }.count
                 if ok { got[on, default: 0] += 1 }
                 used += d.tightN
-                print("SIMPOTTY \(on ? "뒤" : "전") 좁은 틈 \(plan[ci].name)#\(ci) 씨앗 \(k): \(ok ? "갔음" : "못 감") · 좁은 틈 길 \(d.tightN)번, 그 길에서 걸침 \(Int(d.tightPen * 1000))mm · 물건에 묻힘 \(sunk)")
+                noWay[on]![ci] += d.noWayN; took[on]! += sec
+                print("SIMPOTTY \(on ? "뒤" : "전") 좁은 틈 \(plan[ci].name)#\(ci) 씨앗 \(k): \(ok ? "갔음" : "못 감") \(Int(sec))초 · 길없음 \(d.noWayN)번 · 좁은 틈 길 \(d.tightN)번, 그 길에서 걸침 \(Int(d.tightPen * 1000))mm · 물건에 묻힘 \(sunk)")
                 for l in (s.simLog ?? []) where l.hasPrefix("돌봄 \(plan[ci].name)") || (l.contains("물건에 묻힘") && l.contains(plan[ci].name)) { print("SIMPOTTY   " + l) }
                 if !ok || d.tightPen > 0.03 {
                     for l in trail { print("SIMPOTTY   자취 " + l) }
@@ -905,6 +913,8 @@ final class FamSimTests: XCTestCase {
         }
         }
         print("SIMPOTTY 좁은 틈 견줌: 전 \(got[false]!) → 뒤 \(got[true]!) / \(plan.count * 2) · 좁은 틈 길 \(used)번")
+        print("SIMPOTTY 좁은 틈 길없음 장면마다: 전 \(noWay[false]!) → 뒤 \(noWay[true]!) · 걸린 시간 모두 \(Int(took[false]!)) → \(Int(took[true]!))초")
+        XCTAssertFalse(noWay[false]!.contains(0), "고치기 전에 기록의 길없음이 재현되지 않은 장면이 있음")
         XCTAssertGreaterThan(used, 0, "좁은 틈 길을 한 번도 안 썼으면 시험이 아님")
         XCTAssertTrue(fails.isEmpty, "좁은 틈을 못 지남: " + fails.joined(separator: ", "))
     }
