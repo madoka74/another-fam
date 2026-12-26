@@ -856,6 +856,42 @@ final class FamSimTests: XCTestCase {
         XCTAssertTrue(fails.isEmpty, "혼자 볼일 시험: " + fails.joined(separator: " / "))
     }
 
+    /// 0.14.66 형선님 12/27 로그 '길없음 → 바닥': 기기 장면 그대로 — 밥그릇 줄·캣휠·담요 사이에 갇힌 셈이던 팸이 좁은 틈으로 나와 화장실·패드에 가는지.
+    /// 화장실·패드는 14cm 여유로는 이어지지 않고 제 몸 폭 여유로는 이어지는 트인 자리에 둠 (계산으로 고른 자리)
+    func testTightGaps() async throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("scenes/tight-20261227.txt")
+        let cases = ReplayCase.parse(try String(contentsOf: url, encoding: .utf8))
+        XCTAssertEqual(cases.count, 3)
+        let plan: [(name: String, at: SIMD2<Float>)] = [("은비", SIMD2<Float>(1.86, -2.78)), ("쿤스", SIMD2<Float>(0.12, -2.36)), ("쿤스", SIMD2<Float>(0.12, -2.2))]
+        var fails: [String] = []
+        for (ci, rc) in cases.enumerated() where ci < plan.count {
+            for k in 1...3 {
+                Rng.seed(UInt64(k) &* 7919)
+                let s = PlaySession()
+                guard s.simBeginReplay(rc) else { XCTFail("팸 몸을 만들지 못함"); return }
+                try await host(s.root)
+                try await Task.sleep(nanoseconds: 300_000_000)
+                guard let i = s.fam.pets.firstIndex(where: { $0.name == plan[ci].name }), let d = s.dogs.first(where: { $0.pid == s.fam.pets[i].id }) else { XCTFail("팸 없음"); return }
+                let cat = d.kind == .cat
+                s.fam.pets[i].potty = 0.12; s.fam.pets[i].train = 1
+                s.home.litterUses = 8; s.home.padUses = 3; s.home.padTears = 0
+                s.simAdd(cat ? "litterbox" : "pad", at: SIMD3<Float>(plan[ci].at.x, 0, plan[ci].at.y), yaw: 0)
+                for n in 0..<(90 * 60) {
+                    s.simStep(1.0 / 60)
+                    if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                    if cat ? s.home.litterUses < 8 : s.home.padUses < 3 { break }
+                }
+                let ok = cat ? s.home.litterUses < 8 : s.home.padUses < 3
+                let sunk = (s.simLog ?? []).filter { $0.contains(plan[ci].name) && $0.contains("물건에 묻힘") }.count
+                print("SIMPOTTY 좁은 틈 \(plan[ci].name)#\(ci) 씨앗 \(k): \(ok ? "갔음" : "못 감") · 물건에 묻힘 \(sunk)")
+                for l in (s.simLog ?? []) where l.hasPrefix("돌봄 \(plan[ci].name)") || (l.contains("물건에 묻힘") && l.contains(plan[ci].name)) { print("SIMPOTTY   " + l) }
+                if !ok { fails.append("\(plan[ci].name)#\(ci)/\(k)") }
+                s.simEnd()
+            }
+        }
+        XCTAssertTrue(fails.isEmpty, "좁은 틈을 못 지남: " + fails.joined(separator: ", "))
+    }
+
     /// 0.14.65 형선님 12/27 1번 '쿠션 위에 또 똥': 앱 엔진 그대로, 자국이 놓이는 길마다 — 저장된 자리가 잠자리 위 · 앱을 끈 동안 · 팸이 직접 ·
     /// 잠자리를 똥 위에 놓음 · 새 살림을 그 위에 꺼냄 · 팸이 잠자리를 끎. 한 화면 뒤 바닥 살림(패드·화장실 빼고) 네모 위에 자국이 0번이어야
     func testMessOffBeds() async throws {

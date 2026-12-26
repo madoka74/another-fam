@@ -27,6 +27,7 @@ final class Dog {
     private var pathGoal = SIMD2<Float>(9e9, 9e9)
     private var repathAt: Double = 0
     private var stuckN = 0
+    private var pathTight = false          // 0.14.66 지금 길이 몸 폭 여유로 찾은 좁은 틈 길
     private var pathFailAt: Double = -9, pathFailFrom = SIMD2<Float>(0, 0), pathFailTo = SIMD2<Float>(0, 0)
     private var pathShort = false                    // 길이 목표에 못 미쳐 끝남 (목표 자리가 막힘)
     private var pathOut = false                      // 0.14.48: 막힌 칸에서 빠져나오기만 하는 길 (목표로 가는 길이 아님)
@@ -773,7 +774,19 @@ final class Dog {
         let navX = s.room.nav
         let exSaved = navX.extra
         let me = xz
-        navX.extra = exSaved.map { (e: (c: SIMD2<Float>, r: Float)) -> (c: SIMD2<Float>, r: Float) in
+        // 0.14.66: 좁은 틈 길을 걷는 동안(pathTight)은 걸음마다 보는 여유도 그 길과 같은 몸 폭 여유로
+        func mine(_ list: [(c: SIMD2<Float>, r: Float)]) -> [(c: SIMD2<Float>, r: Float)] {
+            let tg = outsidePack(outsideUser(t0))
+            return list.map { (e: (c: SIMD2<Float>, r: Float)) -> (c: SIMD2<Float>, r: Float) in
+                var r = e.r
+                let a = simd_distance(me, e.c), b = simd_distance(tg, e.c)
+                if a < r { r = max(0, a - 0.04) }
+                if b < r { r = max(0, b - 0.03) }
+                return (c: e.c, r: r)
+            }
+        }
+        if pathTight && path.isEmpty { pathTight = false }
+        navX.extra = (pathTight ? s.navTight(petBody) : exSaved).map { (e: (c: SIMD2<Float>, r: Float)) -> (c: SIMD2<Float>, r: Float) in
             let d = simd_distance(me, e.c)
             return d < e.r ? (c: e.c, r: max(0, d - 0.04)) : e
         }
@@ -831,6 +844,7 @@ final class Dog {
         if s.now - bestAt > 4 { bestAt = s.now; bestD = d; stopMoving(); stuckN = 0; return -1 }
         if !retracing && (path.isEmpty || simd_distance(pathGoal, t) > 0.2 || s.now > repathAt) {
             // 다른 팸 몸은 길찾기에서 비켜 감 (지금 붙어 있는 팸은 빼고 — 시작 자리가 막혀 길을 못 찾지 않게)
+            if pathTight { nav.extra = mine(exSaved) }          // 다시 찾을 땐 보통 여유부터
             let saved = nav.extra
             // 0.13.71: 이미 그 팸 둘레 안에 들어와 있으면 둘레를 지금 거리만큼 줄여서라도 넣음 — 전엔 아예 빼서, 바로 곁의 팸을
             // 가로지르는 길이 나왔고 한 걸음 만에 그 팸 몸에 막혀 기다렸다 같은 길을 또 찾기를 되풀이했음(잠자리 곁에서 한참 못 감)
@@ -849,6 +863,22 @@ final class Dog {
             let failFresh = s.now - pathFailAt < 0.6 && simd_distance(pathFailFrom, xz) < 0.05 && simd_distance(pathFailTo, t) < 0.2
             var found = nav.ready && !failFresh ? nav.path(from: xz, to: t) : nil
             var tail = Int.max, out = false
+            // 0.14.66: 모든 물건 둘레 14cm(가장 큰 몸 기준)로 길이 없으면, 제 몸 폭 + 2cm 로 한 번 더 — 실제로 지나갈 수 있는 틈은 지나감.
+            // 전엔 밥그릇 줄·캣휠·담요 사이에 있는 팸이 '길없음'만 되풀이하며 패드·화장실·장난감에 못 가고 그 자리 바닥에 봤음 (12/25·27 로그 장면으로 확인).
+            // 몸이 물건에 들어가는지는 걸음마다 실제 모양으로 봄 (intoFixed)
+            var tight = false
+            if found == nil && nav.ready && !nav.open && !failFresh {
+                let wide = nav.extra
+                nav.extra = mine(s.navTight(petBody))
+                for o in others where !(act == .social && mate === o) {
+                    let r = min(0.17 * o.size + 0.12 * g, simd_distance(xz, o.xz) - 0.04)
+                    if r > 0.06 { nav.extra.append((c: o.xz, r: r)) }
+                }
+                nav.extra += fixedRings(goal: t)
+                found = nav.path(from: xz, to: t)
+                tight = found != nil
+                nav.extra = wide
+            }
             if found == nil && nav.ready && !nav.open && !failFresh, let r = retrace(to: t) { found = r.path; tail = r.tail }
             // 0.13.42: 이미 갈 수 없는 칸 안에 서 있으면(가구 기둥·저장 공간 밖으로 잡힌 자리 등) 길찾기 시작점(48cm 안)이 없어 늘 실패했음 —
             // 가장 가까운 갈 수 있는 칸(1.2m 안)으로 먼저 걸어 나옴 (어나더 스페이스 3-2: 이미 안에 들어간 경우 빠져나오는 길)
@@ -865,6 +895,8 @@ final class Dog {
                 return stuckN > 2 ? -1 : 0
             }
             path = p; pathGoal = t; repathAt = s.now + 1.5; crumbTail = tail
+            if tight { navX.extra = mine(s.navTight(petBody)); if !pathTight { dbg("길: 좁은 틈으로") } }
+            pathTight = tight
             pathOut = out
             pathShort = !out && (p.last.map { simd_distance($0, t) } ?? 0) > reach + 0.05
         }
@@ -4860,13 +4892,30 @@ final class Dog {
     /// 전엔 세 번 다시 고르고 나면 그 자리에 그냥 봤음 — 0.13.98 의 '3.5초 못 다가감' 뒤로 걸음이 자주 중간에 끊겨(-1) 세 번이 금방 차서,
     /// 담요·쿠션 곁에서 끊긴 걸음이 그대로 그 위 볼일이 됐음
     private func pottyRepick() -> Bool {
+        func reachPottySpot(_ m: Float) -> SIMD2<Float>? {
+            let nav = s.room.nav
+            if nav.open || !nav.ready { return s.pottySpot(near: xz, margin: m) }
+            let keep = nav.extra
+            defer { nav.extra = keep }
+            let me = xz
+            nav.extra = s.navTight(petBody).map { (e: (c: SIMD2<Float>, r: Float)) -> (c: SIMD2<Float>, r: Float) in (c: e.c, r: min(e.r, max(0, simd_distance(me, e.c) - 0.04))) }
+            for o in others { nav.extra.append((c: o.xz, r: max(0, min(0.17 * o.size + 0.12 * g, simd_distance(me, o.xz) - 0.04)))) }
+            nav.extra += fixedRings(goal: me)
+            let area = nav.flood(from: me)
+            // 물건이 빽빽하면 여유를 줄임 — 엉덩이(10cm 뒤)가 쉬는 곳에서 5cm 밖이면 됨
+            return s.pottySpot(near: me, margin: m, maxR: 3, area: area) ?? s.pottySpot(near: me, margin: 0.10 * g + 0.05, maxR: 3, area: area)
+        }
         if pottyRetry < 6 {
             pottyRetry += 1; target = nil
             let m = 0.10 * g + 0.12
-            spot = pottyRetry > 3 ? (s.pottySpot(near: xz, margin: m) ?? accidentSpot()) : accidentSpot()
+            // 0.14.66: 넷째부터는 '가장 가까운 괜찮은 바닥'이 아니라 '걸어서 닿을 수 있는 가장 가까운 괜찮은 바닥' — 전엔 물건 너머라 길이 없는 같은 자리를
+            // 세 번 연달아 골라 참기만 했음 (12/25 쿤스: 56cm 떨어진 자리 · 길없음)
+            spot = pottyRetry > 3 ? (reachPottySpot(m) ?? accidentSpot()) : accidentSpot()
             phase = 1
             return true
         }
+        // 0.14.66: 갈 수 있는 자리가 없어 참을 땐 25초 뒤에 다시 (전엔 4초 쉬고 곧바로 또 시작해 '일어섬 ↔ 볼일'을 되풀이했음 — 12/25 쿤스 23초)
+        pottyHoldUntil = s.now + 25
         dbg("볼일: 쉬는 곳 곁이라 참음")
         stopMoving()
         anim.stop()
@@ -4969,6 +5018,7 @@ final class Dog {
                 p.clean = max(0, p.clean - 0.03)
             }
             let onPad = target != nil && simd_distance(SIMD2<Float>(target!.pos.x, target!.pos.z), xz) < 0.24
+            if !onPad, let t = target { pottyPlan += String(format: " · 패드에 앉았다가 %.0fcm 벗어남", simd_distance(SIMD2<Float>(t.pos.x, t.pos.z), xz) * 100) }      // 0.14.66 까닭이 비던 것 (12/26 깨몽)
             s.noteCare("\(pet.name) · \(poop ? "똥" : "쉬") · \(onPad ? "패드" : "바닥") · \(pottyPlan)")
             pottyMiss = 0
             if poop { needPoop = false; p.potty = max(p.potty, 0.6) } else { p.potty = 1 }

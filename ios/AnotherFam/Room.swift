@@ -210,6 +210,22 @@ final class NavGrid {
         return best
     }
 
+    /// 0.14.66 이 자리에서 걸어서 닿을 수 있는 칸 모두 (지금의 extra·body 로)
+    func flood(from a: SIMD2<Float>) -> Set<Int> {
+        guard let s = nearest(a.x, a.y, r: 6) else { return [] }
+        var got: Set<Int> = [s], todo = [s]
+        while let c = todo.popLast() {
+            let i = c % NavGrid.n, j = c / NavGrid.n
+            for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let u = i + di, v = j + dj
+                if u < 0 || v < 0 || u >= NavGrid.n || v >= NavGrid.n { continue }
+                let k = v * NavGrid.n + u
+                if !got.contains(k) && walkable(k) { got.insert(k); todo.append(k) }
+            }
+        }
+        return got
+    }
+
     /// 두 점 사이를 곧게 갈 수 있는지
     func clearLine(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Bool {
         let d = simd_distance(a, b)
