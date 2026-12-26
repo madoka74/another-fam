@@ -249,7 +249,8 @@ jobs:
   again:
     needs: [spec, vision, phone]
     # 맥을 못 받은 일은 기록엔 cancelled 로 보이지만 needs 에는 failure 로 옴 (414 첫 시도: 판은 failure, 이 일은 건너뜀) → 둘 다 부르고, 진짜 오류·손으로 취소는 ci_again.sh 가 가려 냄
-    if: ${{ always() && github.ref == 'refs/heads/main' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    # 12/27: 425·428 에서 비전이 맥을 못 받았는데도 이 일이 건너뛰어짐 (그때 needs 값이 failure·cancelled 둘 다 아니었음) → '성공이 아니면'으로
+    if: ${{ always() && github.ref == 'refs/heads/main' && (needs.vision.result != 'success' || needs.phone.result != 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: { actions: write }
