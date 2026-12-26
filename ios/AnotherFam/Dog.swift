@@ -2242,8 +2242,8 @@ final class Dog {
     private var reachKey = SIMD2<Float>(9e9, 9e9), reachN = 0, reachGoal = SIMD2<Float>(0, 0), reachMoving = false, reachSettle: Double = 0
     private var reachLowAt: Double = 0, lowering = false      // 0.14.56 몸을 낮추는 중 (다 낮춘 뒤 입 자리를 잼)
     private var reachYaw: Float?
-    /// 0.14.64 매트 돌기를 켜는 곳 하나. 앱 안 매트 시험이 통과할 때까지 끔 (끄면 423 과 같은 셈)
-    private static let reachBigTurn = false
+    /// 0.14.64 매트 돌기를 켜는 곳 하나. 앱 안 매트 시험 통과로 켬 (12/27, 여섯 종 24번)
+    private static let reachBigTurn = true
     private var reachTurn = false, reachTurned = false         // 0.14.64 크게 어긋난 만큼 제자리 돌기 걸음으로 도는 중 · 이 점에 한 번 돌았음
     /// 0.14.11 (20): 숙인 고개(sniff_ground)가 흔들리는 동안 잰 입 자리를 모아 평균 (한 화면만 재면 2~10cm 씩 달라 맞추기가 헛돌았음)
     private var reachAcc = SIMD2<Float>(0, 0), reachAccN = 0
