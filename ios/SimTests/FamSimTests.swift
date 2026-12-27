@@ -982,10 +982,11 @@ final class FamSimTests: XCTestCase {
         let files = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
             .filter { fu in fu.pathExtension == "txt" && (pick.isEmpty || pick.contains { fu.lastPathComponent.contains($0) }) }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
-        defer { Dog.outFirst = true; Dog.wayOutOn = true; Dog.noWayRest = true; Rng.unseed() }
+        let f0 = (Dog.outFirst, Dog.wayOutOn, Dog.noWayRest)
+        defer { (Dog.outFirst, Dog.wayOutOn, Dog.noWayRest) = f0; Rng.unseed() }
         typealias Out = (used: Int, sec: Double, deep: Double, counts: [String: Int])
         func play(_ rc: ReplayCase, _ seed: UInt64, _ on: Bool) async throws -> Out {
-            Dog.outFirst = on; Dog.wayOutOn = on; Dog.noWayRest = on
+            Dog.outFirst = false; Dog.wayOutOn = on; Dog.noWayRest = on
             Rng.seed(seed &* 7919)
             let s = PlaySession()
             guard s.simBeginReplay(rc) else { XCTFail("팸 몸을 만들지 못함"); return (0, 0, 0, [:]) }
@@ -1037,9 +1038,13 @@ final class FamSimTests: XCTestCase {
 
     /// 0.14.71 기기 장면 12/27 의 '짧은 동작 되풀이'(길 없는 잠자리·그릇): 졸리거나 배고프게 해 두고 75초씩, 고치기 전(끔)과 뒤(켬)를 같은 씨앗으로 견줌
     func testNoWay1227() async throws {
-        defer { Dog.noWayRest = true; Rng.unseed() }
+        let f0 = Dog.noWayRest
+        defer { Dog.noWayRest = f0; Rng.unseed() }
         var sum: [Bool: [String: Int]] = [true: [:], false: [:]], flips: [Bool: Int] = [true: 0, false: 0]
-        for (ci, rc) in try scenes1227().enumerated() where rc.kind == "loop" {
+        // 기록의 물건엔 주인이 안 적혀 잠자리·그릇으로 나서지 않았음(첫 판) → 그 팸 것으로 하나씩, 길이 없는 칸에 놓음. 되풀이는 팸 하나로 충분
+        for (ci, rc0) in try scenes1227().enumerated() where ci == 2 || ci == 7 {
+            var rc = rc0
+            rc.pets = rc0.pets.filter { $0.focus }
             for seed in 1...3 {
                 for on in [false, true] {
                     Dog.noWayRest = on
@@ -1047,7 +1052,12 @@ final class FamSimTests: XCTestCase {
                     let s = PlaySession()
                     guard s.simBeginReplay(rc) else { XCTFail("팸 몸을 만들지 못함"); return }
                     let who = Set(rc.pets.filter { $0.focus }.map { $0.name })
-                    let eat = rc.pets.contains { $0.focus && $0.act == "eat" || $0.act == "scratch(house)" }
+                    let eat = ci == 7
+                    for id in eat ? ["bowl_food", "bowl_water"] : ["bed"] {
+                        let q = eat ? SIMD3<Float>(2.92, 0, id == "bowl_food" ? -0.03 : 0.3) : SIMD3<Float>(0.81, 0, -2.18)
+                        let b = s.simAdd(Own.key(id, s.petKey(s.dogs[0].pid)), at: q, yaw: 0)
+                        if eat { b.fill = 1 }
+                    }
                     for i in s.fam.pets.indices where who.contains(s.fam.pets[i].name) {
                         if eat { s.fam.pets[i].food = 0.2; s.fam.pets[i].water = 0.2 } else { s.fam.pets[i].energy = 0.15 }
                     }
@@ -1078,7 +1088,8 @@ final class FamSimTests: XCTestCase {
     /// 0.14.71 물건 속에 묻힌 채 못 나옴 (기록 12/27 21:35 깨몽 19cm): 기기 방 그대로, 물건마다 몸이 묻히게 세워 두고(벽 쪽 먼저) 나오기까지 시간을
     /// 고치기 전(끔)과 뒤(켬)로 견줌. 여섯 종을 돌아가며
     func testBuriedOut() async throws {
-        defer { Dog.outFirst = true; Dog.wayOutOn = true; Rng.unseed() }
+        let f0 = (Dog.outFirst, Dog.wayOutOn)
+        defer { (Dog.outFirst, Dog.wayOutOn) = f0; Rng.unseed() }
         let all = try scenes1227()
         var sec: [Bool: Float] = [true: 0, false: 0], stay: [Bool: Int] = [true: 0, false: 0], slides: [Bool: Int] = [true: 0, false: 0], n = 0
         for (ci, rc0) in all.enumerated() where [0, 3, 6, 7, 10, 11].contains(ci) {
@@ -1092,7 +1103,7 @@ final class FamSimTests: XCTestCase {
                 // 몸이 가장 묻히는 자리·방향을 찾음 (물건 둘레 8쪽 × 바라보는 4쪽) — 설 수 없는 칸(벽) 곁이면 더 좋게
                 var spot: (p: [Float], yaw: Float, pen: Float)?
                 for on in [false, true] {
-                    Dog.outFirst = on; Dog.wayOutOn = on
+                    Dog.outFirst = false; Dog.wayOutOn = on
                     Rng.seed(UInt64(ci * 100 + pi + 1) &* 7919)
                     let s = PlaySession()
                     if let sp = spot { rc.pets[0].p = sp.p; rc.pets[0].yaw = sp.yaw }
@@ -1108,7 +1119,7 @@ final class FamSimTests: XCTestCase {
                                 if d.simPen > 0.05 && d.simPen < 0.25 && pen > (spot?.pen ?? 0) { spot = (q, Float(h) * .pi / 2, pen) }
                             }
                         }
-                        guard let sp = spot else { s.simEnd(); break }
+                        guard let sp = spot, Catalog.pottyPlaces.contains(it.id) || !["ball", "ball_mini", "squeak", "squeak_ball", "rope", "rope_ring", "antler", "chewbone", "treatball", "poop", "bed", "cushion", "blanket", "blanky"].contains(it.id) else { s.simEnd(); break }
                         n += 1
                         d.simPlace(SIMD3<Float>(sp.p[0], 0, sp.p[2]), yaw: sp.yaw, act: "idle", goal: nil)
                     }

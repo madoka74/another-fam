@@ -732,18 +732,24 @@ final class Dog {
     /// 선 채로 몇 초씩 그대로 있었음, #63 부터 판마다): 할 일 없이 서 있을 때(멍때림·지켜봄) 1초마다 몸을 보고, 3cm 넘게 들어 있으면 가까운 빈자리로 걸어 나감.
     /// 먹기·마시기·물건 안에서 하는 일·높은 자리 위는 그 일이 자리를 맞추므로 보지 않음
     private var outCheckAt: Double = 0
+    private var outTries = 0, outTryAt: Double = -99
     private func standOutOfItems() {
         guard s.now > outCheckAt, mayCheckLie, act == .idle || act == .watch, lieGoal == nil, !anim.busy else { return }
         outCheckAt = s.now + 1
         guard solidScan(at: xz, yaw: yaw).pen > 0.03 else { return }
-        if Dog.wayOutOn, let w = wayOut() {
+        // 보통 걸음으로 두 번 비켜 서 본 뒤에도 그대로 묻혀 있거나 빈자리가 없을 때만 곧은 길로 (늘 곧은 길로 나오게 했더니 전보다 못 나오는 자리가
+        // 2→5 로 늘었음 — 판 52140957410)
+        if s.now - outTryAt > 10 { outTries = 0 }
+        outTries += 1; outTryAt = s.now
+        let near = freeSpot(wide: false)
+        if Dog.wayOutOn, outTries > 2 || near == nil, let w = wayOut() {
             s.simLog?.append("\(pet.name) 물건 속에 서 있어 걸어 나감 · \(anim.posture)")
             dbg("물건 속에 서 있음 — 걸어 나감")
             begin(.wander); escapeGoal = w.q; leaveCap = w.cap
             ruleN += 1
             return
         }
-        guard let q = freeSpot(wide: false) else { return }
+        guard let q = near else { return }
         s.simLog?.append("\(pet.name) 물건 속에 서 있어 비켜 섬 · \(anim.posture)")
         dbg("물건 속에 서 있음 — 비켜 섬")
         begin(.wander); lieGoal = q
@@ -1744,11 +1750,6 @@ final class Dog {
             if abs(c) < 0.5 && !clearWalking {
                 let want = atan2(c >= 0 ? u.x : -u.x, c >= 0 ? u.y : -u.y)
                 yaw += max(-1.6 * lastDt, min(1.6 * lastDt, Q.adiff(want, yaw)))
-                return
-            }
-            // 0.14.71: 벽·가구 쪽으로 밀리면 제자리에서 걷는 시늉을 하지 않음 (기록 '멈춤: idle 0 walk 되돌림0 밀림0') — 나갈 길은 standOutOfItems 가 찾음
-            if Dog.wayOutOn, intoRoomSolid(xz, xz + f * (c >= 0 ? 0.01 : -0.01)) {
-                if clearWalking { clearWalking = false; anim.setGait(nil) }
                 return
             }
             let gait = c >= 0 ? gaitName(0) : "backup"
