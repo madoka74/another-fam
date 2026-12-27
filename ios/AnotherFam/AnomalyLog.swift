@@ -32,7 +32,12 @@ final class AnomalyLog {
         if let old = try? String(contentsOf: AnomalyLog.url, encoding: .utf8) {
             var o = String(old.prefix(100_000))
             if let cut = o.range(of: "\n", options: .backwards), o.count == 100_000 { o = String(o[..<cut.lowerBound]) }
-            older = o
+            // 0.14.73: 폰 알림 칸은 늘 가장 새것 하나만 (지난 기록에 겹쳐 쌓여 다른 기록을 밀어내지 않게)
+            var skip = false
+            older = o.split(separator: "\n", omittingEmptySubsequences: false).filter { l in
+                if l.hasPrefix("-- 폰 알림") { skip = true } else if l.isEmpty || l.hasPrefix("-- ") || l.hasPrefix("== ") { skip = false }
+                return !skip
+            }.joined(separator: "\n")
         }
         watch = w
         lines = []
@@ -110,6 +115,8 @@ final class AnomalyLog {
         if let w = watch { t += w.summary().joined(separator: "\n") + "\n" }
         t += lines.isEmpty ? "(일어난 일 없음)\n" : lines.joined(separator: "\n") + "\n"
         for sec in AnomalyLog.order { if let a = notes[sec], !a.isEmpty { t += "-- " + sec + " --\n" + a.joined(separator: "\n") + "\n" } }
+        let phone = AlertLog.fromPhone()                     // 0.14.73 폰이 받은 소식과 울린 알림 (폰이 아이클라우드에 올려 둔 것)
+        if !phone.isEmpty { t += "-- 폰 알림 (받은 소식 · 울린 알림과 근거) --\n" + phone.joined(separator: "\n") + "\n" }
         if !scenes.isEmpty {
             t += "-- 이상 장면 (앞 4초 · 뒤 3초, 자리 cm · 몸 기준 높이 cm) --\n"
             for sc in scenes { t += sc.joined(separator: "\n") + "\n" }

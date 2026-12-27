@@ -50,7 +50,7 @@ import UIKit
         // 앱을 열 때와 1분마다 하던 셈이 얼마나 걸리는지 (전엔 메인 스레드에서)
         let ms = await Task.detached(priority: .userInitiated) { () -> Int in
             let t = CACurrentMediaTime()
-            _ = PhoneModel.plan(fam, [], now, false)
+            _ = Forecast.plan(fam, [], now, false)
             return Int((CACurrentMediaTime() - t) * 1000)
         }.value
         mark("plan \(ms)")

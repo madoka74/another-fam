@@ -440,6 +440,7 @@ struct PetState: Codable, Equatable {
     var walkM: Float = 0                                             // 오늘 산책한 거리
     var walkDay = ""
     var meals = 0
+    var poopDue = false                                              // 0.14.73: 안 켠 동안 밥을 먹어 다음 볼일이 대변인지 (따라잡기를 나눠 해도 이어지게 — 폰은 10분씩 나눠 셈해 대변을 거의 못 봤음)
     var bottle: Float = 0                                            // 젖병에 타 둔 분유 (1회분 = 1)
     var together = false                                             // 비전에서 함께하는 중 (아이폰은 이 동안 알림을 멈춤)
     var rate: Double = Sim.ageRate                                   // born 을 셈한 나이 빠르기 (바뀌면 지금 나이를 그대로 두고 born 을 다시 셈)
@@ -490,7 +491,7 @@ struct PetState: Codable, Equatable {
         nailAge = g(.nailAge, z.nailAge); earAge = g(.earAge, z.earAge)
         ill = g(.ill, z.ill); illSince = g(.illSince, z.illSince); careFrom = g(.careFrom, z.careFrom)
         walkM = g(.walkM, z.walkM); walkDay = g(.walkDay, z.walkDay); meals = g(.meals, z.meals)
-        bottle = g(.bottle, z.bottle); together = g(.together, z.together)
+        bottle = g(.bottle, z.bottle); poopDue = g(.poopDue, false); together = g(.together, z.together)
         // 나이 빠르기가 바뀜(0.10.8: 26배 → 13배): 지금 나이는 그대로 두고 그 나이가 되는 born 으로 옮김
         // (그대로 두면 이미 키우던 팸의 나이가 절반으로 줄어 다시 젖병을 먹는 아기가 됨)
         let r = g(.rate, 26.0)
@@ -558,108 +559,119 @@ struct PetState: Codable, Equatable {
         return Float(h % 1_000_000) / 1_000_000
     }
 
+    /// 0.14.73 안 켠 동안의 시간은 시계의 15분 눈금(0·15·30·45분)에서 끊어 셈 — 폰(알림 계획)과 비전(따라잡기)이 어디서 나눠 셈해도 같은 때 같은 일이 생김.
+    /// 전엔 셈을 시작한 때부터 끊어, 폰은 10분씩·비전은 한꺼번에 셈하면 볼일 때·패드를 쓴 팸이 서로 달랐음
+    static let grid = 900.0
+    static func nextGrid(_ t: Double) -> Double { ((t / grid).rounded(.down) + 1) * grid }
+
     /// 앱을 안 켠 동안 흐른 시간을 따라잡음 (밥그릇·물그릇·패드가 있으면 알아서 먹고 싸고, 없으면 배고프고 실수함)
     @discardableResult
     mutating func catchUp(_ now: Double = Date().timeIntervalSince1970, risk: Bool = true) -> AwayPotty {
         var out = AwayPotty()
-        var left = min(now - lastSim, 14 * 86400)
+        var t = max(lastSim, now - 14 * 86400)
         lastSim = now
-        guard left > 1 else { return out }
-        // 0.14.29 (형선님: '모래는 일찍 찼는데 패드는 안 찼고, 강아지는 소변 없이 대변만 세 군데'): 안 켠 동안 바닥에 본 볼일은 소변이든 대변이든
-        // 모두 똥(대변) 하나로 세어 그렸음 — 공간에서처럼 밥을 먹은 뒤 첫 볼일만 대변, 나머지는 소변(바닥 자국은 남기지 않음 — 공간의 소변 자국도
-        // 저장되지 않아 다시 켜면 없음 · 청결만 줄어듦)
-        var poopDue = false
-        var t = now - left
-        while left > 0 {
-            let dt = min(left, 900)
-            let h = Float(dt / 3600)
-            let kd = breed.kind
-            let st = Stage.of(age(t), kd)
-            let d = st.decay(kd)
-            let cal = Calendar.current.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: t))
-            let hour = Double(cal.hour ?? 12) + Double(cal.minute ?? 0) / 60
-            let ag = age(t)
-            // 건강 관리 (0.13.8): 때를 놓치면 병이 생길 수 있고, 앓는 동안 밥·기운·놀이·건강에 실제로 드러남
-            if risk { Care.risk(&self, ag: ag, h: h, month: Calendar.current.component(.month, from: Date(timeIntervalSince1970: t))) }
-            let fx = Care.effect(self, ag: ag)
-            let sleeping = PetState.sleepy(hour: hour, stage: st, energy: energy) || (energy < 0.9 && asleep) || (fx.lethargic && energy < 0.6)
-            asleep = sleeping
-            let k: Float = sleeping ? 0.45 : 1
-            food = PetState.clamp(food - d.food * h * k * fx.hunger)
-            water = PetState.clamp(water - d.water * h * k)
-            potty = PetState.clamp(potty - d.potty * h * k)
-            energy = min(fx.energyCap, PetState.clamp(energy + (sleeping ? 0.22 : -st.awakeDrain(kd) * fx.drain) * h))
-            if !sleeping {
-                fun = PetState.clamp(fun - d.fun * h)
-                love = PetState.clamp(love - d.love * h)
-            }
-            // 0.13.55 게이지가 뜻을 갖게: 청결은 저절로 줄어듦 (강아지 하루 30%, 스스로 그루밍하는 고양이 하루 15%) — 빗질·샴푸·물티슈로만 채움.
-            // 전엔 하루 10% 남짓이라 아무것도 안 해도 거의 가득했음. 꼬질꼬질하면(30% 아래) 건강 회복이 더디고 기분이 처짐
-            clean = PetState.clamp(clean - PetState.cleanDecay(kd) * h)
-            // 그릇에 남은 밥·물: 배고프거나 목마르면 자다가도(밤에도) 일어나 먹고 마심. 필요한 만큼만 먹고 남김 (젖먹이는 혼자 못 먹음)
-            // (0.9: 자는 동안엔 먹지 않아, 밤새 그릇이 가득한데 배고프다는 알림이 왔음 / 한 번 먹으면 그릇을 통째로 비웠음)
-            if st.rawValue >= Stage.social.rawValue {
-                if food < (sleeping ? 0.3 : 0.45) * fx.appetite, placed.contains("bowl_food"), foodBowl > 0.05 {
-                    let take = min(foodBowl, (1 - food) / st.meal)
-                    food = PetState.clamp(food + st.meal * take); foodBowl = max(0, foodBowl - take); meals += 1; potty = PetState.clamp(potty - 0.2)
-                    poopDue = true
-                }
-                // 0.14.11: 물은 공간에서와 같은 차례 — 꺼내 둔 흐르는 물그릇(가족 것)을 먼저(고양이 62%·강아지 55% 아래면), 그다음 꺼내 둔 제 물그릇.
-                // 전엔 안 켠 동안 흐르는 물그릇은 전혀 줄지 않았고, 보관함에 넣어 둔 물그릇에서도 마셨음
-                let ft = placed.contains("fountain") && fountain > 0.05
-                if ft, water < (sleeping ? 0.3 : (kd == .cat ? 0.62 : 0.55)) {
-                    let d = Feed.sip(water: water, left: fountain, fountain: true)          // 0.14.61: 흐르는 물그릇 한 통 = 물그릇 두 통
-                    water = PetState.clamp(water + d.gain); fountain = max(0, fountain - d.take)
-                } else if water < (sleeping ? 0.3 : 0.5), placed.contains("bowl_water"), waterBowl > 0.05 {
-                    let d = Feed.sip(water: water, left: waterBowl, fountain: false)
-                    water = PetState.clamp(water + d.gain); waterBowl = max(0, waterBowl - d.take)
-                }
-            }
-            // 0.14.27 (형선님 6번 '새벽에 모래를 갈았는데 오후에 8번 다 참 — 고양이는 한 마리'): 갓난·눈 뜨는 시기(생후 3주 전) 팸도
-            // 안 켠 동안 혼자 모래 화장실·패드를 써서, 아기 고양이 둘(스타·은비)이 어른 고양이보다 두 배 넘게 자주 모래를 썼음.
-            // 실제로 이 시기 새끼는 혼자 볼일을 못 봄(어미가 핥아 도와줌) — 함께하는 동안에도 아기는 볼일 보러 가지 않으므로 같게: 아기는 배변 게이지가 줄지 않음
-            if st.rawValue < Stage.social.rawValue { potty = 1 }
-            if potty < 0.12 {
-                potty = 1
-                let poopNow = poopDue
-                poopDue = false
-                // 0.14.29: 다 쓴 패드(남은 0번)가 깔린 채면 새 패드가 있을 때 먼저 갈아 끼움 — 전엔 남은 번 수가 0이면 갈아 끼우는 곳(쓴 뒤)에 닿지 못해
-                // 새 패드가 있어도 계속 바닥에 봤음
-                // 0.14.32 (형선님 12/20 결정): 안 켠 동안 다 찬 패드를 저절로 갈지 않음 — 갈기는 아이폰 펫시터에게 부탁 (Sitter).
-                // 0.14.29 의 '다 쓴 패드면 새 패드로 먼저 갊'은 뺌
-                var why = ""
-                if kd == .cat {
-                    // 고양이: 깨끗한 모래 화장실이 있으면 거기, 없거나 더러우면 바닥에 실수 (패드는 쓰지 않음)
-                    if placed.contains("litterbox") && litterUses > 0 { litterUses -= 1 }
-                    else { why = !placed.contains("litterbox") ? "화장실 안 꺼내 둠" : "모래 다 씀" }
-                } else if placed.contains("pad") && padUses > 0 && padTears == 0 {
-                    // 0.14.29 (형선님: '훈련만큼'): 안 켠 동안도 공간에서와 같은 규칙 — 400일 전 강아지는 배변 훈련만큼(훈련 0 이면 4번에 1번) 패드로,
-                    // 패드에 볼 때마다 훈련 +0.06 (Dog.pottyStep 과 같음). 전엔 안 켠 동안만 늘 패드를 써서 두 때가 앞뒤가 안 맞았음
-                    let padP: Float = ag > 400 ? 1 : 0.25 + 0.75 * train
-                    // 0.14.32: 주사위 대신 팸·시각으로 정해지는 값 — 아이폰(알림 계획)과 비전(따라잡기)이 같은 답을 냄 (PetState.det)
-                    if PetState.det(id, t) < padP {
-                        padUses -= 1
-                        train = min(1, train + 0.06)
-                    } else { why = String(format: "배변 훈련 %ld%%라 패드에 안 감", Int(train * 100)) }
-                }
-                else { why = !placed.contains("pad") ? "패드 안 깔아 둠" : (padTears > 0 ? "패드 뜯김" : "패드 다 씀") }
-                if !why.isEmpty {
-                    if poopNow { poops = min(3, poops + 1); out.floorPoop += 1 } else { out.floorPee += 1 }
-                    clean = PetState.clamp(clean - 0.05)
-                    if !out.why.contains(why) { out.why.append(why) }
-                }
-            }
-            if food < 0.08 || (water < 0.08 && d.water > 0) { health = max(0.25, health - 0.02 * h) }
-            else if fx.healthLoss > 0 { health = max(fx.floor, health - fx.healthLoss * h) }
-            else { health = min(1, health + 0.012 * h * fx.recover * (clean < 0.3 ? 0.4 : 1) * (love < 0.2 ? 0.7 : 1)) }
-            if fx.messy > 0 { clean = PetState.clamp(clean - fx.messy * h) }
-            if love < 0.15 { bond = max(0, bond - 0.004 * h) }
-            left -= dt
-            t += dt
+        guard now - t > 1 else { return out }
+        while t < now {
+            let e = min(now, PetState.nextGrid(t))
+            step(t, e - t, risk: risk, &out)
+            t = e
         }
+        endDay(now)
+        return out
+    }
+
+    mutating func endDay(_ now: Double) {
         let day = PetState.dayKey(now)
         if walkDay != day { walkDay = day; walkM = 0 }
-        return out
+    }
+
+    /// 한 토막(15분까지)의 시간 흐름
+    // 0.14.29 (형선님: '모래는 일찍 찼는데 패드는 안 찼고, 강아지는 소변 없이 대변만 세 군데'): 안 켠 동안 바닥에 본 볼일은 소변이든 대변이든
+    // 모두 똥(대변) 하나로 세어 그렸음 — 공간에서처럼 밥을 먹은 뒤 첫 볼일만 대변, 나머지는 소변(바닥 자국은 남기지 않음 — 공간의 소변 자국도
+    // 저장되지 않아 다시 켜면 없음 · 청결만 줄어듦)
+    mutating func step(_ t: Double, _ dt: Double, risk: Bool, _ out: inout AwayPotty) {
+        let h = Float(dt / 3600)
+        let kd = breed.kind
+        let st = Stage.of(age(t), kd)
+        let d = st.decay(kd)
+        let cal = Calendar.current.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: t))
+        let hour = Double(cal.hour ?? 12) + Double(cal.minute ?? 0) / 60
+        let ag = age(t)
+        // 건강 관리 (0.13.8): 때를 놓치면 병이 생길 수 있고, 앓는 동안 밥·기운·놀이·건강에 실제로 드러남
+        if risk { Care.risk(&self, ag: ag, h: h, month: Calendar.current.component(.month, from: Date(timeIntervalSince1970: t))) }
+        let fx = Care.effect(self, ag: ag, now: t)
+        let sleeping = PetState.sleepy(hour: hour, stage: st, energy: energy) || (energy < 0.9 && asleep) || (fx.lethargic && energy < 0.6)
+        asleep = sleeping
+        let k: Float = sleeping ? 0.45 : 1
+        food = PetState.clamp(food - d.food * h * k * fx.hunger)
+        water = PetState.clamp(water - d.water * h * k)
+        potty = PetState.clamp(potty - d.potty * h * k)
+        energy = min(fx.energyCap, PetState.clamp(energy + (sleeping ? 0.22 : -st.awakeDrain(kd) * fx.drain) * h))
+        if !sleeping {
+            fun = PetState.clamp(fun - d.fun * h)
+            love = PetState.clamp(love - d.love * h)
+        }
+        // 0.13.55 게이지가 뜻을 갖게: 청결은 저절로 줄어듦 (강아지 하루 30%, 스스로 그루밍하는 고양이 하루 15%) — 빗질·샴푸·물티슈로만 채움.
+        // 전엔 하루 10% 남짓이라 아무것도 안 해도 거의 가득했음. 꼬질꼬질하면(30% 아래) 건강 회복이 더디고 기분이 처짐
+        clean = PetState.clamp(clean - PetState.cleanDecay(kd) * h)
+        // 그릇에 남은 밥·물: 배고프거나 목마르면 자다가도(밤에도) 일어나 먹고 마심. 필요한 만큼만 먹고 남김 (젖먹이는 혼자 못 먹음)
+        // (0.9: 자는 동안엔 먹지 않아, 밤새 그릇이 가득한데 배고프다는 알림이 왔음 / 한 번 먹으면 그릇을 통째로 비웠음)
+        if st.rawValue >= Stage.social.rawValue {
+            if food < (sleeping ? 0.3 : 0.45) * fx.appetite, placed.contains("bowl_food"), foodBowl > 0.05 {
+                let take = min(foodBowl, (1 - food) / st.meal)
+                food = PetState.clamp(food + st.meal * take); foodBowl = max(0, foodBowl - take); meals += 1; potty = PetState.clamp(potty - 0.2)
+                poopDue = true
+            }
+            // 0.14.11: 물은 공간에서와 같은 차례 — 꺼내 둔 흐르는 물그릇(가족 것)을 먼저(고양이 62%·강아지 55% 아래면), 그다음 꺼내 둔 제 물그릇.
+            // 전엔 안 켠 동안 흐르는 물그릇은 전혀 줄지 않았고, 보관함에 넣어 둔 물그릇에서도 마셨음
+            let ft = placed.contains("fountain") && fountain > 0.05
+            if ft, water < (sleeping ? 0.3 : (kd == .cat ? 0.62 : 0.55)) {
+                let d = Feed.sip(water: water, left: fountain, fountain: true)          // 0.14.61: 흐르는 물그릇 한 통 = 물그릇 두 통
+                water = PetState.clamp(water + d.gain); fountain = max(0, fountain - d.take)
+            } else if water < (sleeping ? 0.3 : 0.5), placed.contains("bowl_water"), waterBowl > 0.05 {
+                let d = Feed.sip(water: water, left: waterBowl, fountain: false)
+                water = PetState.clamp(water + d.gain); waterBowl = max(0, waterBowl - d.take)
+            }
+        }
+        // 0.14.27 (형선님 6번 '새벽에 모래를 갈았는데 오후에 8번 다 참 — 고양이는 한 마리'): 갓난·눈 뜨는 시기(생후 3주 전) 팸도
+        // 안 켠 동안 혼자 모래 화장실·패드를 써서, 아기 고양이 둘(스타·은비)이 어른 고양이보다 두 배 넘게 자주 모래를 썼음.
+        // 실제로 이 시기 새끼는 혼자 볼일을 못 봄(어미가 핥아 도와줌) — 함께하는 동안에도 아기는 볼일 보러 가지 않으므로 같게: 아기는 배변 게이지가 줄지 않음
+        if st.rawValue < Stage.social.rawValue { potty = 1 }
+        if potty < 0.12 {
+            potty = 1
+            let poopNow = poopDue
+            poopDue = false
+            // 0.14.29: 다 쓴 패드(남은 0번)가 깔린 채면 새 패드가 있을 때 먼저 갈아 끼움 — 전엔 남은 번 수가 0이면 갈아 끼우는 곳(쓴 뒤)에 닿지 못해
+            // 새 패드가 있어도 계속 바닥에 봤음
+            // 0.14.32 (형선님 12/20 결정): 안 켠 동안 다 찬 패드를 저절로 갈지 않음 — 갈기는 아이폰 펫시터에게 부탁 (Sitter).
+            // 0.14.29 의 '다 쓴 패드면 새 패드로 먼저 갊'은 뺌
+            var why = ""
+            if kd == .cat {
+                // 고양이: 깨끗한 모래 화장실이 있으면 거기, 없거나 더러우면 바닥에 실수 (패드는 쓰지 않음)
+                if placed.contains("litterbox") && litterUses > 0 { litterUses -= 1 }
+                else { why = !placed.contains("litterbox") ? "화장실 안 꺼내 둠" : "모래 다 씀" }
+            } else if placed.contains("pad") && padUses > 0 && padTears == 0 {
+                // 0.14.29 (형선님: '훈련만큼'): 안 켠 동안도 공간에서와 같은 규칙 — 400일 전 강아지는 배변 훈련만큼(훈련 0 이면 4번에 1번) 패드로,
+                // 패드에 볼 때마다 훈련 +0.06 (Dog.pottyStep 과 같음). 전엔 안 켠 동안만 늘 패드를 써서 두 때가 앞뒤가 안 맞았음
+                let padP: Float = ag > 400 ? 1 : 0.25 + 0.75 * train
+                // 0.14.32: 주사위 대신 팸·시각으로 정해지는 값 — 아이폰(알림 계획)과 비전(따라잡기)이 같은 답을 냄 (PetState.det)
+                if PetState.det(id, t) < padP {
+                    padUses -= 1
+                    train = min(1, train + 0.06)
+                } else { why = String(format: "배변 훈련 %ld%%라 패드에 안 감", Int(train * 100)) }
+            }
+            else { why = !placed.contains("pad") ? "패드 안 깔아 둠" : (padTears > 0 ? "패드 뜯김" : "패드 다 씀") }
+            if !why.isEmpty {
+                if poopNow { poops = min(3, poops + 1); out.floorPoop += 1 } else { out.floorPee += 1 }
+                clean = PetState.clamp(clean - 0.05)
+                if !out.why.contains(why) { out.why.append(why) }
+            }
+        }
+        if food < 0.08 || (water < 0.08 && d.water > 0) { health = max(0.25, health - 0.02 * h) }
+        else if fx.healthLoss > 0 { health = max(fx.floor, health - fx.healthLoss * h) }
+        else { health = min(1, health + 0.012 * h * fx.recover * (clean < 0.3 ? 0.4 : 1) * (love < 0.2 ? 0.7 : 1)) }
+        if fx.messy > 0 { clean = PetState.clamp(clean - fx.messy * h) }
+        if love < 0.15 { bond = max(0, bond - 0.004 * h) }
     }
 
     static func dayKey(_ t: Double) -> String {
@@ -700,6 +712,9 @@ struct Family: Codable, Equatable {
     }
     var rel: [String: Float] = [:]          // 팸 둘 사이 사이 좋음 (−1 앙숙 ~ 1 단짝). 열쇠 = 두 팸 열쇠를 정렬해 '|'
     var v = 2                               // 2 = 가족 살림 (0.11.0)
+    /// 0.14.73: 비전 앱을 켜 두고(공간은 열기 전·닫은 뒤) 쓰는 중에 올린 소식 — 곧 돌볼 수 있으니 폰은 이 소식으로 알림을 울리지 않음.
+    /// 앱을 나갈 때(sleep·stop) 내림. '지금 함께 있어요'(together)와는 다름
+    var open = false
 
     init() {}
     init(from d: Decoder) throws {
@@ -711,6 +726,7 @@ struct Family: Codable, Equatable {
         let ver = (try? c.decodeIfPresent(Int.self, forKey: .v)) ?? 1
         if ver < 2 { migrate() }
         v = 2
+        open = (try? c.decodeIfPresent(Bool.self, forKey: .open)) ?? false
     }
 
     var current: PetState? { pets.first { $0.id == active } ?? pets.first }
@@ -742,38 +758,52 @@ struct Family: Codable, Equatable {
         return notes
     }
 
+    /// 0.14.73: 팸을 하나씩 끝까지 셈하지 않고 15분 눈금마다 모두 함께 — 함께 쓰는 패드·모래·흐르는 물을 먼저 간 팸이 먼저 씀.
+    /// 전엔 목록 첫 팸이 밤새 쓸 패드를 먼저 다 써, 누가 바닥에 봤는지가 실제 차례와 달랐고 폰 셈과도 갈렸음
     private mutating func catchUpPets(_ now: Double, except: Set<String>, risk: Bool) -> [String] {
-        var notes: [String] = []
         // 0.14.32: 이미 그 뒤까지 셈한 팸은 건너뜀 (전엔 앞선 때를 주면 lastSim 이 뒤로 돌아가 같은 시간을 두 번 셈할 수 있었음)
-        for i in pets.indices where !except.contains(pets[i].id) && pets[i].lastSim < now {
-            var v = pets[i].with(home)
-            let before = home.poops
-            let hours = (now - pets[i].lastSim) / 3600
-            let lit0 = home.litterUses, pad0 = home.padUses, pads0 = home.count("pad")
-            let ft0 = home.fountain, wb0 = pets[i].waterBowl
-            let aw = v.catchUp(now, risk: risk)
-            // 0.14.27 안 켠 동안 누가 어디에 볼일을 봤는지 (이상 동작 기록 '돌봄·배변'에 한 줄 — 형선님 6번)
-            if hours >= 0.25 {
-                var w: [String] = []
-                if lit0 != v.litterUses { w.append("모래 \(lit0 - v.litterUses)번") }
-                let padUsed = (pad0 - v.padUses) + 3 * (pads0 - (v.inv["pad"] ?? 0))
-                if padUsed > 0 { w.append("패드 \(padUsed)번") }
-                if aw.floorPee + aw.floorPoop > 0 { w.append("바닥 소변 \(aw.floorPee)번·대변 \(aw.floorPoop)번 (\(aw.why.joined(separator: ", ")))") }
-                // 0.14.48: 어느 그릇 물을 마셨는지
-                if ft0 - v.fountain > 0.01 { w.append("흐르는 물그릇 물 \(Int(((ft0 - v.fountain) * 100).rounded()))%") }
-                if wb0 - v.waterBowl > 0.01 { w.append("제 물그릇 물 \(Int(((wb0 - v.waterBowl) * 100).rounded()))%") }
-                if !w.isEmpty { notes.append(String(format: "%@ · 안 켠 동안(%.1f시간) %@", v.name, hours, w.joined(separator: ", "))) }
+        let who = pets.indices.filter { !except.contains(pets[$0].id) && pets[$0].lastSim < now }
+        guard !who.isEmpty else { return [] }
+        struct Use { var from = 0.0, litter = 0, pad = 0, fountain: Float = 0, bowl: Float = 0, away = PetState.AwayPotty() }
+        var h = home
+        var v = who.map { pets[$0].with(h) }
+        var use = v.map { p in Use(from: p.lastSim, bowl: p.waterBowl) }
+        var at = v.map { max($0.lastSim, now - 14 * 86400) }
+        var t = at.min() ?? now
+        while t < now {
+            let e = min(now, PetState.nextGrid(t))
+            for i in v.indices where at[i] < e {
+                v[i].padUses = h.padUses; v[i].litterUses = h.litterUses; v[i].fountain = h.fountain; v[i].poops = h.poops
+                v[i].step(at[i], e - at[i], risk: risk, &use[i].away)
+                at[i] = e
+                use[i].pad += h.padUses - v[i].padUses; use[i].litter += h.litterUses - v[i].litterUses; use[i].fountain += h.fountain - v[i].fountain
+                h.padUses = v[i].padUses; h.litterUses = v[i].litterUses; h.fountain = v[i].fountain
+                if v[i].poops > h.poops { h.poopBy += Array(repeating: v[i].id, count: v[i].poops - h.poops) }
+                h.poops = v[i].poops
+                if h.poopBy.count > h.poops { h.poopBy.removeFirst(h.poopBy.count - h.poops) }
             }
-            home.padUses = v.padUses
-            home.litterUses = v.litterUses
-            home.fountain = v.fountain
-            if v.poops > before { home.poopBy += Array(repeating: v.id, count: v.poops - before) }
-            home.poops = v.poops
-            if home.poopBy.count > home.poops { home.poopBy.removeFirst(home.poopBy.count - home.poops) }
-            v.myPoops = home.poopBy.filter { $0 == v.id }.count
-            home.inv["pad"] = v.inv["pad"]
-            pets[i] = v
+            t = e
         }
+        var notes: [String] = []
+        for (i, k) in who.enumerated() {
+            v[i].lastSim = now
+            v[i].endDay(now)
+            v[i].padUses = h.padUses; v[i].litterUses = h.litterUses; v[i].fountain = h.fountain; v[i].poops = h.poops
+            v[i].myPoops = h.poopBy.filter { $0 == v[i].id }.count
+            pets[k] = v[i]
+            // 0.14.27 안 켠 동안 누가 어디에 볼일을 봤는지 (이상 동작 기록 '돌봄·배변'에 한 줄 — 형선님 6번)
+            let u = use[i], hours = (now - u.from) / 3600
+            guard hours >= 0.25 else { continue }
+            var w: [String] = []
+            if u.litter != 0 { w.append("모래 \(u.litter)번") }
+            if u.pad > 0 { w.append("패드 \(u.pad)번") }
+            if u.away.floorPee + u.away.floorPoop > 0 { w.append("바닥 소변 \(u.away.floorPee)번·대변 \(u.away.floorPoop)번 (\(u.away.why.joined(separator: ", ")))") }
+            // 0.14.48: 어느 그릇 물을 마셨는지
+            if u.fountain > 0.01 { w.append("흐르는 물그릇 물 \(Int((u.fountain * 100).rounded()))%") }
+            if u.bowl - v[i].waterBowl > 0.01 { w.append("제 물그릇 물 \(Int(((u.bowl - v[i].waterBowl) * 100).rounded()))%") }
+            if !w.isEmpty { notes.append(String(format: "%@ · 안 켠 동안(%.1f시간) %@", v[i].name, hours, w.joined(separator: ", "))) }
+        }
+        home = h
         return notes
     }
 
@@ -1538,8 +1568,8 @@ enum Care {
     static func teethAt(_ last: Double, rate: Double) -> Double { last < 0 ? 180 : max(180, last + realDays(teethDays, rate: rate)) }
 
     /// 지금 챙겨야 할 것 (늦은 것 먼저)
-    static func dues(_ p: PetState, ag: Double? = nil) -> [Due] {
-        let a = ag ?? p.age()
+    static func dues(_ p: PetState, ag: Double? = nil, now: Double = Date().timeIntervalSince1970) -> [Due] {
+        let a = ag ?? p.age(now)
         let dog = p.breed.kind == .dog
         let rt = p.breed.rate
         var r: [Due] = []
@@ -1558,7 +1588,7 @@ enum Care {
         add("nails", "nailclip", nailAt(p.nailAge, rate: rt), realDays(7, rate: rt), "발톱을 깎아 줄 때예요")
         let ck = p.breed.dropEars           // 0.14.22: 늘어진 귀(코카·닥스훈트) — 전엔 코카만 봐 닥스훈트 귀 닦기가 30일마다였음
         add("ears", "earclean", earAt(p.earAge, drop: ck, rate: rt), realDays(ck ? 3 : 14, rate: rt), "귀를 닦아 줄 때예요")
-        if Stage.of(a, p.breed.kind) == .senior && p.jointUntil < Date().timeIntervalSince1970 {
+        if Stage.of(a, p.breed.kind) == .senior && p.jointUntil < now {
             r.append(Due(id: "joint", item: "joint", text: "관절 영양제가 필요해요", late: true))
         }
         return r.sorted { $0.late && !$1.late }
@@ -1601,7 +1631,7 @@ enum Care {
         var messy: Float = 0        // 시간당 청결 감소 (배탈)
         var lethargic = false       // 축 처져 잠이 늚
     }
-    static func effect(_ p: PetState, ag: Double) -> Effect {
+    static func effect(_ p: PetState, ag: Double, now: Double = Date().timeIntervalSince1970) -> Effect {
         var e = Effect()
         switch p.ill {
         case "infect": e.hunger = 0.6; e.appetite = 0.35; e.drain = 2.0; e.energyCap = 0.4; e.healthLoss = 0.012; e.floor = 0.2; e.lethargic = true
@@ -1611,11 +1641,11 @@ enum Care {
         case "ear": e.healthLoss = 0.0015; e.floor = 0.55
         default:
             // 제때 다 챙기면 건강이 더 잘 회복되고, 늦은 게 많을수록 덜
-            let late = dues(p, ag: ag).filter { $0.late }.count
+            let late = dues(p, ag: ag, now: now).filter { $0.late }.count
             e.recover = late == 0 ? 1.3 : max(0.5, 1 - 0.15 * Float(late))
         }
         // 늙었는데 관절 영양제가 없으면 움직일 때 더 지침
-        if Stage.of(ag, p.breed.kind) == .senior && p.jointUntil < Date().timeIntervalSince1970 { e.drain *= 1.25 }
+        if Stage.of(ag, p.breed.kind) == .senior && p.jointUntil < now { e.drain *= 1.25 }
         return e
     }
 
@@ -1677,9 +1707,9 @@ enum Care {
     }
 
     /// 건강 고리·알림에 쓰는 한 줄
-    static func summary(_ p: PetState) -> String? {
+    static func summary(_ p: PetState, now: Double = Date().timeIntervalSince1970) -> String? {
         if let i = ills[p.ill] { return "\(i.name)에 걸렸어요 — \(i.sign) · \(i.cure)이 필요해요" }
-        if let d = dues(p).first { return d.late ? d.text + " (늦었어요)" : d.text }
+        if let d = dues(p, now: now).first { return d.late ? d.text + " (늦었어요)" : d.text }
         return nil
     }
 }

@@ -18,6 +18,7 @@ enum CloudSync {
     nonisolated(unsafe) private static var zoneReady = false
     nonisolated(unsafe) private static var lastPush: Double = 0
     nonisolated(unsafe) private static var lastSig = ""
+    nonisolated(unsafe) private static var count = 0
 
     private static func ensureZone() async -> Bool {
         if zoneReady { return true }
@@ -38,25 +39,62 @@ enum CloudSync {
         }.joined(separator: "|")
             // 0.14.31 (형선님 12/20 '알림 동기화가 잘 안 됨'): 가족 살림(패드·모래·바닥 똥·뜯긴 패드·흐르는 물)도 — 전엔 팸 값만 봐서, 비전에서
             // 패드를 갈거나 모래를 붓거나 똥을 치워도 5분(또는 공간을 닫을 때)까지 아이폰에 올라가지 않아, 폰이 이미 치운 것을 알렸음
-            + "#\(f.home.padUses)\(f.home.padTears)\(f.home.litterUses)\(f.home.poops)\(r(f.home.fountain))"
+            + (f.open ? "*" : "") + "#\(f.home.padUses)\(f.home.padTears)\(f.home.litterUses)\(f.home.poops)\(r(f.home.fountain))"
         let now = Date().timeIntervalSince1970
         let changed = sig != lastSig
         guard force || (changed && now - lastPush > 10) || now - lastPush > 300 else { return }
         lastPush = now
         lastSig = sig
+        count += 1
+        let no = count
         Task.detached(priority: force ? .userInitiated : .utility) {
             // 공간을 닫거나 앱이 뒤로 갈 때(force)는 올리기가 끝날 때까지 앱이 멈추지 않게 시간을 빌림
             // (0.9: 닫는 순간 올리던 것이 끊겨, 아이폰은 계속 '지금 함께 있어요'로 보였음)
             let bg: UIBackgroundTaskIdentifier = force ? await MainActor.run { UIApplication.shared.beginBackgroundTask(withName: "af.push", expirationHandler: nil) } : .invalid
-            if await ensureZone() {
-                let rec = CKRecord(recordType: "Pet", recordID: recordID)
-                rec["state"] = data as CKRecordValue
-                rec["at"] = Date() as CKRecordValue
-                // 덮어쓰기 (읽어 오지 않고 늘 새 값으로)
-                _ = try? await db.modifyRecords(saving: [rec], deleting: [], savePolicy: .allKeys, atomically: false)
-            }
+            await line.send(data, no: no)
             if bg != .invalid { await MainActor.run { UIApplication.shared.endBackgroundTask(bg) } }
         }
+    }
+
+    /// 0.14.73 올리는 줄 하나: 차례대로, 늘 가장 새것만. 전엔 올리기마다 따로 돌아 늦게 끝난 옛 상태가 새 상태를 덮을 수 있었고,
+    /// 실패해도(기기를 벗는 순간 통신이 끊김 등) 그대로 버려 폰에는 치우기 전 소식이 남았음 → 실패하면 네 번까지 다시, 그래도 안 되면 다음 저장 때 다시 올림
+    private actor Line {
+        private var want: Foundation.Data?
+        private var task: Task<Void, Never>?
+
+        private var top = 0
+
+        /// no = 올리라고 한 차례 — 늦게 닿은 옛것이 새것을 덮지 않게
+        func send(_ d: Foundation.Data, no: Int) async {
+            if no > top { top = no; want = d }
+            if task == nil { task = Task { await self.drain() } }
+            await task?.value
+        }
+
+        private func drain() async {
+            var miss = 0
+            while let d = want {
+                want = nil
+                if await CloudSync.upload(d) { miss = 0; continue }
+                miss += 1
+                if want == nil { want = d }
+                if miss >= 4 { CloudSync.lastSig = ""; break }
+                try? await Task.sleep(nanoseconds: UInt64(1 << miss) * 1_000_000_000)
+            }
+            task = nil
+        }
+    }
+    private static let line = Line()
+
+    private static func upload(_ data: Foundation.Data) async -> Bool {
+        guard await ensureZone() else { return false }
+        let rec = CKRecord(recordType: "Pet", recordID: recordID)
+        rec["state"] = data as CKRecordValue
+        rec["at"] = Date() as CKRecordValue
+        // 덮어쓰기 (읽어 오지 않고 늘 새 값으로)
+        guard let r = try? await db.modifyRecords(saving: [rec], deleting: [], savePolicy: .allKeys, atomically: false),
+              case .success? = r.saveResults[recordID] else { return false }
+        return true
     }
 
     /// 아이폰 앱: 마지막으로 올라온 상태

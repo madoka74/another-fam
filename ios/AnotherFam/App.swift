@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import RealityKit
 
 /// 어나더 팸 (Another Fam): 메인 창(입양·상태·상점·보관함·설정) + 함께하는 공간(현실 위의 강아지)
@@ -112,6 +113,8 @@ final class AppModel {
         // 0.14.32: 아이폰 펫시터 부탁을 부탁한 때에 맞춰 반영한 뒤 저장, 저장하면 부탁 키를 지움
         f.catchUp(sitter: SitterBox.pending(f))
         for i in f.pets.indices { f.pets[i].together = false }
+        // 0.14.73: 앱을 켜고 아직 돌보기 전(또는 돌보는 중)의 소식이라는 표시 — 폰이 이것으로 알림을 울리지 않게 (12/28 치우기 전 소식으로 '실수를 했어요' 넷이 울림)
+        f.open = UIApplication.shared.applicationState == .active
         family = f
         Store.save(family: f)
         SitterBox.clear(f)
@@ -122,11 +125,13 @@ final class AppModel {
         if let s = session {
             let now = Date().timeIntervalSince1970
             for i in s.fam.pets.indices { s.fam.pets[i].together = false; s.fam.pets[i].lastSim = now }
+            s.fam.open = false
             Store.saveFinal(family: s.fam)
             family = s.fam
         } else if !family.pets.isEmpty {
             var f = family
             for i in f.pets.indices { f.pets[i].together = false }
+            f.open = false
             family = f
             Store.saveFinal(family: f)
         }

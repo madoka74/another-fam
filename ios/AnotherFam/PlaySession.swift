@@ -163,7 +163,8 @@ final class PlaySession {
         guard !f.pets.isEmpty else { return }
         AnomalyLog.shared.pending(f.catchUp(sitter: SitterBox.pending(f)), section: AnomalyLog.care)      // 0.14.32 펫시터 부탁도 그 때에 맞춰
         let t = Date().timeIntervalSince1970
-        for i in f.pets.indices { f.pets[i].together = true; f.pets[i].lastSim = t }
+        for i in f.pets.indices { f.pets[i].together = true; f.pets[i].lastSim = t; f.pets[i].poopDue = false }
+        f.open = false                                       // 0.14.73: 이제부터는 함께 있음(together)이 알림을 멈춤
         fam = f
         shown = f
         cardPid = f.current?.id ?? ""
