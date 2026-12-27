@@ -3635,7 +3635,7 @@ final class Dog {
             if r != 0 {
                 begin(.idle, for: s.explorePid == pid ? Double.random(in: 0.6...2.0, using: &Rng.g) : Double.random(in: 1.5...5, using: &Rng.g))
                 // 코카: 냄새를 따라온 곳에서 한참 킁킁 (0.13.6)
-                if breed.scent > 0 && r == 1 && Float.random(in: 0...1, using: &Rng.g) < 0.55 * min(1, breed.scent) && anim.posture == standName && !anim.busy { anim.play("sniff_ground", then: standName) } else { fidget() }
+                if breed.scent > 0 && r == 1 && Float.random(in: 0...1, using: &Rng.g) < 0.55 * min(1, breed.scent) && anim.posture == standName && !anim.busy { if !leavingItem() { anim.play("sniff_ground", then: standName) } } else { fidget() }
             }
         case .sleep: sleepStep(dt)
         case .eat, .drink: mealStep(dt)
@@ -4420,8 +4420,21 @@ final class Dog {
         fidgetHist.append(set * 100 + k); if fidgetHist.count > 3 { fidgetHist.removeFirst() }
         return k
     }
+    /// 0.14.70 물건에서 비켜나는 중엔 몸짓을 시작하지 않음 (기기 장면 12/21-03 — 깨몽 4cm · 2.8초): 선 채 물건에 걸치면 clearBody 가 몸을 틀어
+    /// 걸어 나가는데, 그 도중에 냄새 맡기 같은 몸짓이 시작되면 끝날 때까지 그대로 묻혀 서 있었음(몸짓 중엔 밀지 않으므로 — 0.14.12).
+    /// 한가할 때의 몸짓만 미룸 — 시킨 일·먹기 등은 그대로. 못 빠져나오는 자리면 두 번까지만 미루고 그다음엔 평소처럼 함(가만히 굳지 않게)
+    static var outFirst = true
+    private(set) var outSkips = 0          // 이어서 미룬 횟수
+    private(set) var outSkipN = 0          // 시험용: 미룬 횟수 모두
+    private func leavingItem() -> Bool {
+        guard Dog.outFirst, act == .idle || act == .watch, onPerch == nil, anim.posture == standName, solidScan(at: xz, yaw: yaw).pen > 0.01 else { outSkips = 0; return false }
+        guard outSkips < 2 else { outSkips = 0; return false }
+        outSkips += 1; outSkipN += 1
+        return true
+    }
+
     private func fidget() {
-        guard !baby else { return }
+        guard !baby, !leavingItem() else { return }
         if cat { fidgetCat(); return }
         let p = pet
         // 0.13.55: 품종마다 자주 하는 버릇이 다르게 (전엔 30가지 중 똑같은 확률이라 말티즈·코카가 구분이 안 갔음)

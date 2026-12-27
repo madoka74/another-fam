@@ -974,6 +974,63 @@ final class FamSimTests: XCTestCase {
         XCTAssertLessThan(worst, 0.03, "좁은 틈 길에서 물건에 3cm 넘게 걸침")
     }
 
+    /// 0.14.70 물건에서 비켜나는 중엔 몸짓을 미루는 규칙(Dog.outFirst): 기기 장면 전부를 켜고 돌려 규칙이 쓰인 판만 같은 씨앗으로 끄고 다시 돌려 견줌
+    /// (안 쓰인 판은 켬·끔이 같음). 까닭을 본 장면(12/21-03)은 씨앗 10개, 나머지는 둘. SIM_REPLAY 로 고를 수 있음
+    func testOutFirst() async throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("replays")
+        let pick = (ProcessInfo.processInfo.environment["SIM_REPLAY"] ?? "").split(separator: ",").map(String.init)
+        let files = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+            .filter { fu in fu.pathExtension == "txt" && (pick.isEmpty || pick.contains { fu.lastPathComponent.contains($0) }) }
+            .sorted { $0.lastPathComponent < $1.lastPathComponent }
+        defer { Dog.outFirst = true; Rng.unseed() }
+        typealias Out = (used: Int, sec: Double, deep: Double, counts: [String: Int])
+        func play(_ rc: ReplayCase, _ seed: UInt64, _ on: Bool) async throws -> Out {
+            Dog.outFirst = on
+            Rng.seed(seed &* 7919)
+            let s = PlaySession()
+            guard s.simBeginReplay(rc) else { XCTFail("팸 몸을 만들지 못함"); return (0, 0, 0, [:]) }
+            try await host(s.root)
+            try await Task.sleep(nanoseconds: 200_000_000)
+            for n in 0..<(25 * 60) {
+                s.simStep(1.0 / 60)
+                if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+            }
+            var o: Out = (0, 0, 0, [:])
+            for d in s.dogs { o.used += d.outSkipN }
+            for k in AnomalyWatch.Kind.allCases { o.counts[k.key] = s.watch.counts[k] ?? 0 }
+            for l in s.simLog ?? [] where l.contains("물건에 묻힘 최대") {
+                print("SIMLINE 비켜남 \(on ? "켬" : "끔") 씨앗 \(seed) | " + l)
+                // "… 최대 4cm (2.8초) …"
+                let a = l.components(separatedBy: "최대 ").last ?? ""
+                o.deep = max(o.deep, Double(a.components(separatedBy: "cm").first ?? "") ?? 0)
+                o.sec += Double(a.components(separatedBy: "(").dropFirst().first?.components(separatedBy: "초").first ?? "") ?? 0
+            }
+            s.simEnd()
+            return o
+        }
+        var runs = 0, used = 0, on: [String: Int] = [:], off: [String: Int] = [:], secOn = 0.0, secOff = 0.0, deepOn = 0.0, deepOff = 0.0
+        for fu in files {
+            guard let text = try? String(contentsOf: fu, encoding: .utf8) else { continue }
+            let name = fu.deletingPathExtension().lastPathComponent
+            for (ci, rc) in ReplayCase.parse(text).enumerated() {
+                for seed in 1...(name.contains("20261221-03") ? 10 : 2) {
+                    let a = try await play(rc, UInt64(seed), true)
+                    runs += 1
+                    guard a.used > 0 else { continue }
+                    let b = try await play(rc, UInt64(seed), false)
+                    used += 1
+                    on.merge(a.counts) { $0 + $1 }; off.merge(b.counts) { $0 + $1 }
+                    secOn += a.sec; secOff += b.sec; deepOn = max(deepOn, a.deep); deepOff = max(deepOff, b.deep)
+                    let diff = a.counts.keys.sorted().filter { a.counts[$0] != b.counts[$0] }.map { "\($0) \(b.counts[$0] ?? 0)→\(a.counts[$0] ?? 0)" }.joined(separator: " ")
+                    print("SIMLINE 비켜남 견줌 \(name)#\(ci) 씨앗 \(seed): 미룸 \(a.used)번 · 묻힌 시간 \(b.sec)→\(a.sec)초 · 이상(끔→켬) \(diff.isEmpty ? "같음" : diff)")
+                }
+            }
+        }
+        let sums = on.keys.sorted().map { "\($0) \(off[$0] ?? 0)→\(on[$0] ?? 0)" }.joined(separator: " ")
+        print("SIMLINE 비켜남 견줌 모두: \(runs)판 중 \(used)판에서 씀 · 묻힌 시간 \(secOff)→\(secOn)초 · 가장 깊이 \(deepOff)→\(deepOn)cm · 이상(끔→켬) \(sums)")
+        XCTAssertLessThanOrEqual(on["object"] ?? 0, off["object"] ?? 0, "물건에 묻힘이 늘어남")
+    }
+
     /// 0.14.65 형선님 12/27 1번 '쿠션 위에 또 똥': 앱 엔진 그대로, 자국이 놓이는 길마다 — 저장된 자리가 잠자리 위 · 앱을 끈 동안 · 팸이 직접 ·
     /// 잠자리를 똥 위에 놓음 · 새 살림을 그 위에 꺼냄 · 팸이 잠자리를 끎. 한 화면 뒤 바닥 살림(패드·화장실 빼고) 네모 위에 자국이 0번이어야
     func testMessOffBeds() async throws {
