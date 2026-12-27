@@ -1088,6 +1088,60 @@ final class FamSimTests: XCTestCase {
         XCTAssertLessThanOrEqual(sum[true]!["loop"] ?? 0, sum[false]!["loop"] ?? 0, "되풀이가 늘어남")
     }
 
+    /// 0.14.76 기지개(앞·뒤)로 뻗은 발이 곁의 낮은 물건 속으로 들어가지 않는지: 여섯 종 × 나이 셋 × 낮은 물건마다, 뻗는 쪽 발 바로 밖에 물건 가장자리가 오게 놓고
+    /// 고치기 전(끔)·뒤(켬)로 기지개를 켬. 물건이 없는 맨바닥에선 켬이어도 기지개를 그대로 켜야 함
+    func testStretchEdge() async throws {
+        defer { Dog.clipStep = true; Rng.unseed() }
+        var deep: [Bool: Float] = [true: 0, false: 0], bad: [Bool: Int] = [true: 0, false: 0], tries = 0, free = 0, freeN = 0
+        for look in ["maltese", "cocker", "dachshund", "persian_chinchilla", "siamese", "bengal"] {
+            for age in [60.0, 270, 800] {
+                for item in ["", "cushion", "blanket", "bed", "scratcher"] {
+                    for clip in ["stretch_back", "stretch_front"] {
+                        for on in [false, true] where on || !item.isEmpty {
+                            Dog.clipStep = on
+                            Rng.seed(7919)
+                            let pet = ReplayCase.Pet(species: look, name: "기지개", male: false, age: age, p: [0, 0, 0], yaw: 0, act: "idle", phase: 0, goal: nil, focus: true)
+                            let rc = ReplayCase(kind: "sink", floorY: 0, pets: [pet], props: [], nav: nil, user: nil)
+                            let s = PlaySession()
+                            guard s.simBeginReplay(rc), let d = s.dogs.first else { XCTFail("팸 몸을 만들지 못함"); return }
+                            try await host(s.root)
+                            let g = d.anim.growth.g, z = clip == "stretch_back" ? d.anim.D.pawZ.y * g : d.anim.D.pawZ.x * g
+                            if !item.isEmpty {
+                                // 물건의 높은 면이 발 2.5cm 밖에서 시작하게
+                                let pr = s.simAdd(item, at: SIMD3<Float>(0, 0, 0), yaw: 0)
+                                var edge: Float = 0
+                                while edge < 0.6, (pr.top(at: SIMD3<Float>(0, pr.pos.y, edge)) ?? 0) + pr.pos.y > 0.015 || edge < 0.05 { edge += 0.005 }
+                                let sgn: Float = z < 0 ? -1 : 1
+                                pr.entity.setPosition(SIMD3<Float>(0, pr.pos.y, z + sgn * (0.025 * g + edge)), relativeTo: nil)
+                            }
+                            for _ in 0..<10 { s.simStep(1.0 / 60) }
+                            d.simPlace(SIMD3<Float>(0, 0, 0), yaw: 0, act: "idle", goal: nil)
+                            for _ in 0..<6 { s.simStep(1.0 / 60) }
+                            d.anim.play(clip)
+                            let went = d.anim.current == clip
+                            var w: Float = 0
+                            for k in 0..<130 {
+                                s.simStep(1.0 / 60)
+                                if d.anim.current == clip { w = max(w, d.simPawDeep) }
+                                if k % 40 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                            }
+                            if item.isEmpty { freeN += 1; if went { free += 1 } }
+                            else {
+                                if on { tries += 1 }
+                                deep[on] = max(deep[on]!, w); if w > 0.015 * max(0.5, g) { bad[on]! += 1 }
+                            }
+                            print("SIMLINE 기지개 \(on ? "뒤" : "전") \(look) \(Int(age))일 \(clip) \(item.isEmpty ? "맨바닥" : item): \(went ? "켬" : "안 함") · 발 묻힘 \(String(format: "%.1f", w * 100))cm")
+                            s.simEnd()
+                        }
+                    }
+                }
+            }
+        }
+        print("SIMLINE 기지개 모두: \(tries)자리 · 발이 묻힌 자리 \(bad[false]!)→\(bad[true]!) · 가장 깊이 \(Int(deep[false]! * 1000))→\(Int(deep[true]! * 1000))mm · 맨바닥에서 켬 \(free)/\(freeN)")
+        XCTAssertEqual(free, freeN, "맨바닥에서 기지개를 못 켬")
+        XCTAssertLessThanOrEqual(bad[true]!, bad[false]! / 4, "기지개 발이 아직 물건 속으로 들어감")
+    }
+
     /// 0.14.65 형선님 12/27 1번 '쿠션 위에 또 똥': 앱 엔진 그대로, 자국이 놓이는 길마다 — 저장된 자리가 잠자리 위 · 앱을 끈 동안 · 팸이 직접 ·
     /// 잠자리를 똥 위에 놓음 · 새 살림을 그 위에 꺼냄 · 팸이 잠자리를 끎. 한 화면 뒤 바닥 살림(패드·화장실 빼고) 네모 위에 자국이 0번이어야
     func testMessOffBeds() async throws {

@@ -741,6 +741,8 @@ final class Dog {
         begin(.wander); lieGoal = q
     }
 
+    /// 시험용: 지금 네 발바닥이 그 자리 면(바닥·물건 윗면) 밑으로 든 깊이 가운데 가장 깊은 것
+    var simPawDeep: Float { pawNow.map { max(0, supportY($0.x, $0.z) - $0.y) }.max() ?? 0 }
     private(set) var ruleN = 0             // 시험용: 0.14.71 규칙(noWayRest)이 쓰인 번 수
 
     private func travel(_ dt: Float, to t0: SIMD2<Float>, reach: Float, fast: Int) -> Int {
@@ -1561,6 +1563,7 @@ final class Dog {
     private static let contactClips: Set<String> = ["bat", "swat_up", "scratch_pad", "paw_at", "dig", "knead", "nose_push", "box_reach", "box_far",
                                                     "pick_up", "drop_toy", "tug", "chew", "lick_paw", "wake", "eat", "eat_lift", "drink",
                                                     "jump_up", "jump_down", "step_up", "step_down", "hop"]
+    static var clipStep = true          // 시험에서만 끔 (0.14.76 전후 견주기)
     func roomForClip(_ n: String) -> Bool {
         // 0.14.27 (형선님 3번 '젖병을 빨 때 소리도 움직임도 없을 때가 훨씬 많음'): 갓난 팸 동작(nb_ — 젖병 빨기·꼬물거림·젖 찾기)은 늘 제자리에서
         // 앞발만 조금 꼼지락거림. 갓난 팸은 거의 늘 제 잠자리(침대·담요) 위에 있어, 발이 뻗는 만큼 늘린 자리가 잠자리 테두리·곁 물건에 닿아
@@ -1580,6 +1583,25 @@ final class Dog {
         let ex = nav.extra
         nav.extra = []
         defer { nav.extra = ex }
+        // 0.14.76: 뻗는 발이 지금 디딘 곳보다 높은 것(쿠션 매트·담요·방석 둘레·스크래처) 위로 들어가도 하지 않음. 이런 낮은 것은 '몸이 부딪히는 조각'이
+        // 없어 위 검사에 안 걸리는데, 다 뻗은 다리는 발을 그 높이로 올릴 수 없어 발이 속에 묻혔음 (깨몽 뒷다리 기지개 — 쿠션 매트 옆면으로 3cm)
+        if Dog.clipStep {
+            let side: Float = 0.04 * g
+            let zf = max(0.04, anim.D.pawZ.x) * g, zb = min(-0.04, anim.D.pawZ.y) * g
+            for (z, reach) in [(zf, e.x), (zb, -e.y)] {
+                for x in [-side, side] {
+                    let a = xz + f * z + sd * x
+                    let y0 = supportY(a.x, a.y)
+                    var to: [SIMD2<Float>] = []
+                    if abs(reach) > 0.015 { to += [a + f * (reach * 0.5), a + f * reach] }
+                    if e.z > 0.015 { to.append(a + sd * (x < 0 ? -e.z : e.z)) }
+                    for b in to where supportY(b.x, b.y) > y0 + 0.015 {
+                        dbg("동작 \(n): 뻗는 발 자리에 높은 것이 있어 하지 않음")
+                        return false
+                    }
+                }
+            }
+        }
         for q in qs where solidScan(at: q, yaw: yaw).pen > max(0.003, p0 + 0.001) || (nav.ready && !nav.open && !nav.walkable(q.x, q.y)) {
             dbg("동작 \(n): 물건·벽에 닿아 하지 않음")
             return false
