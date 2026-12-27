@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""고양이 눈 구멍을 아몬드 꼴로 (0.14.72, 형선님 12/28 '실제 동물들의 눈은 좌우 끝쪽이 가파르게 모이는 아몬드, 안쪽이 약간 내려가는 배치, 감았을 때는 약간 사선').
+eye_fit.py 다음에 한 번. 눈알(홍채·동공)은 그대로 두고 눈 둘레 살의 자리만 옮김: 옛 타원 구멍의 가장자리 점을 같은 각의 아몬드 가장자리로, 바깥 눈꼬리가 올라가게 돌리며,
+바깥으로 갈수록 덜. 가장자리 높이는 새 자리의 눈알 겉에 맞춤. 점·삼각형·빛깔 그대로. 강아지 셋은 eye_patch.py 가 처음부터 이 꼴로 만듦.
+쓰기: python3 tools/eye_almond.py [모양 …]   (이미 고친 파일은 그대로)"""
+import os, sys, json, struct
+import numpy as np
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import eyelids as EL
+import eye_fit as EF
+MODEL = EF.MODEL
+# roll: 바깥 눈꼬리 올림(°, 모두 합쳐) · alm: eyelids.rim_y · bow: 감은 선이 가운데에서 내려온 만큼 · old: 옛 바깥 눈꼬리 늘임(eye_fit corner)
+LOOKS = {'cat': dict(roll=5., alm=(.94, .86, .62, 0., .10), bow=.24, old=0.),
+         'siamese': dict(roll=9., alm=(.95, .80, .58, 0., .10), bow=.22, old=0.),
+         'bengal': dict(roll=8., alm=(.96, .82, .60, 0., .10), bow=.22, old=.42)}
+OUT = 2.1
+
+
+def fix(look, src=None, dst=None):
+    P = LOOKS[look]; path = os.path.join(MODEL, look + '.bin'); raw = open(src or path, 'rb').read(); jl = struct.unpack('<I', raw[4:8])[0]; m = json.loads(raw[8:8 + jl]); b = raw[8 + jl:]
+    if m.get('eyeAlmond'): print(look, '이미 고침'); return
+    nv, nt = m['nv'], m['nt']; rec = np.frombuffer(b[:nv * 84], '<f4').reshape(nv, 21).copy(); T = np.frombuffer(b[nv * 84:nv * 84 + nt * 12], '<u4').reshape(nt, 3).astype(int)
+    V, N = rec[:, :3].astype(float), rec[:, 3:6].astype(float); V0 = V.copy(); nm = [j['n'] for j in m['joints']]; ear = np.isin(np.rint(rec[:, 13]).astype(int), [nm.index('earL'), nm.index('earR')])
+    s0 = m['lids']['spec']; old = dict(s0, eye=np.array(s0['eye']), es=np.array(s0['es']), flat=True); dr = float(np.radians(P['roll'])) - old['tilt']; alm = P['alm']
+    new = dict(old, tilt=old['tilt'] + dr, kx=alm[0], ky=max(alm[1], alm[2]), alm=alm, bow=P['bow'])
+    front = lambda r: .6 * np.sqrt(np.clip(1 - r * r, 0, None)) * old['es'][2]
+    ex, ey = old['es'][:2]
+    for s in (1, -1):
+        Q = EL._to_eye(V0, old, s); x, y = s * Q[:, 0], Q[:, 1]; rho = np.hypot(x, y); th = np.arctan2(y, x)
+        co = P['old'] * np.maximum(0, np.cos(th)) ** 6; r0 = 1 / np.sqrt((np.cos(th) / (old['kx'] * (1 + co))) ** 2 + (np.sin(th) / old['ky']) ** 2)
+        r1 = EL.rim_r(alm, th); k = rho / r0; w = 1 - EL.ss(rho, r0, np.maximum(r0 + .75, OUT - .4))
+        rn = np.where(k < 1, rho * r1 / r0, rho + (r1 - r0) * w); zr = front(np.minimum(r1, .985)) - front(np.minimum(r0, .985))
+        zin = np.clip((Q[:, 2] + .05) / .45, 0, 1)                                  # 구멍 벽: 바닥은 그대로, 가장자리만 새 높이
+        z = Q[:, 2] + zr * np.where(k < 1, zin, w)
+        sel = (np.sign(V0[:, 0]) == s) & (rho < 3.0) & (Q[:, 2] > -1.) & (Q[:, 2] < 2.2) & ~ear & (N[:, 2] > -.5)
+        # 새 틀(더 돌린 눈 받침)에서 같은 자리 = 바깥으로 갈수록 덜 돌림: 미터 자리에서 눈 축 둘레로 돌림
+        L = np.stack([s * rn * np.cos(th) * ex, rn * np.sin(th) * ey], 1); a = s * dr * (1 - EL.ss(rho, 1.0, 3.0)); c, si = np.cos(a), np.sin(a)
+        # 타원 받침 안에서는 (새 받침 좌표가 그대로) — 받침이 새 각으로 돌아가므로 정규 좌표를 새 틀로 읽은 것과 같음
+        L = np.stack([c * L[:, 0] - si * L[:, 1], si * L[:, 0] + c * L[:, 1]], 1)
+        X = EL._from_eye(np.stack([L[:, 0] / ex, L[:, 1] / ey, z], 1), old, s); V[sel] = X[sel]
+        # 눈 둘레 살은 머리 뼈만 따르게: 새끼는 목·머리 크기가 달라, 목 무게가 있는 바깥 눈꼬리가 눈알보다 덜 커져 끝이 둥글게 보였음
+        k = np.where(sel, 1 - EL.ss(rho, r0 + .3, r0 + 1.1), 0.); hd = nm.index('head')
+        for i in np.nonzero(k > .01)[0]:
+            W = np.zeros(64); np.add.at(W, np.rint(rec[i, 13:17]).astype(int), rec[i, 17:21]); W *= 1 - k[i]; W[hd] += k[i]; o = np.argsort(-W)[:4]; q = W[o]; rec[i, 13:17] = o; rec[i, 17:21] = q / q.sum()
+    d = np.linalg.norm(V - V0, axis=1); n0, n1 = EL._vnormals(V0, T), EL._vnormals(V, T); mv = d > 1e-7; N[mv] += n1[mv] - n0[mv]; N /= np.linalg.norm(N, axis=1, keepdims=True)
+    rec[:, :3] = V; rec[:, 3:6] = N; m['lids'] = EL.lid_morph(rec[:, :3].astype(float), N, T, np.where(ear, 1, 0), new)
+    g = list(m['eyeGaze']); cs = np.linspace(-.8, .8, 81); g[2] = float(np.interp(0, *zip(*sorted((EF.pupil_lean(new, [g[0], g[1], x]), x) for x in cs)))); m['eyeGaze'] = [round(float(q), 6) for q in g]
+    m['eyeTilt'] = round(float(new['tilt']), 6); m['eyeAlmond'] = 1
+    js = json.dumps(m).encode(); js += b' ' * ((4 - len(js) % 4) % 4); open(dst or path, 'wb').write(raw[:4] + struct.pack('<I', len(js)) + js + rec.astype('<f4').tobytes() + b[nv * 84:])
+    print(look, '눈꼬리 올림 %.0f° → %.0f°' % (np.degrees(old['tilt']), P['roll']), '· 옮긴 점', int(mv.sum()), '가장 크게 %.1fmm' % (d.max() * 1e3))
+
+
+if __name__ == '__main__':
+    for lk in (sys.argv[1:] or list(LOOKS)): fix(lk)

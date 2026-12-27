@@ -25,7 +25,7 @@ def load(name):
 
 def spec_of(lids):
     s = lids['spec']
-    return dict(eye=np.array(s['eye']), R=s['R'], es=np.array(s['es']), tilt=s['tilt'], kx=s['kx'], ky=s['ky'], yaw=s['yaw'], pitch=s.get('pitch', 0.), arc=s.get('arc', 0), band=s.get('band', EL.LID_BAND), zshift=s['zshift'], flat=bool(s['flat']))
+    return dict(eye=np.array(s['eye']), R=s['R'], es=np.array(s['es']), tilt=s['tilt'], kx=s['kx'], ky=s['ky'], yaw=s['yaw'], pitch=s.get('pitch', 0.), arc=s.get('arc', 0), band=s.get('band', EL.LID_BAND), alm=s.get('alm'), bow=s.get('bow', 0.), zshift=s['zshift'], flat=bool(s['flat']))
 
 
 def hits(O, D, A, B, C):
@@ -106,10 +106,11 @@ def check_shape(name):
         c, M = EL._eye_frame(sp, sd); a = (V[i[s == sd]] - c) @ M / sp['R']; b = (W[i[s == sd]] - c) @ M / sp['R']; mv = np.linalg.norm(b - a, axis=1)
         up = (a[:, 1] > .5 * sp['es'][1]) & (mv > .3); fw.append(np.percentile((b - a)[up, 2], 90) if up.sum() > 20 else 0.); far.append(a[up, 1].max() / sp['es'][1])
         if sp['arc']:
-            q = (V[i[s == sd]] - c) @ M / rs; r = np.linalg.norm(q, axis=1); gap.append((r[np.hypot(q[:, 0], q[:, 1]) < 1.0].max() - 1) * rs)
+            q = (V[i[s == sd]] - c) @ M / rs; r = np.linalg.norm(q, axis=1); gap.append((r[np.hypot(q[:, 0], q[:, 1]) < (EL.rim_r(sp['alm'], np.arctan2(q[:, 1], sd * q[:, 0])) + .06 if sp.get('alm') else 1.0)].max() - 1) * rs)
+        elif sp.get('alm'): rr = EL.rim_r(sp['alm'], np.linspace(0, 2 * np.pi, 64, endpoint=False)); gap.append((EF.edge_height(V, T, sp, sd) - .6 * np.sqrt(np.clip(1 - rr ** 2, 0, None)) * sp['es'][2]).max() * sp['R'])      # 0.14.72 아몬드 가장자리마다 그 자리 홍채 겉과
         elif sp['flat']: gap.append((EF.edge_height(V, T, sp, sd) - EF.iris_edge(sp)).max() * sp['R'])
     print(f'LIDCHECK {name}: 윗살 앞으로 끌림 {max(fw):.2f} · 움직이는 살 높이 {max(far):.2f} (눈 반지름)' + (f' · 눈 가장자리 틈 {max(gap) * 1e3:.1f}mm' if gap else ''))
-    lim = {'dachshund': 1.85}.get(name, 1.0)              # 닥스훈트는 얼굴을 그대로 두기로 해 아직 전 방식 (0.14.67 남은 것) — 지금보다 나빠지지만 않게
+    lim = 1.0                                              # 0.14.72 닥스훈트도 접힌 눈꺼풀로 바꿔 여섯 종 같은 한도
     if max(fw) > lim: bad.append(f'{name} 감을 때 눈 위 살이 멀리서 끌려옴 (앞으로 {max(fw):.2f} 눈 반지름 > {lim})')
     if gap and max(gap) > .0025: bad.append(f'{name} 뜬 눈 가장자리와 눈알 사이 빈 틈 {max(gap) * 1e3:.1f}mm > 2.5mm')
     return bad

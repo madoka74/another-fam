@@ -381,6 +381,8 @@ enum Toes {
 struct LidSet: Sendable {
     let eye: SIMD3<Float>, R: Float, es: SIMD3<Float>, tilt: Float, kx: Float, ky: Float, yaw: Float, pitch: Float, zshift: Float, flat: Bool
     let gap: Float, band: Float, domeR: Float, ov: Float, rigid: Float
+    /// 0.14.72 아몬드 눈: 감은 선이 눈꼬리에서 가운데로 갈수록 내려온 만큼 (0 = 옛 곧은 선)
+    let bow: Float
     let vid: [Int32], side: [Float], q: [SIMD4<Float>], nm: [SIMD3<Float>], n1: [SIMD3<Float>]
     /// 0.14.67 접힌 눈꺼풀 줄 (형선님 12/27 '바로 위에 있는 접힌 꺼풀이 펴지면서 덮여지는 게 아니라 저 위에서 털이 내려와서'): 코카 —
     /// 눈 가장자리에 접힌 살 줄을 몸 그물에 따로 두고(tools/eye_patch.py), 감으면 점마다 감은 자리(p1)까지 눈알 겉을 따라 돌림. 비어 있으면 옛 식(q)
@@ -401,7 +403,7 @@ struct LidSet: Sendable {
         let qq = l["q"] as? [NSNumber] ?? [], pp = l["p1"] as? [NSNumber] ?? []
         guard n > 0, ss.count == n, qq.count == n * 4 || pp.count == n * 3, mm.count == n * 3, oo.count == n * 3 else { return nil }
         eye = e; self.es = es; R = f("R", 0.01); tilt = f("tilt", 0); kx = f("kx", 0.8); ky = f("ky", 0.8); yaw = f("yaw", 0); pitch = f("pitch", 0); zshift = f("zshift", 0)
-        flat = f("flat", 0) > 0.5; gap = f("gap", 0.10); band = f("band", 1.4); domeR = f("domeR", 1.5); ov = f("ov", 0.14); rigid = max(0.05, f("rigid", 0.3))
+        flat = f("flat", 0) > 0.5; gap = f("gap", 0.10); band = f("band", 1.4); domeR = f("domeR", 1.5); ov = f("ov", 0.14); rigid = max(0.05, f("rigid", 0.3)); bow = f("bow", 0)
         var of = [Int32](repeating: -1, count: nv)
         var vid: [Int32] = [], side: [Float] = [], q: [SIMD4<Float>] = [], p1: [SIMD3<Float>] = [], nm: [SIMD3<Float>] = [], n1: [SIMD3<Float>] = []
         for j in 0..<n {
@@ -441,7 +443,8 @@ struct LidSet: Sendable {
         }
         let Q = q[j], nx = Q.x, ny = Q.y, nz = Q.z, ye = Q.w
         let wx = 1 - LidSet.ss(abs(nx), kx * 0.95, max(kx, 1) + 0.55)
-        let yc = -0.15 * ky
+        let bx = nx / kx
+        let yc: Float = bow > 0 ? -bow * max(0, 1 - bx * bx) : -0.15 * ky
         let up = ye > yc
         let ym = ye + (up ? band : -band)
         let f = max(0, min(1, (ym - ny) / (ym - ye)))

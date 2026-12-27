@@ -15,7 +15,10 @@ import eyelids as EL
 
 MODEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'ios', 'AnotherFam', 'Model')
 # 눈 틀 방향(옆·위 기울기 °) · 얼굴 겉에서 눈 가운데까지 깊이(눈알 반지름) · 뜬 눈 구멍 반너비·반높이(눈알 반지름)
-LOOKS = {'cocker': dict(yaw=30., pitch=20., deep=.50, a=.93, b=.88, out=2.5, dx=0.)}      # 닥스훈트도 같은 까닭이지만, 이 방법은 감은 눈이 혹처럼 도드라져 넣지 않음 (형선님 '닥스는 지금 상태로')
+# 0.14.72 roll = 바깥 눈꼬리를 올림 °, alm = 아몬드 구멍 꼴 (eyelids.rim_y)
+LOOKS = {'cocker': dict(inner=.5, yaw=30., pitch=20., roll=4., deep=.62, flat=.75, lidfur=.008, comb=.9, alm=(1.0, .84, .62, -.28, .12), out=2.5, dx=0.),
+         'dog': dict(inner=.5, yaw=24., pitch=10., roll=5., deep=1.0, flat=.9, lidfur=.0065, comb=.9, alm=(1.0, .86, .64, -.28, .12), out=2.4, dx=.08),
+         'dachshund': dict(yaw=30., pitch=14., roll=5., deep=.62, alm=(1.0, .82, .62, -.28, .12), out=2.05, dx=0., no=6)}      # 닥스훈트도 같은 까닭이지만, 이 방법은 감은 눈이 혹처럼 도드라져 넣지 않음 (형선님 '닥스는 지금 상태로')
 TH = .10          # 눈꺼풀 두께 (눈알 반지름) — 뜬 눈 가장자리도, 감은 살도 눈알 겉에서 이만큼
 NS = 48           # 둘레 칸
 NL = 10           # 접힌 눈꺼풀 줄
@@ -25,11 +28,12 @@ CREASE = MARG + FOLD
 ss = EL.ss
 
 
-def frame(yaw, pitch):
+def frame(yaw, pitch, roll=0.):
     y, p = np.radians(yaw), np.radians(pitch)
     ez = np.array([np.sin(y) * np.cos(p), np.sin(p), np.cos(y) * np.cos(p)])
     ex = np.cross([0, 1, 0], ez); ex /= np.linalg.norm(ex)
-    return np.stack([ex, np.cross(ez, ex), ez], 1)          # 칸 = 축
+    ey = np.cross(ez, ex); c, s = np.cos(np.radians(roll)), np.sin(np.radians(roll))
+    return np.stack([c * ex + s * ey, c * ey - s * ex, ez], 1)          # 칸 = 축
 
 
 def vnormals(V, T):
@@ -43,7 +47,7 @@ def side(look, m, rec, T, Z, lid0):
     P = LOOKS[look]; nv = len(rec); V, N = rec[:, :3], rec[:, 3:6]
     sp0 = m['lids']['spec']; r = sp0['R'] * sp0['es'][0]; old = dict(sp0, eye=np.array(sp0['eye']), es=np.array(sp0['es']))
     head = [j['n'] for j in m['joints']].index('head')
-    F = frame(P['yaw'], P['pitch'])
+    F = frame(P['yaw'], P['pitch'], P.get('roll', 0.))
     # ── 왼눈 틀에서 얼굴 겉 (옛 눈 구멍을 뺀 둘레 점으로 매끈하게 이음)
     c0 = np.array(sp0['eye'], float); Q0 = EL._to_eye(V, old, 1); rk = np.hypot(Q0[:, 0] / old['kx'], Q0[:, 1] / old['ky'])
     q = (V - c0) @ F / r; rho = np.hypot(q[:, 0], q[:, 1]); nl = N @ F
@@ -55,6 +59,8 @@ def side(look, m, rec, T, Z, lid0):
     Hs = lambda x: H(x + [P['dx'], 0]) - shift
     print(look, '눈 반지름 %.1fmm' % (r * 1e3), '얼굴 겉 높이 %.2f → %.2f' % (h0, P['deep']), '눈 옮김(mm)', np.round((c - c0) * 1e3, 1))
     q = (V - c) @ F / r; rho = np.hypot(q[:, 0], q[:, 1])
+    # 안쪽 눈꼬리(코 쪽) 앞 털을 짧게 — 주둥이 털이 아몬드 끝을 덮지 않게
+    qa = q; ang = np.arctan2(qa[:, 1], -qa[:, 0]); k_ = (1 - ss(np.hypot(qa[:, 0], qa[:, 1]), 1.7, 3.8)) * (1 - ss(np.abs(ang), .7, 1.5)) * (np.abs(qa[:, 2]) < 3.2) * ~ear; rec[:, 11] *= 1 - P.get('inner', 0.) * k_
     # ── 오릴 삼각형: 틀에서 out 안, 앞쪽, 이어진 덩어리
     ct = V[T].mean(1); qt = (ct - c) @ F / r; nt_ = np.cross(V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]]) @ F[:, 2]
     earT = ear[T].any(1)
@@ -89,14 +95,15 @@ def side(look, m, rec, T, Z, lid0):
     iv_ = np.unique(T[cut]); iv_ = iv_[(rk[iv_] > 1.12) & (nl[iv_, 2] > .05) & (rho[iv_] > .9)]; pf = np.concatenate([q[iv_], ql, ql]); pf = pf[np.unique(np.round(pf[:, :2], 3), axis=0, return_index=True)[1]]
     H2 = RBFInterpolator(pf[:, :2], pf[:, 2], kernel='thin_plate_spline', smoothing=.01); Hs = lambda x: H2(x)
     # ── 새 그물 (눈알 반지름 단위, 틀 좌표). 줄: 바깥(얼굴) → 접힌 자리(crease) → 눈꺼풀 → 가장자리 → 눈알 뒤 막음
-    th = np.linspace(0, 2 * np.pi, NS, endpoint=False); ct_, st = np.cos(th), np.sin(th); a, b_ = P['a'], P['b']; Rl = 1 + TH
-    rimr = 1 / np.sqrt((ct_ / a) ** 2 + (st / b_) ** 2)                 # 그 방향 구멍 반지름
+    th = np.linspace(0, 2 * np.pi, NS, endpoint=False); ct_, st = np.cos(th), np.sin(th); a = P['alm'][0]; Rl = 1 + TH
+    rimr = EL.rim_r(P['alm'], th)                 # 그 방향 구멍 반지름
     sph = lambda x, y, R_=Rl: np.sqrt(np.clip(R_ ** 2 - x ** 2 - y ** 2, .0, None))
     crr = rimr + CREASE
     rows0 = []; rows1 = []; kind = []                                  # 뜬 자리 · 감은 자리 · 줄 종류
     outr = np.interp(th, an if an[0] <= 0 else an - 2 * np.pi, np.hypot(ql[:, 0], ql[:, 1]), period=2 * np.pi)
     gh = Hs(np.stack([crr * ct_, crr * st], 1))
-    hc = .5 * (sph(np.minimum(crr, 1.02) * ct_, np.minimum(crr, 1.02) * st)) + .5 * np.maximum(gh, .25)      # 접힌 자리 높이: 눈알 겉과 얼굴 사이
+    fw = P.get('flat', .5)                                            # 1 에 가까울수록 접힌 자리가 얼굴 겉과 나란함 (감은 눈 둘레에 골이 없게)
+    hc = (1 - fw) * (sph(np.minimum(crr, 1.02) * ct_, np.minimum(crr, 1.02) * st)) + fw * np.maximum(gh, .25)      # 접힌 자리 높이: 눈알 겉과 얼굴 사이
     hc = np.maximum(hc, .30); hc = np.real(np.fft.ifft(np.where(np.abs(np.fft.fftfreq(NS, 1 / NS)) <= 5, np.fft.fft(hc), 0)))
     NO = P.get('no', 7)                                               # 바깥 살 줄 수 (닥스훈트는 하나 적게 — 땅 맞춤이 보는 점 간격이 맞게)
     res = np.interp(th, an if an[0] <= 0 else an - 2 * np.pi, ql[:, 2] - Hs(ql[:, :2]), period=2 * np.pi)      # 매끈한 겉과 본래 둘레의 차이 (바깥 줄에서 이어 줌)
@@ -125,6 +132,7 @@ def side(look, m, rec, T, Z, lid0):
         xy = crC[:, :2] + (mC[:, :2] - crC[:, :2]) * s_
         rr_ = np.hypot(xy[:, 0], xy[:, 1]); dome = sph(xy[:, 0] * np.minimum(1, Rl * .97 / np.maximum(rr_, 1e-9)), xy[:, 1] * np.minimum(1, Rl * .97 / np.maximum(rr_, 1e-9)))
         hh = (1 - ss(s_, 0, .45)) * hc + ss(s_, 0, .45) * dome; hh = np.maximum(hh, dome) + np.where(upper, .03, 0) * bow * ss(s_, .3, 1)
+        if 'flat' in P: hh = np.maximum(hh, dome + np.clip(Hs(xy) - dome, 0, .35) * (1 - ss(s_, .45, 1.)))      # 감은 살을 얼굴 겉 높이까지 채움
         rows1.append(np.c_[xy, hh]); kind.append(('lid', d_cl))
     # 눈알 뒤로 말려 들어가 막음 (보이지 않음): 가장자리 안쪽 → 눈알 옆 → 뒤
     for R_, dn, rr2 in ((1.02, .0, 1.0), (1.05, None, 1.05), (.6, 'back', .6)):
@@ -162,7 +170,10 @@ def side(look, m, rec, T, Z, lid0):
         if kn == 'in': s_m[sl] = 0
     fl_face = new[:, 11].copy(); near = fl_face[(~isl) & (s_m > 5)]
     L_edge = .0011; L_lid = np.percentile(fl_face[nl_ + (NO - 1) * NS: nl_ + NO * NS], 50)
-    new[isl, 11] = L_edge + (np.clip(fl_face[isl], .0014, .0036) - L_edge) * ss(s_m[isl], .02, .45)
+    new[isl, 11] = L_edge + (np.clip(fl_face[isl], .0014, P.get('lidfur', .0036)) - L_edge) * ss(s_m[isl], .02, .45 if P.get('lidfur', 0) < .004 else .60)
+    if P.get('comb'):                                                               # 긴 털: 눈꺼풀 털을 눈에서 바깥으로 눕혀 둘레 털과 이어지게 (짧게 두면 감은 눈이 하얀 혹처럼 도드라짐)
+        rd = X0[:, :2] / (np.linalg.norm(X0[:, :2], axis=1, keepdims=True) + 1e-9); cb = P['comb'] * (rd[isl] @ F[:, :2].T) - .25 * F[:, 2]
+        kc = ss(rd[isl, 0], -.75, -.05)[:, None] if 'flat' in P else 1.; new[isl, 8:11] = cb * kc + new[isl, 8:11] * (1 - kc)      # 코 쪽은 콧등 털 결 그대로 (맞서면 가르마처럼 골이 보임)
     new[nl_ + nr * NS - 3 * NS:, 11] = 0
     for k in range(NO):                                                  # 바깥 살 털: 접힌 자리로 갈수록 눈꺼풀 털 길이로
         sl = slice(nl_ + k * NS, nl_ + (k + 1) * NS); f = (k + 1) / (NO + 1); new[sl, 11] = fl_face[sl] * (1 - ss(f, .45, 1)) + np.clip(fl_face[sl], .0014, .0036) * ss(f, .45, 1)
@@ -230,7 +241,7 @@ def fix(look, src=None, dst=None):
     o = np.argsort(Z, kind='stable'); T, Z = T[o], Z[o]; m['zones'] = np.bincount(Z, minlength=len(m['zones'])).tolist()
     V, N = X[:, :3], X[:, 3:6]; sp0 = m['lids']['spec']; rr = lambda a, d=6: [round(float(x), d) for x in np.asarray(a).ravel()]
     # 앱·그림기: 눈 가운데에서 본 방향을 뜬 자리 → 감은 자리로 고르게 돌림 (눈알 겉을 따라 — 뚫지 않음)
-    lids = {'spec': dict(sp0, eye=rr(c), yaw=round(float(np.radians(LOOKS[look]['yaw'])), 6), pitch=round(float(np.radians(LOOKS[look]['pitch'])), 6), arc=1), 'i': li.tolist(), 's': sd.tolist(), 'p1': rr(P1)}
+    lids = {'spec': dict(sp0, eye=rr(c), yaw=round(float(np.radians(LOOKS[look]['yaw'])), 6), pitch=round(float(np.radians(LOOKS[look]['pitch'])), 6), tilt=round(float(np.radians(LOOKS[look].get('roll', 0.))), 6), alm=list(LOOKS[look]['alm']), arc=1), 'i': li.tolist(), 's': sd.tolist(), 'p1': rr(P1)}
     b0 = EL._vnormals(V, T)[li]; out = []
     for t in (.5, 1.):
         W = V.copy(); W[li] = EL.lid_arc(V[li], P1, sd, c, t); nk = N[li] + (EL._vnormals(W, T)[li] - b0); out.append(nk / np.linalg.norm(nk, axis=1, keepdims=True))

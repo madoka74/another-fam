@@ -22,7 +22,8 @@ def edge_height(V, T, sp, s, k=1.07, n=64):
     c, M = EL._eye_frame(sp, s); near = (np.linalg.norm(V[T] - c, axis=2) < sp['R'] * 5).all(1); A, B, C = (V[T[near, i]] for i in range(3))
     e1, e2 = B - A, C - A; D = -M[:, 2]; p = np.cross(D, e2); det = (e1 * p).sum(1); ok = np.abs(det) > 1e-15; inv = np.where(ok, 1 / np.where(ok, det, 1), 0); out = []
     for a in np.linspace(0, 2 * np.pi, n, endpoint=False):
-        P = EL._from_eye(np.array([[sp['kx'] * k * np.cos(a), sp['ky'] * k * np.sin(a), 4.]]), sp, s)[0]; tv = P - A; u = (tv * p).sum(1) * inv; q = np.cross(tv, e1); v = (q @ D) * inv; t = (e2 * q).sum(1) * inv
+        rr = float(EL.rim_r(sp['alm'], a)) * k if sp.get('alm') else 1.; ax_, ay_ = (s * rr * np.cos(a), rr * np.sin(a)) if sp.get('alm') else (sp['kx'] * k * np.cos(a), sp['ky'] * k * np.sin(a))      # 0.14.72 아몬드 구멍이면 그 꼴로 (a = 바깥 0)
+        P = EL._from_eye(np.array([[ax_, ay_, 4.]]), sp, s)[0]; tv = P - A; u = (tv * p).sum(1) * inv; q = np.cross(tv, e1); v = (q @ D) * inv; t = (e2 * q).sum(1) * inv
         h = ok & (u >= -1e-9) & (v >= -1e-9) & (u + v <= 1 + 1e-9) & (t > 0); out.append(4 - t[h].min() / sp['R'])
     F = np.fft.fft(out); F[np.abs(np.fft.fftfreq(n, 1 / n)) > 5] = 0; return np.real(np.fft.ifft(F))
 
