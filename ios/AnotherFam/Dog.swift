@@ -732,66 +732,16 @@ final class Dog {
     /// 선 채로 몇 초씩 그대로 있었음, #63 부터 판마다): 할 일 없이 서 있을 때(멍때림·지켜봄) 1초마다 몸을 보고, 3cm 넘게 들어 있으면 가까운 빈자리로 걸어 나감.
     /// 먹기·마시기·물건 안에서 하는 일·높은 자리 위는 그 일이 자리를 맞추므로 보지 않음
     private var outCheckAt: Double = 0
-    private var outTries = 0, outTryAt: Double = -99
     private func standOutOfItems() {
         guard s.now > outCheckAt, mayCheckLie, act == .idle || act == .watch, lieGoal == nil, !anim.busy else { return }
         outCheckAt = s.now + 1
-        guard solidScan(at: xz, yaw: yaw).pen > 0.03 else { return }
-        // 보통 걸음으로 두 번 비켜 서 본 뒤에도 그대로 묻혀 있거나 빈자리가 없을 때만 곧은 길로 (늘 곧은 길로 나오게 했더니 전보다 못 나오는 자리가
-        // 2→5 로 늘었음 — 판 52140957410)
-        if s.now - outTryAt > 10 { outTries = 0 }
-        outTries += 1; outTryAt = s.now
-        let near = freeSpot(wide: false)
-        if Dog.wayOutOn, outTries > 2 || near == nil, let w = wayOut() {
-            s.simLog?.append("\(pet.name) 물건 속에 서 있어 걸어 나감 · \(anim.posture)")
-            dbg("물건 속에 서 있음 — 걸어 나감")
-            begin(.wander); escapeGoal = w.q; leaveCap = w.cap
-            ruleN += 1
-            return
-        }
-        guard let q = near else { return }
+        guard solidScan(at: xz, yaw: yaw).pen > 0.03, let q = freeSpot(wide: false) else { return }
         s.simLog?.append("\(pet.name) 물건 속에 서 있어 비켜 섬 · \(anim.posture)")
         dbg("물건 속에 서 있음 — 비켜 섬")
         begin(.wander); lieGoal = q
     }
 
-    /// 0.14.71 물건 속에 묻힌 몸을 곧게 걸어 나오게 (기기 기록 12/27 21:35 — 깨몽 19cm 13초, 이어서 26초 동안 '비켜 섬'과 멈춤을 23번):
-    /// 전엔 42cm 안의 빈자리로 보통 걸음(길찾기)을 했는데, 나오는 동안 몸이 조금이라도 더 걸치면 poseGuard 가 돌기·걸음을 되돌려 '몸이 끼어 못 감'.
-    /// 이제 16쪽으로 곧은 길을 재어(그쪽을 보고 걷는 몸) 물건에서 다 나오는 가장 가까운 자리를 고르고, 그 길에서 잰 만큼까지만 걸침을 봐 줌.
-    /// 벽·가구·사람·다른 팸 속으로는 가지 않음. 종·물건 구분 없음
-    static var wayOutOn = false
-    private var leaveCap: Float?
-    private func wayOut() -> (q: SIMD2<Float>, cap: Float)? {
-        let p0 = solidScan(at: xz, yaw: yaw).pen
-        let mask = s.room.nav.mask
-        var best: (q: SIMD2<Float>, cap: Float, cost: Float)?
-        for k in 0..<16 {
-            let a = yaw + Float(k) * .pi / 8
-            let d = SIMD2<Float>(sin(a), cos(a))
-            var prev = xz, worst = p0
-            // 도는 동안의 몸도 (그쪽을 볼 때까지)
-            let da = Q.adiff(a, yaw)
-            for i in 1...4 { worst = max(worst, solidScan(at: xz, yaw: yaw + da * Float(i) / 4).pen) }
-            for i in 1...20 {
-                let dd = Float(i) * 0.05
-                let q = xz + d * dd
-                if intoRoomSolid(prev, q) || intoUser(q) || intoPack(q) { break }
-                if let m = mask, m.stepCrosses(prev, q) { break }
-                let pn = solidScan(at: q, yaw: a).pen
-                worst = max(worst, pn)
-                prev = q
-                if pn < 0.004 && dd >= 0.1 && roomStandOK(q) {
-                    let cost = dd + 4 * (worst - p0) + 0.1 * abs(da)      // 더 걸치지 않고 나오는 길 먼저, 그다음 가깝고 덜 도는 길
-                    if best == nil || cost < best!.cost { best = (q, worst + 0.01, cost) }
-                    break
-                }
-            }
-        }
-        return best.map { ($0.q, $0.cap) }
-    }
-    /// 시험용: 지금 물건에 걸친 깊이
-    private(set) var ruleN = 0             // 0.14.71 규칙이 쓰인 번 수
-    var simPen: Float { solidScan(at: xz, yaw: yaw).pen }
+    private(set) var ruleN = 0             // 시험용: 0.14.71 규칙(noWayRest)이 쓰인 번 수
 
     private func travel(_ dt: Float, to t0: SIMD2<Float>, reach: Float, fast: Int) -> Int {
         let tz = xz
@@ -1646,7 +1596,6 @@ final class Dog {
         guard p1 > 0.002 else { return }
         let p0 = solidScan(at: x0, yaw: y0).pen
         guard p1 > p0 + 0.0005 else { return }
-        if let cap = leaveCap, p1 <= cap { return }          // 0.14.71 물건에서 걸어 나오는 중
         if turned {
             // 같은 돌기를 가슴 또는 엉덩이를 축으로 — 그 자리에서 덜 묻히면 그쪽으로
             let f0 = SIMD2<Float>(sin(y0), cos(y0)), f1 = SIMD2<Float>(sin(yaw), cos(yaw))
@@ -1704,7 +1653,7 @@ final class Dog {
         // 0.14.12: 자세가 바뀌는 중(선 채→엎드림 등)이나 짧은 동작(냄새 맡기 등)을 하는 동안은 물건에 밀어내지 않음 — 그동안 초당 15cm로
         // 발 없이 밀려, 엎드리던 도카가 18cm·산책 중 냄새 맡던 도카가 13cm 미끄러졌음(0.14.11 로그). 동작이 끝나면 위 '누운 채 묻힘'
         // 처리(몸 틀기·일어서기)나 걸어서 비키기가 맡음. 다른 팸과 겹침은 그대로 떼어 놓음
-        if !anim.busy && leaveCap == nil { push += sp.push }        // 0.14.71 걸어 나오는 중엔 따로 밀지 않음
+        if !anim.busy { push += sp.push }
         for p in s.props where p.heldBy == nil && !p.inMouth && p.id == "poop" {
             let c = SIMD2<Float>(p.pos.x, p.pos.z)
             let ab = b - a
@@ -1759,9 +1708,7 @@ final class Dog {
             let m = min(pl * abs(c), max(0.04 * g, abs(anim.speed)) * lastDt)
             let mv = f * (c >= 0 ? 1 : -1)
             let q = xz + mv * m
-            if intoRoomSolid(xz, q) {                 // 0.14.1: 가구·벽 속으로 걸어 비키지 않음
-                return
-            }
+            if intoRoomSolid(xz, q) { return }        // 0.14.1: 가구·벽 속으로 걸어 비키지 않음
             pos.x = q.x; pos.z = q.y
             return
         }
@@ -2058,7 +2005,7 @@ final class Dog {
             s.simLog?.append("\(pet.name) 자리 위 perch \(phase) → \(String(describing: a))")
         }
         if act == .nurse, a != .nurse { nurseEnd("끊김 → \(String(describing: a))") }
-        apSpot = nil; bowlPush = nil; escapeGoal = nil; leaveCap = nil; lieGoal = nil
+        apSpot = nil; bowlPush = nil; escapeGoal = nil; lieGoal = nil
         comeStop = nil; perchCalled = false          // 0.14.7: 부르기로 정한 값은 그 일을 시작한 뒤에 다시 넣음
         hopPlan = nil; hopRetried = false; perchTapY = nil
         // 0.14.8: 노리며 살금살금(stalk, 0.07m/s) 걷던 표시는 새 일마다 끔 — 노리던 일(장난감·벌레·깃털)이 그 일 안의 길로 끝나지 않고
@@ -2319,9 +2266,9 @@ final class Dog {
         let nav = s.room.nav
         let exSaved = nav.extra
         nav.extra = []
-        let walk = !nav.ready || nav.open || nav.walkable(np.x, np.y) || (leaveCap != nil && !intoRoomSolid(xz, np))
+        let walk = !nav.ready || nav.open || nav.walkable(np.x, np.y)
         nav.extra = exSaved
-        if !walk || (leaveCap == nil && intoFixed(np, goal: g2)) || intoUser(np) || intoPack(np) {
+        if !walk || intoFixed(np, goal: g2) || intoUser(np) || intoPack(np) {
             if Dog.simWhy { reachLog += !walk ? " 길밖" : intoFixed(np, goal: g2) ? " 물건" : intoUser(np) ? " 사람" : " 팸" }
             stopMoving(); return -1
         }
@@ -3654,7 +3601,7 @@ final class Dog {
             if let eg = escapeGoal {
                 // 갇힘에서 빠져나옴 (0.13.93): 트인 쪽으로 곧게 걸어 나옴
                 let r = shuffle(dt, to: eg)
-                if r != 0 || actT > 6 { escapeGoal = nil; leaveCap = nil; stopMoving(); begin(.idle, for: Double.random(in: 1...2.5, using: &Rng.g)) }
+                if r != 0 || actT > 6 { escapeGoal = nil; stopMoving(); begin(.idle, for: Double.random(in: 1...2.5, using: &Rng.g)) }
                 return
             }
             let r = travel(dt, to: spot, reach: 0.1, fast: exFast(spot))
@@ -4185,7 +4132,7 @@ final class Dog {
     /// 0.14.71 길이 없는 곳으로 되풀이해 나서지 않음 (기기 기록 12/27 21:25 — 스타 idle↔sleep 161초): 잠자리에 두 번 못 가면 그 자리에서 자는 규칙이
     /// 있었지만, 못 가서 잠깐 쉰 뒤 다시 자러 갈 때 센 것을 0 으로 되돌려 끝내 세 번째가 오지 않았음. 이제 2분 안의 일은 이어서 셈.
     /// 그릇은 같은 그릇에 잇달아 못 가면 쉬는 시간을 20·40·80·120초로 늘림 (사람이 부어 주거나 내가 1m 넘게 옮겨 가면 처음부터)
-    static var noWayRest = false
+    static var noWayRest = true
     private var sleepFailAt: Double = -999
     private func freshSleep() { if !Dog.noWayRest || s.now - sleepFailAt > 120 { sleepTries = 0 } else { ruleN += 1 } }
     private var mealFailN: [String: (n: Int, me: SIMD2<Float>, at: Double)] = [:]
