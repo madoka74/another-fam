@@ -982,10 +982,10 @@ final class FamSimTests: XCTestCase {
         let files = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
             .filter { fu in fu.pathExtension == "txt" && (pick.isEmpty || pick.contains { fu.lastPathComponent.contains($0) }) }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
-        defer { Dog.outFirst = true; Rng.unseed() }
+        defer { Dog.outFirst = true; Dog.wayOutOn = true; Dog.noWayRest = true; Rng.unseed() }
         typealias Out = (used: Int, sec: Double, deep: Double, counts: [String: Int])
         func play(_ rc: ReplayCase, _ seed: UInt64, _ on: Bool) async throws -> Out {
-            Dog.outFirst = on
+            Dog.outFirst = on; Dog.wayOutOn = on; Dog.noWayRest = on
             Rng.seed(seed &* 7919)
             let s = PlaySession()
             guard s.simBeginReplay(rc) else { XCTFail("팸 몸을 만들지 못함"); return (0, 0, 0, [:]) }
@@ -996,7 +996,7 @@ final class FamSimTests: XCTestCase {
                 if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
             }
             var o: Out = (0, 0, 0, [:])
-            for d in s.dogs { o.used += d.outSkipN }
+            for d in s.dogs { o.used += d.outSkipN + d.ruleN }
             for k in AnomalyWatch.Kind.allCases { o.counts[k.key] = s.watch.counts[k] ?? 0 }
             for l in s.simLog ?? [] where l.contains("물건에 묻힘 최대") {
                 print("SIMLINE 비켜남 \(on ? "켬" : "끔") 씨앗 \(seed) | " + l)
@@ -1029,6 +1029,108 @@ final class FamSimTests: XCTestCase {
         let sums = on.keys.sorted().map { "\($0) \(off[$0] ?? 0)→\(on[$0] ?? 0)" }.joined(separator: " ")
         print("SIMLINE 비켜남 견줌 모두: \(runs)판 중 \(used)판에서 씀 · 묻힌 시간 \(secOff)→\(secOn)초 · 가장 깊이 \(deepOff)→\(deepOn)cm · 이상(끔→켬) \(sums)")
         XCTAssertLessThanOrEqual(on["object"] ?? 0, off["object"] ?? 0, "물건에 묻힘이 늘어남")
+    }
+
+    private func scenes1227() throws -> [ReplayCase] {
+        ReplayCase.parse(try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("scenes/device-20261227.txt"), encoding: .utf8))
+    }
+
+    /// 0.14.71 기기 장면 12/27 의 '짧은 동작 되풀이'(길 없는 잠자리·그릇): 졸리거나 배고프게 해 두고 75초씩, 고치기 전(끔)과 뒤(켬)를 같은 씨앗으로 견줌
+    func testNoWay1227() async throws {
+        defer { Dog.noWayRest = true; Rng.unseed() }
+        var sum: [Bool: [String: Int]] = [true: [:], false: [:]], flips: [Bool: Int] = [true: 0, false: 0]
+        for (ci, rc) in try scenes1227().enumerated() where rc.kind == "loop" {
+            for seed in 1...3 {
+                for on in [false, true] {
+                    Dog.noWayRest = on
+                    Rng.seed(UInt64(seed) &* 7919)
+                    let s = PlaySession()
+                    guard s.simBeginReplay(rc) else { XCTFail("팸 몸을 만들지 못함"); return }
+                    let who = Set(rc.pets.filter { $0.focus }.map { $0.name })
+                    let eat = rc.pets.contains { $0.focus && $0.act == "eat" || $0.act == "scratch(house)" }
+                    for i in s.fam.pets.indices where who.contains(s.fam.pets[i].name) {
+                        if eat { s.fam.pets[i].food = 0.2; s.fam.pets[i].water = 0.2 } else { s.fam.pets[i].energy = 0.15 }
+                    }
+                    try await host(s.root)
+                    try await Task.sleep(nanoseconds: 200_000_000)
+                    var n = 0, last: [String: String] = [:]
+                    for k in 0..<(75 * 60) {
+                        s.simStep(1.0 / 60)
+                        if k % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                        for d in s.dogs where who.contains(s.fam.pet(d.pid)?.name ?? "") {
+                            let a = "\(d.act)"
+                            if let l = last[d.pid], l != a, (l == "idle" && ["sleep", "eat", "drink"].contains(a)) { n += 1 }
+                            last[d.pid] = a
+                        }
+                    }
+                    flips[on]! += n
+                    for k in AnomalyWatch.Kind.allCases { sum[on]![k.key, default: 0] += s.watch.counts[k] ?? 0 }
+                    print("SIMLINE 길없음 \(on ? "뒤" : "전") #\(ci) \(who.sorted().joined(separator: "·")) 씨앗 \(seed): 나섬 \(n)번 · 되풀이 \(s.watch.counts[.loop] ?? 0) · 규칙 \(s.dogs.reduce(0) { $0 + $1.ruleN })번 · 끝 "
+                          + s.dogs.filter { who.contains(s.fam.pet($0.pid)?.name ?? "") }.map { "\($0.act)" }.joined(separator: "·"))
+                    s.simEnd()
+                }
+            }
+        }
+        print("SIMLINE 길없음 모두: 쉬다 나섬 \(flips[false]!)→\(flips[true]!) · 이상(전→뒤) " + sum[true]!.keys.sorted().map { "\($0) \(sum[false]![$0] ?? 0)→\(sum[true]![$0] ?? 0)" }.joined(separator: " "))
+        XCTAssertLessThanOrEqual(sum[true]!["loop"] ?? 0, sum[false]!["loop"] ?? 0, "되풀이가 늘어남")
+    }
+
+    /// 0.14.71 물건 속에 묻힌 채 못 나옴 (기록 12/27 21:35 깨몽 19cm): 기기 방 그대로, 물건마다 몸이 묻히게 세워 두고(벽 쪽 먼저) 나오기까지 시간을
+    /// 고치기 전(끔)과 뒤(켬)로 견줌. 여섯 종을 돌아가며
+    func testBuriedOut() async throws {
+        defer { Dog.outFirst = true; Dog.wayOutOn = true; Rng.unseed() }
+        let all = try scenes1227()
+        var sec: [Bool: Float] = [true: 0, false: 0], stay: [Bool: Int] = [true: 0, false: 0], slides: [Bool: Int] = [true: 0, false: 0], n = 0
+        for (ci, rc0) in all.enumerated() where [0, 3, 6, 7, 10, 11].contains(ci) {
+            for (pi, it) in rc0.props.enumerated() {
+                guard n < 45, let sp0 = rc0.pets.first else { break }
+                var rc = rc0
+                var pet = sp0
+                pet.species = rc0.pets.map { $0.species }.sorted()[pi % rc0.pets.count]
+                pet.act = "idle"; pet.goal = nil; pet.focus = true; pet.name = "묻힘"
+                rc.pets = [pet]; rc.user = nil
+                // 몸이 가장 묻히는 자리·방향을 찾음 (물건 둘레 8쪽 × 바라보는 4쪽) — 설 수 없는 칸(벽) 곁이면 더 좋게
+                var spot: (p: [Float], yaw: Float, pen: Float)?
+                for on in [false, true] {
+                    Dog.outFirst = on; Dog.wayOutOn = on
+                    Rng.seed(UInt64(ci * 100 + pi + 1) &* 7919)
+                    let s = PlaySession()
+                    if let sp = spot { rc.pets[0].p = sp.p; rc.pets[0].yaw = sp.yaw }
+                    guard s.simBeginReplay(rc), let d = s.dogs.first else { XCTFail("팸 몸을 만들지 못함"); return }
+                    if spot == nil {
+                        for k in 0..<8 {
+                            for h in 0..<4 {
+                                let a = Float(k) * .pi / 4
+                                let q: [Float] = [it.p[0] + sin(a) * 0.16, rc.floorY, it.p[2] + cos(a) * 0.16]
+                                d.simPlace(SIMD3<Float>(q[0], 0, q[2]), yaw: Float(h) * .pi / 2, act: "idle", goal: nil)
+                                let xz = SIMD2<Float>(q[0], q[2])
+                                let pen = d.simPen + (d.roomStandOK(xz) ? 0 : 0.03)
+                                if d.simPen > 0.05 && d.simPen < 0.25 && pen > (spot?.pen ?? 0) { spot = (q, Float(h) * .pi / 2, pen) }
+                            }
+                        }
+                        guard let sp = spot else { s.simEnd(); break }
+                        n += 1
+                        d.simPlace(SIMD3<Float>(sp.p[0], 0, sp.p[2]), yaw: sp.yaw, act: "idle", goal: nil)
+                    }
+                    try await host(s.root)
+                    let p0 = d.simPen
+                    var t: Float = 20, clear = 0
+                    for k in 0..<(20 * 60) {
+                        s.simStep(1.0 / 60)
+                        if k % 60 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                        if d.simPen < 0.015 { clear += 1 } else { clear = 0 }
+                        if clear > 20 { t = Float(k - 20) / 60; break }
+                    }
+                    sec[on]! += t
+                    if t >= 20 { stay[on]! += 1 }
+                    slides[on]! += s.watch.counts[.slide] ?? 0
+                    print("SIMLINE 묻힘 \(on ? "뒤" : "전") \(it.id)#\(ci).\(pi) \(pet.species): 처음 \(Int(p0 * 100))cm · \(t >= 20 ? "못 나옴" : String(format: "%.1f초", t)) · 끝 \(Int(d.simPen * 100))cm \(d.act) · " + (s.simLog ?? []).suffix(2).joined(separator: " / "))
+                    s.simEnd()
+                }
+            }
+        }
+        print("SIMLINE 묻힘 모두: \(n)자리 · 20초 안에 못 나옴 \(stay[false]!)→\(stay[true]!) · 묻힌 시간 \(Int(sec[false]!))→\(Int(sec[true]!))초 · 미끄러짐 \(slides[false]!)→\(slides[true]!)")
+        XCTAssertLessThanOrEqual(stay[true]!, stay[false]!, "못 나오는 자리가 늘어남")
     }
 
     /// 0.14.65 형선님 12/27 1번 '쿠션 위에 또 똥': 앱 엔진 그대로, 자국이 놓이는 길마다 — 저장된 자리가 잠자리 위 · 앱을 끈 동안 · 팸이 직접 ·
