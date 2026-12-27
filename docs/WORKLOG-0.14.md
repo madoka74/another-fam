@@ -4380,3 +4380,6 @@ Actions **Phone pager** (`.github/workflows/pager.yml`, 손으로 돌림): 아�
 - `ForecastTests` 8개가 빌드 전 자동 검사에 들어감: 12/28 그대로 · 소식 고르기 · 나눠 셈해도 같은 집 · 밤·간격 · 두 폰이 같은 계획 · 돌보지 않은 집 · 돌보고 나온 집 · 기록. 틀린 알림이 하나라도 나오면 빌드하지 않음.
 - 더 많이: `FAM_HOMES=60 FAM_SEED=1 swift test --filter ForecastTests`. 씨앗 셋을 더 돌려 모두 틀림 0.
 - **기기에서 못 본 것:** 알림 거두기, 소식 올리기 다시 하기, 폰 깨우기, 기록이 비전 파일에 나오는지.
+
+### 빌드 432 (ecd3685, 12/28): 비전 03:38 · 아이폰 03:41 KST TestFlight 올라감
+- 431(0.14.72 얼굴)에 0.14.73 을 더한 것. 행동 고침 셋(outFirst·wayOutOn·noWayRest)은 꺼진 채.
