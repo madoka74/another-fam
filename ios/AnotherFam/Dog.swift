@@ -753,7 +753,7 @@ final class Dog {
     /// 전엔 42cm 안의 빈자리로 보통 걸음(길찾기)을 했는데, 나오는 동안 몸이 조금이라도 더 걸치면 poseGuard 가 돌기·걸음을 되돌려 '몸이 끼어 못 감'.
     /// 이제 16쪽으로 곧은 길을 재어(그쪽을 보고 걷는 몸) 물건에서 다 나오는 가장 가까운 자리를 고르고, 그 길에서 잰 만큼까지만 걸침을 봐 줌.
     /// 벽·가구·사람·다른 팸 속으로는 가지 않음. 종·물건 구분 없음
-    static var wayOutOn = true
+    static var wayOutOn = false
     private var leaveCap: Float?
     private func wayOut() -> (q: SIMD2<Float>, cap: Float)? {
         let p0 = solidScan(at: xz, yaw: yaw).pen
@@ -4184,7 +4184,7 @@ final class Dog {
     /// 0.14.71 길이 없는 곳으로 되풀이해 나서지 않음 (기기 기록 12/27 21:25 — 스타 idle↔sleep 161초): 잠자리에 두 번 못 가면 그 자리에서 자는 규칙이
     /// 있었지만, 못 가서 잠깐 쉰 뒤 다시 자러 갈 때 센 것을 0 으로 되돌려 끝내 세 번째가 오지 않았음. 이제 2분 안의 일은 이어서 셈.
     /// 그릇은 같은 그릇에 잇달아 못 가면 쉬는 시간을 20·40·80·120초로 늘림 (사람이 부어 주거나 내가 1m 넘게 옮겨 가면 처음부터)
-    static var noWayRest = true
+    static var noWayRest = false
     private var sleepFailAt: Double = -999
     private func freshSleep() { if !Dog.noWayRest || s.now - sleepFailAt > 120 { sleepTries = 0 } else { ruleN += 1 } }
     private var mealFailN: [String: (n: Int, me: SIMD2<Float>, at: Double)] = [:]
@@ -4493,7 +4493,7 @@ final class Dog {
     /// 0.14.70 물건에서 비켜나는 중엔 몸짓을 시작하지 않음 (기기 장면 12/21-03 — 깨몽 4cm · 2.8초): 선 채 물건에 걸치면 clearBody 가 몸을 틀어
     /// 걸어 나가는데, 그 도중에 냄새 맡기 같은 몸짓이 시작되면 끝날 때까지 그대로 묻혀 서 있었음(몸짓 중엔 밀지 않으므로 — 0.14.12).
     /// 한가할 때의 몸짓만 미룸 — 시킨 일·먹기 등은 그대로. 못 빠져나오는 자리면 두 번까지만 미루고 그다음엔 평소처럼 함(가만히 굳지 않게)
-    static var outFirst = true
+    static var outFirst = false
     private(set) var outSkips = 0          // 이어서 미룬 횟수
     private(set) var outSkipN = 0          // 시험용: 미룬 횟수 모두
     private func leavingItem() -> Bool {
