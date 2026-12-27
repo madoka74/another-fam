@@ -76,6 +76,9 @@ def side(look, m, rec, T, Z, lid0):
         w = np.bincount(lab); out = np.zeros(len(T), bool); out[i[lab == w.argmax()]] = True; return out
     cut = comp(cut)
     rest = comp(~cut & ~earT); hole_in = ~cut & ~earT & ~rest & (np.hypot(qt[:, 0], qt[:, 1]) < P['out'])
+    # 따로 닫힌 덩어리(닥스훈트 귀)는 통째로 눈 자리 안일 때만 지움 — 일부만 지우면 귀 뿌리에 구멍이 남음 (0.14.72 첫 빌드가 그물 검사에서 멈춘 까닭)
+    tk = key[T]; e_ = np.r_[tk[:, [0, 1]], tk[:, [1, 2]]]; lb = connected_components(coo_matrix((np.ones(len(e_)), (e_[:, 0], e_[:, 1])), shape=(key.max() + 1,) * 2), directed=False)[1][tk[:, 0]]
+    nl_b = np.bincount(lb); part = (np.bincount(lb[hole_in], minlength=len(nl_b)) < nl_b) & (np.arange(len(nl_b)) != nl_b.argmax()); hole_in &= ~part[lb]
     # ── 고리: 오린 자리 둘레
     def loop(cut):
         tt = key[T[cut]]; e = np.r_[tt[:, [0, 1]], tt[:, [1, 2]], tt[:, [2, 0]]]; es = set(map(tuple, e)); bd = {a: b_ for a, b_ in es if (b_, a) not in es}
