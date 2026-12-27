@@ -1077,6 +1077,9 @@ final class FamSimTests: XCTestCase {
                     for k in AnomalyWatch.Kind.allCases { sum[on]![k.key, default: 0] += s.watch.counts[k] ?? 0 }
                     print("SIMLINE 길없음 \(on ? "뒤" : "전") #\(ci) \(who.sorted().joined(separator: "·")) 씨앗 \(seed): 나섬 \(n)번 · 되풀이 \(s.watch.counts[.loop] ?? 0) · 규칙 \(s.dogs.reduce(0) { $0 + $1.ruleN })번 · 끝 "
                           + s.dogs.filter { who.contains(s.fam.pet($0.pid)?.name ?? "") }.map { "\($0.act)" }.joined(separator: "·"))
+                    // 묻힘이 생기면 어디서 무엇을 하다인지 (0.14.74 견줌에서 바닥 묻힘 0→1 의 까닭 가리기)
+                    for l in s.simLog ?? [] where l.contains("묻힘") || l.contains("디딘 면 속") { print("SIMLINE 길없음   \(on ? "뒤" : "전") #\(ci) 씨앗 \(seed) | " + l) }
+                    if (s.watch.counts[.sink] ?? 0) > 0 { for l in (s.simScenes ?? []).prefix(60) where !l.contains("@replay") { print("SIMLINE 길없음   장면 " + l) } }
                     s.simEnd()
                 }
             }
