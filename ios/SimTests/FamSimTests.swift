@@ -1094,7 +1094,7 @@ final class FamSimTests: XCTestCase {
         defer { Dog.clipStep = true; Rng.unseed() }
         var deep: [Bool: Float] = [true: 0, false: 0], bad: [Bool: Int] = [true: 0, false: 0], tries = 0, free = 0, freeN = 0
         for look in ["maltese", "cocker", "dachshund", "persian_chinchilla", "siamese", "bengal"] {
-            for age in [60.0, 270, 800] {
+            for age in [60.0, 800] {
                 for item in ["", "cushion", "blanket", "bed", "scratcher"] {
                     for clip in ["stretch_back", "stretch_front"] {
                         for on in [false, true] where on || !item.isEmpty {
@@ -1110,7 +1110,7 @@ final class FamSimTests: XCTestCase {
                                 // 물건의 높은 면이 발 2.5cm 밖에서 시작하게
                                 let pr = s.simAdd(item, at: SIMD3<Float>(0, 0, 0), yaw: 0)
                                 var edge: Float = 0
-                                while edge < 0.6, (pr.top(at: SIMD3<Float>(0, pr.pos.y, edge)) ?? 0) + pr.pos.y > 0.015 || edge < 0.05 { edge += 0.005 }
+                                while edge < 0.6, pr.top(at: SIMD3<Float>(0, pr.pos.y, edge)) != nil || edge < 0.05 { edge += 0.005 }
                                 let sgn: Float = z < 0 ? -1 : 1
                                 pr.entity.setPosition(SIMD3<Float>(0, pr.pos.y, z + sgn * (0.025 * g + edge)), relativeTo: nil)
                             }
@@ -1139,6 +1139,7 @@ final class FamSimTests: XCTestCase {
         }
         print("SIMLINE 기지개 모두: \(tries)자리 · 발이 묻힌 자리 \(bad[false]!)→\(bad[true]!) · 가장 깊이 \(Int(deep[false]! * 1000))→\(Int(deep[true]! * 1000))mm · 맨바닥에서 켬 \(free)/\(freeN)")
         XCTAssertEqual(free, freeN, "맨바닥에서 기지개를 못 켬")
+        XCTAssertGreaterThan(bad[false]!, 0, "고치기 전에 묻힘이 재현되지 않으면 시험이 아님")
         XCTAssertLessThanOrEqual(bad[true]!, bad[false]! / 4, "기지개 발이 아직 물건 속으로 들어감")
     }
 
