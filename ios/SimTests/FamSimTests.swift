@@ -67,6 +67,8 @@ final class FamSimTests: XCTestCase {
             SimScene(name: "catwheel", seconds: len(240), every: 40, props: [("catwheel", SIMD3<Float>(0, 0, -2.0), 0)]) { s, ps, k in
                 guard let w = ps.first, !s.dogs.isEmpty else { return }
                 let d = s.dogs[k % s.dogs.count]
+                // 12/27: 누가 타고 있으면 이번엔 놓지 않음 — 달리는 샴 위에 시험이 다른 팸을 떨어뜨려 놓고 '팸끼리 겹침'으로 셌음 (같은 코드가 1~5번으로 흔들림)
+                if s.dogs.contains(where: { $0 !== d && simd_distance(SIMD2<Float>($0.pos.x, $0.pos.z), SIMD2<Float>(w.pos.x, w.pos.z)) < 0.30 }) { return }
                 d.simDrop(at: w.pos + SIMD3<Float>(0, Specs.wheelTrackY + 0.15, 0))
             },
             // 해먹: 40초마다 다음 팸을 해먹 위에 내려놓음
