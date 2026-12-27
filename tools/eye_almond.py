@@ -10,9 +10,11 @@ import eyelids as EL
 import eye_fit as EF
 MODEL = EF.MODEL
 # roll: 바깥 눈꼬리 올림(°, 모두 합쳐) · alm: eyelids.rim_y · bow: 감은 선이 가운데에서 내려온 만큼 · old: 옛 바깥 눈꼬리 늘임(eye_fit corner)
-LOOKS = {'cat': dict(roll=5., alm=(.94, .86, .62, 0., .10), bow=.24, old=0.),
-         'siamese': dict(roll=9., alm=(.95, .80, .58, 0., .10), bow=.22, old=0.),
-         'bengal': dict(roll=8., alm=(.96, .82, .60, 0., .10), bow=.22, old=.42)}
+# 0.14.75 (형선님 12/28 04:44 '바깥쪽 꼬리를 조금만 더, 세로 길이를 조금 더 동그랗게' · 샴·벵갈 '가로를 조금 줄이는데 안쪽을 바깥쪽으로'):
+# h: 눈알 세로 (받침 es.y 배율) · w: 눈알 가로 배율 — 바깥 눈꼬리 자리는 두고 안쪽 끝만 바깥으로
+LOOKS = {'cat': dict(roll=11., alm=(.94, .84, .76, 0., .06), bow=.24, old=0., h=1.13, w=1.),
+         'siamese': dict(roll=14., alm=(.95, .83, .76, 0., .06), bow=.22, old=0., h=1.12, w=.86),
+         'bengal': dict(roll=13., alm=(.95, .83, .76, 0., .06), bow=.22, old=.42, h=1.07, w=.86)}
 OUT = 2.1
 
 
@@ -22,14 +24,18 @@ def fix(look, src=None, dst=None):
     nv, nt = m['nv'], m['nt']; rec = np.frombuffer(b[:nv * 84], '<f4').reshape(nv, 21).copy(); T = np.frombuffer(b[nv * 84:nv * 84 + nt * 12], '<u4').reshape(nt, 3).astype(int)
     V, N = rec[:, :3].astype(float), rec[:, 3:6].astype(float); V0 = V.copy(); nm = [j['n'] for j in m['joints']]; ear = np.isin(np.rint(rec[:, 13]).astype(int), [nm.index('earL'), nm.index('earR')])
     s0 = m['lids']['spec']; old = dict(s0, eye=np.array(s0['eye']), es=np.array(s0['es']), flat=True); dr = float(np.radians(P['roll'])) - old['tilt']; alm = P['alm']
-    new = dict(old, tilt=old['tilt'] + dr, kx=alm[0], ky=max(alm[1], alm[2]), alm=alm, bow=P['bow'])
+    ex, ey = old['es'][:2]; e2 = old['es'] * [P['w'], P['h'], 1]; cx = alm[0] * (1 - P['w'])          # 새 눈알 가운데 (옛 정규 가로, 바깥 +)
+    new = dict(old, tilt=old['tilt'] + dr, kx=alm[0], ky=max(alm[1], alm[2]), alm=alm, bow=P['bow'], es=e2)
+    M1 = EL._eye_frame(new, 1)[1]; new['eye'] = old['eye'] + M1 @ [cx * ex * old['R'], 0, 0]
     front = lambda r: .6 * np.sqrt(np.clip(1 - r * r, 0, None)) * old['es'][2]
-    ex, ey = old['es'][:2]
+    # 새 가장자리를 옛 정규 좌표의 닫힌 줄로 (가운데에서 본 각 → 거리)
+    t_ = np.linspace(0, 2 * np.pi, 721)[:-1]; rr = EL.rim_r(alm, t_); px, py = cx + rr * np.cos(t_) * P['w'], rr * np.sin(t_) * P['h']; pa = np.arctan2(py, px); o_ = np.argsort(pa)
+    rim_old = lambda th: np.interp(th, pa[o_], np.hypot(px, py)[o_], period=2 * np.pi)
     for s in (1, -1):
         Q = EL._to_eye(V0, old, s); x, y = s * Q[:, 0], Q[:, 1]; rho = np.hypot(x, y); th = np.arctan2(y, x)
         co = P['old'] * np.maximum(0, np.cos(th)) ** 6; r0 = 1 / np.sqrt((np.cos(th) / (old['kx'] * (1 + co))) ** 2 + (np.sin(th) / old['ky']) ** 2)
-        r1 = EL.rim_r(alm, th); k = rho / r0; w = 1 - EL.ss(rho, r0, np.maximum(r0 + .75, OUT - .4))
-        rn = np.where(k < 1, rho * r1 / r0, rho + (r1 - r0) * w); zr = front(np.minimum(r1, .985)) - front(np.minimum(r0, .985))
+        r1 = rim_old(th); rq = np.hypot((r1 * np.cos(th) - cx) / P['w'], r1 * np.sin(th) / P['h']); k = rho / r0; w = 1 - EL.ss(rho, r0, np.maximum(r0 + .75, OUT - .4))
+        rn = np.where(k < 1, rho * r1 / r0, rho + (r1 - r0) * w); zr = front(np.minimum(rq, .985)) - front(np.minimum(r0, .985))
         zin = np.clip((Q[:, 2] + .05) / .45, 0, 1)                                  # 구멍 벽: 바닥은 그대로, 가장자리만 새 높이
         z = Q[:, 2] + zr * np.where(k < 1, zin, w)
         sel = (np.sign(V0[:, 0]) == s) & (rho < 3.0) & (Q[:, 2] > -1.) & (Q[:, 2] < 2.2) & ~ear & (N[:, 2] > -.5)
@@ -44,7 +50,7 @@ def fix(look, src=None, dst=None):
             W = np.zeros(64); np.add.at(W, np.rint(rec[i, 13:17]).astype(int), rec[i, 17:21]); W *= 1 - k[i]; W[hd] += k[i]; o = np.argsort(-W)[:4]; q = W[o]; rec[i, 13:17] = o; rec[i, 17:21] = q / q.sum()
     d = np.linalg.norm(V - V0, axis=1); n0, n1 = EL._vnormals(V0, T), EL._vnormals(V, T); mv = d > 1e-7; N[mv] += n1[mv] - n0[mv]; N /= np.linalg.norm(N, axis=1, keepdims=True)
     rec[:, :3] = V; rec[:, 3:6] = N; m['lids'] = EL.lid_morph(rec[:, :3].astype(float), N, T, np.where(ear, 1, 0), new)
-    g = list(m['eyeGaze']); cs = np.linspace(-.8, .8, 81); g[2] = float(np.interp(0, *zip(*sorted((EF.pupil_lean(new, [g[0], g[1], x]), x) for x in cs)))); m['eyeGaze'] = [round(float(q), 6) for q in g]
+    m['eyeGaze'] = [round(float(q), 6) for q in EF.gaze_mid(new)]; m['eye'] = [round(float(q), 6) for q in new['eye']]; m['eyeShape'] = [round(float(q), 6) for q in e2 / [.92, .9, .92]]
     m['eyeTilt'] = round(float(new['tilt']), 6); m['eyeAlmond'] = 1
     js = json.dumps(m).encode(); js += b' ' * ((4 - len(js) % 4) % 4); open(dst or path, 'wb').write(raw[:4] + struct.pack('<I', len(js)) + js + rec.astype('<f4').tobytes() + b[nv * 84:])
     print(look, '눈꼬리 올림 %.0f° → %.0f°' % (np.degrees(old['tilt']), P['roll']), '· 옮긴 점', int(mv.sum()), '가장 크게 %.1fmm' % (d.max() * 1e3))

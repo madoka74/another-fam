@@ -43,6 +43,20 @@ def pupil_lean(sp, g, n=161):
     return float(np.cov(px, py)[0, 1] / py.var())
 
 
+def gaze_mid(sp, el=20., n=161):
+    """눈동자가 눈 구멍 한가운데에 곧게 보이게 하는 눈동자 돌림 (옆·위·구름) — 머리 앞에서 el° 위에서 봄 (사람은 팸을 위에서 봄). 0.14.75 형선님 '항상 가운데 있어야지':
+    전엔 눈알을 기울인 만큼 눈동자를 아래로 되돌린 데다 구멍 위쪽이 더 넓어, 크게 뜨면 눈동자가 아래에 있었음"""
+    from scipy.optimize import least_squares
+    e = np.radians(el); Rv = np.array([[1, 0, 0], [0, np.cos(e), -np.sin(e)], [0, np.sin(e), np.cos(e)]]); M = Rv @ EL._eye_frame(sp, 1)[1] @ np.diag(sp['es'])
+    t = np.linspace(0, 2 * np.pi, 361)[:-1]; r = EL.rim_r(sp['alm'], t); rim = np.stack([r * np.cos(t), r * np.sin(t), .6 * np.sqrt(np.clip(1 - r * r, 0, None))], 1) @ M.T
+    up = M @ [0, 1, 0]; mid = (rim.max(0) + rim.min(0)) / 2
+
+    def f(g):
+        # 눈동자(납작한 타원체)의 앞 가운데와 세로축
+        G = M @ EL.gaze(g, 1); c = G @ [0, 0, .62]; a = G @ [0, 1, 0]; return [c[0] - mid[0], c[1] - mid[1], .3 * a[0]]
+    return least_squares(f, [0., 0., 0.]).x
+
+
 def iris_edge(sp):
     k = max(sp['kx'], sp['ky']); return .6 * np.sqrt(max(0, 1 - k * k)) * sp['es'][2]
 

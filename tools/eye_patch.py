@@ -16,9 +16,9 @@ import eyelids as EL
 MODEL = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'ios', 'AnotherFam', 'Model')
 # 눈 틀 방향(옆·위 기울기 °) · 얼굴 겉에서 눈 가운데까지 깊이(눈알 반지름) · 뜬 눈 구멍 반너비·반높이(눈알 반지름)
 # 0.14.72 roll = 바깥 눈꼬리를 올림 °, alm = 아몬드 구멍 꼴 (eyelids.rim_y)
-LOOKS = {'cocker': dict(inner=.5, yaw=30., pitch=20., roll=4., deep=.62, flat=.75, lidfur=.008, comb=.9, alm=(1.0, .84, .62, -.28, .12), out=2.5, dx=0.),
-         'dog': dict(inner=.5, yaw=24., pitch=10., roll=5., deep=1.0, flat=.9, lidfur=.0065, comb=.9, alm=(1.0, .86, .64, -.28, .12), out=2.4, dx=.08),
-         'dachshund': dict(yaw=30., pitch=14., roll=5., deep=.62, alm=(1.0, .82, .62, -.28, .12), out=2.05, dx=0., no=6)}      # 닥스훈트도 같은 까닭이지만, 이 방법은 감은 눈이 혹처럼 도드라져 넣지 않음 (형선님 '닥스는 지금 상태로')
+LOOKS = {'cocker': dict(inner=.5, yaw=30., pitch=20., roll=4., deep=.62, flat=.75, lidfur=.0055, comb=.9, alm=(1.0, .82, .74, -.28, .12), out=2.7, dx=.75, dy=1.05),
+         'dog': dict(inner=.5, yaw=24., pitch=10., roll=5., deep=1.0, flat=.9, lidfur=.0065, comb=.9, alm=(1.0, .84, .76, -.28, .12), out=2.4, dx=.08),
+         'dachshund': dict(yaw=30., pitch=14., roll=5., deep=.62, alm=(1.0, .80, .73, -.28, .12), out=2.05, dx=0., no=6)}      # 닥스훈트도 같은 까닭이지만, 이 방법은 감은 눈이 혹처럼 도드라져 넣지 않음 (형선님 '닥스는 지금 상태로')
 TH = .10          # 눈꺼풀 두께 (눈알 반지름) — 뜬 눈 가장자리도, 감은 살도 눈알 겉에서 이만큼
 NS = 48           # 둘레 칸
 NL = 10           # 접힌 눈꺼풀 줄
@@ -54,9 +54,9 @@ def side(look, m, rec, T, Z, lid0):
     ear = np.isin([m['joints'][int(k)]['n'] if int(k) < len(m['joints']) else '' for k in rec[:, 13]], ['earL', 'earR'])
     s = (rk > 1.12) & (rho > .9) & (rho < 2.2) & (np.abs(q[:, 2]) < 2.6) & (V[:, 0] > 0) & (nl[:, 2] > .05) & ~ear
     H = RBFInterpolator(q[s, :2], q[s, 2], kernel='thin_plate_spline', smoothing=.02, neighbors=None)
-    h0 = float(H(np.zeros((1, 2)))[0]); shift = h0 - P['deep']         # 가운데를 축을 따라 옮겨 얼굴 겉이 deep 앞에 오게
-    c = c0 + F @ np.array([P['dx'], 0, shift]) * r
-    Hs = lambda x: H(x + [P['dx'], 0]) - shift
+    h0 = float(H(np.array([[P['dx'], P.get('dy', 0.)]]))[0]); shift = h0 - P['deep']         # 가운데를 축을 따라 옮겨 얼굴 겉이 deep 앞에 오게
+    c = c0 + F @ np.array([P['dx'], P.get('dy', 0.), shift]) * r
+    Hs = lambda x: H(x + [P['dx'], P.get('dy', 0.)]) - shift
     print(look, '눈 반지름 %.1fmm' % (r * 1e3), '얼굴 겉 높이 %.2f → %.2f' % (h0, P['deep']), '눈 옮김(mm)', np.round((c - c0) * 1e3, 1))
     q = (V - c) @ F / r; rho = np.hypot(q[:, 0], q[:, 1])
     # 안쪽 눈꼬리(코 쪽) 앞 털을 짧게 — 주둥이 털이 아몬드 끝을 덮지 않게
