@@ -63,10 +63,11 @@ enum CloudSync {
         private var task: Task<Void, Never>?
 
         private var top = 0
+        private var nap: Task<Void, Never>?
 
         /// no = 올리라고 한 차례 — 늦게 닿은 옛것이 새것을 덮지 않게
         func send(_ d: Foundation.Data, no: Int) async {
-            if no > top { top = no; want = d }
+            if no > top { top = no; want = d; nap?.cancel() }         // 0.14.78: 다시 올리려고 쉬는 중이면 깨워 새것을 바로 (나가는 순간의 소식이 16초까지 기다리다 못 올라갔을 수 있음)
             if task == nil { task = Task { await self.drain() } }
             await task?.value
         }
@@ -79,7 +80,10 @@ enum CloudSync {
                 miss += 1
                 if want == nil { want = d }
                 if miss >= 4 { CloudSync.lastSig = ""; break }
-                try? await Task.sleep(nanoseconds: UInt64(1 << miss) * 1_000_000_000)
+                let n = Task<Void, Never> { try? await Task.sleep(nanoseconds: UInt64(1 << miss) * 1_000_000_000) }
+                nap = n
+                await n.value
+                nap = nil
             }
             task = nil
         }
@@ -93,8 +97,9 @@ enum CloudSync {
         rec["at"] = Date() as CKRecordValue
         // 덮어쓰기 (읽어 오지 않고 늘 새 값으로)
         guard let r = try? await db.modifyRecords(saving: [rec], deleting: [], savePolicy: .allKeys, atomically: false),
-              case .success? = r.saveResults[recordID] else { return false }
-        return true
+              !r.saveResults.isEmpty else { return false }
+        // 0.14.78: 이름표(recordID)로 찾지 않음 — 돌아온 이름표의 구역 주인이 다르게 적히면 올라갔는데도 실패로 보고 헛되이 다시 올렸을 것
+        return r.saveResults.values.allSatisfy { if case .success = $0 { return true }; return false }
     }
 
     /// 아이폰 앱: 마지막으로 올라온 상태

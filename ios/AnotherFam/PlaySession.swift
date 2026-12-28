@@ -1338,6 +1338,24 @@ final class PlaySession {
         })
     }
 
+    /// 0.14.78: 똥의 수를 공간에 보이는 똥과 맞춤 — 2초 넘게 다르면 보이는 쪽으로 고치고 기록에 남김 (규칙은 FamCore Mess.settle)
+    @ObservationIgnored private var poopOffAt: Double?
+    private func settlePoops() {
+        guard spawned, simClock == nil else { return }
+        let shown = props.filter { p in p.id == "poop" && !scoops.contains(where: { $0.poop === p }) }.map(\.messBy)
+        guard let r = Mess.settle(count: home.poops, by: home.poopBy, shown: shown) else { poopOffAt = nil; return }
+        guard let t = poopOffAt else { poopOffAt = now; return }
+        guard now - t > 2 else { return }
+        poopOffAt = nil
+        noteCare("똥 수가 안 맞아 고침 · 저장 \(home.poops) → 보이는 것 \(r.count)")
+        var h = home
+        h.poops = r.count
+        h.poopBy = r.by
+        home = h
+        saveLayout()
+        Store.save(family: fam, force: true)
+    }
+
     /// 놓인 자국이 쉬는 곳·먹는 곳 위가 되지 않게 (0.14.65): 살림이나 자국의 자리가 달라진 화면마다 다시 봄 — 사람이 잠자리를 똥 위에 놓음,
     /// 팸이 잠자리를 끌어 옮김, 고정점을 늦게 찾거나 집 자리가 고쳐져 살림이 옮겨짐, 새 살림이 생김, 장소를 바꿈. 어느 길이든 결과로 걸림
     @ObservationIgnored private var messSig: [SIMD4<Float>] = []
@@ -1657,6 +1675,9 @@ final class PlaySession {
         // 똥마다 누구 것인지 (0.13.55): 생긴 차례대로
         let poopProps = props.filter { $0.id == "poop" }
         for (i, q) in poopProps.enumerated() where i < home.poopBy.count { q.messBy = home.poopBy[i] }
+        // 0.14.78: 들어왔을 때 치울 것이 있는지·어디인지 기록 ('치울 것' 알림과 견줄 수 있게)
+        let where_ = poopProps.map { q in String(format: "%@ 내게서 %.1fm", fam.pet(q.messBy)?.name ?? "?", simd_distance(SIMD2<Float>(q.pos.x, q.pos.z), SIMD2<Float>(userPos.x, userPos.z))) }
+        AnomalyLog.shared.pending(["들어왔을 때 바닥 똥 \(poopProps.count)개" + (where_.isEmpty ? "" : " (" + where_.joined(separator: ", ") + ")")], section: AnomalyLog.care)
     }
 
     /// 그릇의 사료·물, 패드 쓴 횟수를 저장된 값으로
@@ -2590,6 +2611,7 @@ final class PlaySession {
             }
         }
         keepMessOff()
+        settlePoops()
         if now > publishAt { publish() }
         if now > saveAt { saveAt = now + 15; saveLayout(); Store.save(family: fam) }
         retryPins()
@@ -2721,7 +2743,8 @@ final class PlaySession {
         for i in fam.pets.indices { fam.pets[i].lastSim = liveWall }
         let poopsBefore = home.poops
         for l in fam.catchUp(wall, sitter: SitterBox.pending(fam)) { AnomalyLog.shared.note(AnomalyLog.care, l) }
-        for i in fam.pets.indices { fam.pets[i].together = true }
+        let here = UIApplication.shared.applicationState == .active          // 0.14.78: 뒤에서 잠깐 깨어난 것이면 함께 있는 것이 아님 (돌아오면 AppModel.wake 가 켬)
+        for i in fam.pets.indices { fam.pets[i].together = here }
         for p in props where ["bowl_food", "bowl_water", "pad", "litterbox", "fountain"].contains(p.base) { fillFromState(p) }
         if home.poops > poopsBefore, let fy = room.floorY {
             let c = propBase("bed")?.pos ?? propBase("blanket")?.pos ?? userPos

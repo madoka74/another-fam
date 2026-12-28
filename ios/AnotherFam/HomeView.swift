@@ -65,6 +65,8 @@ struct HomeView: View {
             // 공간을 열지 않은 동안에도 시간은 흐름
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 30_000_000_000)
+                // 0.14.78: 기기를 벗어 뒤로 간 뒤 이것이 한 번 더 돌면, 나갈 때 올린 마지막 소식을 '함께 있음'으로 되돌렸음
+                guard UIApplication.shared.applicationState == .active else { continue }
                 model.wake()
             }
         }

@@ -24,6 +24,12 @@ enum Mess {
         }
     }
 
+    /// 바닥 똥은 '보이는 것'이 맞는 수 (0.14.78). 저장된 수(count·by)가 공간에 보이는 똥(shown = 똥마다 주인)과 다르면 고친 값, 같으면 nil.
+    /// 수만 남고 똥이 안 보이면 치울 길이 없어 폰이 계속 알리고, 다시 켤 때마다 되살아났을 것
+    static func settle(count: Int, by: [String], shown: [String]) -> (count: Int, by: [String])? {
+        count == shown.count ? nil : (shown.count, shown.filter { !$0.isEmpty })
+    }
+
     /// 자국의 바닥 반지름 (웅덩이 7.5cm · 똥 3cm)
     static func radius(_ id: String) -> Float { id == "pee" ? 0.085 : 0.035 }
 

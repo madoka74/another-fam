@@ -18,7 +18,8 @@ struct PlannedAlert: Identifiable {
 /// 1. 셈은 비전의 따라잡기(Family.catchUp)를 가족 전체 하나로 — 패드·모래·흐르는 물·똥 주인이 비전과 같음.
 ///    전엔 팸마다 혼자 흘려 함께 쓰는 것이 빠졌고, 똥은 집 전체 수(poops)를 봐 하나만 있어도 모든 팸이 '실수를 했어요'(12/28 형선님).
 /// 2. 울릴 때(쉬기·밤 미룸·간격 벌리기까지 다 정한 뒤)를 그때의 셈으로 한 번 더 봐서, 이미 아니면 울리지 않음. 문구도 그때의 모습으로.
-/// 3. 비전을 쓰는 중에 온 소식(together·open)은 곧 바뀔 수 있음 → 다음 소식을 기다리고, 끊긴 채 6시간이 지나야 다시 울림.
+/// 3. 비전을 쓰는 중에 온 소식(together·open)은 곧 바뀜 → 다음 소식을 기다리고, 끊긴 채 하루가 지나야 다시 울림.
+///    (0.14.73 의 6시간은 틀렸음: 나온 뒤 소식을 폰이 못 받으면 돌보기 전 모습으로 울렸음 — 0.14.78 testOpeningNewsOnly)
 /// 4. 소식 때 이미 그랬던 것은 방금 보고 나온 것 → 바로 울리지 않고 다시 알리는 간격 뒤에도 그대로일 때만.
 /// 5. 같은 소식이면 어느 폰에서 언제 셈해도 같은 계획 (0.13.65 가족 폰).
 enum Forecast {
@@ -30,7 +31,7 @@ enum Forecast {
     /// 가족 살림 알림의 이름표 (PlannedAlert.pet)
     static let homeKey = "home"
     /// 비전에서 막 나온 뒤 쉬는 시간 / 쓰는 중에 온 소식이 끊겼을 때 다시 울리기까지
-    static let rest = 1800.0, lost = 6 * 3600.0
+    static let rest = 1800.0, lost = 24 * 3600.0
 
     // MARK: 그런지 보기 (울릴 때·이미 울린 알림 거두기·검사가 모두 이것 하나를 씀)
 
@@ -41,7 +42,7 @@ enum Forecast {
             switch kind {
             case "pad": return f.pets.contains { $0.breed.kind != .cat } && h.placed.contains("pad") && (h.padUses == 0 || h.padTears > 0)
             case "litter": return f.pets.contains { $0.breed.kind == .cat } && h.placed.contains("litterbox") && h.litterUses == 0
-            default: return h.poops > 0
+            default: return false                            // 0.14.73 의 '치울 것이 아직 남아 있을 거예요' — 이미 울려 남은 것은 거둠
             }
         }
         if kind == "mess" { return f.home.poopBy.contains(pet) && f.home.poops > 0 }
@@ -136,14 +137,14 @@ enum Forecast {
                 last = s.t; n += 1
             }
         }
-        // 똥: 새로 눈 때마다 그 팸 이름으로 한 번. 소식 때 이미 있던 것은 가족에게 한 번만 (전엔 팸마다 하나씩)
+        // 똥: 새로 눈 때마다 그 팸 이름으로 한 번. 소식 때 이미 있던 것은 알리지 않음 — 보고 나온 것이고, 아직 남았는지 폰이 확인할 길이 없음
+        // (0.14.78, 형선님 12/28: 0.14.73 의 '치울 것이 아직 남아 있을 거예요'가 들어가 보면 아무것도 없는데 울림 → 없앰)
         for (a, b) in zip(run.snaps, run.snaps.dropFirst()) where b.t < end {
             for p in fam.pets {
                 let was = a.fam.home.poopBy.filter { $0 == p.id }.count, has = b.fam.home.poopBy.filter { $0 == p.id }.count
                 if has > was { want.append(Want(kind: "mess", pet: p.id, t: b.t, n: 0, order: keys.count)) }
             }
         }
-        if fam.home.poops > 0 { want.append(Want(kind: "mess", pet: homeKey, t: base + (again["mess"] ?? 3) * 3600, n: 1, order: keys.count)) }
 
         // 2) 울릴 때를 정하고, 그때도 그런지 보고, 그때 모습으로 글을 씀
         var out: [PlannedAlert] = []
@@ -211,7 +212,6 @@ enum Forecast {
 
     private static func homeSay(_ k: String, _ f: Family) -> String {
         let h = f.home
-        if k == "mess" { return "치울 것이 아직 남아 있을 거예요" }
         let spare = h.count(k == "pad" ? "pad" : "litter") > 0
         let what = k == "pad" ? (h.padTears > 0 && h.padUses > 0 ? "배변 패드가 뜯겨서 못 써요" : "배변 패드가 다 찼을 거예요") : "모래 화장실이 다 찼을 거예요"
         return what + " · " + (spare ? "펫시터에게 갈아 달라고 할 수 있어요" : "보관함에 새 \(k == "pad" ? "패드" : "모래")가 없어요 · 비전에서 미리 사 두세요")

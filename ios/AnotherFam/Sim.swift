@@ -662,7 +662,8 @@ struct PetState: Codable, Equatable {
             }
             else { why = !placed.contains("pad") ? "패드 안 깔아 둠" : (padTears > 0 ? "패드 뜯김" : "패드 다 씀") }
             if !why.isEmpty {
-                if poopNow { poops = min(3, poops + 1); out.floorPoop += 1 } else { out.floorPee += 1 }
+                if poopNow { poops = max(poops, min(3, poops + 1)); out.floorPoop += 1 }          // 0.14.78: 이미 4개 넘게 있으면 줄이지 않음
+                else { out.floorPee += 1 }
                 clean = PetState.clamp(clean - 0.05)
                 if !out.why.contains(why) { out.why.append(why) }
             }

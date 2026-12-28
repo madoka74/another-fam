@@ -87,6 +87,19 @@ final class MessTests: XCTestCase {
         XCTAssertTrue(s.contains("\n        keepMessOff()"), "화면마다 다시 보는 검사를 부르지 않음")
     }
 
+    /// 0.14.78 똥의 수 = 공간에 보이는 똥. 다르면 보이는 쪽으로, 안 켠 동안 셈은 이미 있던 똥을 줄이지 않음
+    func testCountFollowsWhatIsSeen() throws {
+        XCTAssertNil(Mess.settle(count: 2, by: ["a", "b"], shown: ["b", "a"]))
+        let gone = try XCTUnwrap(Mess.settle(count: 2, by: ["a", "b"], shown: []))
+        XCTAssertEqual(gone.count, 0); XCTAssertEqual(gone.by, [])
+        let more = try XCTUnwrap(Mess.settle(count: 0, by: [], shown: ["a", ""]))
+        XCTAssertEqual(more.count, 2); XCTAssertEqual(more.by, ["a"])
+        var p = PetState()
+        p.born = 1_000_000 - 200 * 86400; p.lastSim = 1_000_000; p.poops = 5; p.poopDue = true; p.potty = 0.13; p.asleep = false
+        p.catchUp(1_000_000 + 3600, risk: false)
+        XCTAssertEqual(p.poops, 5, "안 켠 동안 똥 하나를 더 누자 다섯 개가 세 개로 줄었음")
+    }
+
     /// 바닥 살림은 볼일 보는 곳만 빼고 모두 자국 금지 (새 살림도 저절로)
     func testNoPottyCoversAllFurniture() {
         for id in Catalog.placeable where !Catalog.pottyPlaces.contains(id) && Specs.of(Catalog.base(id)) != nil {

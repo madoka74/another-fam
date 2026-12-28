@@ -45,11 +45,9 @@ final class ForecastTests: XCTestCase {
         for night in [true, false] {
             XCTAssertEqual(Forecast.alerts(f, [], t + 20, night).filter { $0.at < Self.at(28, 2, 34) }.map(\.text), [], "치우기 전 소식으로 울림")
         }
-        // 치우지 않고 나왔다면: 팸마다가 아니라 가족에게 한 번, 바로가 아니라 세 시간 뒤
+        // 치우지 않고 나왔어도 울리지 않음: 보고 나온 것이고 아직 있는지 폰은 모름 (0.14.78)
         f.open = false
-        let mess = Forecast.alerts(f, [], t + 20, true).filter { $0.kind == "mess" && $0.at < t + 5 * 3600 }
-        XCTAssertEqual(mess.map(\.pet), [Forecast.homeKey])
-        XCTAssertGreaterThanOrEqual(mess.first?.at ?? 0, t + 3 * 3600)
+        XCTAssertFalse(Forecast.alerts(f, [], t + 20, true).contains { $0.pet == Forecast.homeKey && $0.kind == "mess" })
     }
 
     /// 나오기 직전(10분 안)에 돌본 일이 키-값에만 있어도 그것을 씀. 돌본 것이 없으면 가족 폰과 같은 클라우드킷
@@ -124,6 +122,28 @@ final class ForecastTests: XCTestCase {
         XCTAssertEqual(r.wrong, 0, r.why.prefix(5).joined(separator: "\n"))
         XCTAssertEqual(r.missedKnowing, 0, "나온 소식을 바로 받았는데 빠짐: " + r.lost.prefix(5).joined(separator: ", "))
         XCTAssertGreaterThan(r.rang, 200)
+    }
+
+    /// 0.14.78 (형선님 12/28 16:58 '들어가보면 처리할 일이 아무것도 없거든'): 폰이 비전을 **켠 순간**의 소식만 받고 다음 소식을 못 받은 채
+    /// 하루가 가도 울리지 않음 — 그 뒤 다 돌보고 나왔을 수 있음. 전엔 여섯 시간 뒤부터 치우기 전 모습으로 울렸음
+    func testOpeningNewsOnly() {
+        var g = G(s: 17), n = 0, wrong: [String: Int] = [:]
+        for _ in 0..<40 {
+            let t = Self.at(27, 0, 0) + g.f(0, 86400)
+            var seen = g.home(t), home = seen
+            seen.open = true
+            // 실제로는 20분 동안 다 돌보고 나옴
+            home.catchUp(t + 1200, risk: false)
+            home.home.poops = 0; home.home.poopBy = []; home.home.padUses = 3; home.home.litterUses = 8
+            for i in home.pets.indices { home.pets[i].food = 1; home.pets[i].water = 1; home.pets[i].foodBowl = 1; home.pets[i].waterBowl = 1; home.pets[i].fun = 1; home.pets[i].love = 1 }
+            for a in Forecast.alerts(seen, [], t + 5, true) where a.at < t + 12 * 3600 {
+                var f = home; f.catchUp(a.at, risk: false)
+                n += 1
+                if !Compare.truth(a.kind, a.pet, f, a.at) { wrong[a.pet == "home" && a.kind == "mess" ? "mess(집)" : a.kind, default: 0] += 1 }
+            }
+        }
+        print("FORECAST 켠 순간의 소식만 받은 폰, 12시간: 울림 \(n) · 틀림 \(wrong.values.reduce(0, +)) \(wrong.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" })")
+        XCTAssertEqual(n, 0)
     }
 
     /// 폰 기록: 받은 소식과 울린 알림의 근거가 남음
@@ -227,10 +247,11 @@ struct Compare {
     mutating func check(_ a: PlannedAlert, _ home: Family, blind known: Bool) {
         var f = home
         f.catchUp(a.at, risk: false)
-        rang += 1; count(a.kind, 0)
+        let kind = a.pet == "home" && a.kind == "mess" ? "mess(집)" : a.kind
+        rang += 1; count(kind, 0)
         if Compare.truth(a.kind, a.pet, f, a.at) { return }
-        if known { blind += 1; count(a.kind, 3); return }
-        wrong += 1; count(a.kind, 1)
+        if known { blind += 1; count(kind, 3); return }
+        wrong += 1; count(kind, 1)
         why.append("\(ForecastTests.hm(a.at)) \(a.name) \(a.kind) '\(a.text)' 똥 \(f.home.poopBy) 패드 \(f.home.padUses) 모래 \(f.home.litterUses)")
     }
 
