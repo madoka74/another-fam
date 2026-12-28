@@ -1091,7 +1091,7 @@ final class FamSimTests: XCTestCase {
     /// 0.14.76 기지개(앞·뒤)로 뻗은 발이 곁의 낮은 물건 속으로 들어가지 않는지: 여섯 종 × 나이 셋 × 낮은 물건마다, 뻗는 쪽 발 바로 밖에 물건 가장자리가 오게 놓고
     /// 고치기 전(끔)·뒤(켬)로 기지개를 켬. 물건이 없는 맨바닥에선 켬이어도 기지개를 그대로 켜야 함
     func testStretchEdge() async throws {
-        defer { Dog.clipStep = true; Rng.unseed() }
+        defer { Dog.clipStep = false; Rng.unseed() }
         var deep: [Bool: Float] = [true: 0, false: 0], bad: [Bool: Int] = [true: 0, false: 0], tries = 0, free = 0, freeN = 0
         for look in ["maltese", "cocker", "dachshund", "persian_chinchilla", "siamese", "bengal"] {
             for age in [60.0, 800] {
