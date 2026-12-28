@@ -1088,59 +1088,80 @@ final class FamSimTests: XCTestCase {
         XCTAssertLessThanOrEqual(sum[true]!["loop"] ?? 0, sum[false]!["loop"] ?? 0, "되풀이가 늘어남")
     }
 
-    /// 0.14.76 기지개(앞·뒤)로 뻗은 발이 곁의 낮은 물건 속으로 들어가지 않는지: 여섯 종 × 나이 셋 × 낮은 물건마다, 뻗는 쪽 발 바로 밖에 물건 가장자리가 오게 놓고
-    /// 고치기 전(끔)·뒤(켬)로 기지개를 켬. 물건이 없는 맨바닥에선 켬이어도 기지개를 그대로 켜야 함
+    /// 0.14.76 기지개로 뻗은 발이 곁의 낮은 물건 속으로 들어가던 것 — 묻힘이 실제로 나온 자리 그대로 (판 52166396173: 기기 장면 12/27 #7, 깨몽
+    /// (19, -108)cm -147°, 뻗은 뒷발 자리 (31, -98)cm 가 쿠션 매트 위 3.9cm). 고치기 전(끔)·뒤(켬)
+    /// ① 그 자리에 세우고 뒷다리 기지개를 바로 켬 — 여섯 종, 선 뒷발이 깨몽 뒷발과 같은 점에 오게 ② 그 판을 그대로(씨앗 1, 75초) 다시 돌려 이상 기록을 셈
     func testStretchEdge() async throws {
-        defer { Dog.clipStep = false; Rng.unseed() }
-        var deep: [Bool: Float] = [true: 0, false: 0], bad: [Bool: Int] = [true: 0, false: 0], tries = 0, free = 0, freeN = 0
+        let f0 = Dog.clipStep
+        defer { Dog.clipStep = f0; Rng.unseed() }
+        let rc0 = try scenes1227()[7]
+        let yaw: Float = -147 * .pi / 180
+        let f = SIMD2<Float>(sin(yaw), cos(yaw)), me = SIMD2<Float>(0.19, -1.08)
+        var bad: [Bool: Int] = [true: 0, false: 0], went: [Bool: Int] = [true: 0, false: 0], n = 0
         for look in ["maltese", "cocker", "dachshund", "persian_chinchilla", "siamese", "bengal"] {
-            for age in [60.0, 800] {
-                for item in ["", "cushion", "blanket", "bed", "scratcher"] {
-                    for clip in ["stretch_back", "stretch_front"] {
-                        for on in [false, true] where on || !item.isEmpty {
-                            Dog.clipStep = on
-                            Rng.seed(7919)
-                            let pet = ReplayCase.Pet(species: look, name: "기지개", male: false, age: age, p: [0, 0, 0], yaw: 0, act: "idle", phase: 0, goal: nil, focus: true)
-                            let rc = ReplayCase(kind: "sink", floorY: 0, pets: [pet], props: [], nav: nil, user: nil)
-                            let s = PlaySession()
-                            guard s.simBeginReplay(rc), let d = s.dogs.first else { XCTFail("팸 몸을 만들지 못함"); return }
-                            try await host(s.root)
-                            let g = d.anim.growth.g, z = clip == "stretch_back" ? d.anim.D.pawZ.y * g : d.anim.D.pawZ.x * g
-                            if !item.isEmpty {
-                                // 물건의 높은 면이 발 2.5cm 밖에서 시작하게
-                                let pr = s.simAdd(item, at: SIMD3<Float>(0, 0, 0), yaw: 0)
-                                var edge: Float = 0
-                                while edge < 0.6, pr.top(at: SIMD3<Float>(0, pr.pos.y, edge)) != nil || edge < 0.05 { edge += 0.005 }
-                                let sgn: Float = z < 0 ? -1 : 1
-                                pr.entity.setPosition(SIMD3<Float>(0, pr.pos.y, z + sgn * (0.025 * g + edge)), relativeTo: nil)
-                            }
-                            for _ in 0..<10 { s.simStep(1.0 / 60) }
-                            d.simPlace(SIMD3<Float>(0, 0, 0), yaw: 0, act: "idle", goal: nil)
-                            for _ in 0..<6 { s.simStep(1.0 / 60) }
-                            d.anim.play(clip)
-                            let went = d.anim.current == clip
-                            var w: Float = 0
-                            for k in 0..<130 {
-                                s.simStep(1.0 / 60)
-                                if d.anim.current == clip { w = max(w, d.simPawDeep) }
-                                if k % 40 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
-                            }
-                            if item.isEmpty { freeN += 1; if went { free += 1 } }
-                            else {
-                                if on { tries += 1 }
-                                deep[on] = max(deep[on]!, w); if w > 0.015 * max(0.5, g) { bad[on]! += 1 }
-                            }
-                            print("SIMLINE 기지개 \(on ? "뒤" : "전") \(look) \(Int(age))일 \(clip) \(item.isEmpty ? "맨바닥" : item): \(went ? "켬" : "안 함") · 발 묻힘 \(String(format: "%.1f", w * 100))cm")
-                            s.simEnd()
-                        }
+            for (clip, flat) in [("stretch_back", false), ("stretch_front", false), ("stretch_back", true)] {
+                for on in [false, true] {
+                    Dog.clipStep = on
+                    Rng.seed(7919)
+                    var rc = rc0
+                    rc.pets = rc0.pets.filter { $0.focus }
+                    rc.pets[0].species = look; rc.pets[0].act = "idle"; rc.pets[0].goal = nil
+                    if flat { rc.props = [] }                                      // 물건이 없으면 전처럼 켜야 함
+                    let s = PlaySession()
+                    guard s.simBeginReplay(rc), let d = s.dogs.first else { XCTFail("팸 몸을 만들지 못함"); return }
+                    try await host(s.root)
+                    for _ in 0..<10 { s.simStep(1.0 / 60) }
+                    let g = d.anim.growth.g, zb = d.anim.D.pawZ.y * g, zf = d.anim.D.pawZ.x * g
+                    let foot = me - f * 0.105                                       // 깨몽이 섰을 때 뒷발
+                    // 앞다리 기지개는 뒤돌아서, 앞발이 같은 점에 오게
+                    let fr = clip == "stretch_front", y = fr ? yaw + .pi : yaw
+                    let at = fr ? foot + f * zf : foot - f * zb
+                    d.simPlace(SIMD3<Float>(at.x, 0, at.y), yaw: y, act: "idle", goal: nil)
+                    for _ in 0..<12 { s.simStep(1.0 / 60) }
+                    let p0 = d.pos, stand = d.simPaws
+                    d.anim.play(clip)
+                    let ran = d.anim.current == clip
+                    var w: Float = 0, log = ""
+                    for _ in 0..<130 {
+                        s.simStep(1.0 / 60)
+                        if d.anim.current == clip, d.simPawDeep > w { w = d.simPawDeep; log = d.simPaws }
                     }
+                    n += 1; if ran { went[on]! += 1 }
+                    if w > 0.015 { bad[on]! += 1 }
+                    print("SIMLINE 기지개 \(on ? "뒤" : "전") \(look) \(clip)\(flat ? " 물건 없음" : ""): \(ran ? "켬" : "안 함") · 발 묻힘 \(String(format: "%.1f", w * 100))cm · 자리 \(Int(p0.x * 100)),\(Int(p0.z * 100)) · 선 발 \(stand) · 뻗은 발 \(log)")
+                    if flat { XCTAssertTrue(ran, "\(look): 물건이 없는데 기지개를 안 켬") }
+                    s.simEnd()
                 }
             }
         }
-        print("SIMLINE 기지개 모두: \(tries)자리 · 발이 묻힌 자리 \(bad[false]!)→\(bad[true]!) · 가장 깊이 \(Int(deep[false]! * 1000))→\(Int(deep[true]! * 1000))mm · 맨바닥에서 켬 \(free)/\(freeN)")
-        XCTAssertEqual(free, freeN, "맨바닥에서 기지개를 못 켬")
+        print("SIMLINE 기지개 모두: 묻힘 \(bad[false]!)→\(bad[true]!) / \(n / 2) · 기지개 켬 \(went[false]!)→\(went[true]!)")
+        // ② 그 판 그대로
+        for seed in 1...3 {
+            for on in [false, true] {
+                Dog.clipStep = on
+                Rng.seed(UInt64(seed) &* 7919)
+                var rc = rc0
+                rc.pets = rc0.pets.filter { $0.focus }
+                let s = PlaySession()
+                guard s.simBeginReplay(rc) else { XCTFail("팸 몸을 만들지 못함"); return }
+                for id in ["bowl_food", "bowl_water"] {
+                    let b = s.simAdd(Own.key(id, s.petKey(s.dogs[0].pid)), at: SIMD3<Float>(2.92, 0, id == "bowl_food" ? -0.03 : 0.3), yaw: 0)
+                    b.fill = 1
+                }
+                for i in s.fam.pets.indices { s.fam.pets[i].food = 0.2; s.fam.pets[i].water = 0.2 }
+                try await host(s.root)
+                try await Task.sleep(nanoseconds: 200_000_000)
+                for k in 0..<(75 * 60) {
+                    s.simStep(1.0 / 60)
+                    if k % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                }
+                print("SIMLINE 기지개 판 \(on ? "뒤" : "전") 씨앗 \(seed): " + AnomalyWatch.Kind.allCases.map { "\($0.key)=\(s.watch.counts[$0] ?? 0)" }.joined(separator: " "))
+                for l in s.simLog ?? [] where l.contains("디딘 면 속") || l.contains("stretch") { print("SIMLINE 기지개 판   " + l) }
+                s.simEnd()
+            }
+        }
         XCTAssertGreaterThan(bad[false]!, 0, "고치기 전에 묻힘이 재현되지 않으면 시험이 아님")
-        XCTAssertLessThanOrEqual(bad[true]!, bad[false]! / 4, "기지개 발이 아직 물건 속으로 들어감")
+        XCTAssertEqual(bad[true]!, 0, "기지개 발이 아직 물건 속으로 들어감")
     }
 
     /// 0.14.65 형선님 12/27 1번 '쿠션 위에 또 똥': 앱 엔진 그대로, 자국이 놓이는 길마다 — 저장된 자리가 잠자리 위 · 앱을 끈 동안 · 팸이 직접 ·

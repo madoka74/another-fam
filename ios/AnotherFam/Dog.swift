@@ -741,6 +741,8 @@ final class Dog {
         begin(.wander); lieGoal = q
     }
 
+    /// 시험용: 네 발바닥 자리(cm)·높이와 그 밑 면 높이
+    var simPaws: String { pawNow.map { String(format: "%.0f,%.0f/%.1f-%.1f", $0.x * 100, $0.z * 100, $0.y * 100, supportY($0.x, $0.z) * 100) }.joined(separator: " ") }
     /// 시험용: 지금 네 발바닥이 그 자리 면(바닥·물건 윗면) 밑으로 든 깊이 가운데 가장 깊은 것
     var simPawDeep: Float { pawNow.map { max(0, supportY($0.x, $0.z) - $0.y) }.max() ?? 0 }
     private(set) var ruleN = 0             // 시험용: 0.14.71 규칙(noWayRest)이 쓰인 번 수
