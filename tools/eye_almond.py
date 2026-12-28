@@ -12,9 +12,10 @@ MODEL = EF.MODEL
 # roll: 바깥 눈꼬리 올림(°, 모두 합쳐) · alm: eyelids.rim_y · bow: 감은 선이 가운데에서 내려온 만큼 · old: 옛 바깥 눈꼬리 늘임(eye_fit corner)
 # 0.14.75 (형선님 12/28 04:44 '바깥쪽 꼬리를 조금만 더, 세로 길이를 조금 더 동그랗게' · 샴·벵갈 '가로를 조금 줄이는데 안쪽을 바깥쪽으로'):
 # h: 눈알 세로 (받침 es.y 배율) · w: 눈알 가로 배율 — 바깥 눈꼬리 자리는 두고 안쪽 끝만 바깥으로
-LOOKS = {'cat': dict(roll=11., alm=(.94, .84, .76, 0., .06), bow=.24, old=0., h=1.13, w=1.),
-         'siamese': dict(roll=14., alm=(.95, .83, .76, 0., .06), bow=.22, old=0., h=1.12, w=.86),
-         'bengal': dict(roll=13., alm=(.95, .83, .76, 0., .06), bow=.22, old=.42, h=1.07, w=.86)}
+# 0.14.77 (형선님 12/28 13:23 '안쪽을 조금만 더 바깥쪽으로 · 지금의 센터를 중심으로 10~15% 줄이도록'): w .86 → .79, k: 눈 가운데를 두고 전체 배율
+LOOKS = {'cat': dict(roll=11., alm=(.94, .84, .76, 0., .06), bow=.24, old=0., h=1.13, w=1., k=.87),
+         'siamese': dict(roll=14., alm=(.95, .83, .76, 0., .06), bow=.22, old=0., h=1.12, w=.79, k=.87),
+         'bengal': dict(roll=13., alm=(.95, .83, .76, 0., .06), bow=.22, old=.42, h=1.07, w=.79, k=.87)}
 OUT = 2.1
 
 
@@ -24,18 +25,18 @@ def fix(look, src=None, dst=None):
     nv, nt = m['nv'], m['nt']; rec = np.frombuffer(b[:nv * 84], '<f4').reshape(nv, 21).copy(); T = np.frombuffer(b[nv * 84:nv * 84 + nt * 12], '<u4').reshape(nt, 3).astype(int)
     V, N = rec[:, :3].astype(float), rec[:, 3:6].astype(float); V0 = V.copy(); nm = [j['n'] for j in m['joints']]; ear = np.isin(np.rint(rec[:, 13]).astype(int), [nm.index('earL'), nm.index('earR')])
     s0 = m['lids']['spec']; old = dict(s0, eye=np.array(s0['eye']), es=np.array(s0['es']), flat=True); dr = float(np.radians(P['roll'])) - old['tilt']; alm = P['alm']
-    ex, ey = old['es'][:2]; e2 = old['es'] * [P['w'], P['h'], 1]; cx = alm[0] * (1 - P['w'])          # 새 눈알 가운데 (옛 정규 가로, 바깥 +)
+    ex, ey = old['es'][:2]; K = P.get('k', 1.); e2 = old['es'] * [P['w'] * K, P['h'] * K, K]; cx = alm[0] * (1 - P['w'])          # 새 눈알 가운데 (옛 정규 가로, 바깥 +)
     new = dict(old, tilt=old['tilt'] + dr, kx=alm[0], ky=max(alm[1], alm[2]), alm=alm, bow=P['bow'], es=e2)
-    M1 = EL._eye_frame(new, 1)[1]; new['eye'] = old['eye'] + M1 @ [cx * ex * old['R'], 0, 0]
-    front = lambda r: .6 * np.sqrt(np.clip(1 - r * r, 0, None)) * old['es'][2]
+    M1 = EL._eye_frame(new, 1)[1]; new['eye'] = old['eye'] + M1 @ [cx * ex * old['R'], 0, 0]; fr_ = lambda r, k: .6 * k * np.sqrt(np.clip(1 - r * r, 0, None)) * old['es'][2]; cz = float(fr_(.82, 1.) - fr_(.82, K)); new['eye'] = new['eye'] + M1 @ [0, 0, cz * old['R']]      # 작아진 눈알도 가장자리 높이가 얼굴 겉에 맞게
+    front = lambda r: fr_(r, 1.)
     # 새 가장자리를 옛 정규 좌표의 닫힌 줄로 (가운데에서 본 각 → 거리)
-    t_ = np.linspace(0, 2 * np.pi, 721)[:-1]; rr = EL.rim_r(alm, t_); px, py = cx + rr * np.cos(t_) * P['w'], rr * np.sin(t_) * P['h']; pa = np.arctan2(py, px); o_ = np.argsort(pa)
+    t_ = np.linspace(0, 2 * np.pi, 721)[:-1]; rr = EL.rim_r(alm, t_); px, py = cx + rr * np.cos(t_) * P['w'] * K, rr * np.sin(t_) * P['h'] * K; pa = np.arctan2(py, px); o_ = np.argsort(pa)
     rim_old = lambda th: np.interp(th, pa[o_], np.hypot(px, py)[o_], period=2 * np.pi)
     for s in (1, -1):
         Q = EL._to_eye(V0, old, s); x, y = s * Q[:, 0], Q[:, 1]; rho = np.hypot(x, y); th = np.arctan2(y, x)
         co = P['old'] * np.maximum(0, np.cos(th)) ** 6; r0 = 1 / np.sqrt((np.cos(th) / (old['kx'] * (1 + co))) ** 2 + (np.sin(th) / old['ky']) ** 2)
-        r1 = rim_old(th); rq = np.hypot((r1 * np.cos(th) - cx) / P['w'], r1 * np.sin(th) / P['h']); k = rho / r0; w = 1 - EL.ss(rho, r0, np.maximum(r0 + .75, OUT - .4))
-        rn = np.where(k < 1, rho * r1 / r0, rho + (r1 - r0) * w); zr = front(np.minimum(rq, .985)) - front(np.minimum(r0, .985))
+        r1 = rim_old(th); rq = np.hypot((r1 * np.cos(th) - cx) / (P['w'] * K), r1 * np.sin(th) / (P['h'] * K)); k = rho / r0; w = 1 - EL.ss(rho, r0, np.maximum(r0 + .75, OUT - .4))
+        rn = np.where(k < 1, rho * r1 / r0, rho + (r1 - r0) * w); zr = cz + fr_(np.minimum(rq, .985), K) - front(np.minimum(r0, .985))
         zin = np.clip((Q[:, 2] + .05) / .45, 0, 1)                                  # 구멍 벽: 바닥은 그대로, 가장자리만 새 높이
         z = Q[:, 2] + zr * np.where(k < 1, zin, w)
         sel = (np.sign(V0[:, 0]) == s) & (rho < 3.0) & (Q[:, 2] > -1.) & (Q[:, 2] < 2.2) & ~ear & (N[:, 2] > -.5)

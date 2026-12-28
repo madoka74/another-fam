@@ -16,9 +16,9 @@ ss = EL.ss
 LOOKS = {'dog': dict(xl=8.5, dl=2.8, xc=21, hc=.6, lip=0, chin=0, wide=0, jawz=4.0, trim=.45, up=17, dn=15),
          'cocker': dict(xl=8.5, dl=2.8, xc=18, hc=.3, lip=0, chin=0, wide=0, jawz=0, up=17, dn=15),
          'dachshund': dict(xl=4, dl=1.1, xc=7.5, hc=.2, lip=0, chin=0, wide=0, jawz=0, up=11, dn=10),
-         'cat': dict(xl=5.5, dl=2.8, xc=13, hc=.2, trim=.82, tup=.010, lip=1.5, chin=2.5, wide=0, jawz=0, up=20, dn=15),
-         'siamese': dict(xl=4.2, dl=2.2, xc=9.5, hc=.3, lip=.3, chin=3.0, wide=.20, jawz=0, ball=1.2, tuck=0, up=11, dn=11),
-         'bengal': dict(xl=4.8, dl=2.6, xc=10.5, hc=.5, lip=5.0, chin=4.5, wide=.08, jawz=0, ball=2.0, tuck=0, up=24, dn=16)}
+         'cat': dict(xl=5.5, dl=2.8, xc=13, hc=.2, trim=.82, tup=.010, lip=1.5, chin=2.5, wide=0, jawz=0, ftap=(.27, .50), fl=.25, tuckin=.4, up=20, dn=15),
+         'siamese': dict(xl=4.2, dl=2.2, xc=9.5, hc=.3, lip=.3, chin=3.0, wide=.20, jawz=0, ball=1.2, tuck=0, ftap=(.38, .66), fl=.5, up=11, dn=11),
+         'bengal': dict(xl=4.8, dl=2.6, xc=10.5, hc=.5, lip=5.0, chin=4.5, wide=.08, jawz=0, ball=2.0, tuck=0, ftap=(.55, .95), up=24, dn=16)}
 
 
 def lip_curve(m, V, T, w):
@@ -54,6 +54,7 @@ def warp(look, m, cur, xe, P, piv):
         b = np.exp(-((y - (y0 - .004)) / .012) ** 2) * (1 - ss(np.abs(x), .024, .045))
         q = p.copy(); q[:, 1] += back * dy; q[:, 0] *= 1 + back * P['wide'] * b
         return q
+    f.W = W; f.y0 = y0 + float(mid(y0))
     return f
 
 
@@ -89,6 +90,15 @@ def fix(look, src=None, dst=None):
     X = f(V, deep); X0 = f(V); od = cKDTree(X0[(w > .6) & ~inn & ~np.isin(np.arange(nv), rim)]).query(X0)[0]      # 입바닥을 내리는 만큼은 턱 겉살까지 거리의 .4 까지 (턱 밑으로 비치지 않게)
     X[:, 1] = np.maximum(X[:, 1], X0[:, 1] - .4 * np.maximum(0, od - .0008))
     X = V + (X - V) * ss(hw, .1, .7)[:, None]; X[:, 2] += P['jawz'] * 1e-3 * np.clip(w, 0, 1)
+    # 0.14.77 (형선님 12/28 13:23 '아래 입은 일자, 위 입은 W, 위 입이 아래 입을 덮어서 닫고 있을 때만 W'): 아랫입술 테두리는 거의 곧은 선까지 올리고, 올린 만큼 안으로 물려 윗입술 두 둥근 살이 앞에서 덮게.
+    # 벌리면 위는 W, 아래는 일자 (전엔 아래도 W 라 톱니가 맞물린 것처럼 보였음). 윗입술은 그대로라 다문 꼴도 그대로
+    c_ = P['xc'] * 1e-3; ax = np.abs(X[:, 0]); lk = ss(w, .5, .92) * (1 - ss(ax, c_ * 1.0, c_ * 1.35)) * (X[:, 2] > piv[2] + .008); am = P['hc'] * 1e-3 * np.minimum(ax / c_, 1) ** 2 - P.get('fl', 0.) * P['dl'] * 1e-3 - f.W(ax)          # fl: 곧은 선의 높이 (0 인중 끝 ~ 1 W 의 가장 낮은 곳) — 입이 좁은 고양이는 가운데를 조금 내려 양쪽을 덜 올림
+    am = np.where(ax > P['xl'] * 1e-3, np.maximum(am, 0), am)
+    tp = P.get('ftap', (.6, .95)); tp = 1 - ss(ax, tp[0] * c_, tp[1] * c_); am = am * tp      # 입꼬리로 갈수록 윗입술과 다시 만나게 (옆에서 입 안 살이 비치지 않게)
+    e = f.y0 + f.W(ax) - X[:, 1]; lo = lk * (1 - deep); X[:, 1] += am * (1 - ss(e, .0006, P.get('fdn', 9.) * 1e-3)) * lo
+    hz = np.stack([X[:, 0], np.zeros(nv), X[:, 2] - (m['mouth'][2] - .016)], 1); hz /= np.linalg.norm(hz, axis=1, keepdims=True) + 1e-9
+    # 물리는 만큼은 가운데도 같게 (가운데만 앞에 남으면 벌렸을 때 아래가 V 로 뾰족해 보임)
+    X -= hz * (P.get('tuckin', 1.3) * 1e-3 * tp * np.where(ax < P['xl'] * 1e-3, 1., np.clip(am / (P['dl'] * 1e-3), 0, 1)) * np.where(inn, lk * P.get('inx', 1.25), (1 - ss(e, .0004, .0055)) * lo))[:, None]      # 입 안 살은 테두리보다 조금 더 물림 (다문 입에 비치지 않게)
     P_ = P.get('trim', 0.)
     if P_:                                                                          # 긴 털 얼굴: W 가 털에 묻히지 않게 입술 선 둘레 털만 조금 짧게
         x = V[:, 0]; e = V[:, 1] - cur(np.minimum(np.abs(x), P['xc'] * 1e-3)); k = np.where(e > 0, 1 - ss(e, .003, P.get('tup', .007)), 1 - ss(-e, .002, .007)) * (1 - ss(np.abs(x), P['xc'] * .7e-3, P['xc'] * 1.15e-3)) * (1 - ss(w, .02, .3)) * (V[:, 2] > piv[2] + .012) * s; rec[:, 11] *= 1 - P_ * k
@@ -110,6 +120,12 @@ def fix(look, src=None, dst=None):
         for lo, hi, a_ in ((0, .0021, amt[0]), (.0021, .0030, amt[1]), (.0030, .0042, amt[2])):
             for i in np.nonzero(k & (fl_ >= lo) & (fl_ < hi))[0]: Z2[i] = by.get((int(Z[i]), a_), by[(0, a_)])
         o_ = np.argsort(Z2, kind='stable'); body = T[o_].astype('<u4').tobytes() + b[nv * 84 + nt * 12:]; m['zones'] = np.bincount(Z2, minlength=len(m['zones'])).tolist(); print('  입꼬리 살 빛', int((Z2 != Z).sum()))
+    if lip and not m.get('uv1'):                                                    # 0.14.77 다문 입에서 겉으로 드러나는 입 안 살 조각은 입술 띠 빛으로 (분홍 점으로 비치지 않게)
+        T2 = np.frombuffer(body[:nt * 12], '<u4').reshape(nt, 3).astype(int); Z2 = np.repeat(np.arange(len(m['zones'])), m['zones']); c = X[T2].mean(1); lz = np.isin(Z2, [q[0] for q in lip])
+        s_ = np.nonzero(np.linalg.norm(c - np.array(m['mouth']), axis=1) < .05)[0]; D = np.array([[np.sin(a) * np.cos(e), np.sin(e), np.cos(a) * np.cos(e)] for a in (-1.3, -1., -.7, -.35, 0, .35, .7, 1., 1.3) for e in (-.25, 0, .3)])
+        v_ = s_[(MI.visible(X, T2[s_], np.arange(len(s_)), D, .05) > .01) & (Z2[s_] == mz)]; li = np.nonzero(lz)[0]
+        if len(v_) and len(li):
+            Z2[v_] = Z2[li[cKDTree(c[li]).query(c[v_])[1]]]; o_ = np.argsort(Z2, kind='stable'); body = T2[o_].astype('<u4').tobytes() + body[nt * 12:]; m['zones'] = np.bincount(Z2, minlength=len(m['zones'])).tolist(); print('  다문 입에 비치던 입 안 살 → 입술 빛', len(v_))
     m['faceShape'] = 1; js = json.dumps(m).encode(); js += b' ' * ((4 - len(js) % 4) % 4)
     open(dst or path, 'wb').write(raw[:4] + struct.pack('<I', len(js)) + js + rec.astype('<f4').tobytes() + body)
     g = np.array([0, .3 * P['xc'], .5 * P['xc'], P['xc']]) * 1e-3; new = f(np.stack([g, cur(g), np.full(4, m['nose'][2] - .006)], 1))[:, 1]

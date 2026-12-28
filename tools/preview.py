@@ -161,6 +161,8 @@ def export(name, rot, root_pos=(0, 0, 0), age=None, extra=None):
          "eyeSc": (np.asarray(sc) / sc[0]).tolist(), "headR": np.asarray(R[hd]).tolist(), "eyeYaw": _meta().get("eyeYaw", .10), "eyePitch": _meta().get("eyePitch", 0.), "eyeGaze": _meta().get("eyeGaze", [0, 0])}      # 0.14.46 앱처럼 눈도 머리 뼈 크기(가로·세로·앞뒤 따로)와 돌림을 따름
     if CAT:
         d["cat"] = 1; d["zones"] = np.bincount(C['TZ'], minlength=5).tolist()
+        for k in ("eyeShape", "eyeTilt"):                       # 0.14.77 페르시안도 앱처럼 몸 파일의 눈 꼴로 (전엔 기본 꼴이라 줄인 눈알이 그림에서만 크게 남았음)
+            if _meta().get(k): d[k] = _meta()[k]
         d["age"] = age; d["dark"] = float(np.interp(age if age is not None else 400, [0, 90, 365], [1, .5, 0]))
     if LOOK == 'cocker':
         d["cocker"] = 1; d["zones"] = np.bincount(C['TZ'], minlength=3).tolist()
