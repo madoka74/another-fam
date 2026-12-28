@@ -1565,7 +1565,7 @@ final class Dog {
     private static let contactClips: Set<String> = ["bat", "swat_up", "scratch_pad", "paw_at", "dig", "knead", "nose_push", "box_reach", "box_far",
                                                     "pick_up", "drop_toy", "tug", "chew", "lick_paw", "wake", "eat", "eat_lift", "drink",
                                                     "jump_up", "jump_down", "step_up", "step_down", "hop"]
-    static var clipStep = false         // 0.14.77: 꺼 둠. 앱 안 시험에서 고치기 전 묻힘이 재현되지 않아(0→0) 효과가 증명되지 않음 (시험에서만 켬)
+    static var clipStep = true          // 0.14.76 (시험에서만 끔). 묻힘이 나온 자리 그대로 견줘 켬: 발 묻힘 12→0 (여섯 종 앞·뒤, 판 52329480118)
     func roomForClip(_ n: String) -> Bool {
         // 0.14.27 (형선님 3번 '젖병을 빨 때 소리도 움직임도 없을 때가 훨씬 많음'): 갓난 팸 동작(nb_ — 젖병 빨기·꼬물거림·젖 찾기)은 늘 제자리에서
         // 앞발만 조금 꼼지락거림. 갓난 팸은 거의 늘 제 잠자리(침대·담요) 위에 있어, 발이 뻗는 만큼 늘린 자리가 잠자리 테두리·곁 물건에 닿아
