@@ -30,6 +30,8 @@ enum Forecast {
     private static let most: [String: Int] = ["pad": 3, "litter": 3]
     /// 가족 살림 알림의 이름표 (PlannedAlert.pet)
     static let homeKey = "home"
+    /// '밤에도 알림' 설정 — 방문 알림 확장도 읽게 키-값 저장소에 (0.14.80)
+    static let nightKey = "af.night"
     /// 비전에서 막 나온 뒤 쉬는 시간 / 쓰는 중에 온 소식이 끊겼을 때 다시 울리기까지
     static let rest = 1800.0, lost = 24 * 3600.0
 

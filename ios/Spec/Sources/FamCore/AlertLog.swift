@@ -3,7 +3,13 @@ import Foundation
 /// 0.14.73 아이폰 알림 기록: 폰이 언제 어떤 소식을 받아 무엇을 울렸는지 짧게 남김. 폰에는 화면을 더하지 않고, 아이클라우드 키-값에 올려
 /// 비전의 '이상 동작 기록'(AnomalyLog) 끝에 '폰 알림' 칸으로 함께 나옴 — 틀린 알림이 오면 이 칸에서 바로 까닭을 봄
 enum AlertLog {
-    static let key = "af.alertlog", armedKey = "af.armed"
+    /// 쓰는 쪽: 폰 앱 "" · 방문 알림 확장 ".visit" (0.14.80 — 저장이 서로 따로라 칸도 따로)
+    nonisolated(unsafe) static var side = ""
+    static let base = "af.alertlog"
+    static var key: String { base + side }
+    static let armedKey = "af.armed"
+    /// 마지막으로 알림을 건 때 (양쪽이 서로 봄 — 다른 쪽이 바꿔 건 뒤의 것은 울린 것으로 적지 않게)
+    private static func armAt(_ s: String) -> String { "af.armat" + s }
     static let keep = 120
 
     struct Armed: Codable, Equatable { var at: Double; var name: String; var kind: String; var basis: String }
@@ -24,9 +30,11 @@ enum AlertLog {
     /// 새 소식을 받을 때마다 (같은 소식이면 남기지 않음). 그 전에 걸어 둔 것 가운데 때가 지난 것 = 울린 것을 먼저 적음
     static func news(_ f: Family, from: String, now: Double, _ ud: UserDefaults = .standard) {
         let armed = load(ud)
-        let rang = armed.filter { $0.at <= now }
+        let other = NSUbiquitousKeyValueStore.default.object(forKey: armAt(side.isEmpty ? ".visit" : "")) as? Double ?? 0
+        let mine = NSUbiquitousKeyValueStore.default.object(forKey: armAt(side)) as? Double ?? 0
+        let rang = armed.filter { $0.at <= now && (other < mine || $0.at <= other) }
         var add = rang.map { "\(stamp($0.at)) 울림 · \($0.name) \($0.kind) · 근거: \($0.basis)" }
-        if !rang.isEmpty { store(armed.filter { $0.at > now }, ud) }
+        if armed.contains(where: { $0.at <= now }) { store(armed.filter { $0.at > now }, ud) }
         let b = basis(f, from: from)
         if ud.string(forKey: key + ".news") != b {
             ud.set(b, forKey: key + ".news")
@@ -38,6 +46,7 @@ enum AlertLog {
     /// 지금 걸어 둔 알림 (아직 안 울린 것은 새 계획으로 바뀜)
     static func arm(_ l: [PlannedAlert], _ f: Family, from: String, now: Double, _ ud: UserDefaults = .standard) {
         let b = basis(f, from: from)
+        NSUbiquitousKeyValueStore.default.set(now, forKey: armAt(side))
         store(l.map { Armed(at: $0.at, name: $0.name, kind: $0.kind, basis: b) }, ud)
     }
 
@@ -56,7 +65,11 @@ enum AlertLog {
 
     /// 비전: 폰이 올려 둔 기록
     static func fromPhone() -> [String] {
-        guard let d = NSUbiquitousKeyValueStore.default.data(forKey: key), let s = String(data: d, encoding: .utf8) else { return [] }
-        return s.split(separator: "\n").map(String.init)
+        let l = ["", ".visit"].flatMap { side -> [String] in
+            guard let d = NSUbiquitousKeyValueStore.default.data(forKey: base + side), let s = String(data: d, encoding: .utf8) else { return [] }
+            return s.split(separator: "\n").map(String.init)
+        }
+        // 줄 앞의 때(MM-dd HH:mm) 차례로 섞음 (같은 때면 적은 차례대로)
+        return l.enumerated().sorted { ($0.element.prefix(11), $0.offset) < ($1.element.prefix(11), $1.offset) }.map(\.element)
     }
 }

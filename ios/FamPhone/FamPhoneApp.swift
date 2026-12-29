@@ -32,7 +32,7 @@ final class PhoneDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCe
         if PagerProbe.on { return true }                    // 0.14.60 넘기기 재기(CI 시뮬레이터)에서는 클라우드·알림을 쓰지 않음
         application.registerForRemoteNotifications()
         UNUserNotificationCenter.current().delegate = self
-        Task { await CloudSync.subscribe(); await CloudSync.subscribeShared() }
+        Task { await CloudSync.subscribe(); await CloudSync.subscribeVisit(); await CloudSync.subscribeShared() }
         return true
     }
 
@@ -113,7 +113,7 @@ final class PhoneModel {
     @ObservationIgnored private var gen = 0                // 알림 계획 셈의 차례 (reckon)
     var allowed: Bool?
     var night: Bool = UserDefaults.standard.bool(forKey: "af.night") {
-        didSet { UserDefaults.standard.set(night, forKey: "af.night"); refresh() }
+        didSet { UserDefaults.standard.set(night, forKey: "af.night"); NSUbiquitousKeyValueStore.default.set(night, forKey: Forecast.nightKey); refresh() }
     }
     @ObservationIgnored private var observer: NSObjectProtocol?
 
@@ -201,6 +201,7 @@ final class PhoneModel {
 
     private func updateOnce() async {
         if PagerProbe.on { await PagerProbe.fill(self); return }
+        NSUbiquitousKeyValueStore.default.set(night, forKey: Forecast.nightKey)          // 0.14.80 방문 알림 확장이 읽음
         NSUbiquitousKeyValueStore.default.synchronize()
         let center = UNUserNotificationCenter.current()
         var st = await center.notificationSettings()
@@ -209,8 +210,10 @@ final class PhoneModel {
             st = await center.notificationSettings()
         }
         allowed = st.authorizationStatus == .authorized || st.authorizationStatus == .provisional
-        if let d = await CloudSync.pull() { PhoneModel.cloudData = d }      // 켤 때·깨어날 때 클라우드킷에서도 한 번
-        if let d = await CloudSync.pullShared() { PhoneModel.sharedData = d } // 가족이 나눠 준 것 (0.13.37)
+        // 0.14.80: 둘을 함께 받음 — 깨어난 짧은 시간(30초) 안에 끝나게
+        async let ownNews = CloudSync.pull(), sharedNews = CloudSync.pullShared()
+        if let d = await ownNews { PhoneModel.cloudData = d }                // 켤 때·깨어날 때 클라우드킷에서도 한 번
+        if let d = await sharedNews { PhoneModel.sharedData = d } // 가족이 나눠 준 것 (0.13.37)
         let kv = CloudPet.pull()
         let ck = PhoneModel.cloudData.flatMap { Family.decode($0) }
         let sh = PhoneModel.sharedData.flatMap { Family.decode($0) }
@@ -257,50 +260,10 @@ final class PhoneModel {
         let res = r.res
         upcoming = res
         AlertLog.news(fam, from: from, now: t0)
-        await tidy(fam, asks, t0)
+        await AlertArm.tidy(fam, asks, t0)
         guard g == gen else { return }
         guard allowed == true else { center.removeAllPendingNotificationRequests(); AlertLog.arm([], fam, from: from, now: t0); return }
-        // 0.14.73: 새 계획이 다 나온 뒤에 옛 예약과 바꿈. 전엔 소식을 받기 전에 모두 지워, 받는 도중 iOS 가 앱을 멈추면 알림이 하나도 남지 않았음.
-        // 이름(id)이 같은 알림은 자리를 바꾸므로, 새 계획에 없는 것만 지우면 됨
-        let want = Set(res.map { "af." + $0.id })
-        let old = await center.pendingNotificationRequests().map(\.identifier)
-        guard g == gen else { return }
-        center.removePendingNotificationRequests(withIdentifiers: old.filter { !want.contains($0) })
-        AlertLog.arm(res, fam, from: from, now: t0)
-        for a in res {
-            let c = UNMutableNotificationContent()
-            c.title = a.name
-            c.body = a.text
-            c.sound = .default
-            c.threadIdentifier = "pet." + a.pet
-            c.userInfo = ["pet": a.pet, "kind": a.kind]
-            if a.kind == "pad" || a.kind == "litter" { c.userInfo["open"] = "sitter" }          // 0.14.32: 누르면 펫시터 화면
-            let left = a.at - Date().timeIntervalSince1970
-            guard left > 1 else { continue }
-            try? await center.add(UNNotificationRequest(identifier: "af." + a.id, content: c, trigger: UNTimeIntervalNotificationTrigger(timeInterval: left, repeats: false)))
-            guard g == gen else { return }                   // 그 사이 더 새 셈이 시작됨 — 그쪽이 다시 맞춤
-        }
-    }
-
-    /// 0.14.73: 이미 울려 알림 센터에 남은 것 가운데 지금은 아닌 것(비전에서 치우거나 갈아 줌)을 거둠
-    private func tidy(_ fam: Family, _ asks: [Sitter.Request], _ t: Double) async {
-        let center = UNUserNotificationCenter.current()
-        let shown = await center.deliveredNotifications().map(\.request)
-        guard !shown.isEmpty else { return }
-        var f = fam
-        f.catchUp(t, risk: false, sitter: asks.filter { $0.at <= t })
-        let gone = shown.filter { r in
-            var pet = r.content.userInfo["pet"] as? String, kind = r.content.userInfo["kind"] as? String
-            if kind == nil {                                 // 0.14.72 까지의 이름: af.<팸>.<종류>.<번호>
-                let c = r.identifier.split(separator: ".").map(String.init)
-                if c.count == 4, c[0] == "af" { pet = c[1]; kind = c[2] }
-            }
-            guard let pet, let kind else { return false }
-            return !Forecast.holds(kind, pet, f, t)
-        }
-        guard !gone.isEmpty else { return }
-        center.removeDeliveredNotifications(withIdentifiers: gone.map(\.identifier))
-        AlertLog.line("지금은 아닌 알림 \(gone.count)개 거둠", now: t)
+        await AlertArm.set(res, fam, from: from, now: t0, still: { g == self.gen })
     }
 }
 

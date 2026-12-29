@@ -124,6 +124,35 @@ final class ForecastTests: XCTestCase {
         XCTAssertGreaterThan(r.rang, 200)
     }
 
+    /// 폰 앱이 한 번도 안 깨는 폰(앱을 밀어서 끔 · 저전력 등): 방문 알림이 없을 때와 있을 때
+    func testSleepingPhone() {
+        for (name, push, wake, visit) in [("푸시로도 안 깨는 폰 · 방문 알림 없음", 0.0, false, 0.0), ("푸시로도 안 깨는 폰 · 방문 알림 있음", 0.0, false, 1.0),
+                                          ("푸시 60% · 방문 알림 없음", 0.6, true, 0.0), ("푸시 60% · 방문 알림 있음", 0.6, true, 1.0)] {
+            let r = Compare.visited(homes: Self.homes(12), seed: Self.seed(303), push: push, wake: wake, visit: visit, plan: { Forecast.alerts($0, $1, $2, $3) }, pick: { Forecast.pick(cloud: $0, kv: $1)?.fam })
+            print("FORECAST \(name): 울림 \(r.rang) · 틀림 \(r.wrong + r.blind) · 빠짐 \(r.missed)/\(r.due)")
+            XCTAssertEqual(r.wrong, 0)
+        }
+    }
+
+    /// 0.14.80 (형선님 12/29 '마지막에 패드랑 모래랑 다 새로 바꾸고 나왔는데 1시간 정도 후에 폰으로 모래 교체하라고'): 들어가기 전 소식으로 걸어 둔 모래 알림은
+    /// 돌보고 나온 뒤에도 폰이 안 깨면 그대로 남음. 나온 뒤 소식으로는 한 시간 뒤 모래 알림이 나올 수 없음 → 방문 알림(FamNotify)이 폰 앱 없이도 바꿔 걺
+    func testDec29Litter() {
+        let visit = Self.at(29, 3, 30), out = visit + 1200
+        // 세 시간 전 소식: 모래가 거의 다 참 → 04:40 쯤 모래 알림이 걸림
+        var hit: PlannedAlert?, before = Family()
+        for left in 1...4 where hit == nil {
+            before = Self.fam(visit - 3 * 3600); before.home.litterUses = left
+            for i in before.pets.indices { before.pets[i].potty = 0.5 }
+            hit = Forecast.alerts(before, [], visit - 3 * 3600 + 5, true).first { $0.kind == "litter" && $0.at > out && $0.at < out + 2 * 3600 }
+        }
+        print("FORECAST 12/29 옛 소식으로 걸린 모래 알림:", hit.map { Self.hm($0.at) + " " + $0.text } ?? "없음", "· 나온 때", Self.hm(out))
+        XCTAssertNotNil(hit, "옛 소식이면 이렇게 울림 (재현)")
+        var after = before
+        after.catchUp(out, risk: false)
+        after.home.litterUses = 8; after.home.padUses = 3
+        XCTAssertFalse(Forecast.alerts(after, [], out + 5, true).contains { $0.kind == "litter" && $0.at < out + 3 * 3600 }, "새 모래인데 곧 다 찬다고 셈함")
+    }
+
     /// 0.14.78 (형선님 12/28 16:58 '들어가보면 처리할 일이 아무것도 없거든'): 폰이 비전을 **켠 순간**의 소식만 받고 다음 소식을 못 받은 채
     /// 하루가 가도 울리지 않음 — 그 뒤 다 돌보고 나왔을 수 있음. 전엔 여섯 시간 뒤부터 치우기 전 모습으로 울렸음
     func testOpeningNewsOnly() {
@@ -300,7 +329,7 @@ struct Compare {
     }
 
     /// 이틀 동안: 비전에 몇 번 들어가 돌보고 나옴. 폰은 소식 푸시를 놓치기도 하고(40%), 몇 시간마다 저절로 깨어 가장 새 소식을 읽음. 마지막 올리기가 실패하기도 함(15%, 키-값에는 있음)
-    static func visited(homes: Int, seed: UInt64, plan: Plan, pick: (Family?, Family?) -> Family?) -> Compare {
+    static func visited(homes: Int, seed: UInt64, push: Double = 0.6, wake: Bool = true, visit: Double = 0, plan: Plan, pick: (Family?, Family?) -> Family?) -> Compare {
         var r = Compare(), g = G(s: seed)
         for _ in 0..<homes {
             let t0 = ForecastTests.at(27, 0, 0) + g.f(0, 86400), end = t0 + 48 * 3600
@@ -313,21 +342,23 @@ struct Compare {
                 if t > end { break }
                 f.catchUp(t, risk: false)
                 f.open = true
-                real.append((t, f, true)); news.append((t, f, f, g.yes(0.6)))                      // 앱을 켠 순간 (돌보기 전)
+                real.append((t, f, true)); news.append((t, f, f, g.yes(push)))                      // 앱을 켠 순간 (돌보기 전)
                 t += g.f(60, 600); f.catchUp(t, risk: false)
                 f.open = false; for i in f.pets.indices { f.pets[i].together = true }
-                real.append((t, f, true)); news.append((t, f, f, g.yes(0.6)))                      // 함께하기
+                real.append((t, f, true)); news.append((t, f, f, g.yes(push)))                      // 함께하기
                 let mid = f
                 t += g.f(120, 2400); f.catchUp(t, risk: false)
                 g.care(&f)
                 for i in f.pets.indices { f.pets[i].together = false }
                 let up = g.yes(0.85)
-                real.append((t, f, false)); news.append((t, up ? f : nil, f, up && g.yes(0.6)))     // 나옴
+                real.append((t, f, false)); news.append((t, up ? f : nil, f, up && g.yes(push)))     // 나옴
                 if !up { news[news.count - 1].ck = mid }
             }
             var wakes = news.filter(\.push).map { $0.t + 5 }
+            // 방문 알림(FamNotify): 들어갈 때·나올 때 — 폰 앱이 꺼져 있어도 옴
+            for (i, n) in news.enumerated() where i > 0 && n.ck != nil && (n.kv.open || !n.kv.pets.contains { $0.together }) && g.yes(visit) { wakes.append(n.t + 6) }
             var w = t0
-            while w < end { w += g.f(1, 7) * 3600; wakes.append(w) }
+            while w < end { w += g.f(1, 7) * 3600; if wake { wakes.append(w) } }
             wakes.sort()
             var heard: [PlannedAlert] = []
             for (i, w) in wakes.enumerated() where w < end {

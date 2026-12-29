@@ -129,3 +129,43 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
+    dependencies:
+      - target: FamNotify
+
+  # 0.14.80 방문 알림: 비전에 들어가고 나올 때, 폰 앱이 꺼져 있어도 걸어 둔 알림을 새 소식으로 바꿈 (셈·거는 코드는 폰 앱과 같은 파일)
+  FamNotify:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: FamNotify
+      - path: FamPhone/AlertArm.swift
+      - path: AnotherFam/Sim.swift
+      - path: Spec/Sources/FamCore/Feed.swift
+      - path: Spec/Sources/FamCore/Forecast.swift
+      - path: Spec/Sources/FamCore/AlertLog.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.blankishworks.another-fam.notify
+        PRODUCT_NAME: FamNotify
+        CODE_SIGN_STYLE: Automatic
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "0.14.0"
+        CURRENT_PROJECT_VERSION: "1"
+    entitlements:
+      path: FamNotify/FamNotify.entitlements
+      properties:
+        # 키-값 저장소는 폰 앱 것을 함께 씀 (부탁·밤 설정·기록)
+        com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)com.blankishworks.another-fam
+        com.apple.developer.icloud-container-identifiers: [iCloud.com.blankishworks.another-fam]
+        com.apple.developer.icloud-services: [CloudKit]
+    info:
+      path: FamNotify/Info.plist
+      properties:
+        CFBundleDisplayName: 어나더 팸
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
