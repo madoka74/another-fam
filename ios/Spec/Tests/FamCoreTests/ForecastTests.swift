@@ -124,6 +124,17 @@ final class ForecastTests: XCTestCase {
         XCTAssertGreaterThan(r.rang, 200)
     }
 
+    /// 방문 알림 확장이 기다리는 소식: 방금 나온 뒤의 것만 (직전 '함께하는 중'이나 지난 방문 것으로 맞추지 않게)
+    func testVisitWaitsForFinalNews() {
+        let t = Self.at(29, 3, 50)
+        var f = Self.fam(t - 5)
+        XCTAssertTrue(VisitText.fresh(f, now: t))
+        f.pets[0].together = true; XCTAssertFalse(VisitText.fresh(f, now: t))
+        f = Self.fam(t - 5); f.open = true; XCTAssertFalse(VisitText.fresh(f, now: t))
+        XCTAssertFalse(VisitText.fresh(Self.fam(t - 3 * 3600), now: t))
+        XCTAssertFalse(VisitText.fresh(Family(), now: t))
+    }
+
     /// 폰 앱이 한 번도 안 깨는 폰(앱을 밀어서 끔 · 저전력 등): 방문 알림이 없을 때와 있을 때
     func testSleepingPhone() {
         for (name, push, wake, visit) in [("푸시로도 안 깨는 폰 · 방문 알림 없음", 0.0, false, 0.0), ("푸시로도 안 깨는 폰 · 방문 알림 있음", 0.0, false, 1.0),

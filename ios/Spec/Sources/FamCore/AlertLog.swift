@@ -50,6 +50,12 @@ enum AlertLog {
         store(l.map { Armed(at: $0.at, name: $0.name, kind: $0.kind, basis: b) }, ud)
     }
 
+    /// 예약을 모두 지움 (방문 알림) — 다른 쪽이 걸어 둔 것이 울린 것으로 적히지 않게 때를 남김
+    static func cleared(_ now: Double, _ ud: UserDefaults = .standard) {
+        store([], ud)
+        NSUbiquitousKeyValueStore.default.set(now, forKey: armAt(side))
+    }
+
     static func line(_ s: String, now: Double, _ ud: UserDefaults = .standard) { append(["\(stamp(now)) \(s)"], ud) }
 
     static func lines(_ ud: UserDefaults = .standard) -> [String] { ud.stringArray(forKey: key) ?? [] }

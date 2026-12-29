@@ -11,6 +11,18 @@ struct PlannedAlert: Identifiable {
     var id: String { "\(pet).\(kind).\(Int(at))" }
 }
 
+/// 방문 알림 (0.14.80): 비전에 들어가고 나올 때 폰에 오는 조용한 한 줄의 글 — 확장(FamNotify)은 이 글로 어느 쪽인지 앎
+enum VisitText {
+    static let title = "어나더 팸"
+    static let come = "비전에서 함께하는 동안 알림을 쉬어요"
+    static let out = "비전에서 나와 알림을 맞추는 중이에요"
+    static let done = "비전에서 돌본 대로 알림을 맞췄어요"
+    /// 이 소식이 방금 나온 뒤의 것인지 (나오기 직전 '함께하는 중' 소식이나 지난 방문 것이 아님)
+    static func fresh(_ f: Family, now: Double) -> Bool {
+        !f.pets.isEmpty && !f.open && !f.pets.contains { $0.together } && Forecast.newest(f) > now - 180
+    }
+}
+
 /// 아이폰 알림 계획 (0.14.73 에 FamPhoneApp 에서 옮김 — 빌드 전 검사 ForecastTests 가 이 파일을 그대로 돌려 비전의 셈과 견줌).
 ///
 /// 폰은 비전이 올린 소식(Family)으로 앞으로 30시간을 미리 흘려 보고 로컬 알림을 걸어 둠. 규칙은 하나:

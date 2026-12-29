@@ -155,10 +155,9 @@ targets:
     entitlements:
       path: FamNotify/FamNotify.entitlements
       properties:
-        # 키-값 저장소는 폰 앱 것을 함께 씀 (부탁·밤 설정·기록)
+        # 키-값 저장소는 폰 앱 것을 함께 씀 (집 소식·부탁·밤 설정·기록).
+        # 클라우드킷 상자는 새 번들에 API 키로 붙일 수 없어 서명에서 막혔음(438) → 확장은 클라우드킷을 쓰지 않음
         com.apple.developer.ubiquity-kvstore-identifier: $(TeamIdentifierPrefix)com.blankishworks.another-fam
-        com.apple.developer.icloud-container-identifiers: [iCloud.com.blankishworks.another-fam]
-        com.apple.developer.icloud-services: [CloudKit]
     info:
       path: FamNotify/Info.plist
       properties:

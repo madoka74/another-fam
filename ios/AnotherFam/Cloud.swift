@@ -56,7 +56,7 @@ enum CloudSync {
             // 공간을 닫거나 앱이 뒤로 갈 때(force)는 올리기가 끝날 때까지 앱이 멈추지 않게 시간을 빌림
             // (0.9: 닫는 순간 올리던 것이 끊겨, 아이폰은 계속 '지금 함께 있어요'로 보였음)
             let bg: UIBackgroundTaskIdentifier = force ? await MainActor.run { UIApplication.shared.beginBackgroundTask(withName: "af.push", expirationHandler: nil) } : .invalid
-            await line.send(data, no: no, visit: visit)
+            await line.send(data, no: no, visit: visit ? busy : nil)
             if bg != .invalid { await MainActor.run { UIApplication.shared.endBackgroundTask(bg) } }
         }
     }
@@ -68,12 +68,12 @@ enum CloudSync {
         private var task: Task<Void, Never>?
 
         private var top = 0
-        private var bell = false                             // 상태가 올라간 뒤 방문 알림을 보낼 것
+        private var bell: Bool?                              // 상태가 올라간 뒤 방문 알림을 보낼 것
         private var nap: Task<Void, Never>?
 
         /// no = 올리라고 한 차례 — 늦게 닿은 옛것이 새것을 덮지 않게
-        func send(_ d: Foundation.Data, no: Int, visit: Bool) async {
-            if visit { bell = true }
+        func send(_ d: Foundation.Data, no: Int, visit: Bool?) async {
+            if let visit, no > top { bell = visit }
             if no > top { top = no; want = d; nap?.cancel() }         // 0.14.78: 다시 올리려고 쉬는 중이면 깨워 새것을 바로 (나가는 순간의 소식이 16초까지 기다리다 못 올라갔을 수 있음)
             if task == nil { task = Task { await self.drain() } }
             await task?.value
@@ -85,7 +85,7 @@ enum CloudSync {
                 want = nil
                 if await CloudSync.upload(d) {
                     miss = 0
-                    if bell, want == nil { bell = false; if !(await CloudSync.ring()) { bell = true } }
+                    if let b = bell, want == nil { bell = nil; if !(await CloudSync.ring(b)), bell == nil { bell = b } }
                     continue
                 }
                 miss += 1
@@ -114,31 +114,34 @@ enum CloudSync {
     }
 
     // MARK: 방문 알림 (0.14.80)
-    /// 상태(Pet 구역)와 따로 둔 구역 — 여기가 바뀔 때만 보이는 알림이 감 (비전에 들어갈 때·나올 때 한 번씩). 기록 꼴은 있는 것(Pet)을 그대로 써 새 표가 필요 없음
-    static let visitZone = CKRecordZone.ID(zoneName: "Visit", ownerName: CKCurrentUserDefaultName)
+    /// 상태(Pet 구역)와 따로 둔 구역 둘 — 여기가 바뀔 때만 보이는 알림이 감 (비전에 들어갈 때·나올 때 한 번씩). 기록 꼴은 있는 것(Pet)을 그대로 써 새 표가 필요 없음
+    static func visitZone(_ inside: Bool) -> CKRecordZone.ID { CKRecordZone.ID(zoneName: inside ? "VisitIn" : "VisitOut", ownerName: CKCurrentUserDefaultName) }
 
     /// 비전: 상태가 다 올라간 뒤 한 번 울림
-    private static func ring() async -> Bool {
-        let rec = CKRecord(recordType: "Pet", recordID: CKRecord.ID(recordName: "visit", zoneID: visitZone))
+    private static func ring(_ inside: Bool) async -> Bool {
+        let rec = CKRecord(recordType: "Pet", recordID: CKRecord.ID(recordName: "visit", zoneID: visitZone(inside)))
         rec["at"] = Date() as CKRecordValue
         for _ in 0..<2 {
             if let r = try? await db.modifyRecords(saving: [rec], deleting: [], savePolicy: .allKeys, atomically: false), !r.saveResults.isEmpty,
                r.saveResults.values.allSatisfy({ if case .success = $0 { return true }; return false }) { return true }
-            _ = try? await db.modifyRecordZones(saving: [CKRecordZone(zoneID: visitZone)], deleting: [])          // 처음엔 구역이 없음
+            _ = try? await db.modifyRecordZones(saving: [CKRecordZone(zoneID: visitZone(inside))], deleting: [])          // 처음엔 구역이 없음
         }
         return false
     }
 
-    /// 아이폰 앱: 방문 알림을 받겠다고 등록. 글은 확장(FamNotify)이 바꾸고 소리 없는 한 줄로 낮춤
+    /// 아이폰 앱: 방문 알림을 받겠다고 등록. 확장(FamNotify)이 소리 없는 한 줄로 낮추고 예약을 맞춤
     static func subscribeVisit() async {
-        _ = try? await db.modifyRecordZones(saving: [CKRecordZone(zoneID: visitZone)], deleting: [])
-        let sub = CKRecordZoneSubscription(zoneID: visitZone, subscriptionID: "visit")
-        let info = CKSubscription.NotificationInfo()
-        info.title = "어나더 팸"
-        info.alertBody = "비전 소식을 받았어요"
-        info.shouldSendMutableContent = true
-        sub.notificationInfo = info
-        _ = try? await db.modifySubscriptions(saving: [sub], deleting: [])
+        let subs = [true, false].map { inside -> CKSubscription in
+            let sub = CKRecordZoneSubscription(zoneID: visitZone(inside), subscriptionID: inside ? "visit-in" : "visit-out")
+            let info = CKSubscription.NotificationInfo()
+            info.title = VisitText.title
+            info.alertBody = inside ? VisitText.come : VisitText.out
+            info.shouldSendMutableContent = true
+            sub.notificationInfo = info
+            return sub
+        }
+        _ = try? await db.modifyRecordZones(saving: [true, false].map { CKRecordZone(zoneID: visitZone($0)) }, deleting: [])
+        _ = try? await db.modifySubscriptions(saving: subs, deleting: [])
     }
 
     /// 아이폰 앱: 마지막으로 올라온 상태
