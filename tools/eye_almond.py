@@ -13,9 +13,10 @@ MODEL = EF.MODEL
 # 0.14.75 (형선님 12/28 04:44 '바깥쪽 꼬리를 조금만 더, 세로 길이를 조금 더 동그랗게' · 샴·벵갈 '가로를 조금 줄이는데 안쪽을 바깥쪽으로'):
 # h: 눈알 세로 (받침 es.y 배율) · w: 눈알 가로 배율 — 바깥 눈꼬리 자리는 두고 안쪽 끝만 바깥으로
 # 0.14.77 (형선님 12/28 13:23 '안쪽을 조금만 더 바깥쪽으로 · 지금의 센터를 중심으로 10~15% 줄이도록'): w .86 → .79, k: 눈 가운데를 두고 전체 배율
-LOOKS = {'cat': dict(roll=11., alm=(.94, .84, .76, 0., .06), bow=.24, old=0., h=1.13, w=1., k=.87),
-         'siamese': dict(roll=14., alm=(.95, .83, .76, 0., .06), bow=.22, old=0., h=1.12, w=.79, k=.87),
-         'bengal': dict(roll=13., alm=(.95, .83, .76, 0., .06), bow=.22, old=.42, h=1.07, w=.79, k=.87)}
+# 0.14.79 (형선님 12/29 '샴하고 벵갈은 눈을 가운데로 조금만 모아주고 · 고양이들 전부 눈 크기를 조금만 줄여줘'): k .87 → .80, dx: 꼴은 그대로 두고 눈 자리만 코 쪽으로 (mm)
+LOOKS = {'cat': dict(roll=11., alm=(.94, .84, .76, 0., .06), bow=.24, old=0., h=1.13, w=1., k=.80),
+         'siamese': dict(roll=14., alm=(.95, .83, .76, 0., .06), bow=.22, old=0., h=1.12, w=.79, k=.80, dx=1.5),
+         'bengal': dict(roll=13., alm=(.95, .83, .76, 0., .06), bow=.22, old=.42, h=1.07, w=.79, k=.80, dx=1.5)}
 OUT = 2.1
 
 
@@ -25,7 +26,7 @@ def fix(look, src=None, dst=None):
     nv, nt = m['nv'], m['nt']; rec = np.frombuffer(b[:nv * 84], '<f4').reshape(nv, 21).copy(); T = np.frombuffer(b[nv * 84:nv * 84 + nt * 12], '<u4').reshape(nt, 3).astype(int)
     V, N = rec[:, :3].astype(float), rec[:, 3:6].astype(float); V0 = V.copy(); nm = [j['n'] for j in m['joints']]; ear = np.isin(np.rint(rec[:, 13]).astype(int), [nm.index('earL'), nm.index('earR')])
     s0 = m['lids']['spec']; old = dict(s0, eye=np.array(s0['eye']), es=np.array(s0['es']), flat=True); dr = float(np.radians(P['roll'])) - old['tilt']; alm = P['alm']
-    ex, ey = old['es'][:2]; K = P.get('k', 1.); e2 = old['es'] * [P['w'] * K, P['h'] * K, K]; cx = alm[0] * (1 - P['w'])          # 새 눈알 가운데 (옛 정규 가로, 바깥 +)
+    ex, ey = old['es'][:2]; K = P.get('k', 1.); e2 = old['es'] * [P['w'] * K, P['h'] * K, K]; cx = alm[0] * (1 - P['w']) - P.get('dx', 0.) * 1e-3 / (ex * old['R'])          # 새 눈알 가운데 (옛 정규 가로, 바깥 +)
     new = dict(old, tilt=old['tilt'] + dr, kx=alm[0], ky=max(alm[1], alm[2]), alm=alm, bow=P['bow'], es=e2)
     M1 = EL._eye_frame(new, 1)[1]; new['eye'] = old['eye'] + M1 @ [cx * ex * old['R'], 0, 0]; fr_ = lambda r, k: .6 * k * np.sqrt(np.clip(1 - r * r, 0, None)) * old['es'][2]; cz = float(fr_(.82, 1.) - fr_(.82, K)); new['eye'] = new['eye'] + M1 @ [0, 0, cz * old['R']]      # 작아진 눈알도 가장자리 높이가 얼굴 겉에 맞게
     front = lambda r: fr_(r, 1.)
