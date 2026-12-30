@@ -947,8 +947,8 @@ final class FamSimTests: XCTestCase {
                           let p = s.props.first(where: { $0.base == (what == "바구니" ? "toybox" : "tunnel") }) else { XCTFail("팸·물건 없음"); return }
                     if what == "바구니" {
                         // 기록의 -1.5초: 스타는 바구니 앞에 앉아 조르는 중, 쿤스는 꺼내러 오는 중
-                        still.simAt(p, .scratch, phase: 10, at: SIMD2<Float>(1.90, -1.22), yaw: -132 * .pi / 180, posture: "sit")
-                        mover.simAt(p, .scratch, phase: 0, at: SIMD2<Float>(1.66, -1.75), yaw: 74 * .pi / 180)
+                        still.simAt(p, .scratch, phase: 10, at: SIMD2<Float>(1.90, -1.22), yaw: -2.304, posture: "sit")
+                        mover.simAt(p, .scratch, phase: 0, at: SIMD2<Float>(1.66, -1.75), yaw: 1.292)
                     } else {
                         var az3 = p.entity.convert(direction: SIMD3<Float>(0, 0, 1), to: nil); az3.y = 0
                         var az = simd_normalize(SIMD2<Float>(az3.x, az3.z))
@@ -995,7 +995,8 @@ final class FamSimTests: XCTestCase {
                 let bowl = s.simAdd("bowl_food", at: SIMD3<Float>(0.5, 0, -1.2), yaw: 0)
                 bowl.fill = 0.6
                 guard let d = s.dogs.first else { XCTFail("팸이 없음"); return }
-                d.simAt(bowl, .eat, phase: 1, at: SIMD2<Float>(0.54, -1.2 + 0.085 + 0.10 * d.size + 0.12), yaw: .pi)
+                let z0: Float = -0.995 + 0.10 * d.size            // 그릇 앞 설 자리(0.085 + 0.10g)에서 12cm 뒤
+                d.simAt(bowl, .eat, phase: 1, at: SIMD2<Float>(0.54, z0), yaw: .pi)
                 var last = d.pos, slide: Float = 0, eating = 0
                 for n in 0..<(12 * 60) {
                     s.simStep(dt)

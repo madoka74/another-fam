@@ -1613,7 +1613,10 @@ final class Dog {
                     if e.z > 0.015 { to.append(a + sd * (x < 0 ? -e.z : e.z)) }
                     // 0.14.81: 뜨는 동작(깡충·덮치기)은 그동안 발을 면에 맞추지 않아, 발이 1~2cm 벌어지기만 해도 바로 곁 매트 속으로 들어감
                     // (439 기록 깨몽: 뒷발이 쿠션 매트 가장자리에서 1cm, 깡충마다 6cm 묻힘) → 네 발 둘레 2.5cm 도 봄
-                    if n == "hop" || n == "pounce" { to += [a + f * 0.025, a - f * 0.025, a + sd * 0.025, a - sd * 0.025] }
+                    if n == "hop" || n == "pounce" {
+                        let df: SIMD2<Float> = f * 0.025, ds: SIMD2<Float> = sd * 0.025
+                        to.append(a + df); to.append(a - df); to.append(a + ds); to.append(a - ds)
+                    }
                     for b in to where supportY(b.x, b.y) > y0 + 0.015 {
                         dbg("동작 \(n): 뻗는 발 자리에 높은 것이 있어 하지 않음")
                         return false
@@ -8966,7 +8969,8 @@ extension Dog {
             }
             // 0.14.83: 나가는 길 앞에 다른 팸이 있으면 서서 기다림 (8초까지 — 그래도 안 비키면 전처럼 나감). 전엔 나가는 걸음이 다른 팸을 안 봐
             // 입구 앞에 선 팸 몸 속으로 걸어 들어갔음 (439 기록: 은비·쿤스 11cm)
-            if Dog.packSpotOn && tunnelWait < 8 && (s.now < tunnelHold || intoPack(xz + (goal - xz) / d * min(d, 0.02))) {
+            let ahead: SIMD2<Float> = xz + (goal - xz) * (min(d, 0.02) / d)
+            if Dog.packSpotOn, tunnelWait < 8, s.now < tunnelHold || intoPack(ahead) {
                 if s.now >= tunnelHold { tunnelHold = s.now + 0.5 }
                 tunnelWait += Double(dt); tunnelBestAt = s.now
                 if anim.moving { anim.setGait(nil) }
@@ -11291,8 +11295,9 @@ extension Dog {
                 let fy = s.room.floorY ?? 0
                 let on = faces.map { (f: Perch) -> String in
                     let d = deepAt - f.center
-                    let e = min(f.half.x - abs(simd_dot(d, f.ax)), f.half.y - abs(simd_dot(d, f.az)))
-                    return String(format: "%.0f(%.0fx%.0f 안쪽%.0f)", (f.center.y - fy) * 100, f.half.x * 200, f.half.y * 200, e * 100)
+                    let ex: Float = f.half.x - abs(simd_dot(d, f.ax)), ez: Float = f.half.y - abs(simd_dot(d, f.az))
+                    let h: Float = (f.center.y - fy) * 100, w0: Float = f.half.x * 200, w1: Float = f.half.y * 200
+                    return String(format: "%.0f(%.0fx%.0f 안쪽%.0f)", h, w0, w1, min(ex, ez) * 100)
                 }.joined(separator: " ")
                 dbg(String(format: "묻힌 면: %@ 높이%.0f · 면 %@", part, (deepAt.y - fy) * 100, on))
             }
