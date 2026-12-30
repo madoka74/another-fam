@@ -3952,6 +3952,8 @@ final class PlaySession {
             // 그 일에 든 팸마다: 0.14.13 바로 앞 까닭 글(길 못 찾음·멈춤 등)을 기록 다음 줄에 — 기록만으로 어느 검사에서 그랬는지 보게
             for d in on where e.pet.split(separator: "·").contains(where: { String($0) == fam.pet(d.pid)?.name }) {
                 if let w = d.recentWhy() { AnomalyLog.shared.add("  ↳ \(fam.pet(d.pid)?.name ?? "") 앞서: \(w)") }
+                // 0.14.84 미끄러짐은 무엇이 몸을 옮겼는지도 (장면은 마지막 8개만 남아 없을 때가 많음)
+                if e.kind == .slide, let w = d.movedLately(5) { AnomalyLog.shared.add("  ↳ \(fam.pet(d.pid)?.name ?? "") 5초 동안 \(w)cm") }
                 d.dbg("이상: \(e.kind.title)")
             }
             if e.kind != .slide && !watch.begun.contains(where: { $0.kind == e.kind && $0.pet == e.pet }) {

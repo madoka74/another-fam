@@ -1344,20 +1344,18 @@ final class Dog {
     /// 이미 겹친 것은 그대로 두어 몇 분이고 한 몸처럼 겹쳐 있었음. 둘 중 한 팸만(깨어 있는 쪽, 같으면 정해진 순서) 비켜남 —
     /// 깨어 있고 한가하면 걸어서 곁으로, 아니면(자는 중·높은 곳) 몸을 조금씩(초당 6cm) 옮겨 맞닿을 만큼만
     private var unstackAt: Double = 0
-    // 0.14.35 시뮬레이션 전용(앱에서는 simLog 가 없어 아무것도 안 함): 몸을 옮긴 곳별 거리 — 장면 기록 '옮김'. '발 없이 미끄러짐'이
+    // 0.14.35 (0.14.84 부터 기기에서도 — 스타 먹는 동안·도카 서 있다 미끄러진 까닭을 다음 기록에서 가리려고): 몸을 옮긴 곳별 거리 — 장면 기록 '옮김'. '발 없이 미끄러짐'이
     // 걸음·일·몸 풀기(unstack)·물건 비키기(clearBody)·사람 비키기·틱 밖(세션) 중 어디서 오는지 가르려고
     private var moveLog: [(t: Double, src: String, d: Float)] = []
     private var travMoved: Float = 0
     private var tickEndXZ: SIMD2<Float>?
     private var tailXZ: SIMD2<Float>?
     private func noteMove(_ src: String, from p: SIMD2<Float>) {
-        guard s.simLog != nil else { return }
         let d = simd_distance(xz, p)
         if d > 0.0002 { moveLog.append((s.now, src, d)) }
         if moveLog.count > 600 { moveLog.removeFirst(300) }
     }
     func movedLately(_ within: Double = 0.5) -> String? {
-        guard s.simLog != nil else { return nil }
         var by: [String: Float] = [:]
         for m in moveLog where s.now - m.t <= within { by[m.src, default: 0] += m.d }
         let a = by.filter { $0.value > 0.002 }.sorted { $0.value > $1.value }
@@ -2869,14 +2867,10 @@ final class Dog {
     // MARK: 매 화면
     func tick(_ dt: Float) {
         guard dt > 0 else { return }
-        if s.simLog != nil {
-            if let e = tickEndXZ { noteMove("틱 밖", from: e) }
-        }
+        if let e = tickEndXZ { noteMove("틱 밖", from: e) }
         defer {
-            if s.simLog != nil {
-                if let t = tailXZ { noteMove("뒷부분", from: t); tailXZ = nil }
-                tickEndXZ = xz
-            }
+            if let t = tailXZ { noteMove("뒷부분", from: t); tailXZ = nil }
+            tickEndXZ = xz
         }
         // 맡은 물건은 붙들고 있는 동안 계속 맡음 (다른 팸이 같은 간식·장난감으로 몰려오지 않게)
         // (.ask 는 손에 든 장난감을 조를 때만 — 그 밖의 .ask(부르면 와서 봄 등)는 예전 할 일의 target 이 남아 있어,
@@ -2946,7 +2940,7 @@ final class Dog {
         let m1 = xz
         travMoved = 0
         step(dt)
-        if s.simLog != nil {
+        do {
             let sd = simd_distance(xz, m1)
             if travMoved > 0.0002 { moveLog.append((s.now, "걸음", travMoved)) }
             if sd - travMoved > 0.0002 { moveLog.append((s.now, "일(\(act))", sd - travMoved)) }
@@ -3021,7 +3015,7 @@ final class Dog {
             pos.y = h.from.y + (h.to.y - h.from.y) * su + h.arc * sin(.pi * u)
             hopMove = h.t > h.start + h.dur ? nil : h
         }
-        if s.simLog != nil { tailXZ = xz }
+        tailXZ = xz
         var tilt: Float = 0
         let wheelAir = act == .scratch && target?.base == "catwheel" && (phase == 3 || phase >= 8)        // 캣휠 오르내리며 나는 중 (0.13.93)
         // 0.13.97: 높은 곳으로 가는 일(perch)도 바닥을 걸어 뛸 자리로 가는 동안(0·1·2·10, 아직 면에 오르지 않음)은 발밑 높이를 따름 — 전엔 perch 일 전체를
@@ -11361,7 +11355,7 @@ extension Dog {
         if s.now - travSeen < 0.5 && travWhy != "걷는중" { why.append("걷기 \(lastTravR) \(travWhy)") }
         if stuckN > 0 { why.append("막힘 \(stuckN)") }
         if let e = dbgEvents.last, s.now - e.1 < 3, !e.0.hasPrefix("이상:") { why.append(e.0) }
-        if let m = movedLately() { why.append(m) }
+        if s.simLog != nil || !anim.moving, let m = movedLately() { why.append(m) }
         if !w.itemText.isEmpty { why.append(w.itemText) }
         f.why = why.joined(separator: " / ")
         // 곁: 1.2m 안 물건 (가까운 차례), 막힌 칸(가구·벽), 1m 안 다른 팸
