@@ -129,7 +129,7 @@ enum CloudSync {
         return false
     }
 
-    /// 아이폰 앱: 방문 알림을 받겠다고 등록. 확장(FamNotify)이 소리 없는 한 줄로 낮추고 예약을 맞춤
+    /// 아이폰 앱: 방문 알림을 받겠다고 등록. 확장(FamNotify)이 예약을 맞추고 그 줄을 바로 지움
     static func subscribeVisit() async {
         let subs = [true, false].map { inside -> CKSubscription in
             let sub = CKRecordZoneSubscription(zoneID: visitZone(inside), subscriptionID: inside ? "visit-in" : "visit-out")
@@ -137,6 +137,7 @@ enum CloudSync {
             info.title = VisitText.title
             info.alertBody = inside ? VisitText.come : VisitText.out
             info.shouldSendMutableContent = true
+            info.shouldSendContentAvailable = true             // 0.14.81: 폰 앱도 함께 깨워, 확장이 못 지운 줄을 앱이 지우게
             sub.notificationInfo = info
             return sub
         }

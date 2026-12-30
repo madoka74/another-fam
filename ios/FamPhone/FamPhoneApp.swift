@@ -39,6 +39,11 @@ final class PhoneDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCe
     func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
         // 주인 폰은 내 구역, 가족 폰은 공유 받은 구역이 바뀌어 깨어남 (update 가 둘 다 읽음)
         await PhoneModel.shared.update()
+        // 0.14.81: 방문 알림으로 깨어났으면 그 줄이 뜰 때까지 잠깐 기다려 지움 (확장이 이미 지웠으면 그냥 끝남)
+        if let sub = CKNotification(fromRemoteNotificationDictionary: userInfo)?.subscriptionID, sub.hasPrefix("visit") {
+            let s = await AlertArm.hideVisits(for: 6)
+            await MainActor.run { AlertLog.line(s == nil ? "방문 알림으로 폰 앱도 깨어남 · 남은 줄 없음" : "방문 알림으로 폰 앱도 깨어남 · 남은 줄을 앱이 지움", now: Date().timeIntervalSince1970) }
+        }
         return await MainActor.run { PhoneModel.shared.pets.isEmpty } ? .noData : .newData
     }
 

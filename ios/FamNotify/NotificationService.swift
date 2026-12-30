@@ -4,7 +4,7 @@ import UserNotifications
 /// 0.14.80 방문 알림 (형선님 12/29 '마지막에 패드랑 모래랑 다 새로 바꾸고 나왔는데 1시간 정도 후에 폰으로 모래 교체하라고 알림이 왔어').
 /// 비전에 들어가고 나올 때 클라우드킷이 보이는 알림을 하나 보냄 (Cloud.swift 의 VisitIn·VisitOut 구역). 조용한 푸시와 달리 iOS 가 미루지 않고, 폰 앱이 꺼져 있어도
 /// (밀어서 끔 포함) 이 확장이 먼저 돎 → 들어갈 때는 걸어 둔 알림을 쉬고, 나올 때는 새 소식(키-값)으로 다시 맞춤. 셈과 거는 코드는 폰 앱과 같은 파일.
-/// 화면엔 소리·화면 켜짐 없는 한 줄만 남기고(passive), 늘 하나만 둠
+/// 0.14.81: 그 줄은 소리·화면 켜짐 없이(passive) 넘기고, 뜨는 대로 스스로 지움 (finish)
 final class NotificationService: UNNotificationServiceExtension {
     private var done: ((UNNotificationContent) -> Void)?
     private var content: UNMutableNotificationContent?
@@ -45,7 +45,23 @@ final class NotificationService: UNNotificationServiceExtension {
         let d = done, c = content
         done = nil
         lock.unlock()
-        if let d, let c { d(c) }
+        guard let d, let c else { return }
+        // 0.14.81: 넘긴 뒤에도 잠깐 멈추지 않게 시간을 빌려(확장에 허락된 방법) 뜬 줄을 바로 지움. 시간을 못 빌려도 넘기는 것은 늘 함
+        let began = DispatchSemaphore(value: 0), over = DispatchSemaphore(value: 0)
+        ProcessInfo.processInfo.performExpiringActivity(withReason: "af.visit.hide") { expired in
+            began.signal()
+            if expired { over.signal() } else { _ = over.wait(timeout: .now() + 12) }
+        }
+        _ = began.wait(timeout: .now() + 0.5)
+        // 이 줄 뒤에 지움/못 지움이 없으면, 넘기자마자 iOS 가 확장을 멈춘 것
+        AlertLog.line("방문 알림 줄 넘김", now: Date().timeIntervalSince1970)
+        NSUbiquitousKeyValueStore.default.synchronize()
+        d(c)
+        Task.detached {
+            let s = await AlertArm.hideVisits(for: 8)
+            await MainActor.run { AlertLog.line(s.map { String(format: "방문 알림 줄 지움 (뜬 뒤 %.1f초)", $0) } ?? "방문 알림 줄을 못 지움 (8초 안에 안 보임)", now: Date().timeIntervalSince1970); NSUbiquitousKeyValueStore.default.synchronize() }
+            over.signal()
+        }
     }
 
     @MainActor private static func dropOldVisits() async {
