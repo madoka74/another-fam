@@ -921,6 +921,106 @@ final class FamSimTests: XCTestCase {
         XCTAssertTrue(fails.isEmpty, "좁은 틈을 못 지남: " + fails.joined(separator: ", "))
     }
 
+    /// 0.14.83 (빌드 439 기기 기록 12/30): 다른 팸이 있는 자리로 들어가 겹침 (바구니 앞 스타·쿤스 12cm · 터널 입구 은비·쿤스 11cm), 먹는 동안 발 없이
+    /// 미끄러짐 (스타 eat 12cm). 같은 씨앗으로 고치기 전(끔)과 뒤(켬)를 견줌 — 전에서 재현돼야 시험이 됨
+    func testPackSpots() async throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("scenes/box-20261230.txt")
+        guard let rc = ReplayCase.parse(try String(contentsOf: url, encoding: .utf8)).first else { XCTFail("장면이 없음"); return }
+        defer { Dog.packSpotOn = true; Rng.unseed() }
+        let dt: Float = 1.0 / 60
+        let seeds = Int(ProcessInfo.processInfo.environment["SIM_SEEDS"] ?? "") ?? 4
+        func odd(_ s: PlaySession) -> String { AnomalyWatch.Kind.allCases.compactMap { (k: AnomalyWatch.Kind) -> String? in (s.watch.counts[k] ?? 0) > 0 ? "\(k.key)=\(s.watch.counts[k] ?? 0)" : nil }.joined(separator: " ") }
+        func dog(_ s: PlaySession, _ name: String) -> Dog? { s.dogs.first { s.fam.pet($0.pid)?.name == name } }
+        // 겹침: 가장 깊은 값(cm)과 2cm 넘게 겹친 시간(초)
+        var deep: [String: [Bool: [Float]]] = [:], long: [String: [Bool: Float]] = [:]
+        for what in ["바구니", "터널"] {
+            for on in [false, true] {
+                Dog.packSpotOn = on
+                for k in 1...max(1, seeds) {
+                    Rng.seed(UInt64(k) &* 7919)
+                    let s = PlaySession()
+                    guard s.simBeginReplay(rc) else { XCTFail("팸 몸을 만들지 못함"); return }
+                    try await host(s.root)
+                    try await Task.sleep(nanoseconds: 300_000_000)
+                    s.simStep(dt)
+                    guard let mover = dog(s, what == "바구니" ? "쿤스" : "은비"), let still = dog(s, what == "바구니" ? "스타" : "쿤스"),
+                          let p = s.props.first(where: { $0.base == (what == "바구니" ? "toybox" : "tunnel") }) else { XCTFail("팸·물건 없음"); return }
+                    if what == "바구니" {
+                        // 기록의 -1.5초: 스타는 바구니 앞에 앉아 조르는 중, 쿤스는 꺼내러 오는 중
+                        still.simAt(p, .scratch, phase: 10, at: SIMD2<Float>(1.90, -1.22), yaw: -132 * .pi / 180, posture: "sit")
+                        mover.simAt(p, .scratch, phase: 0, at: SIMD2<Float>(1.66, -1.75), yaw: 74 * .pi / 180)
+                    } else {
+                        var az3 = p.entity.convert(direction: SIMD3<Float>(0, 0, 1), to: nil); az3.y = 0
+                        var az = simd_normalize(SIMD2<Float>(az3.x, az3.z))
+                        if az.x > 0 { az = -az }                          // 트인 쪽(서쪽) 입구
+                        let c = SIMD2<Float>(p.pos.x, p.pos.z), out = c + az * 0.62
+                        mover.simAt(p, .scratch, phase: 6, at: c, yaw: atan2(az.x, az.y))
+                        still.simPlace(SIMD3<Float>(out.x, s.room.floorY ?? 0, out.y), yaw: atan2(-az.y, az.x), act: "", goal: nil)
+                        still.simForce(.idle)
+                    }
+                    var worst: Float = 0, sec: Float = 0, stages: [Int] = []
+                    for n in 0..<(30 * 60) {
+                        s.simStep(dt)
+                        if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                        if mover.act == .scratch, stages.last != mover.simStage { stages.append(mover.simStage) }
+                        let gp = mover.gap(to: still)
+                        if gp < 0 { worst = max(worst, -gp) }
+                        if gp < -0.02 { sec += dt }
+                    }
+                    deep[what, default: [:]][on, default: []].append(worst * 100)
+                    long[what, default: [:]][on, default: 0] += sec
+                    let cnt = odd(s)
+                    print("SIMSPOT \(on ? "뒤" : "전") \(what) 씨앗 \(k): 가장 깊은 겹침 \(String(format: "%.1f", worst * 100))cm · 2cm 넘게 \(String(format: "%.1f", sec))초 · 단계 \(stages.prefix(14)) · 끝 \(mover.act) (\(String(format: "%.2f, %.2f", mover.pos.x, mover.pos.z))) · 이상 \(cnt)")
+                    s.simEnd()
+                }
+            }
+            let a = deep[what]![false]!, b = deep[what]![true]!
+            print(String(format: "SIMSPOT %@ 견줌: 가장 깊은 겹침 %.1f → %.1fcm · 겹친 시간 %.1f → %.1f초", what, a.max() ?? 0, b.max() ?? 0, long[what]![false]!, long[what]![true]!))
+        }
+        // 먹기: 설 자리에서 12cm 멀리·4cm 옆에서 먹기 시작 — 먹는 동안 발 없이 옮긴 길이
+        var slid: [Bool: [Float]] = [:], ate: [Bool: Int] = [:]
+        for on in [false, true] {
+            Dog.packSpotOn = on
+            for (bi, b) in Breeds.all.enumerated() {
+                Rng.seed(UInt64(bi + 1) &* 7919)
+                var f = Self.family(now: Date().timeIntervalSince1970, ages: [280])
+                f.pets = f.pets.filter { $0.species == b.id }
+                guard !f.pets.isEmpty else { continue }
+                f.active = f.pets[0].id
+                f.pets[0].food = 0.3; f.pets[0].water = 0.95; f.pets[0].potty = 1; f.pets[0].energy = 1; f.pets[0].foodBowl = 0.6
+                let s = PlaySession()
+                guard s.simBegin(f, t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+                try await host(s.root)
+                s.simStep(dt)
+                let bowl = s.simAdd("bowl_food", at: SIMD3<Float>(0.5, 0, -1.2), yaw: 0)
+                bowl.fill = 0.6
+                guard let d = s.dogs.first else { XCTFail("팸이 없음"); return }
+                d.simAt(bowl, .eat, phase: 1, at: SIMD2<Float>(0.54, -1.2 + 0.085 + 0.10 * d.size + 0.12), yaw: .pi)
+                var last = d.pos, slide: Float = 0, eating = 0
+                for n in 0..<(12 * 60) {
+                    s.simStep(dt)
+                    if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                    if d.act == .eat, d.simStage == 2 || d.simStage == 3 { eating += 1 }
+                    if d.act == .eat, !d.simOnFeet { slide += simd_distance(SIMD2<Float>(d.pos.x, d.pos.z), SIMD2<Float>(last.x, last.z)) }
+                    last = d.pos
+                }
+                slid[on, default: []].append(slide * 100)
+                if eating > 60 { ate[on, default: 0] += 1 }
+                print("SIMSPOT \(on ? "뒤" : "전") 먹기 \(b.name): 발 없이 옮김 \(String(format: "%.1f", slide * 100))cm · 먹는 중 \(eating / 60)초 · 이상 \(odd(s))")
+                s.simEnd()
+            }
+        }
+        let e0 = slid[false]!.max() ?? 0, e1 = slid[true]!.max() ?? 0
+        print(String(format: "SIMSPOT 먹기 견줌: 발 없이 옮긴 가장 긴 길이 %.1f → %.1fcm · 먹은 팸 %ld → %ld", e0, e1, ate[false] ?? 0, ate[true] ?? 0))
+        XCTAssertGreaterThan(deep["바구니"]![false]!.max() ?? 0, 6, "고치기 전 바구니 앞 겹침이 재현되지 않음")
+        XCTAssertLessThan(deep["바구니"]![true]!.max() ?? 99, 5, "바구니 앞에서 겹침")
+        XCTAssertGreaterThan(deep["터널"]![false]!.max() ?? 0, 6, "고치기 전 터널 앞 겹침이 재현되지 않음")
+        XCTAssertLessThan(deep["터널"]![true]!.max() ?? 99, 5, "터널 앞에서 겹침")
+        XCTAssertGreaterThan(e0, 9, "고치기 전 먹는 동안 미끄러짐이 재현되지 않음")
+        XCTAssertLessThan(e1, 6, "먹는 동안 미끄러짐")
+        XCTAssertGreaterThanOrEqual(ate[true] ?? 0, ate[false] ?? 0, "먹은 팸이 줄어듦")
+    }
+
     /// 0.14.66 좁은 틈 길이 다른 장면에서 묻힘·끼임을 늘리지 않는지: 기기 장면 전부를 켜고 돌려 좁은 틈 길을 쓴 판만 같은 씨앗으로 끄고 다시 돌려 견줌
     /// (안 쓴 판은 켬·끔이 같은 코드라 견줄 것이 없음)
     func testTightReplays() async throws {

@@ -29,6 +29,8 @@ final class Dog {
     private var stuckN = 0
     /// 시험에서만 끔 (고치기 전과 견주기) · 좁은 틈 길을 고른 번 수와 그 길을 걷는 동안 물건에 걸친 가장 깊은 값
     static var tightOn = true
+    /// 0.14.83 시험에서만 끔 (고치기 전과 견주기): 설 자리·나가는 길에 다른 팸이 있는지 보기, 그릇 앞 남은 몇 cm 걸어 맞추기
+    static var packSpotOn = true
     /// 시험용: '길없음'이 나온 번 수
     private(set) var noWayN = 0
     private(set) var tightN = 0, tightPen: Float = 0
@@ -1996,7 +1998,7 @@ final class Dog {
         bowlPush = (b, st, pl.o, to, 0)
         return st
     }
-    private func approachSpot(_ p: Prop, dist: (SIMD2<Float>) -> Float, prefer: SIMD2<Float>? = nil) -> SIMD2<Float>? {
+    private func approachSpot(_ p: Prop, dist: (SIMD2<Float>) -> Float, prefer: SIMD2<Float>? = nil, clear: Bool = false) -> SIMD2<Float>? {
         let c = SIMD2<Float>(p.pos.x, p.pos.z)
         if let q = apSpot, simd_distance(apFor, c) < 0.03 { return q }
         let nav = s.room.nav
@@ -2018,6 +2020,7 @@ final class Dog {
             if solidScan(at: q, yaw: atan2(-d.x, -d.y)).pen > 0.004 { continue }
             if others.contains(where: { $0.act != .held && simd_distance($0.xz, q) < 0.2 * $0.size + 0.15 * g }) { continue }
             if intoUser(q) { continue }
+            if clear && !spotFree(q, yaw: atan2(-d.x, -d.y)) { continue }
             let turn = abs(Q.adiff(a, a0))
             let sc = simd_distance(from, q) + 0.12 * turn
             if best == nil || sc < best!.sc { best = (q, sc) }
@@ -2540,6 +2543,22 @@ final class Dog {
         if hold { spot = xz }
         if anim.posture != posture { anim.stop(); anim.setPosture(posture) }
     }
+    /// 0.14.83 testPackSpots 에서만: 그 물건으로 바로 그 단계부터
+    func simAt(_ p: Prop, _ a: Act, phase ph: Int, at q: SIMD2<Float>, yaw y: Float, posture: String? = nil) {
+        simPlace(SIMD3<Float>(q.x, s.room.floorY ?? 0, q.y), yaw: y, act: "", goal: nil)
+        target = p; begin(a); if target == nil { target = p }
+        phase = ph; actT = 0
+        if a == .scratch, p.base == "toybox", ph == 10 { boxAskEnd = s.now + 60; boxLookAt = s.now + 1; boxCallAt = s.now + 1; boxFaced = true }
+        if a == .scratch, p.base == "tunnel", ph == 6 {
+            var az3 = p.entity.convert(direction: SIMD3<Float>(0, 0, 1), to: nil); az3.y = 0
+            tunnelSide = simd_dot(SIMD2<Float>(sin(y), cos(y)), SIMD2<Float>(az3.x, az3.z)) >= 0 ? 1 : -1
+            tunnelFlip = false; tunnelBest = 9; tunnelBestAt = s.now; tunnelWait = 0; tunnelHold = 0
+        }
+        if a == .eat { mealFitT = 0 }
+        if let v = posture { anim.setPosture(v) }
+    }
+    var simStage: Int { phase }
+    var simOnFeet: Bool { anim.gait != nil }
     func simForce(_ a: Act, phase p: Int = 0) { act = a; phase = p; actT = 0; until = s.now + 90 }
     /// 화면 없는 시뮬레이션 (0.14.11): 손으로 안아 올렸다가 그 자리(p)에서 놓은 것과 같게 — 안김 → 떨어짐 → 아래 면에 내려앉음
     func simDrop(at p: SIMD3<Float>) {
@@ -4800,10 +4819,17 @@ final class Dog {
                 if Dog.simWhy { s.simLog?.append(String(format: "%@ 못 감 %@ %.0fcm · %@", pet.name, b.item, simd_distance(xz, bc) * 100, r == 1 ? "못 미침" : travWhy)) }
                 mealFail[b.uid] = s.now + mealRest(b); begin(.idle, for: 3); return
             }
-            if r == 1 { phase = 1; mealFailN[b.uid] = nil }
+            if r == 1 { phase = 1; mealFailN[b.uid] = nil; mealFitT = 0 }
         case 1:
             if mealAway(b, bc) { return }
             if !face(b.pos, dt, rate: 3) { return }
+            // 0.14.83: 먹기 전에 남은 몇 cm 는 걸어서 맞춤 — 전엔 설 자리에서 17cm 까지 어긋나도 바로 먹기 시작하고, 먹는 동안 몸을 발 없이 초당 5cm 로
+            // 당겨 입을 맞췄음 (439 기록: 스타 eat 12cm · 4.7초 미끄러짐). 막히면 전과 같음
+            if Dog.packSpotOn, mealFitT < 2, b.fill > 0.05 {
+                let u = xz - bc, ul = simd_length(u), rim = feedRim(b)
+                if ul > 0.02, abs(ul - rim) > (mealFitT > 0 ? 0.01 : 0.03), shuffle(dt, to: bc + u / ul * rim) == 0 { mealFitT += dt; return }
+                mealFitT = 9; stopMoving()
+            }
             if b.fill <= 0.05 {
                 // 빈 그릇: 사람이 붓고 있으면 앉아 기다리고, 아니면 냄새 맡고 밀어 보고 사람을 보며 낑낑
                 if s.props.contains(where: { ($0.id == (eat ? "foodbag" : "jug")) && $0.heldBy != nil }) {
@@ -4930,6 +4956,7 @@ final class Dog {
     /// 턱이든 입 높이만 올려, 가슴이 낮은 닥스는 입을 아무리 들어도 가슴이 그대로라 4cm 까지 헛올라갔음(120일 물 4.5cm 뜸). 이제 실제 벽(안쪽 비탈 ~ 바깥 면)으로 보고
     ///  · 가슴·몸통이 닿으면 몸을 물리고(돌려주는 값 −) · 턱·머리가 닿으면 입을 더 안쪽으로 뻗고(bowlDeep) · 앞발 때문에 더 못 다가가면 가슴을 낮추며 앞으로 뻗고
     /// (crouchMin) · 그래도 닿을 때만 입 높이를 올림(rimLift)
+    private var mealFitT: Float = 0
     private var rimLift: Float = 0, bowlDeep: Float = 0, crouchMin: Float = 0, crouchCap: Float = DogAnimator.crouchMax
     private func clearBowl(_ b: Prop, _ bc: SIMD2<Float>, _ room: Float, _ dt: Float) -> Float {
         let w = Dog.bowlWall(b)
@@ -5516,7 +5543,7 @@ final class Dog {
 
     /// 0.14.36 발마다 디딘 면 높이 맞춤 (세계 높이, m) — 앞발·뒷발 한 쌍씩만 보는 몸 기울기로는 다 못 맞추는 것(왼발만 쿠션 위, 둥근 잠자리 둘레)
     private var pawTerrain = [Float](repeating: 0, count: 4)
-    private var sinkLogAt: Double = 0
+    private var sinkFaceAt: Double = -9, sinkLogAt: Double = 0
     /// 일어서는 동안 몸을 올릴 높이 (바라는 값 · 지금 값, m). 앉거나 엎드려 다리를 접은 채로는 발만 면 위로 올릴 자리가 없어(FootLock.foldRoom),
     /// 모자란 만큼 몸을 올리고 다른 발은 펴서 디딤
     private var riseNeed: Float = 0, riseNow: Float = 0
@@ -7491,6 +7518,7 @@ final class Dog {
     private var nipLie: SIMD2<Float>?, nipTapAt: Double = 0
     private var tunnelSide: Float = 1, tunnelHide = false
     private var tunnelFlip = false, tunnelBest: Float = 9, tunnelBestAt: Double = 0
+    private var tunnelWait: Double = 0, tunnelHold: Double = 0       // 0.14.83 입구 밖 다른 팸을 기다린 시간 · 이때까지 서 있음
 
     /// 0.14.8 터널 안에 몸이 든 채 터널 일이 아닌 다른 일이 되면(드나들다 시간이 다 됨·멈춤 지킴이·부름 등) 터널 벽이 다시 '단단한 물건'이 되어
     /// 모든 걸음·동작이 '몸이 끼어 못 감'·'물건·벽에 닿아 하지 않음'으로 막혀 꺼내 줄 때까지 꼼짝 못 했음
@@ -7514,7 +7542,7 @@ final class Dog {
             target = t
             begin(.scratch)
             guard act == .scratch else { return }
-            tunnelSide = side; tunnelFlip = false; tunnelBest = 9; tunnelBestAt = s.now
+            tunnelSide = side; tunnelFlip = false; tunnelBest = 9; tunnelBestAt = s.now; tunnelWait = 0; tunnelHold = 0
             phase = 6; actT = 0
             dbg("터널: 안에서 멈춰 있어 앞으로 나감")
             return
@@ -7538,7 +7566,7 @@ final class Dog {
     /// 바구니 안에서 꺼내려는 장난감 · 꺼낸 뒤 이어 할 일 (0.13.86)
     private var boxWant: Prop?, boxThen: Act?
     /// 바구니에서 꺼내기 (0.13.96): 노리는 장난감 · 설 자리·방향 · 입 맞추기 횟수 · 못 닿은 장난감 · 꺼내 달라 조르기 끝 · 다시 조를 때 · 소리 낼 때 · 사람을 보나
-    private var boxToy: Prop?, boxAt = SIMD2<Float>(0, 0), boxYaw: Float = 0, boxTries = 0, boxMiss: Set<String> = [], boxFar = false, boxFaced = false
+    private var boxToy: Prop?, boxAt = SIMD2<Float>(0, 0), boxYaw: Float = 0, boxTries = 0, boxSwaps = 0, boxMiss: Set<String> = [], boxFar = false, boxFaced = false
     private var boxAskEnd: Double = 0, boxAskCool: Double = 0, boxCallAt: Double = 0, boxLookUser = false, boxLookAt: Double = 0, boxOutside: Set<String> = []
     /// 이 몸으로 이 물건을 쓸 수 있는지 (0.13.90 — 정의서와 자동 검사의 같은 판정): 쓰는 팸 종류 · 모든 입구로 드나들고 안에서 돌아누움(Fit.fits) ·
     /// 모든 면에 네 발로 섬(Fit.stands). 크기는 자라며 바뀌므로 크기별로 한 번 계산
@@ -7997,6 +8025,16 @@ extension Dog {
         }
         return false
     }
+
+    /// 0.14.83 그 자리에 그 방향으로 섰을 때 머물러 있는 다른 팸 몸과 안 겹치는지 (걸어서 지나가는 팸은 뺌 — 곧 비킴).
+    /// 전엔 물건 곁에 설 자리를 고를 때 물건·방만 보고 다른 팸이 앉아 있는지는 안 봐, 그 자리까지 가서 앉은 팸 위로 몸을 돌렸음 (439 기록: 바구니 앞 스타·쿤스 12cm)
+    func spotFree(_ q: SIMD2<Float>, yaw y: Float) -> Bool {
+        guard Dog.packSpotOn else { return true }
+        for o in others where (o.act != .held || heldInMyWay(o)) && !o.walkingBy && gap(to: o, at: q, yaw: y) < 0.005 { return false }
+        return true
+    }
+    /// 걸어서 지나가는 중 (제자리 돌기는 아님)
+    var walkingBy: Bool { anim.moving && !(anim.gait?.hasPrefix("pivot") ?? false) }
 
     /// 목표 자리가 다른 팸 몸 위면 그 둘레 바깥으로 (내가 있는 쪽)
     func outsidePack(_ t: SIMD2<Float>) -> SIMD2<Float> {
@@ -8926,6 +8964,14 @@ extension Dog {
                 if anim.gait != gp { anim.setGait(gp) }
                 return
             }
+            // 0.14.83: 나가는 길 앞에 다른 팸이 있으면 서서 기다림 (8초까지 — 그래도 안 비키면 전처럼 나감). 전엔 나가는 걸음이 다른 팸을 안 봐
+            // 입구 앞에 선 팸 몸 속으로 걸어 들어갔음 (439 기록: 은비·쿤스 11cm)
+            if Dog.packSpotOn && tunnelWait < 8 && (s.now < tunnelHold || intoPack(xz + (goal - xz) / d * min(d, 0.02))) {
+                if s.now >= tunnelHold { tunnelHold = s.now + 0.5 }
+                tunnelWait += Double(dt); tunnelBestAt = s.now
+                if anim.moving { anim.setGait(nil) }
+                return
+            }
             if anim.gait != gaitName(0) { anim.setGait(gaitName(0)) }
             let st = min(d, abs(anim.speed) * dt)
             pos.x += (goal.x - xz.x) / d * st; pos.z += (goal.y - xz.y) / d * st
@@ -9299,6 +9345,7 @@ extension Dog {
                 guard let r = Fit.boxReach(petBody, box: pl, toy: t.bitePoint(from: pos), footY: pos.y), roomStandOK(r.at) else { continue }
                 // 둘레 다른 물건에 몸이 묻히는 자리는 못 씀
                 if solidScan(at: r.at, yaw: r.yaw).pen > 0.004 { continue }
+                if !spotFree(r.at, yaw: r.yaw) { continue }          // 0.14.83 다른 팸이 앉아 있는 자리
                 opts.append((t, r, max(0.05, toyInterest(t))))
             }
             if let w = boxWant, let o = opts.first(where: { $0.0 === w }) { boxToy = o.0; boxAt = o.1.at; boxYaw = o.1.yaw; boxFar = o.1.far; return }
@@ -9308,17 +9355,25 @@ extension Dog {
         }
         switch phase {
         case 0:
-            if actT < 0.05 { boxMiss = []; boxTries = 0; boxOutside = Set(s.props.filter { $0.kind == .toy && !inBox($0, bx) }.map { $0.uid }) }
+            if actT < 0.05 { boxMiss = []; boxTries = 0; boxSwaps = 0; boxOutside = Set(s.props.filter { $0.kind == .toy && !inBox($0, bx) }.map { $0.uid }) }
             choose()
             if boxToy == nil {
                 // 닿는 장난감이 없음 — 그래도 바구니 곁까지 가서 들여다보고 건드려 봄 (바로 조르지 않음)
-                guard let st = approachSpot(bx, dist: { d in Fit.standOff(self.petBody, pl, d) }) else { markNoWay(bx); begin(.idle, for: 1); return }
+                guard let st = approachSpot(bx, dist: { d in Fit.standOff(self.petBody, pl, d) }, clear: true) else { markNoWay(bx); begin(.idle, for: 1); return }
                 boxAt = st; boxYaw = atan2(c.x - st.x, c.y - st.y)
                 phase = 1
             } else { phase = 2 }
             actT = 0
         case 1, 2:
             // 1: 못 꺼낼 바구니 곁으로 · 2: 꺼낼 자리로
+            // 0.14.83: 가는 사이 다른 팸이 그 자리에 앉았으면 다른 자리·장난감으로 다시 고르고, 두 번 그러면 다음에
+            let left = simd_distance(xz, boxAt)
+            if left > 0.1 && left < 0.7 && !spotFree(boxAt, yaw: boxYaw) {
+                boxSwaps += 1; stopMoving(); apSpot = nil
+                dbg("바구니: 설 자리에 다른 팸이 있음")
+                if boxSwaps > 2 { markNoWay(bx); begin(.idle, for: 1.5) } else { phase = 0; actT = 0.1 }
+                return
+            }
             let r = travel(dt, to: boxAt, reach: phase == 2 ? 0.02 : 0.05, fast: 0)
             if r == -1 { if phase == 2, let t = boxToy { boxMiss.insert(t.uid); phase = 0; actT = 0.1 } else { markNoWay(bx); begin(.idle, for: 1) }; return }
             if r == 0 { return }
@@ -11213,6 +11268,7 @@ extension Dog {
                 parts = pawNow.map { ToyPart(kind: .paw, p: $0, r: 0.015 * gg) }
                 parts += trunkNow.map { ToyPart(kind: .trunk, p: $0.p, r: $0.r) }
             }
+            var deepAt = SIMD3<Float>(0, 0, 0)
             for q in parts {
                 let u = under(q.p), fl = s.room.floorAt(q.p.x, q.p.z) ?? (s.room.floorY ?? u)
                 switch q.kind {
@@ -11220,15 +11276,26 @@ extension Dog {
                     defer { pawN += 1 }
                     guard u > fl + 0.005 else { break }
                     let d = u - q.p.y
-                    if d > deep { deep = d; part = pawN < 2 ? "앞발" : "뒷발" }
+                    if d > deep { deep = d; deepAt = q.p; part = pawN < 2 ? "앞발" : "뒷발" }
                 case .trunk:
                     guard u > fl + 0.005 else { break }
                     let d = u - (q.p.y - q.r * 0.85) - anim.D.groundSquash * g
-                    if d > deep { deep = d; part = "몸통" }
+                    if d > deep { deep = d; deepAt = q.p; part = "몸통" }
                 default: break
                 }
             }
             w.sink = deep; w.sinkPart = part
+            // 0.14.83 기록: 높은 곳에 오르내리다 묻히면 어느 면(높이·크기·가장자리에서 들어간 깊이)에 묻혔는지 — 계단에서 소파로 오를 때 몸통 9~10cm 의 까닭을 가리려고
+            if deep > AnomalyWatch.sinkDepth && act == .perch && s.now - sinkFaceAt > 1 {
+                sinkFaceAt = s.now
+                let fy = s.room.floorY ?? 0
+                let on = faces.map { (f: Perch) -> String in
+                    let d = deepAt - f.center
+                    let e = min(f.half.x - abs(simd_dot(d, f.ax)), f.half.y - abs(simd_dot(d, f.az)))
+                    return String(format: "%.0f(%.0fx%.0f 안쪽%.0f)", (f.center.y - fy) * 100, f.half.x * 200, f.half.y * 200, e * 100)
+                }.joined(separator: " ")
+                dbg(String(format: "묻힌 면: %@ 높이%.0f · 면 %@", part, (deepAt.y - fy) * 100, on))
+            }
             // 시뮬레이션 기록만: 묻힘이 보일 때 발 맞춤 속 값 (원인 가리기 — 1초에 한 번)
             if s.simLog != nil && deep > AnomalyWatch.sinkDepth && s.now - sinkLogAt > 1 {
                 sinkLogAt = s.now
