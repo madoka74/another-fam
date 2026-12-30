@@ -29,7 +29,7 @@ final class Dog {
     private var stuckN = 0
     /// 시험에서만 끔 (고치기 전과 견주기) · 좁은 틈 길을 고른 번 수와 그 길을 걷는 동안 물건에 걸친 가장 깊은 값
     static var tightOn = true
-    /// 0.14.83 시험에서만 끔 (고치기 전과 견주기): 설 자리·나가는 길에 다른 팸이 있는지 보기, 그릇 앞 남은 몇 cm 걸어 맞추기
+    /// 0.14.83 시험에서만 끔 (고치기 전과 견주기): 설 자리·나가는 길에 다른 팸이 있는지 보기
     static var packSpotOn = false     // 견줌 시험(testPackSpots)이 통과할 때까지 끔
     /// 시험용: '길없음'이 나온 번 수
     private(set) var noWayN = 0
@@ -2557,12 +2557,12 @@ final class Dog {
             tunnelSide = simd_dot(SIMD2<Float>(sin(y), cos(y)), SIMD2<Float>(az3.x, az3.z)) >= 0 ? 1 : -1
             tunnelFlip = false; tunnelBest = 9; tunnelBestAt = s.now; tunnelWait = 0; tunnelHold = 0
         }
-        if a == .eat { mealFitT = 0 }
         if let v = posture { anim.setPosture(v) }
     }
     var simStage: Int { phase }
     var simOnFeet: Bool { anim.gait != nil }
     func simForce(_ a: Act, phase p: Int = 0) { act = a; phase = p; actT = 0; until = s.now + 90 }
+    func simUntil(_ sec: Double) { until = s.now + sec }
     /// 화면 없는 시뮬레이션 (0.14.11): 손으로 안아 올렸다가 그 자리(p)에서 놓은 것과 같게 — 안김 → 떨어짐 → 아래 면에 내려앉음
     func simDrop(at p: SIMD3<Float>) {
         onPerch = nil
@@ -4822,17 +4822,10 @@ final class Dog {
                 if Dog.simWhy { s.simLog?.append(String(format: "%@ 못 감 %@ %.0fcm · %@", pet.name, b.item, simd_distance(xz, bc) * 100, r == 1 ? "못 미침" : travWhy)) }
                 mealFail[b.uid] = s.now + mealRest(b); begin(.idle, for: 3); return
             }
-            if r == 1 { phase = 1; mealFailN[b.uid] = nil; mealFitT = 0 }
+            if r == 1 { phase = 1; mealFailN[b.uid] = nil }
         case 1:
             if mealAway(b, bc) { return }
             if !face(b.pos, dt, rate: 3) { return }
-            // 0.14.83: 먹기 전에 남은 몇 cm 는 걸어서 맞춤 — 전엔 설 자리에서 17cm 까지 어긋나도 바로 먹기 시작하고, 먹는 동안 몸을 발 없이 초당 5cm 로
-            // 당겨 입을 맞췄음 (439 기록: 스타 eat 12cm · 4.7초 미끄러짐). 막히면 전과 같음
-            if Dog.packSpotOn, mealFitT < 2, b.fill > 0.05 {
-                let u = xz - bc, ul = simd_length(u), rim = feedRim(b)
-                if ul > 0.02, abs(ul - rim) > (mealFitT > 0 ? 0.01 : 0.03), shuffle(dt, to: bc + u / ul * rim) == 0 { mealFitT += dt; return }
-                mealFitT = 9; stopMoving()
-            }
             if b.fill <= 0.05 {
                 // 빈 그릇: 사람이 붓고 있으면 앉아 기다리고, 아니면 냄새 맡고 밀어 보고 사람을 보며 낑낑
                 if s.props.contains(where: { ($0.id == (eat ? "foodbag" : "jug")) && $0.heldBy != nil }) {
@@ -4959,7 +4952,6 @@ final class Dog {
     /// 턱이든 입 높이만 올려, 가슴이 낮은 닥스는 입을 아무리 들어도 가슴이 그대로라 4cm 까지 헛올라갔음(120일 물 4.5cm 뜸). 이제 실제 벽(안쪽 비탈 ~ 바깥 면)으로 보고
     ///  · 가슴·몸통이 닿으면 몸을 물리고(돌려주는 값 −) · 턱·머리가 닿으면 입을 더 안쪽으로 뻗고(bowlDeep) · 앞발 때문에 더 못 다가가면 가슴을 낮추며 앞으로 뻗고
     /// (crouchMin) · 그래도 닿을 때만 입 높이를 올림(rimLift)
-    private var mealFitT: Float = 0
     private var rimLift: Float = 0, bowlDeep: Float = 0, crouchMin: Float = 0, crouchCap: Float = DogAnimator.crouchMax
     private func clearBowl(_ b: Prop, _ bc: SIMD2<Float>, _ room: Float, _ dt: Float) -> Float {
         let w = Dog.bowlWall(b)
