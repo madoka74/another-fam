@@ -100,6 +100,26 @@ final class MessTests: XCTestCase {
         XCTAssertEqual(p.poops, 5, "안 켠 동안 똥 하나를 더 누자 다섯 개가 세 개로 줄었음")
     }
 
+    /// 0.14.81 (439 기록: 쿤스 똥이 6~7m 떨어진 곳에 며칠씩): 벽 너머·살림 구역 밖에 남은 똥은 치울 수 있는 자리로, 제대로 있는 똥은 그대로
+    func testFarPoopComesBack() throws {
+        // 방 x 0...3, z 0...4 · 문 밖 복도 x 1...2, z 4...8 (걸어서 닿음) · 벽 너머 x > 3.1 은 닿지 않음
+        func reach(_ q: SIMD2<Float>) -> Bool { (q.x > 0 && q.x < 3 && q.y > 0 && q.y < 4) || (q.x > 1 && q.x < 2 && q.y >= 4 && q.y < 8) }
+        let bed = Mess.Area(c: SIMD2(2.5, 1), yaw: 0.4, h: SIMD2(0.28, 0.28)), bowl = Mess.Area(c: SIMD2(1.5, 3), yaw: 0, h: SIMD2(0.08, 0.08))
+        let pad = Mess.Area(c: SIMD2(0.4, 0.5), yaw: 0, h: SIMD2(0.23, 0.17))
+        func go(_ q: SIMD2<Float>) -> SIMD2<Float>? {
+            Mess.rescue(q, r: 0.035, items: [bed, bowl, pad], rest: [bed, bowl], avoid: [pad], reach: { reach($0) }, near: { reach($0) }, open: { _ in true })
+        }
+        XCTAssertNil(go(SIMD2(1.2, 1.5)), "방 안의 똥을 옮김")
+        XCTAssertNil(go(SIMD2(1.5, 4.8)), "살림 곁 문 앞의 똥을 옮김")
+        for far in [SIMD2<Float>(1.5, 7.5), SIMD2(5.7, 1), SIMD2(3.4, 1), SIMD2(-4, -4)] {
+            let q = try XCTUnwrap(go(far), "\(far) 의 똥을 그대로 둠")
+            XCTAssertTrue(reach(q), "\(far) → \(q): 닿지 않는 곳")
+            XCTAssertTrue(Mess.inHome(q, [bed, bowl, pad]))
+            XCTAssertTrue(Mess.clear(q, r: 0.035, [bed, bowl]), "쉬는 곳 위")
+            XCTAssertNil(go(q), "옮긴 자리를 또 옮김")
+        }
+    }
+
     /// 바닥 살림은 볼일 보는 곳만 빼고 모두 자국 금지 (새 살림도 저절로)
     func testNoPottyCoversAllFurniture() {
         for id in Catalog.placeable where !Catalog.pottyPlaces.contains(id) && Specs.of(Catalog.base(id)) != nil {

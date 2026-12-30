@@ -1325,17 +1325,61 @@ final class PlaySession {
     /// 자국을 놓을 자리 (0.14.65 — 모든 길이 여기를 지남): 쉬는 곳·먹는 곳 위면 가장 가까운 빈 바닥. keep = 이미 정해진 자리라 괜찮으면 그대로
     func messPlace(_ id: String, _ want: SIMD2<Float>, keep: Bool, except me: Prop? = nil) -> SIMD2<Float> {
         let nav = room.nav
-        return Mess.place(want, r: Mess.radius(id), rest: messAreas(),
-                          avoid: props.filter { $0.heldBy == nil && Catalog.pottyPlaces.contains($0.base) }.map { messArea($0) },
-                          others: props.filter { $0.kind == .mess && $0 !== me }.map { SIMD2<Float>($0.pos.x, $0.pos.z) }, keep: keep,
-                          walk: { q in nav.open || nav.walkable(q.x, q.y) },
-                          open: { q in
-            guard let fy = self.room.floorY else { return true }
-            for (dx, dz) in [(Float(0), Float(0)), (0.06, 0.06), (-0.06, 0.06), (0.06, -0.06), (-0.06, -0.06)] {
-                if let top = self.surfaceBelow(SIMD3<Float>(q.x + dx, fy, q.y + dz), from: fy + 1.5, roomOnly: true), top > fy + 0.04 { return false }
+        return Mess.place(want, r: Mess.radius(id), rest: messAreas(), avoid: pottyAreas(), others: messSpots(except: me), keep: keep,
+                          walk: { q in nav.open || nav.walkable(q.x, q.y) }, open: { q in self.openAbove(q) })
+    }
+    private func pottyAreas() -> [Mess.Area] { props.filter { $0.heldBy == nil && Catalog.pottyPlaces.contains($0.base) }.map { messArea($0) } }
+    private func messSpots(except me: Prop?) -> [SIMD2<Float>] { props.filter { $0.kind == .mess && $0 !== me }.map { SIMD2<Float>($0.pos.x, $0.pos.z) } }
+    /// 이 바닥 위 1.5m 안이 트였는지 (탁자·가구 밑이 아님)
+    private func openAbove(_ q: SIMD2<Float>) -> Bool {
+        guard let fy = room.floorY else { return true }
+        for (dx, dz) in [(Float(0), Float(0)), (0.06, 0.06), (-0.06, 0.06), (0.06, -0.06), (-0.06, -0.06)] {
+            if let top = surfaceBelow(SIMD3<Float>(q.x + dx, fy, q.y + dz), from: fy + 1.5, roomOnly: true), top > fy + 0.04 { return false }
+        }
+        return true
+    }
+    /// 살림이 있는 구역 안인지 (0.14.81 — 팸이 바닥에 실수할 자리를 고를 때. 화면마다 한 번만 잰 네모로)
+    func nearHome(_ q: SIMD2<Float>) -> Bool {
+        if messAreasAt != now { messAreasAt = now; messAreasNow = messAreas() }
+        return Mess.inHome(q, messAreasNow)
+    }
+
+    /// 0.14.81: 켤 때(와 멈췄다 돌아온 뒤) 남아 있던 똥을 방을 알아본 20초 뒤 한 번 봄 — 걸어서 닿지 않거나 살림 구역 밖이면 치울 수 있는 자리로.
+    /// 저장 자리는 집 고정점 하나에서 잰 것이라 켤 때마다 조금씩 어긋날 수 있었고, 벽 너머·복도 끝에 놓여도 다시 보는 곳이 없어 며칠씩 남았음
+    @ObservationIgnored private var messRescueAt: Double?
+    private func rescueMess() {
+        guard let t = messRescueAt, now > t, spawned, outPid == nil, !hiddenForWalk else { return }
+        let nav = room.nav
+        guard nav.ready, !nav.open, !nav.savedOnly else { messRescueAt = now + 20; return }
+        messRescueAt = nil
+        let poops = props.filter { p in p.id == "poop" && p.heldBy == nil && !scoops.contains(where: { $0.poop === p }) }
+        guard !poops.isEmpty else { return }
+        // 사람·팸이 있는 데서 걸어서 닿는 칸 (물건·사람 둘레는 빼고 방만)
+        let ex = nav.extra, bd = nav.body
+        nav.extra = []; nav.body = []
+        var region = Set<Int>()
+        for q in [SIMD2<Float>(userPos.x, userPos.z)] + dogs.filter({ $0.entity.isEnabled }).map({ SIMD2<Float>($0.pos.x, $0.pos.z) }) {
+            if let c = nav.nearest(q.x, q.y, r: 6), !region.contains(c) { region.formUnion(nav.flood(from: q)) }
+        }
+        let cells = poops.map { p in nav.nearest(p.pos.x, p.pos.z, r: 3).map { region.contains($0) } ?? false }
+        nav.extra = ex; nav.body = bd
+        guard region.count > 400 else { messRescueAt = now + 20; return }              // 바닥을 2.5㎡ 도 못 알아봄 → 더 기다림
+        let rest = messAreas(), pots = pottyAreas()
+        var moved = false
+        for (i, p) in poops.enumerated() {
+            let c = SIMD2<Float>(p.pos.x, p.pos.z)
+            let far = (rest + pots).map { $0.dist(c) }.min() ?? 0
+            guard let q = Mess.rescue(c, r: Mess.radius(p.id), items: rest + pots, rest: rest, avoid: pots, others: messSpots(except: p),
+                                      reach: { q in nav.index(q.x, q.y).map { region.contains($0) } ?? false }, near: { _ in cells[i] },
+                                      open: { q in self.openAbove(q) }) else {
+                if !cells[i] || far >= Mess.homeR { noteCare("똥 자리 · \(fam.pet(p.messBy)?.name ?? "?") 것이 치우기 어려운 곳(\(cells[i] ? "닿음" : "걸어서 못 감") · 살림에서 \(Int(far * 100))cm)인데 옮길 바닥을 못 찾음") }
+                continue
             }
-            return true
-        })
+            noteCare("똥 자리 · \(fam.pet(p.messBy)?.name ?? "?") 것이 치우기 어려운 곳(\(cells[i] ? "닿음" : "걸어서 못 감") · 살림에서 \(Int(far * 100))cm) → 살림 곁으로 \(Int((simd_distance(c, q) * 100).rounded()))cm 옮김")
+            p.entity.setPosition(SIMD3<Float>(q.x, restY(p, q.x, q.y), q.y), relativeTo: nil)
+            moved = true
+        }
+        if moved { messSig = []; saveLayout() }
     }
 
     /// 0.14.78: 똥의 수를 공간에 보이는 똥과 맞춤 — 2초 넘게 다르면 보이는 쪽으로 고치고 기록에 남김 (규칙은 FamCore Mess.settle)
@@ -1523,10 +1567,20 @@ final class PlaySession {
             let l = inv * SIMD4<Float>(d.pos.x, d.pos.y, d.pos.z, 1)
             lay["_dog:" + petKey(d.pid)] = [l.x, 0, l.z, d.yaw - hy]
         }
+        // 똥의 기준은 물건이 지금 놓인 자리 (고정점 어림이 함께하는 동안 조금 바뀌어도 물건은 그대로 있으므로)
+        var poopRefs: [String: ItemPlace.Pose] = [:]
+        for k in foundFixed().keys { if let q = prop(k) { poopRefs[k] = placePose(q) } }
         for (i, p) in props.filter({ $0.id == "poop" }).prefix(6).enumerated() {
             let w = p.pos
             let l = inv * SIMD4<Float>(w.x, w.y, w.z, 1)
             lay["_poop\(i)"] = [l.x, l.y, l.z, 0]
+            // 0.14.81: 가장 가까운 (제 고정점을 찾은) 바닥 물건 기준 자리도 — 집 고정점 하나로 잰 자리는 켤 때마다 어긋나고, 어긋난 자리가 다시
+            // 저장돼 점점 멀어질 수 있음 (바닥 물건은 0.14.30 에 고쳤는데 똥은 빠져 있었음)
+            let me = ItemPlace.Pose(w.x, w.z, 0)
+            if let r = ItemPlace.nearestRef("_poop\(i)", at: me, refs: poopRefs), let rp = poopRefs[r] {
+                let k = ItemPlace.relative(me, to: rp)
+                lay["_rel:_poop\(i)|" + r] = [k.x, 0, k.z, 0]
+            }
         }
         for (k, v) in rel { lay[k] = v }
         // 0.14.30: 예비 자리에 놓인 채 아무도 안 옮긴 바닥 물건은 예전 저장 값 그대로 — 틀린 예비 자리가 저장으로 굳어 '나갔다 들어오면
@@ -1665,7 +1719,13 @@ final class PlaySession {
         guard let fy = room.floorY else { return }
         // 치우지 않은 똥: 저장된 자리 그대로. 자리가 없는 것(앱을 끈 동안 생긴 것)은 잠자리 곁의 위가 트인 빈 바닥에 한 번 정해 저장
         // (0.7.0 까지: 켤 때마다 '내 앞 1.4m' 둘레 아무 곳에 새로 놓아 매번 자리가 바뀌고 가구 밑에도 생겼음)
+        let found = foundFixed()
+        messRescueAt = now + 20
         for i in 0..<min(6, home.poops) {
+            // 0.14.81: 곁 물건 기준 자리가 먼저
+            if let rel = savedRel("_poop\(i)"), let got = ItemPlace.resolve(anchor: nil, rel: rel, found: found, home: nil) {
+                addMessProp("poop", at: SIMD3<Float>(got.0.x, fy, got.0.z), why: "저장된 자리로 되살림"); continue
+            }
             if let l = home.layout["_poop\(i)"], let w = toWorld(l) { addMessProp("poop", at: SIMD3<Float>(w.0.x, fy, w.0.z), why: "저장된 자리로 되살림"); continue }
             let c = propBase("bed")?.pos ?? propBase("blanket")?.pos ?? base
             let a = Float(i) * 2.1 + 0.7
@@ -1676,7 +1736,12 @@ final class PlaySession {
         let poopProps = props.filter { $0.id == "poop" }
         for (i, q) in poopProps.enumerated() where i < home.poopBy.count { q.messBy = home.poopBy[i] }
         // 0.14.78: 들어왔을 때 치울 것이 있는지·어디인지 기록 ('치울 것' 알림과 견줄 수 있게)
-        let where_ = poopProps.map { q in String(format: "%@ 내게서 %.1fm", fam.pet(q.messBy)?.name ?? "?", simd_distance(SIMD2<Float>(q.pos.x, q.pos.z), SIMD2<Float>(userPos.x, userPos.z))) }
+        let things = messAreas() + pottyAreas()
+        let where_ = poopProps.map { q -> String in
+            let c = SIMD2<Float>(q.pos.x, q.pos.z)
+            let off: Float = things.map { $0.dist(c) }.min() ?? 0
+            return String(format: "%@ 내게서 %.1fm·살림에서 %.1fm", fam.pet(q.messBy)?.name ?? "?", simd_distance(c, SIMD2<Float>(userPos.x, userPos.z)), off)
+        }
         AnomalyLog.shared.pending(["들어왔을 때 바닥 똥 \(poopProps.count)개" + (where_.isEmpty ? "" : " (" + where_.joined(separator: ", ") + ")")], section: AnomalyLog.care)
     }
 
@@ -2611,6 +2676,7 @@ final class PlaySession {
             }
         }
         keepMessOff()
+        rescueMess()
         settlePoops()
         if now > publishAt { publish() }
         if now > saveAt { saveAt = now + 15; saveLayout(); Store.save(family: fam) }
@@ -2754,6 +2820,7 @@ final class PlaySession {
                 if i < home.poopBy.count, let m = props.last(where: { $0.id == "poop" }) { m.messBy = home.poopBy[i] }
             }
             saveLayout()
+            messRescueAt = now + 20
         }
         Store.save(family: fam)
         SitterBox.clear(fam)

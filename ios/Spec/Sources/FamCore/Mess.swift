@@ -33,6 +33,23 @@ enum Mess {
     /// 자국의 바닥 반지름 (웅덩이 7.5cm · 똥 3cm)
     static func radius(_ id: String) -> Float { id == "pee" ? 0.085 : 0.035 }
 
+    /// 살림이 있는 구역 (0.14.81): 바닥 살림 어느 것에서든 이 거리 안. 그 밖(복도 끝·다른 방)의 똥은 치울 사람 눈에 띄지 않음
+    static let homeR: Float = 2
+    static func inHome(_ q: SIMD2<Float>, _ items: [Area]) -> Bool { items.isEmpty || items.contains { $0.dist(q) < homeR } }
+
+    /// 0.14.81 (형선님 439 기록: 쿤스 똥 하나가 12/28 부터 내게서 6~7m 에 계속 남음): 남아 있던 똥이 치울 수 있는 자리인지 보고, 아니면 옮길 자리.
+    /// 치울 수 있는 자리 = 지금 방에서 걸어서 닿고(reach) 살림이 있는 구역 안. 맞으면 nil (그 자리에 둠).
+    /// 옮길 땐 그 똥에서 가장 가까운 살림 곁의 닿는 바닥. 마땅한 바닥이 없으면 nil (다음에 다시 봄)
+    static func rescue(_ q: SIMD2<Float>, r: Float, items: [Area], rest: [Area], avoid: [Area] = [], others: [SIMD2<Float>] = [],
+                       reach: (SIMD2<Float>) -> Bool, near: (SIMD2<Float>) -> Bool, open: (SIMD2<Float>) -> Bool) -> SIMD2<Float>? {
+        if near(q) && inHome(q, items) { return nil }
+        for a in items.sorted(by: { $0.dist(q) < $1.dist(q) }).prefix(8) {
+            let w = place(a.c, r: r, rest: rest, avoid: avoid, others: others, keep: false, walk: reach, open: open)
+            if reach(w) && open(w) && clear(w, r: r, rest) && inHome(w, items) { return w }
+        }
+        return nil
+    }
+
     /// 이 자리(반지름 r)가 자국 금지 네모 어디에도 닿지 않나
     static func clear(_ q: SIMD2<Float>, r: Float, _ rest: [Area]) -> Bool {
         for a in rest where a.dist(q) < r { return false }

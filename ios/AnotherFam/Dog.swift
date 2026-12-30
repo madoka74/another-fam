@@ -771,6 +771,7 @@ final class Dog {
             travBestAt = s.now; travWalked = 0
             stopMoving()
             r = -1
+            if travWhy == "걷는중" { travWhy = "3.5초 못 다가감" }
         }
         if r == -1 {
             blockedLog.append(s.now)
@@ -858,7 +859,7 @@ final class Dog {
         if simd_distance(goalRef, t) > 0.2 { goalRef = t; bestD = d; bestAt = s.now }
         if d < bestD - 0.08 { bestD = d; bestAt = s.now }
         if retracing { bestAt = s.now; bestD = d }             // 온 길을 되짚는 동안은 목표와 멀어져도 포기하지 않음
-        if s.now - bestAt > 4 { bestAt = s.now; bestD = d; stopMoving(); stuckN = 0; return -1 }
+        if s.now - bestAt > 4 { bestAt = s.now; bestD = d; stopMoving(); stuckN = 0; travWhy = "4초 못 다가감"; return -1 }
         if !retracing && (path.isEmpty || simd_distance(pathGoal, t) > 0.2 || s.now > repathAt) {
             // 다른 팸 몸은 길찾기에서 비켜 감 (지금 붙어 있는 팸은 빼고 — 시작 자리가 막혀 길을 못 찾지 않게)
             if pathPad != nil { nav.extra = mine(exSaved) }          // 다시 찾을 땐 보통 여유부터
@@ -929,7 +930,12 @@ final class Dog {
             // 0.14.48 (형선님 12/25 4번 '제 물그릇에서 마셔도 분수 물이 줄어듦'): 막힌 칸에서 빠져나오기만 한 길은 도착이 아님 — 목표로 가는 길을 다시 찾음.
             // 전엔 목표까지 1.4m 안이면 '도착'으로 쳐, 물건·다른 팸 사이에 낀 타샤가 5cm 나온 자리에서 1.2m 떨어진 분수 물을 마셨음
             if path.isEmpty && pathOut { pathOut = false; stopMoving(); stuckN += 1; return stuckN > 4 ? -1 : 0 }
-            if path.isEmpty { stopMoving(); return Feed.arrived(simd_distance(xz, t), reach: reach, short: pathShort) ? 1 : -1 }
+            if path.isEmpty {
+                stopMoving()
+                if Feed.arrived(simd_distance(xz, t), reach: reach, short: pathShort) { return 1 }
+                travWhy = "목표 앞에서 길이 끝남"
+                return -1
+            }
             return 0
         }
         // 0.13.66 앞 길 보며 가기: 다음 길 점이 도는 반경 안으로 들어오면 그 너머 점 쪽으로 미리 휘어 듦 (사이가 막히지 않았을 때만).
@@ -1315,6 +1321,12 @@ final class Dog {
         if s.walkWorld?.hidesReal == true { return fy }
         // 담요·방석·패드 위에서는 그 높이만큼 올라섬 (0.1.x 는 바닥 높이만 봐서 묻혔음)
         // 0.13.58: 바닥은 그 자리 바닥 면 높이로 (방·자리마다 1~3cm 다른 것을 맞춤)
+        return groundTop(x, z)
+    }
+    /// 그 자리 바닥(과 그 위 매트·방석)의 높이 — 지금 높은 곳에 있어도 바닥 쪽을 봄 (0.14.81 뛰어내릴 자리)
+    private func groundTop(_ x: Float, _ z: Float) -> Float {
+        let fy = s.room.floorY ?? pos.y
+        if s.walkWorld?.hidesReal == true { return fy }
         let fyl = s.room.floorAt(x, z) ?? fy
         var y = fyl
         let w = SIMD3<Float>(x, fy, z)
@@ -1564,7 +1576,7 @@ final class Dog {
     /// 덮치기·구르기를 해 앞발·몸이 물건 속으로 들어갔음. 물건에 닿으려고 하는 동작(앞발 치기·긁기·물기·파기·뛰기)은 뺌
     private static let contactClips: Set<String> = ["bat", "swat_up", "scratch_pad", "paw_at", "dig", "knead", "nose_push", "box_reach", "box_far",
                                                     "pick_up", "drop_toy", "tug", "chew", "lick_paw", "wake", "eat", "eat_lift", "drink",
-                                                    "jump_up", "jump_down", "step_up", "step_down", "hop"]
+                                                    "jump_up", "jump_down", "step_up", "step_down"]
     static var clipStep = true          // 0.14.76 (시험에서만 끔). 묻힘이 나온 자리 그대로 견줘 켬: 발 묻힘 12→0 (여섯 종 앞·뒤, 판 52329480118)
     func roomForClip(_ n: String) -> Bool {
         // 0.14.27 (형선님 3번 '젖병을 빨 때 소리도 움직임도 없을 때가 훨씬 많음'): 갓난 팸 동작(nb_ — 젖병 빨기·꼬물거림·젖 찾기)은 늘 제자리에서
@@ -1597,6 +1609,9 @@ final class Dog {
                     var to: [SIMD2<Float>] = []
                     if abs(reach) > 0.015 { to += [a + f * (reach * 0.5), a + f * reach] }
                     if e.z > 0.015 { to.append(a + sd * (x < 0 ? -e.z : e.z)) }
+                    // 0.14.81: 뜨는 동작(깡충·덮치기)은 그동안 발을 면에 맞추지 않아, 발이 1~2cm 벌어지기만 해도 바로 곁 매트 속으로 들어감
+                    // (439 기록 깨몽: 뒷발이 쿠션 매트 가장자리에서 1cm, 깡충마다 6cm 묻힘) → 네 발 둘레 2.5cm 도 봄
+                    if n == "hop" || n == "pounce" { to += [a + f * 0.025, a - f * 0.025, a + sd * 0.025, a - sd * 0.025] }
                     for b in to where supportY(b.x, b.y) > y0 + 0.015 {
                         dbg("동작 \(n): 뻗는 발 자리에 높은 것이 있어 하지 않음")
                         return false
@@ -4681,7 +4696,7 @@ final class Dog {
             // 배고프거나 목마르거나 급하면 깨어 그릇·패드로 (그릇에 있을 때) — 밤에도
             // 0.13.99: 문턱도 팸마다 조금씩 (함께 먹은 팸들이 같은 빠르기로 배고파져 밤에 동시에 깼음)
             let hungry = !baby && ((p.food < 0.24 + 0.12 * Float(nature) && (s.own("bowl_food", pid)?.fill ?? 0) > 0.05) || (p.water < 0.2 + 0.1 * Float(nature) && age >= 21 && (s.own("bowl_water", pid)?.fill ?? 0) > 0.05))
-            let urgent = !baby && p.potty < 0.15
+            let urgent = !baby && p.potty < 0.15 && s.now > pottyHoldUntil
             // 0.13.64: 깨는 때는 팸마다 다르게 — 앱을 켜면 모두 같은 때 자기 시작해, 기운이 찬 팸들이 20초에 한꺼번에 깨어 동시에 달려왔다
             // 동시에 돌아가 잤음. 성격(nature)·나이·종(고양이는 더 오래)·잠마다 흔들림으로 20초~2분 남짓
             if sleepMinFor == 0 { sleepMinFor = (15 + 45 * nature + Double.random(in: 0...40, using: &Rng.g)) * tempo * (cat ? 1.4 : 1) }
@@ -4968,7 +4983,8 @@ final class Dog {
     private var pottyPlan = ""
     private func accidentSpot() -> SIMD2<Float> {
         let m = 0.10 * g + 0.12
-        let ok = { (q: SIMD2<Float>) -> Bool in self.s.pottyOK(q, margin: m) }
+        // 0.14.81: 살림이 있는 구역 안에서 (장난감을 따라 복도 끝에 가 있던 팸이 거기 누면 사람이 못 보고 남음)
+        let ok = { (q: SIMD2<Float>) -> Bool in self.s.pottyOK(q, margin: m) && self.s.nearHome(q) }
         for k in 0..<8 {
             let r = s.room.nav.randomSpot(near: xz, rMin: 0.4, rMax: k < 4 ? 1.6 : 3.0) ?? xz
             if let q = s.clearSpot(near: r, half: 0.08, within: 0.8, also: ok) { return q }
@@ -5023,16 +5039,43 @@ final class Dog {
         let low = Fit.tightPads(petBody).last ?? Fit.navPad
         return String(format: " · 닿는 칸 14cm %d · %.1fcm %d · 팸 빼고 %d · 물건도 빼고 %d", cells(Fit.navPad, true), low * 100, cells(low, true), cells(low, false), cells(nil, false))
     }
+    /// 0.14.81 (형선님 439 기록: 쿤스 네 번 못 가고 바닥): 가려야 하는 팸(훈련 90% 넘음·400일 넘은 강아지·석 달 넘은 고양이)은 못 간 번 수로 포기하지 않고
+    /// 더 못 참을 때(게이지 4%, 다 큰 팸 약 한 시간)까지 길이 트이기를 기다림. 실제 강아지·고양이도 길이 막혔다고 2분 만에 바닥에 누지 않음.
+    /// 그날은 패드가 벽과 가구 사이 폭 50cm 막다른 자리에 있고 사람이 그 입구에 앉아 있어 길이 없었음 (방 칸 기록으로 계산해 확인)
     private func pottyHold(_ why: String) -> Bool {
+        let person = personInWay()
         pottyMiss += 1
-        guard pottyMiss < 4, pet.potty > 0.04 else { return false }
-        pottyHoldUntil = s.now + 25
-        s.noteCare("\(pet.name) · \(cat ? "화장실" : "패드")까지 못 감(\(why)) → 참았다 다시 (\(pottyMiss)번째)\(why.contains("길없음") ? noWayNote() : "")")
+        let trained = cat ? age > 90 : (pet.train >= 0.9 || age > 400)
+        guard trained || pottyMiss < 4, pet.potty > 0.04 else { return false }
+        pottyHoldUntil = s.now + (pottyMiss < 4 ? 25 : 60)
+        if pottyMiss <= 4 || pottyMiss % 10 == 0 {
+            s.noteCare("\(pet.name) · \(cat ? "화장실" : "패드")까지 못 감(\(why)\(person ? " · 사람이 길목에 있음" : "")) → 참았다 다시 (\(pottyMiss)번째)\(why.contains("길없음") ? noWayNote() : "")")
+        }
         target = nil
         stopMoving()
         begin(.idle, for: 3)
         return true
     }
+    /// 볼일 볼 자리까지 길이 내 몸 때문에 막혔는지: 내 몸을 빼면 그 자리까지 길이 이어지는데 넣으면 안 이어짐
+    private func personInWay() -> Bool {
+        if travWhy == "사람에 막힘" { return true }
+        let nav = s.room.nav
+        guard nav.ready, !nav.open, !nav.body.isEmpty else { return false }
+        func gap() -> Float { nav.path(from: xz, to: spot)?.last.map { simd_distance($0, spot) } ?? 9 }
+        let with = gap(), bd = nav.body
+        nav.body = []
+        defer { nav.body = bd }
+        return with > 0.2 && gap() < 0.15
+    }
+    /// 엉덩이가 패드 위인지 — 흔적이 놓이는 자리가 패드 네모(가장자리 2cm 안쪽) 안이거나, 예전처럼 몸 가운데가 패드 가운데 24cm 안 (0.14.81:
+    /// 전엔 몸 가운데만 봐, 패드 끝에 앉아 엉덩이는 패드 위인 도카가 '30cm 벗어남'으로 바닥에 본 것이 됐음)
+    private func onPad(_ pad: Prop) -> Bool {
+        if simd_distance(SIMD2<Float>(pad.pos.x, pad.pos.z), xz) < 0.24 { return true }
+        let l = pad.entity.convert(position: SIMD3<Float>(pottyRear.x, pad.pos.y, pottyRear.y), from: nil)
+        return abs(l.x) < 0.21 && abs(l.z) < 0.15
+    }
+    /// 급해서 하던 쉼을 그만둘 때 (참는 동안엔 그대로 쉼 — 0.14.81)
+    private var needGo: Bool { pet.potty < 0.25 && s.now > pottyHoldUntil }
     private func pottyStep(_ dt: Float) {
         if cat { pottyCatStep(dt); return }
         let now = s.now
@@ -5055,6 +5098,12 @@ final class Dog {
                 let c = SIMD2<Float>(pad.pos.x, pad.pos.z)
                 var out = xz - c
                 out = simd_length(out) > 0.01 ? simd_normalize(out) : SIMD2<Float>(0, 1)
+                // 0.14.81: 그쪽에 서면 내 몸(앉은 다리)에 걸리면 돌려 가며 안 걸리는 쪽으로 — 패드 한쪽을 다리가 덮고 있어도 다른 쪽으로 앉음
+                let off: Float = 0.10 * g
+                for a: Float in [0, 0.5, -0.5, 1, -1, 1.6, -1.6, 2.4, -2.4, .pi] {
+                    let o = SIMD2<Float>(out.x * cos(a) - out.y * sin(a), out.x * sin(a) + out.y * cos(a))
+                    if s.userDepth(c + o * off, 0.06 * g) < 0, s.userDepth(c + o * (off + 0.16 * g), 0.05 * g) < 0, s.userDepth(c, 0.05 * g) < 0 { out = o; break }
+                }
                 padOut = out
                 spot = c + out * (0.10 * g); target = pad
             } else {
@@ -5071,7 +5120,8 @@ final class Dog {
             if r == 1, let pad = target, simd_distance(SIMD2<Float>(pad.pos.x, pad.pos.z), xz) >= 0.24 { r = -1; travWhy = "못 미침" }
             if target != nil && r != 1 {
                 if pottyHold(travWhy) { return }
-                pottyPlan += " · 패드까지 못 감(\(travWhy))"
+                pottyPlan += " · 패드까지 못 감(\(travWhy)\(personInWay() ? " · 사람이 길목에 있음" : ""))"
+                target = nil                // 0.14.81: 패드에 못 갔으면 바닥 볼일 — 전엔 패드를 쥔 채라 기록이 '패드에 앉았다가 309cm 벗어남'으로 틀리게 남았음
             }
             // 다다른 곳이 쉬는 곳·먹는 곳 위·곁이면(길이 막혀 못 미침 등) 다른 빈 바닥으로 다시 (세 번까지)
             if !(target != nil && r == 1), !s.pottyOK(pottyRear, margin: 0.04) { _ = pottyRepick(); return }
@@ -5087,6 +5137,8 @@ final class Dog {
             if now < until { return }
             // 0.14.1: 냄새 맡는 동안 밀려 쉬는 곳 위로 올라갔으면 다시 고름
             if target == nil, !s.pottyOK(pottyRear, margin: 0.02) { anim.stop(); _ = pottyRepick(); return }
+            // 0.14.81: 냄새 맡고 돌아서는 사이 밀려 엉덩이가 패드 밖이면 다시 올라감 (세 번까지)
+            if let pad = target, !onPad(pad), pottyRetry < 3 { pottyRetry += 1; anim.stop(); phase = 1; return }
             let poop = needPoop
             let clip = poop ? "poop" : ((pet.male && age > 240) ? "pee_leg" : "pee_squat")
             anim.hold(clip)
@@ -5101,7 +5153,7 @@ final class Dog {
             var p = pet
             let poop = needPoop
             let back: SIMD3<Float> = pos - fwd * (0.10 * g)
-            if let pad = target, pad.entity.isEnabled, !s.hiddenForWalk, simd_distance(SIMD2<Float>(pad.pos.x, pad.pos.z), xz) < 0.24 {
+            if let pad = target, pad.entity.isEnabled, !s.hiddenForWalk, onPad(pad) {
                 p.train = min(1, p.train + 0.06)
                 dbg(poop ? "패드에 똥" : "패드에 쉬 (남은 \(max(0, s.home.padUses - 1))번)")
                 if poop { s.addMess("poop", at: back, by: pid) }
@@ -5115,7 +5167,7 @@ final class Dog {
                 s.addMess(poop ? "poop" : "pee", at: back, by: pid)
                 p.clean = max(0, p.clean - 0.03)
             }
-            let onPad = target != nil && simd_distance(SIMD2<Float>(target!.pos.x, target!.pos.z), xz) < 0.24
+            let onPad = target.map { self.onPad($0) } ?? false
             if !onPad, let t = target { pottyPlan += String(format: " · 패드에 앉았다가 %.0fcm 벗어남", simd_distance(SIMD2<Float>(t.pos.x, t.pos.z), xz) * 100) }      // 0.14.66 까닭이 비던 것 (12/26 깨몽)
             s.noteCare("\(pet.name) · \(poop ? "똥" : "쉬") · \(onPad ? "패드" : "바닥") · \(pottyPlan)")
             pottyMiss = 0
@@ -5435,7 +5487,7 @@ final class Dog {
     /// 짧게 뛰어넘기 (0.12.8) — 모래 화장실 테두리 넘기
     private var hopMove: (from: SIMD3<Float>, to: SIMD3<Float>, t: Float, start: Float, dur: Float, arc: Float)?
     private func hopTo(_ to: SIMD3<Float>, arc: Float) {
-        anim.play("hop", then: standName)
+        defer { anim.play("hop", then: standName) }      // 뛰어넘기를 먼저 정해, 자리 검사(roomForClip)가 넘어갈 턱 때문에 막지 않게 (0.14.81)
         hopMove = (pos, to, 0, 0.14, 0.28, arc)        // 동작이 땅을 박차는 0.14초부터 0.42초 사이 (tools 로 잰 발 높이)
     }
     private var lunge: (dir: SIMD2<Float>, left: Float, rate: Float)?
@@ -7107,7 +7159,7 @@ final class Dog {
                 if perchCrowdT > 0.5 { perchCrowdT = 0; until = min(until, s.now); dbg("자리: 다른 팸과 겹침 → 내려감"); s.simLog?.append("\(pet.name) 자리 겹침 → 내려감") }
             }
             if pc.stair > 0 && s.now > until { stairStepOff(pc); return }
-            if s.now > until || pet.potty < 0.25 || (pet.food < 0.3 && s.own("bowl_food", pid)?.fill ?? 0 > 0.05) {
+            if s.now > until || needGo || (pet.food < 0.3 && s.own("bowl_food", pid)?.fill ?? 0 > 0.05) {
                 // 0.13.60: 내려가기 전, 지금 선 면 기준으로 곁에 더 높은 면(한 번에 뛰는 높이 안)이 있으면 마음 내키는 만큼 이어 뛰어오름 —
                 // 탐험·현실, 선반·가구 모두. 내려올 땐 곁에 낮은 면이 있으면 계단처럼 한 칸씩 (뛰어내리기엔 높으면 꼭 그쪽으로)
                 if s.now > until, !pc.lap, !pc.body, act == .perch {
@@ -7232,8 +7284,21 @@ final class Dog {
             // 내려다보고 뛰어내릴 쪽으로
             // 0.13.63: 다 돌 때까지 (전엔 4.5초가 지나면 보던 쪽 그대로 — 옆·뒤로 뛰어내렸음)
             if !turnTo(SIMD3<Float>(perchSpot.x, pos.y, perchSpot.y), dt, tol: 0.25, giveUp: actT > 10) { return }
+            // 0.14.81 (439 기록 타샤: 꾹꾹이하던 스타 위로 뛰어내려 10cm 겹침): 자리를 고른 뒤 걷고 도는 2~3초 사이 다른 팸이 그 자리로 왔으면 다시 고름.
+            // 세 번 골라도 차 있으면 위에서 잠깐 더 쉬었다 내려옴 (뛰어오를 때는 0.14.12 부터 이렇게 봄)
+            if others.contains(where: { $0.entity.isEnabled && $0.act != .held && abs($0.pos.y - toP.y) < 0.25 && simd_distance($0.xz, perchSpot) < 0.16 * $0.size + 0.14 * g }) {
+                onPerch = pc
+                if downWait < 3 { downWait += 1; jumpDown(toward: perchSpot); return }
+                downWait = 0
+                phase = 4; actT = 0; until = s.now + Double.random(in: 3...6, using: &Rng.g)
+                return
+            }
+            downWait = 0
             fromP = pos
-            toP = SIMD3<Float>(perchSpot.x, toP.y, perchSpot.y)
+            // 0.14.81: 내려앉는 높이는 발이 닿을 바닥(매트 위면 매트 윗면) — 전엔 늘 맨바닥 높이라 매트 위로 내리면 발이 묻혔다 올라왔음
+            let lh = landHeights(perchSpot, from: xz)
+            let low = min(toP.y, min(lh.x, lh.y)), topY = (lh.x + lh.y) / 2
+            toP = SIMD3<Float>(perchSpot.x, topY - low < 0.06 ? max(toP.y, topY) : toP.y, perchSpot.y)
             onPerch = nil
             anim.play("jump_down", then: "stand")
             phase = 6; actT = 0
@@ -7715,7 +7780,7 @@ final class Dog {
             let exSaved = nav.extra
             nav.extra = []
             let rect = Fit.Rect(c: SIMD2<Float>(pc.center.x, pc.center.z), ax: simd_normalize(SIMD2<Float>(pc.ax.x, pc.ax.z)), az: simd_normalize(SIMD2<Float>(pc.az.x, pc.az.z)), half: pc.half, y: pc.center.y)
-            let plan = Fit.planDown(petBody, items: propItems(), from: rect, floorY: fy, toward: q) { c in
+            let downOK = { (c: SIMD2<Float>) -> Bool in
                 guard (!nav.ready || nav.open || nav.walkable(c.x, c.y)) && !wall(c) && !self.others.contains(where: { simd_distance($0.xz, c) < 0.16 * $0.size + 0.14 * self.g }) else { return false }
                 // 0.14.11: 이어진 바닥인지는 방에 놓은 물건(캣타워 발판·다리 둘레)도 넣고 봄 — 전엔 물건을 뺀 칸으로 봐, 캣타워와 살림·벽 사이
                 // 막힌 구석도 '이어짐'이라 그리로 뛰어내려 못 나왔음 (0.14.10 기기, 타샤)
@@ -7724,6 +7789,14 @@ final class Dog {
                 defer { nav.extra = cur }
                 return linked(c)
             }
+            // 0.14.81 (439 기록 은비·스타: 캣타워에서 내려앉으며 뒷발이 노즈워크 매트 가장자리 속 3cm): 앞발·뒷발 자리 높이가 같은(1.5cm 안) 바닥을 먼저,
+            // 없으면 전처럼
+            let level = { (c: SIMD2<Float>) -> Bool in
+                let h = self.landHeights(c, from: rect.c)
+                return abs(h.x - h.y) < 0.015
+            }
+            let plan = Fit.planDown(petBody, items: propItems(), from: rect, floorY: fy, toward: q, ok: { level($0) && downOK($0) })
+                ?? Fit.planDown(petBody, items: propItems(), from: rect, floorY: fy, toward: q, ok: downOK)
             nav.extra = exSaved
             if let pl = plan {
                 edgeP = SIMD3<Float>(pl.takeoff.x, pos.y, pl.takeoff.z)
@@ -7751,6 +7824,14 @@ final class Dog {
             stairPend = st.hi
         }
     }
+    /// 뛰어내려 앉을 때 앞발·뒷발이 닿을 바닥 높이 (from 에서 c 쪽을 보고 내려앉음)
+    private func landHeights(_ c: SIMD2<Float>, from a: SIMD2<Float>) -> SIMD2<Float> {
+        let v = c - a, l = simd_length(v)
+        let d = l > 0.01 ? v / l : SIMD2<Float>(fwd.x, fwd.z)
+        let p = c + d * (max(0.04, anim.D.pawZ.x) * g), b = c - d * (max(0.04, -anim.D.pawZ.y) * g)
+        return SIMD2<Float>(groundTop(p.x, p.y), groundTop(b.x, b.y))
+    }
+    private var downWait = 0                 // 내려앉을 자리에 다른 팸이 있어 다시 고른 번 수
     private var edgeP = SIMD3<Float>(0, 0, 0)
     /// 마지막으로 바닥에서 뛰어오른 자리 (0.13.81)
     private var floorRef: SIMD2<Float>?
@@ -9652,7 +9733,7 @@ extension Dog {
             pet.energy = min(1, pet.energy + (pet.ill.isEmpty ? 0.0008 : 0.0015) * dt)     // 아늑한 곳에서 쉬면 기운이 조금씩
             if Float.random(in: 0...1, using: &Rng.g) < dt * 0.08 { anim.overlay(Bool.random(using: &Rng.g) ? "look_l" : (cat ? "blink_slow" : "sleepy")) }
             // 부르거나(손뼉·이름은 come 으로 바뀜) 쉴 만큼 쉬었으면 나옴
-            if s.now > until || pet.potty < 0.25 || pet.food < 0.25 || pet.water < 0.25 {
+            if s.now > until || needGo || pet.food < 0.25 || pet.water < 0.25 {
                 anim.setPosture(standName)
                 phase = 5; actT = 0
             }
