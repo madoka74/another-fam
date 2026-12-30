@@ -30,7 +30,7 @@ final class Dog {
     /// 시험에서만 끔 (고치기 전과 견주기) · 좁은 틈 길을 고른 번 수와 그 길을 걷는 동안 물건에 걸친 가장 깊은 값
     static var tightOn = true
     /// 0.14.83 시험에서만 끔 (고치기 전과 견주기): 설 자리·나가는 길에 다른 팸이 있는지 보기, 그릇 앞 남은 몇 cm 걸어 맞추기
-    static var packSpotOn = true
+    static var packSpotOn = false     // 견줌 시험(testPackSpots)이 통과할 때까지 끔
     /// 시험용: '길없음'이 나온 번 수
     private(set) var noWayN = 0
     private(set) var tightN = 0, tightPen: Float = 0

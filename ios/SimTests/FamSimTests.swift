@@ -926,7 +926,8 @@ final class FamSimTests: XCTestCase {
     func testPackSpots() async throws {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("scenes/box-20261230.txt")
         guard let rc = ReplayCase.parse(try String(contentsOf: url, encoding: .utf8)).first else { XCTFail("장면이 없음"); return }
-        defer { Dog.packSpotOn = true; Rng.unseed() }
+        let was = Dog.packSpotOn
+        defer { Dog.packSpotOn = was; Rng.unseed() }
         let dt: Float = 1.0 / 60
         let seeds = Int(ProcessInfo.processInfo.environment["SIM_SEEDS"] ?? "") ?? 4
         func odd(_ s: PlaySession) -> String { AnomalyWatch.Kind.allCases.compactMap { (k: AnomalyWatch.Kind) -> String? in (s.watch.counts[k] ?? 0) > 0 ? "\(k.key)=\(s.watch.counts[k] ?? 0)" : nil }.joined(separator: " ") }
