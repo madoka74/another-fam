@@ -137,7 +137,7 @@ enum CloudSync {
             info.title = VisitText.title
             info.alertBody = inside ? VisitText.come : VisitText.out
             info.shouldSendMutableContent = true
-            info.shouldSendContentAvailable = true             // 0.14.81: 폰 앱도 함께 깨워, 확장이 못 지운 줄을 앱이 지우게
+            info.shouldSendContentAvailable = true             // 0.14.82: 폰 앱도 함께 깨워, 확장이 못 지운 줄을 앱이 지우게
             sub.notificationInfo = info
             return sub
         }
