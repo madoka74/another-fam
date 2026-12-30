@@ -934,7 +934,10 @@ final class FamSimTests: XCTestCase {
         // 겹침: 가장 깊은 값(cm)과 2cm 넘게 겹친 시간(초)
         var deep: [String: [Bool: [Float]]] = [:], long: [String: [Bool: Float]] = [:]
         // 터널: 기록처럼 잠깐(4초) 서 있다 갈 때 / 길막(90초) 은 끝까지 안 비킬 때 — 더 나빠지지만 않으면 됨
-        for what in ["바구니", "터널", "길막"] {
+        // SIM_REPLAY=tunnel 이면 터널만 (다른 이상이 늘지 않는지 씨앗을 많이 볼 때)
+        let onlyTunnel = ProcessInfo.processInfo.environment["SIM_REPLAY"] == "tunnel"
+        var slides: [Bool: Int] = [:]
+        for what in onlyTunnel ? ["터널"] : ["바구니", "터널", "길막"] {
             for on in [false, true] {
                 Dog.packSpotOn = on
                 for k in 1...max(1, what == "길막" ? 2 : seeds) {
@@ -972,6 +975,8 @@ final class FamSimTests: XCTestCase {
                     deep[what, default: [:]][on, default: []].append(worst * 100)
                     long[what, default: [:]][on, default: 0] += sec
                     let cnt = odd(s)
+                    slides[on, default: 0] += s.watch.counts[.slide] ?? 0
+                    for l in (s.simLog ?? []) where l.contains("미끄러짐") { print("SIMSPOT   \(on ? "뒤" : "전") \(what) \(k) | " + l) }
                     print("SIMSPOT \(on ? "뒤" : "전") \(what) 씨앗 \(k): 가장 깊은 겹침 \(String(format: "%.1f", worst * 100))cm · 2cm 넘게 \(String(format: "%.1f", sec))초 · 단계 \(stages.prefix(14)) · 끝 \(mover.act) (\(String(format: "%.2f, %.2f", mover.pos.x, mover.pos.z))) · 이상 \(cnt)")
                     s.simEnd()
                 }
@@ -979,6 +984,8 @@ final class FamSimTests: XCTestCase {
             let a = deep[what]![false]!, b = deep[what]![true]!
             print(String(format: "SIMSPOT %@ 견줌: 가장 깊은 겹침 %.1f → %.1fcm · 겹친 시간 %.1f → %.1f초", what, a.max() ?? 0, b.max() ?? 0, long[what]![false]!, long[what]![true]!))
         }
+        print("SIMSPOT 미끄러짐 모두: \(slides[false] ?? 0) → \(slides[true] ?? 0)번")
+        if onlyTunnel { return }
         XCTAssertGreaterThan(deep["바구니"]![false]!.max() ?? 0, 6, "고치기 전 바구니 앞 겹침이 재현되지 않음")
         XCTAssertLessThan(deep["바구니"]![true]!.max() ?? 99, 5, "바구니 앞에서 겹침")
         XCTAssertGreaterThan(deep["터널"]![false]!.max() ?? 0, 6, "고치기 전 터널 앞 겹침이 재현되지 않음")
