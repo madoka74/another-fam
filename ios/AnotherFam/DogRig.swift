@@ -202,6 +202,12 @@ struct DogPaint: Sendable {
     var eyeYaw: Float = 0.10
     var eyePitch: Float = 0
     var eyeGaze = SIMD3<Float>(0, 0, 0)
+    /// 0.14.90 홍채 그라데이션 (몸 파일 iris = {r, c, y}): 가운데 0 ~ 가장자리 1 의 자리(r)마다 다 자란 빛(c)·새끼 빛(y). 없으면 eyeRGB 한 빛깔
+    var irisR: [Float] = [], irisC: [SIMD3<Float>] = [], irisY: [SIMD3<Float>] = []
+    /// 0.14.90 동공 반지름 (눈알 반지름 비 — 가로·세로·앞뒤)
+    var pupil = SIMD3<Float>(0.30, 0.62, 0.16)
+    /// 0.14.90 코 그물 (몸 파일 noseMesh = {p, n, t, holes}, 쉬는 자세 좌표): 있으면 둥근 공 둘 대신 이 그물. holes = 콧구멍 [x, y, z, 반지름 셋]
+    var nosePos: [SIMD3<Float>] = [], noseNrm: [SIMD3<Float>] = [], noseIdx: [UInt32] = [], noseHoles: [[Float]] = []
     /// 털 겉 거칠기 (0.14.28 — 없으면 0.92): 짧고 매끈한 털의 윤기 (닥스훈트·벵갈)
     var furRough: Float?
     /// 털 끝 빛 (0.14.28): 털 끝으로 갈수록 이 빛을 곱함 — 닥스훈트 푸르스름한 광택, 벵갈 금빛 글리터
@@ -812,6 +818,23 @@ final class DogData: @unchecked Sendable {
         if let r = m["eyeGaze"] as? [NSNumber], r.count == 3 { paint.eyeGaze = SIMD3<Float>(r[0].floatValue, r[1].floatValue, r[2].floatValue) }
         if let r = m["furRough"] as? NSNumber { paint.furRough = r.floatValue }
         paint.tipTint = v3o("tipTint")
+        // 0.14.90 홍채·동공·코 그물 (tools/face_parts.py 가 씀)
+        if let ir = m["iris"] as? [String: Any], let r = ir["r"] as? [NSNumber], let c = ir["c"] as? [Any], r.count >= 2, c.count == r.count {
+            paint.irisR = r.map(\.floatValue); paint.irisC = c.map { v3($0) }
+            let y = (ir["y"] as? [Any]) ?? []
+            paint.irisY = y.count == c.count ? y.map { v3($0) } : paint.irisC
+        }
+        if let p = v3o("pupil") { paint.pupil = p }
+        if let nm = m["noseMesh"] as? [String: Any], let p = nm["p"] as? [NSNumber], let n = nm["n"] as? [NSNumber], let t = nm["t"] as? [NSNumber],
+           p.count >= 9, p.count % 3 == 0, n.count == p.count, t.count >= 3, t.count % 3 == 0, t.allSatisfy({ $0.intValue >= 0 && $0.intValue < p.count / 3 }) {
+            let pf = p.map(\.floatValue), nf = n.map(\.floatValue)
+            for i in stride(from: 0, to: pf.count, by: 3) {
+                paint.nosePos.append(SIMD3<Float>(pf[i], pf[i + 1], pf[i + 2]))
+                paint.noseNrm.append(SIMD3<Float>(nf[i], nf[i + 1], nf[i + 2]))
+            }
+            paint.noseIdx = t.map { UInt32($0.intValue) }
+            paint.noseHoles = ((nm["holes"] as? [[NSNumber]]) ?? []).map { h in h.map(\.floatValue) }.filter { $0.count == 6 }
+        }
         var ex: [ExtraJoint] = []
         for e in (m["extra"] as? [[String: Any]]) ?? [] {
             func fl(_ k: String) -> Float { Float((e[k] as? NSNumber)?.doubleValue ?? 0) }

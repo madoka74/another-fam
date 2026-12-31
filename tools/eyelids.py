@@ -32,10 +32,10 @@ def eye_spec(eye, R, shape=(1, 1, 1), tilt=0., k=.78, yaw=.10, base=(.92, .9, .9
 # alm = [반너비, 윗높이, 아랫높이, 윗꼭대기 자리, 아랫꼭대기 자리] (눈알 반지름 단위, 자리는 반너비 비율로 바깥 +) — 없으면 옛 타원(kx, ky)
 def rim_y(alm, x, up):
     """눈 구멍 가장자리 높이 (x: 바깥 + 정규 좌표). 위아래 모두 둥근 호 (윗호가 코 쪽으로 곧게 내려오면 노려보는 눈이 됨)"""
-    a, hu, hd, pu, pd = alm
+    a, hu, hd, pu, pd = alm[:5]; e = alm[5] if len(alm) > 5 else .92          # 0.14.90 여섯째 = 둥글기 (.5 타원 ~ .92 아몬드, 없으면 .92)
     u = np.clip(np.asarray(x, float) / a, -1, 1); p = np.where(up, pu, pd)
     v = np.where(u > p, (u - p) / (1 - p), (u - p) / (1 + p))
-    return np.where(up, hu, -hd) * (1 - v * v) ** .92
+    return np.where(up, hu, -hd) * (1 - v * v) ** e
 
 
 def rim_r(alm, th):
