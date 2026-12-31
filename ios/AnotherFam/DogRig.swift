@@ -204,6 +204,8 @@ struct DogPaint: Sendable {
     var eyeGaze = SIMD3<Float>(0, 0, 0)
     /// 0.14.90 홍채 그라데이션 (몸 파일 iris = {r, c, y}): 가운데 0 ~ 가장자리 1 의 자리(r)마다 다 자란 빛(c)·새끼 빛(y). 없으면 eyeRGB 한 빛깔
     var irisR: [Float] = [], irisC: [SIMD3<Float>] = [], irisY: [SIMD3<Float>] = []
+    /// 0.14.90 홍채 스스로 밝기 (몸 파일 irisGlow, 0 = 없음): 어두운 방에서도 눈 빛깔이 잿빛으로 죽지 않을 만큼만
+    var irisGlow: Float = 0
     /// 0.14.90 동공 반지름 (눈알 반지름 비 — 가로·세로·앞뒤)
     var pupil = SIMD3<Float>(0.30, 0.62, 0.16)
     /// 0.14.90 코 그물 (몸 파일 noseMesh = {p, n, t, holes}, 쉬는 자세 좌표): 있으면 둥근 공 둘 대신 이 그물. holes = 콧구멍 [x, y, z, 반지름 셋]
@@ -825,6 +827,7 @@ final class DogData: @unchecked Sendable {
             paint.irisY = y.count == c.count ? y.map { v3($0) } : paint.irisC
         }
         if let p = v3o("pupil") { paint.pupil = p }
+        if let g = m["irisGlow"] as? NSNumber { paint.irisGlow = max(0, min(0.3, g.floatValue)) }
         if let nm = m["noseMesh"] as? [String: Any], let p = nm["p"] as? [NSNumber], let n = nm["n"] as? [NSNumber], let t = nm["t"] as? [NSNumber],
            p.count >= 9, p.count % 3 == 0, n.count == p.count, t.count >= 3, t.count % 3 == 0, t.allSatisfy({ $0.intValue >= 0 && $0.intValue < p.count / 3 }) {
             let pf = p.map(\.floatValue), nf = n.map(\.floatValue)

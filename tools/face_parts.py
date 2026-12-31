@@ -1,5 +1,6 @@
 """몸 파일(meta)에 고양이 눈·코 모양 값 써 넣기 (0.14.90) — 앱(DogSkin.buildFace·setEyeAge)이 값이 있을 때만 씀, 없으면 전과 같음.
 · iris     {r, c, y}: 가운데 0 ~ 가장자리 1 자리마다 다 자란 빛(c)·새끼 빛(y, 없으면 c). sRGB 0~1. eyeRGB 는 도구·예비용으로 남겨 둠
+· irisGlow 홍채 스스로 밝기 0~.3 (iris 가 있을 때만): 어두운 방에서 눈이 잿빛으로 보이지 않을 만큼, .08 쯤
 · pupil    [가로, 세로, 앞뒤] 반지름 (눈알 반지름 eyeR 비). 기본 [.30, .62, .16]
 · noseMesh {p, n, t, holes}: 작은 둥근 역삼각형 코 (쉬는 자세 좌표). 빛깔은 noseRGB (콧구멍은 그 .45 배)
 쓰기 (몸 만들기 도구 안에서):  import face_parts as FP
@@ -9,7 +10,8 @@ import eyelids as EL
 mm = 1e-3
 
 
-def iris(m, r, c, young=None):
+def iris(m, r, c, young=None, glow=0.):
+    if glow: m['irisGlow'] = float(glow)
     m['iris'] = dict(r=[float(x) for x in r], c=[[float(v) for v in q] for q in c], y=[[float(v) for v in q] for q in (young or c)])
 
 

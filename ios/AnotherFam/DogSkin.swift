@@ -507,6 +507,10 @@ final class DogSkin {
             let c0 = green + (blue - green) * b
             if let tx = DogSkin.irisTexture(D.paint, baby: b, cloud: cloud, old: 0.35 * o) {
                 em.baseColor = .init(tint: .white, texture: MaterialParameters.Texture(tx))      // 0.14.90 가운데 → 바깥 그라데이션
+                if D.paint.irisGlow > 0 {
+                    em.emissiveColor = .init(color: .white, texture: MaterialParameters.Texture(tx))
+                    em.emissiveIntensity = D.paint.irisGlow
+                }
             } else {
                 em.baseColor = .init(tint: DogSkin.color(c0 + (cloud - c0) * (0.35 * o)))
             }
