@@ -36,6 +36,8 @@ final class Dog {
     /// 0.14.85 다듬기: 휘어 갈 길은 갈 수 있는 칸만 보고 물건의 실제 모양은 몰라, 물건 사이에서 옆으로 휘다 막혔음 → 고른 길에 물건이 닿으면 찾은 길 그대로 걷고,
     /// 막힌 걸음 뒤 3초와 좁은 틈 길에선 예전 걸음으로
     static var aheadSolid = false      // 견줌 시험 통과 전까지 끔
+    /// 다른 방법: 그냥 돌아다니는 걸음만 휘어 가고, 갈 곳이 있는 걸음(밥·물·볼일·잠자리·부름 등)은 예전 걸음
+    static var aheadRoam = false       // 견줌용, 꺼 둠
     private var plainUntil: Double = 0
     private var aheadAt: Double = 0, aheadTryAt: Double = 0, aheadFail = 0, aheadSlow: Double = 0, reGoalN = 0
     private var steerAt: Double = 0, steerK: Float = 0, steerClear: Float?
@@ -1110,7 +1112,7 @@ final class Dog {
         if d < bestD - 0.08 { bestD = d; bestAt = s.now }
         if retracing { bestAt = s.now; bestD = d }             // 온 길을 되짚는 동안은 목표와 멀어져도 포기하지 않음
         if s.now - bestAt > 4 { bestAt = s.now; bestD = d; stopMoving(); stuckN = 0; travWhy = "4초 못 다가감"; return -1 }
-        let aheadMay = Dog.aheadOn && !baby && stage.rawValue >= Stage.social.rawValue
+        let aheadMay = Dog.aheadOn && !baby && stage.rawValue >= Stage.social.rawValue && (!Dog.aheadRoam || (roaming && act == .wander))
         let ahead = aheadMay && !(Dog.aheadSolid && (s.now < plainUntil || pathPad != nil))
         if let oy = outYaw {
             let dy = Q.adiff(oy, yaw)
