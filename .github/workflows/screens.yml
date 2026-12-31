@@ -85,6 +85,12 @@ jobs:
               xcrun simctl bootstatus "$UDID" -b || true
               sleep 15
             done
+            for f in "$OUT/$n"~*.png "$OUT/$n.png"; do
+              [ -e "$f" ] || continue
+              g=$(basename "$f" .png)
+              sips -s format jpeg -s formatOptions 70 -Z 1400 "$f" --out "$RUNNER_TEMP/$g.jpg" >/dev/null || continue
+              echo "SHOT-BEGIN $g"; base64 -i "$RUNNER_TEMP/$g.jpg" | fold -w 4000; echo "SHOT-END $g"
+            done
             echo "--- $n 살아 있나:"; xcrun simctl spawn "$UDID" launchctl list | grep -i another || echo "(없음 — 꺼졌음)"
             echo "--- $n 출력:"; tail -n 30 "$RUNNER_TEMP/$n.out" 2>/dev/null; tail -n 30 "$RUNNER_TEMP/$n.err" 2>/dev/null
           done
@@ -112,11 +118,7 @@ jobs:
           xcrun simctl spawn "$UDID" log show --last 6m --style compact --predicate 'process == "AnotherFam" AND (messageType == fault OR messageType == error)' 2>/dev/null | tail -n 40 || true
           ls -la "$OUT"
           # 결과물 내려받기가 막힌 곳에서도 볼 수 있게: 줄인 JPEG 를 기록에 base64 로 (SHOT-BEGIN/END 사이)
-          for f in "$OUT"/*.png; do
-            n=$(basename "$f" .png)
-            sips -s format jpeg -s formatOptions 70 -Z 1400 "$f" --out "$RUNNER_TEMP/$n.jpg" >/dev/null
-            echo "SHOT-BEGIN $n"; base64 -i "$RUNNER_TEMP/$n.jpg" | fold -w 4000; echo "SHOT-END $n"
-          done
+          # (0.14.91: 장면마다 바로 적음 — 다 찍기 전에 시간이 다 되어도 앞의 그림은 남게)
       - name: 결과 올리기
         if: always()
         uses: actions/upload-artifact@v4
