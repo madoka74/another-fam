@@ -992,7 +992,7 @@ final class DogSkin {
                 let jr = D.rest[J.jaw], hr = D.rest[J.head]
                 let lipY = D.mouthP.y - D.mouthS.y * 0.5
                 let Lm = max(0.005, D.mouthP.z + D.mouthS.z + 0.0016 - jr.z)
-                let d = Lm * 0.30                                       // 0.14.44 조금 더 안쪽 (전 .38)
+                let d = Lm * 0.30 * D.paint.mouthWall                                       // 0.14.44 조금 더 안쪽 (전 .38)
                 let U = SIMD3<Float>(0, lipY, jr.z + d)
                 let Lw = jr + Rrel * (U - jr)
                 let gap = simd_length(U - Lw)

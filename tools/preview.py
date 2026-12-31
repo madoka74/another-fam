@@ -149,7 +149,7 @@ def mouth_parts(m, R, T, S):
     a = np.arctan2(Rrel[2, 1], Rrel[1, 1])
     if abs(a) >= .06:
         lipY = mP[1] - mS[1] * .5
-        Lm = max(.005, mP[2] + mS[2] + .0016 - jr[2]); dd = Lm * .30   # 0.14.44 앱과 같게
+        Lm = max(.005, mP[2] + mS[2] + .0016 - jr[2]); dd = Lm * .30 * m.get('mouthWall', 1.)   # 0.14.44 앱과 같게
         U = np.array([0, lipY, jr[2] + dd]); Lw = jr + Rrel @ (U - jr)
         gap = np.linalg.norm(U - Lw)
         wv = max(mS[0], np.array(m.get('mouthLowS', [0, 0, 0]))[0])
