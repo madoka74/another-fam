@@ -1124,6 +1124,7 @@ final class DogSkin {
         let fn = job.floorN, fd = job.floorD
         let fc = job.floorC, fax = job.floorAx, faz = SIMD2<Float>(-job.floorAx.y, job.floorAx.x), fh = job.floorHalf, fo = job.floorOut
         let vol = D.paint.vol, dr = vol?.droop ?? SIMD2<Float>(0.20, 0.12), keep: Float = vol?.keep ?? 0
+        let ts: [Float] = ks.map { k in vol?.height(k, of: SkinK.N) ?? Float(k) / Float(SkinK.N - 1) }      // 겹마다 털 높이
         let tunOn = job.tunOn, tunM = job.tunM, tunO = job.tunO, tunMinv = job.tunMinv, tcy = job.tunCY, tr = job.tunR, thl = job.tunHalfLen
         var lo = SIMD3<Float>(repeating: 9), hi = SIMD3<Float>(repeating: -9)
         // 0.14.46 눈꺼풀 = 얼굴 피부: 감은 만큼 눈 둘레 쉬는 자세 점·법선을 옮긴 뒤 뼈로 옮김 (tools/eyelids.py lid_apply 와 같은 셈)
@@ -1206,8 +1207,8 @@ final class DogSkin {
                 let dv = SIMD2<Float>(p.x, p.z) - fc
                 onFloor = abs(simd_dot(dv, fax)) <= fh.x && abs(simd_dot(dv, faz)) <= fh.y
             }
-            for (i, k) in ks.enumerated() {
-                let t: Float = vol?.height(k, of: SkinK.N) ?? Float(k) / Float(SkinK.N - 1)
+            for i in 0..<ts.count {
+                let t = ts[i]
                 var q: SIMD3<Float> = p + (d * t + droop * (t * t)) * L
                 let h: Float = simd_dot(q, fn) - (onFloor ? fd : fo) - 0.0015 * t
                 if h < 0 { q -= fn * h }
