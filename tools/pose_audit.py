@@ -80,7 +80,7 @@ def torso_segments(rig, M):
         ax = pb - pa; L = np.linalg.norm(ax); u = ax / L
         t = (P - pa) @ u
         sel = (t > -.01) & (t < L + .01)
-        q = P[sel] - pa - np.outer(t[sel], u)
+        q = P[sel] - pa - np.outer(t[sel], u); q = q[np.unique(np.round(P[sel], 6), axis=0, return_index=True)[1]]      # 겹친 점은 한 번만 (아래 다리와 같음)
         # 가로(x)·세로(몸 축에 수직인 위아래) 반지름: 가운데 60% 점의 75 번째 값 (털 빼고 살 기준 — 다리 뿌리 살은 바깥쪽이라 빠짐)
         up = np.cross(u, (1, 0, 0)); up /= np.linalg.norm(up)
         rx = np.percentile(np.abs(q[:, 0]), 75); ry = np.percentile(np.abs(q @ up), 75)
@@ -161,7 +161,7 @@ def audit_look(look, ages=AGES, clip_filter=None, step=2):
     thigh = {}
     for l in LEGS:
         j0, j1 = I[l + "0"], I[l + "1"]
-        P = M['V'][dom == j0]
+        P = np.unique(np.round(M['V'][dom == j0], 6), axis=0)      # 0.14.96 무늬 이음매에서 겹친 점은 한 번만 셈: 털 결만 바꿔 점이 갈려도 다리 굵기 값이 달라지지 않게
         pa, pb = rest[j0], rest[j1]; u = (pb - pa) / np.linalg.norm(pb - pa)
         t = np.clip((P - pa) @ u, 0, np.linalg.norm(pb - pa))
         r = np.linalg.norm(P - pa - np.outer(t, u), axis=1)
