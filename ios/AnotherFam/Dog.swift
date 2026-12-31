@@ -775,7 +775,7 @@ final class Dog {
     /// 전엔 멍하니 서 있을 때만 1초 안에 비켰고, 자거나 누워 있거나 놀던 팸은 물건 속에 그대로 있었음. 놓은 자리는 바꾸지 않음(놓는 사람 마음).
     /// 손에 든 것은 낮게(30cm 아래) 멈춰 있을 때만(0.6초 동안 0.2m/s 아래) 그 자리 바닥에 놓인 것처럼 봄 — 들고 지나가기만 하는 것엔 안 비키고 자던 팸도 안 깸.
     /// 자리를 차지하는 바닥 물건만: 간식·장난감·빗·봉지는 kind 가 달라 여기 안 옴. 그릇은 밥 주려고 드는 것이라 든 동안엔 안 비키고, 몸 한가운데 놓였을 때만 비킴
-    static var stepAsideOn = false          // 견줌 시험(testDropOnPet) 통과 전까지 끔
+    static var stepAsideOn = true           // 견줌 시험(testDropOnPet) 통과: 물건 속에 남은 팸 42 → 0번
     private var asideNext: Double = 0, asideN = 0, asideFast = false, asideSeen: [String: SIMD3<Float>] = [:]
     private func stepAside() {
         guard Dog.stepAsideOn, s.now > asideNext, mayCheckLie, !touching, lieGoal == nil, let fy = s.room.floorY else { return }
@@ -7898,7 +7898,8 @@ final class Dog {
         let now = s.now
         badPerches.removeAll { now > $0.until }
         return s.room.perches.values.filter { p in !badPerches.contains { simd_distance($0.c, p.center) < 0.25 } && s.perchFitsWorld(p) }
-            + s.propPerches.filter { cat || $0.stair > 0 }          // 캣타워는 고양이만
+            // 캣타워는 고양이만. 계단은 네 발이 한 칸에 서는 몸만 (0.14.93: 다 큰 닥스훈트가 소파에서 '곁의 낮은 면'으로 아랫칸을 골라 뒷발이 윗칸 속 14cm — stairPair 와 같은 검사가 여기만 빠져 있었음)
+            + s.propPerches.filter { $0.stair > 0 ? fitsIn("steps") : cat }
     }
 
     // MARK: 반려동물 계단 (0.13.83)

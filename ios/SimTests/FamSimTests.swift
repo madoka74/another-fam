@@ -1289,6 +1289,8 @@ final class FamSimTests: XCTestCase {
                 let p = Prop(item); s.simPut(p, at: SIMD3<Float>(a.x, 1.2, a.z)); ps.append(p); at.append(a)
             }
             for n in 0..<360 { s.simStep(dt); if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) } }
+            // 높은 자리: 놓는 때 아직 면 위에 있는 팸만 셈 (첫 판에서 둘은 그 전에 스스로 내려와 바닥에 있었음 — 비키는 게 맞음)
+            let stay = Set(s.dogs.filter { pose != "perch" || $0.simPerched }.compactMap { s.fam.pet($0.pid)?.name })
             for n in 0..<240 {
                 for (p, a) in zip(ps, at) {
                     if kind == "지나가기" { s.simCarry(p, at: SIMD3<Float>(a.x - 0.8 + 0.4 * Float(n) / 60, 0.2, a.z)) }          // 0.4m/s
@@ -1298,9 +1300,9 @@ final class FamSimTests: XCTestCase {
                 s.simStep(dt)
                 if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
             }
-            let l = (s.simLog ?? []).filter { $0.contains("물건 자리에서 비켜섬") }
+            let l = (s.simLog ?? []).filter { l in l.contains("물건 자리에서 비켜섬") && stay.contains(where: { l.hasPrefix($0 + " ") }) }
             let awake = pose == "sleep" ? s.dogs.filter { !$0.asleepNow }.count : 0
-            print("SIMSPOT 안 비켜야 함 \(kind) \(item) \(pose): 비킴 \(l.count) · 깬 팸 \(awake)" + l.prefix(3).map { " | " + $0 }.joined())
+            print("SIMSPOT 안 비켜야 함 \(kind) \(item) \(pose): 비킴 \(l.count) · 깬 팸 \(awake) · 본 팸 \(stay.count)" + l.prefix(3).map { " | " + $0 }.joined())
             XCTAssertEqual(l.count, 0, "\(kind) \(item): 비키면 안 되는데 비킴")
             s.simEnd()
         }
