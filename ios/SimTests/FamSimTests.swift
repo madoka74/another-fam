@@ -155,8 +155,12 @@ final class FamSimTests: XCTestCase {
             let others = s.dogs.filter { $0 !== d }.map { SIMD2<Float>($0.pos.x, $0.pos.z) }
             func room(_ q: SIMD2<Float>) -> Float { min(0.55, others.map { simd_distance($0, q) }.min() ?? 9) }
             let dirs = (0..<8).map { i -> SIMD2<Float> in let a = Float(k) * 2.4 + Float(i) * .pi / 4; return SIMD2<Float>(sin(a), cos(a)) }
-            var dir = dirs[0]
-            for t in dirs where room(c - t * 0.48) > room(c - dir * 0.48) + 0.01 { dir = t }
+            // 1/1: 내려놓는 자리의 몸이 곁 물건에 걸치는 쪽은 뺌 — 455 뒤 판에서 새끼 말티즈를 스크래처 앞에 놓으며 뒤가 계단에 걸친 채(6cm) 시작함 (앱이 아니라 시험 탓)
+            let blocks = ps.compactMap { $0.placed }
+            func free(_ t: SIMD2<Float>) -> Bool { Fit.overlap(d.petBody, Fit.Pose(at: c - t * 0.48, yaw: atan2(t.x, t.y), footY: 0), blocks).pen < 0.005 }
+            let open = dirs.filter { free($0) }, cand = open.isEmpty ? dirs : open
+            var dir = cand[0]
+            for t in cand where room(c - t * 0.48) > room(c - dir * 0.48) + 0.01 { dir = t }
             let from = c - dir * 0.48, to = c + dir * 0.48
             d.simPlace(SIMD3<Float>(from.x, 0, from.y), yaw: atan2(dir.x, dir.y), act: "wander", goal: to)
         }
