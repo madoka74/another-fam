@@ -3477,12 +3477,12 @@ final class PlaySession {
     private func supporters(_ p: Prop) -> [Prop] {
         let hh = p.restHalf, q = SIMD2<Float>(p.pos.x, p.pos.z)
         let bottom = p.pos.y - min(hh.x, min(hh.y, hh.z))
-        let boxed = inBox(p)
         var out: [Prop] = []
         for o in props where o !== p && o.heldBy == nil && !o.inMouth && o.entity.isEnabled && o.kind != .mess {
             if o.kind == .fixed {
-                if let t = o.top(at: p.pos), t > 0.004, abs(o.pos.y + t - bottom) < 0.05 { out.append(o) }
-                else if boxed, o.base == "toybox", simd_distance(q, SIMD2<Float>(o.pos.x, o.pos.z)) < 0.3 { out.append(o) }
+                // 그 물건 둘레 상자 안이면 (위·속·칸 어디든 — 캣타워 발판·바구니 안처럼 top 이 모르는 곳도)
+                let l = o.entity.convert(position: p.pos, from: nil), h = o.restHalf
+                if abs(l.x) < h.x + 0.03, abs(l.z) < h.z + 0.03, l.y > -0.02, l.y < 2 * h.y + 0.08 { out.append(o) }
                 continue
             }
             let oh = o.restHalf
