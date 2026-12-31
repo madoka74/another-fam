@@ -3441,10 +3441,11 @@ final class PlaySession {
         if measure { baseAt = now + 0.2; baseN += 1 }
         for (k, p) in props.enumerated() where p.kind == .toy || p.kind == .tool {
             if p.heldBy != nil || p.inMouth || inHandBox.contains(p.uid) {
-                p.rest.wake(p.inMouth ? .pet : .hand, t: now); p.resting = false; continue
+                p.rest.wake(p.inMouth ? .pet : .hand, t: now); p.resting = false; p.fallV = nil; p.hangN = 0; continue
             }
             guard p.entity.isEnabled else { continue }
             if p.resting { if measure { checkBase(p, room: (baseN + k) % 5 == 0) }; continue }
+            if p.fallV != nil { fallByHand(p, dt); continue }
             guard p.dynamicNow else { continue }                 // 꺼내서 집기를 기다리며 떠 있는 손 도구
             let v = p.velocity
             if ["ball", "ball_mini", "squeak_ball"].contains(p.item), p.pos.y - max(fy, room.floorAt(p.pos.x, p.pos.z) ?? fy) < p.restHalf.y + 0.015 {
@@ -3467,6 +3468,13 @@ final class PlaySession {
             case .sleep:
                 let under = supporters(p), gap = under.isEmpty ? roomGap(p) : nil
                 let hh = p.restHalf
+                // 0.14.94: 받침이 눈으로 확인될 때까지 재우지 않음 (시간이 얼마나 지났든). 밑이 비었는데 안 떨어지면 물리가 밀려 있는 것 → 앱이 직접 떨어뜨림
+                if under.isEmpty, let d = dropBelow(p), d > 0.04 {
+                    if measure { p.hangN += 1 }
+                    if p.hangN >= 4 { p.hangN = 0; p.fallV = 0; p.setVelocity(.zero); p.setMode(.kinematic) }
+                    break
+                }
+                p.hangN = 0
                 guard p.rest.maySleep(inAir: under.isEmpty && (gap ?? 9) > max(hh.x, max(hh.y, hh.z)) + 0.04, t: now) else { break }
                 p.setVelocity(.zero); p.setMode(.kinematic); p.resting = true
                 var b = ToyBase()
@@ -3476,6 +3484,32 @@ final class PlaySession {
                 p.rest.slept(y: p.pos.y)
             }
         }
+    }
+
+    /// 장난감 밑 끝에서 그 밑 어떤 것(방·물건·팸·손)까지 틈. 밑면 아홉 자리 가운데 가장 가까운 것 — 가장자리만 걸쳐도 받쳐진 것. 밑에 아무것도 안 보이면 nil
+    private func dropBelow(_ p: Prop) -> Float? {
+        guard let sc = root.scene else { return nil }
+        let c = p.pos, h = p.worldHalf, bottom = c.y - h.y
+        let to = min(room.floorY ?? bottom, bottom) - 0.1
+        var best: Float?
+        for i in -1...1 { for j in -1...1 {
+            let x = c.x + Float(i) * h.x * 0.85, z = c.z + Float(j) * h.z * 0.85
+            for r in sc.raycast(from: SIMD3<Float>(x, c.y + 0.02, z), to: SIMD3<Float>(x, to, z), query: .all, mask: .all, relativeTo: nil) where !under(r.entity, p.entity) {
+                best = max(best ?? -999, r.position.y)
+            }
+        } }
+        return best.map { max(0, bottom - $0) }
+    }
+
+    /// 물리가 밀려 공중에 멎은 것을 앱 시계로 떨어뜨림. 닿으면 다시 물리에 맡김
+    private func fallByHand(_ p: Prop, _ dt: Float) {
+        guard let v0 = p.fallV else { return }
+        let d = dropBelow(p) ?? 0, v = v0 + 9.8 * dt, dy = min(v * dt, d)
+        if dy > 0 { p.entity.setPosition(p.pos - SIMD3<Float>(0, dy, 0), relativeTo: nil) }
+        if d - dy > 0.002 { p.fallV = v; return }
+        p.fallV = nil
+        p.setMode(.dynamic)
+        p.entity.components.set(PhysicsMotionComponent())
     }
 
     /// 자는 장난감: 받치던 것이 정말 달라졌을 때만 깨움

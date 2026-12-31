@@ -1713,7 +1713,10 @@ final class FamSimTests: XCTestCase {
         let quick = ProcessInfo.processInfo.environment["SIM_REPLAY"] == "after"
         for on in quick ? [true] : [false, true] {
             Prop.stillOn = on
-            for sc in quick ? [3, 3, 3, 3] : [0, 1, 2, 3] {
+            let order: [Int] = quick ? [3, 3, 3, 3] : [0, 1, 2, 3]
+            for rep in order.indices {
+                let sc = order[rep]
+                let stall = quick && rep % 2 == 1      // 물리는 멈추고 앱만 가는 때를 일부러 만듦 (0.14.94)
                 Rng.seed(UInt64(sc + 1) &* 7919)
                 let s = PlaySession()
                 let label = (on ? "뒤" : "전") + (sc < 3 ? " 기록\(sc + 1)" : " 면")
@@ -1770,6 +1773,7 @@ final class FamSimTests: XCTestCase {
                         s.simStep(dt); t += Double(dt); each()
                     }
                 }
+                func ahead(_ sec: Double) { for _ in 0..<Int(sec * 60) { s.simStep(dt); t += Double(dt) } }
                 var nextMesh = 2.5, from: [String: SIMD3<Float>] = [:], far: [String: Float] = [:]
                 let loose = { s.props.filter { ($0.kind == .toy || $0.kind == .tool) && $0.entity.isEnabled } }
                 try await run(8)
@@ -1778,6 +1782,13 @@ final class FamSimTests: XCTestCase {
                     print("SIMTOY \(label): 구석에 놓아 둔 것이 8초 동안 간 거리 " + ds.map { String(format: "%.0f", $0) }.joined(separator: "·") + "cm")
                     if on { XCTAssertLessThan(ds.max() ?? 99, 6, "구석에 놓아 둔 것이 저절로 굴러 나옴") } else { XCTAssertGreaterThan(ds.max() ?? 0, 10, "고치기 전 구석 밀어내기가 재현되지 않음") }
                 }
+                // 놓은 뒤 처음 자리를 잡는 움직임까지 끝나고부터 잼 — 8초에 아직 구르던 것은 이름·자리·빠르기를 남김
+                if on {
+                    for p in loose() where !p.resting { print("SIMTOY   \(label) 8초에 아직 안 잠듦 \(p.item) \(p.pos) 빠르기 \(p.velocity) 까닭 \(p.rest.cause.rawValue)") }
+                    var w = 0; while w < 24, loose().contains(where: { !$0.resting }) { try await run(0.5); w += 1 }
+                    print("SIMTOY \(label): 다 잠들기까지 \(8 + Double(w) / 2)초"); nextMesh = t + 2.5
+                }
+                let cnt0 = on ? s.watch.counts[.toy] ?? 0 : 0
                 for p in loose() { from[p.uid] = p.pos }
                 s.toyWatch.rebase()
                 var step = 0, early = 0
@@ -1796,14 +1807,14 @@ final class FamSimTests: XCTestCase {
                 }
                 let bad = loose().filter { (far[$0.uid] ?? 0) > 0.03 }
                 moved[on, default: 0] += bad.count
-                seen[on, default: 0] += s.watch.counts[.toy] ?? 0
+                seen[on, default: 0] += (s.watch.counts[.toy] ?? 0) - cnt0
                 let awake = loose().filter { !$0.resting }.count
-                print("SIMTOY \(label): 40초 동안 저절로 3cm 넘게 움직인 것 \(bad.count)/\(loose().count) (고정점 고침 전까지 \(early)) · 안 잠든 것 \(awake) · 감시가 센 것 \(s.watch.counts[.toy] ?? 0)")
+                print("SIMTOY \(label): 40초 동안 저절로 3cm 넘게 움직인 것 \(bad.count)/\(loose().count) (고정점 고침 전까지 \(early)) · 안 잠든 것 \(awake) · 감시가 센 것 \((s.watch.counts[.toy] ?? 0) - cnt0)")
                 for p in bad.sorted(by: { far[$0.uid]! > far[$1.uid]! }) { print(String(format: "SIMTOY   %@ %@ %.0fcm (%.2f, %.2f, %.2f) 마지막 까닭 %@ 깸 %d", label, p.item, far[p.uid]! * 100, p.pos.x, p.pos.y, p.pos.z, p.rest.cause.rawValue, p.rest.wakes)) }
                 for l in (s.simLog ?? []).filter({ $0.contains("저절로 움직임") }).prefix(12) { print("SIMTOY   \(label) 기록 | " + l) }
                 if on {
                     XCTAssertEqual(bad.count, 0, "\(label): 저절로 움직임"); XCTAssertEqual(awake, 0, "\(label): 안 잠든 장난감")
-                    XCTAssertEqual(s.watch.counts[.toy] ?? 0, 0, "\(label): 감시가 셈")
+                    XCTAssertEqual((s.watch.counts[.toy] ?? 0) - cnt0, 0, "\(label): 감시가 셈")
                 }
                 if on && sc == 3, let c = cushion, let a = onCushion {
                     let y0 = a.pos.y
@@ -1812,9 +1823,10 @@ final class FamSimTests: XCTestCase {
                     print("SIMTOY 쿠션 받침 적힌 수 \(a.restOn.on.count) · 깸 \(a.rest.wakes) · 까닭 \(a.rest.cause.rawValue)")
                     print(String(format: "SIMTOY 쿠션 치움: 뿔 높이 %.1f → %.1fcm · 잠 %@", y0 * 100, a.pos.y * 100, a.resting ? "예" : "아니오"))
                     XCTAssertLessThan(a.pos.y, y0 - 0.015, "받치던 쿠션을 치웠는데 떠 있음"); XCTAssertTrue(a.resting)
+                    try await run(1)
                     let up = loose().filter { $0.pos.y > 0.35 }
                     s.simPetsAway(); sofa.removeFromParent()
-                    try await run(8)
+                    if stall { try await run(0.1); ahead(8); print("SIMTOY 물리 멈춤 8초") } else { try await run(8) }
                     print("SIMTOY 소파 치움: \(up.count)개 가운데 떨어진 것 \(up.filter { $0.pos.y < 0.2 }.count)")
                     for p in up where p.pos.y >= 0.2 { print("SIMTOY   떠 있음 \(p.item) 높이 \(p.pos.y) 받침 \(p.restOn.on.count) 틈 \(String(describing: p.restOn.gap)) 헛깸 \(p.rest.falseLost) 잠 \(p.resting)") }
                     XCTAssertGreaterThan(up.count, 8); XCTAssertEqual(up.filter { $0.pos.y >= 0.2 }.count, 0, "소파가 없는데 떠 있음")
@@ -1827,7 +1839,20 @@ final class FamSimTests: XCTestCase {
                     s.simLift(b, at: SIMD3<Float>(0, 1.0, 1.0)); try await run(0.5)
                     XCTAssertFalse(b.resting)
                     s.simThrow(b, vel: SIMD3<Float>(0.3, 0.8, 1.6)); let b0 = b.pos
-                    try await run(10)
+                    if stall { try await run(0.35); ahead(3.5) }
+                    // 앱 시계·그리기 시계·벽시계에 견줘 공이 실제로 얼마나 갔는지 (물리가 밀렸는지 숫자로: 빠르기 × 앱 시간과 간 거리가 같아야 안 밀린 것)
+                    let w0 = Date(), c0 = clock.t, a0 = t
+                    var trail: [String] = [], went: Float = 0, want: Float = 0
+                    for k in 1...100 {
+                        let p0 = b.pos, v0 = b.velocity
+                        try await run(0.1)
+                        went += simd_distance(p0, b.pos); want += (simd_length(v0) + simd_length(b.velocity)) / 2 * 0.1
+                        if k <= 20 || k % 10 == 0 { trail.append(String(format: "앱 %.1f 그림 %.1f 벽 %.1f 높이 %.0fcm 빠르기 (%.2f, %.2f, %.2f) 간 길 %.2f/%.2fm%@", t - a0, clock.t - c0, Date().timeIntervalSince(w0), b.pos.y * 100, b.velocity.x, b.velocity.y, b.velocity.z, went, want, b.resting ? " 잠" : "")) }
+                    }
+                    for l in trail { print("SIMTOY   공 " + l) }
+                    // 느린 맥에선 물리가 밀려 10초 뒤에도 아직 튀는 길 위일 수 있음(깨어 있음, 52990064727). 공중에서 잠든 것은 바로 실패, 깨어 있으면 내려올 때까지 봄
+                    var late = 0; while late < 60, !b.resting { try await run(0.5); late += 1 }
+                    if late > 0 { print("SIMTOY 던진 공이 잠들기까지 \(10 + Double(late) / 2)초") }
                     print(String(format: "SIMTOY 던짐: %.0fcm 굴러감 · 잠 %@", simd_distance(b0, b.pos) * 100, b.resting ? "예" : "아니오"))
                     if b.pos.y >= 0.1 { print("SIMTOY   던진 공이 높이 있음 \(b.pos) 받침 \(b.restOn.on.count) 틈 \(String(describing: b.restOn.gap)) 둘레 \(s.props.filter { $0 !== b && simd_distance($0.pos, b.pos) < 0.6 }.map(\.item))") }
                     XCTAssertGreaterThan(simd_distance(b0, b.pos), 0.6); XCTAssertTrue(b.resting)

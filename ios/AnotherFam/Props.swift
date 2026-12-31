@@ -438,6 +438,14 @@ final class Prop {
     static var stillOn = true
     var rest = ToyRest()
     var restOn = ToyBase()
+    /// 공중에 멎어 있는 것을 앱이 직접 떨어뜨리는 중 (0.14.94) — 떨어지는 빠르기. nil 이면 물리에 맡김
+    var fallV: Float?
+    var hangN = 0
+    /// 지금 자세에서 가운데부터 가로·세로·앞뒤 끝까지 (방 좌표)
+    var worldHalf: SIMD3<Float> {
+        let h = restHalf, q = entity.orientation(relativeTo: nil)
+        return simd_abs(q.act(SIMD3<Float>(h.x, 0, 0))) + simd_abs(q.act(SIMD3<Float>(0, h.y, 0))) + simd_abs(q.act(SIMD3<Float>(0, 0, h.z)))
+    }
     var stillT: Float = 0
     var tipChecked = false                  // 재운 뒤 '선 채인지' 한 번 봤음 (0.13.75)
 
@@ -1905,7 +1913,10 @@ final class Prop {
 
     /// by: 움직이게 한 것 (0.14.88) — 팸 코드가 가장 많이 불러 안 적으면 팸. 앱 시각은 clock
     func setVelocity(_ v: SIMD3<Float>, spin: SIMD3<Float> = .zero, by: ToyRest.Cause = .pet, led: Bool = false) {
-        if simd_length(v) >= 1e-4 || simd_length(spin) >= 1e-4 { rest.wake(by, t: Prop.clock, led: led) }
+        if simd_length(v) >= 1e-4 || simd_length(spin) >= 1e-4 {
+            rest.wake(by, t: Prop.clock, led: led)
+            if fallV != nil { fallV = nil; setMode(.dynamic) }
+        }
         // 0.13.58: '멈춰라'(속도 0)는 재운 장난감을 깨우지 않음 — 고정점 맞춤(followHome)이 모든 장난감에 속도 0 을 넣을 때마다
         // 깨워 물리로 되돌려, 재워 둔 장난감이 다시 슬금슬금 움직였음
         if simd_length(v) < 1e-4 && simd_length(spin) < 1e-4 {
