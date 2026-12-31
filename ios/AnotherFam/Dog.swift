@@ -12143,6 +12143,11 @@ extension Dog {
 // 이상이 생긴 순간 앞뒤를 다시 볼 수 있게 0.25초마다 팸마다 한 줄 (종·팸마다 따로 정한 것 없음 — 새 종도 그대로 기록됨)
 extension Dog {
     /// 시험 기록용: 지금 걸음이 어떤지 한 줄 (0.14.66)
+    /// 시험용: 휘어 가기가 지금 무엇을 고르고 있는지 한 줄
+    var simAheadNow: String {
+        let ps = path.prefix(4).map { String(format: "(%.2f,%.2f)", $0.x, $0.y) }.joined(separator: "")
+        return String(format: "방향 %.0f° · 휨 %.1f · 앞 %.2f · 돌아나섬 %@ · 막힘 %ld · 목표 (%.2f,%.2f) · 길 %@ · %@ · %@", yaw * 57.3, steerK, steerClear ?? 9, outYaw.map { String(format: "%.0f°", $0 * 57.3) } ?? "-", stuckN, spot.x, spot.y, ps, travWhy, anim.gait ?? "-")
+    }
     var simWhyNow: String {
         let at = Fit.Pose(at: xz, yaw: yaw, footY: pos.y)
         let hit = solidItems(near: xz).filter { Fit.overlap(petBody, at, [$0]).pen > 0.003 }.map { $0.spec.base }

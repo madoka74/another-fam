@@ -902,10 +902,11 @@ final class FamSimTests: XCTestCase {
                 // 기록이 남은 바로 그 자리에서 곧장 볼일을 시작 (먼저 서성이다 우연히 빠져나오지 않게)
                 s.simStep(1.0 / 60)
                 d.simPlace(from, yaw: face, act: "potty-now", goal: nil)
-                var trail: [String] = [], sec: Float = 90
+                var trail: [String] = [], fine: [String] = [], sec: Float = 90
                 for n in 0..<(90 * 60) {
                     s.simStep(1.0 / 60)
                     if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                    if ci == 1 && n < 300 && n % 9 == 0 { fine.append(String(format: "%.2f초 (%.2f, %.2f) ", Float(n) / 60, d.pos.x, d.pos.z) + d.simAheadNow) }
                     if n % 90 == 0 { trail.append(String(format: "%.1f초 (%.2f, %.2f) %@ · %@", Float(n) / 60, d.pos.x, d.pos.z, "\(d.act)", d.simWhyNow)) }
                     if cat ? s.home.litterUses < 8 : s.home.padUses < 3 { sec = Float(n) / 60; break }
                 }
@@ -917,6 +918,7 @@ final class FamSimTests: XCTestCase {
                 print("SIMPOTTY \(on ? "뒤" : "전") 좁은 틈 \(plan[ci].name)#\(ci) 씨앗 \(k): \(ok ? "갔음" : "못 감") \(Int(sec))초 · 길없음 \(d.noWayN)번 · 좁은 틈 길 \(d.tightN)번, 그 길에서 걸침 \(Int(d.tightPen * 1000))mm · 물건에 묻힘 \(sunk)")
                 for l in (s.simLog ?? []) where l.hasPrefix("돌봄 \(plan[ci].name)") || (l.contains("물건에 묻힘") && l.contains(plan[ci].name)) { print("SIMPOTTY   " + l) }
                 if !ok || d.tightPen > 0.03 || sec > 30 {
+                    for l in fine { print("SIMPOTTY   잘게 " + l) }
                     for l in trail { print("SIMPOTTY   자취 " + l) }
                     for l in (s.simScenes ?? []).prefix(60) where !l.contains("@replay") { print("SIMPOTTY   장면 " + l) }
                 }
