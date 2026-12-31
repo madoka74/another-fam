@@ -21,6 +21,9 @@ def ss(x, a, b):
     return t * t * (3 - 2 * t)
 
 
+T01 = (.20, .90)                                                      # 겹 0 ~ 17 이 놓이는 털 높이: 속(늘 꽉 참)과 맨 끝(거의 빔)에 쓰던 겹을 가운데로 모아 겹 사이를 30% 좁힘
+
+
 def volume(seed=21, n=15000, nc=260, r=(.75, 1.25)):
     """겹마다의 털 무늬 (겹 1~17). 가닥: 자리·끝 높이·굵기·무리 쪽으로 모임·휨"""
     so = os.path.join(tempfile.mkdtemp(), 's.so')
@@ -37,7 +40,7 @@ def volume(seed=21, n=15000, nc=260, r=(.75, 1.25)):
     fly = rng.random(n) < .035; h[fly] = .75 + .27 * rng.random(fly.sum())
     lean = cl[j] + rng.normal(0, .007, (n, 2)); pull = np.where(fly, .1, .45 + .4 * rng.random(n))
     S = np.concatenate([P, h[:, None], (rng.uniform(*r, n) / SIZE)[:, None], to, lean, rng.normal(0, .10, (n, 1)), pull[:, None]], 1).astype(np.float32); S = np.ascontiguousarray(S)
-    tk = (np.arange(1, NSH) / (NSH - 1)).astype(np.float32); ln = np.full(NSH - 1, LEN / TILE, np.float32); out = np.zeros((NSH - 1, SIZE, SIZE), np.float32); f = ctypes.POINTER(ctypes.c_float)
+    tk = (T01[0] + (T01[1] - T01[0]) * np.arange(1, NSH) / (NSH - 1)).astype(np.float32); ln = np.full(NSH - 1, LEN / TILE, np.float32); out = np.zeros((NSH - 1, SIZE, SIZE), np.float32); f = ctypes.POINTER(ctypes.c_float)
     lib.strands(S.ctypes.data_as(f), n, S.shape[1], SIZE, NSH - 1, tk.ctypes.data_as(f), ln.ctypes.data_as(f), out.ctypes.data_as(f))
     for i, t in enumerate(tk):                                              # 속은 다 채움 (비치지 않게)
         fill = float(1 - ss(t, .10, .42)); out[i] = 1 - (1 - out[i]) * (1 - fill)
@@ -53,9 +56,9 @@ def fields(V, N, FL, LG, CB, ear, jaw, m):
     x, y, z = V.T; ax = np.abs(x); nose = np.array(m['nose']); eye = np.array(m['eye'])
     tan = lambda f: f - N * (f * N).sum(1, keepdims=True)
     def unit(a): return a / np.maximum(np.linalg.norm(a, axis=1, keepdims=True), 1e-9)
-    n = len(V); L = np.full(n, .064); lg = np.full(n, .5)
+    n = len(V); L = np.full(n, .058); lg = np.full(n, .5)
     # 몸: 아래·뒤로 흐르는 결
-    flow = np.tile([0, -1., -.75], (n, 1)); amt = np.full(n, 1.2)
+    flow = np.tile([0, -1., -.75], (n, 1)); amt = np.full(n, 1.35)
     top = ss(N[:, 1], .35, .9); amt = amt * (1 - .15 * top)
     belly = ss(-N[:, 1], .3, .9) * (y < .14); L = L * (1 - .15 * belly); amt = amt * (1 - .6 * belly)
     # 다리·발
@@ -67,7 +70,7 @@ def fields(V, N, FL, LG, CB, ear, jaw, m):
     # 갈기: 목 둘레·가슴 (길고 풍성, 아래로 흐름)
     ruff = ss(z, .035, .062) * (1 - ss(z, .140, .152)) * ss(y, .098, .125) * (1 - ss(y, .196, .222)); front = ss(N[:, 2], -.2, .5)
     L = L * (1 - ruff) + (.082 + .012 * front) * ruff; lg = lg * (1 - ruff) + .85 * ruff
-    flow = flow * (1 - ruff[:, None]) + np.stack([np.sign(x) * .35, np.full(n, -1.), np.full(n, -.10)], 1) * ruff[:, None]; amt = amt * (1 - ruff) + 1.25 * ruff
+    flow = flow * (1 - ruff[:, None]) + np.stack([np.sign(x) * .35, np.full(n, -1.), np.full(n, -.10)], 1) * ruff[:, None]; amt = amt * (1 - ruff) + 1.4 * ruff
     # 꼬리
     tail = ss(-z, .128, .150); L = L * (1 - tail) + (.060 + .022 * ss(-z, .14, .2)) * tail; lg = lg * (1 - tail) + .8 * tail
     flow = flow * (1 - tail[:, None]) + np.array([0, -.15, -1.]) * tail[:, None]; amt = amt * (1 - tail) + .9 * tail
@@ -132,7 +135,7 @@ def lid_band(m, V, T):
     z = np.repeat(np.arange(len(m['zones'])), m['zones']); sh = [[e[0], 0 if e[1] == 4 else e[1]] + e[2:] for e in m['zoneShade']]; z = np.where(z == 4, 0, z)      # 크림 구역(4)은 흰 털과 한 구역으로 (그리는 묶음 줄이기)
     old = [e for e in sh if len(e) > 3 and e[3] == 1]; keep = [e for e in sh if e not in old]
     for e in old: z = np.where(z == e[0], e[1], z)
-    n = max([e[0] for e in keep] + [m['mouthZone']]) + 1; b = EL.LID_BANDS, EL.LID_AMT; EL.LID_BANDS, EL.LID_AMT = (.095, .15, .21), (.72, .34, .10); sp = m['lids']['spec']
+    n = max([e[0] for e in keep] + [m['mouthZone']]) + 1; b = EL.LID_BANDS, EL.LID_AMT; EL.LID_BANDS, EL.LID_AMT = (.085, .14, .20), (.62, .30, .10); sp = m['lids']['spec']
     z, new = EL.lid_zones(dict(sp, eye=np.array(sp['eye']), es=np.array(sp['es'])), V, T, z, n, keep=(m['mouthZone'],)); EL.LID_BANDS, EL.LID_AMT = b; m['lidRGB'] = [.13, .10, .10]
     m['zoneShade'] = keep + new; o = np.argsort(z, kind='stable'); m['zones'] = np.bincount(z, minlength=n + len(new)).tolist(); return T[o]
 
@@ -175,8 +178,8 @@ def main(src=None):
 
 
 # 앱(DogSkin.volMat)·도구가 읽는 값. blendFrom: 이 겹부터 투명 섞기 · droop: 처짐(바탕, 긴 털 몫) · root·tip: 뿌리·끝 털빛 · silver*: 털 끝 은빛
-FV = {"tex": "cat_fur_v", "size": SIZE, "cols": COLS, "n": NSH - 1, "blendFrom": 5, "droop": [.22, .22], "keep": 1., "root": [.70, .67, .655], "tip": [.985, .98, .975], "rootP": .55,
-      "silver": [.68, .695, .725], "silverAt": .22, "silverAmt": [.03, .34, .62, .92, .03], "spec": .10, "rough": .62,
+FV = {"tex": "cat_fur_v", "size": SIZE, "cols": COLS, "n": NSH - 1, "blendFrom": 5, "droop": [.22, .22], "keep": 1., "root": [.77, .745, .73], "tip": [.985, .98, .975], "rootP": .55,
+      "t": [.20, .90], "silver": [.66, .66, .665], "silverAt": .42, "silverAmt": [0., .22, .42, .70, 0.], "spec": .10, "rough": .62,
       "earPink": [.95, .77, .76], "earAmt": [.35, .7, 1.], "earFade": [.35, 1.15]}
 EYEK = 1.05                                                         # 눈알·홍채 크기
 ALM = (.90, .95, .93, 0., .04, .56)                                  # 눈 구멍 (eyelids.rim_y) — 거의 원

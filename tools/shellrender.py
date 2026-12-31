@@ -50,11 +50,12 @@ class Model:
             h=np.round(img(s.m['fur']+'_h.png','L')*255); s.hn=h.shape[0]; s.vol=[]
             for k in range(NSH):
                 t=k/17; key=int(round(min(.95,.08+.84*t*t)*100)); s.vol.append(mips((h>=int(key*2.55)).astype(np.float32)) if k else None)
+    def tk(s,k): a,b=(s.fur or {}).get('t',[0,1]); return a+(b-a)*k/17
     def use(s):
         RG.EXTRA[:]=s.extra; PVW._META=s.m; M=s.M
         PVW.C=dict(V=M['V'],N=M['N'],UV=M['UV'],T=M['T'],BI=M['BI'],BW=M['BW'],FL=M['FL'],LG=M['LG'],CB=M['CB'],TZ=M['TZ'])
     def albedo(s,k,dark=0.):
-        m=s.m; t=k/17; nz=len(m['zones']); f=s.fur or {}; TS=[2,.7,.6,.5,2]; TC=np.array([[1,1,1],[.86,.82,.77],[.79,.75,.70],[.70,.66,.61],[1,1,1]])
+        m=s.m; t=s.tk(k); nz=len(m['zones']); f=s.fur or {}; TS=[2,.7,.6,.5,2]; TC=np.array([[1,1,1],[.86,.82,.77],[.79,.75,.70],[.70,.66,.61],[1,1,1]])
         def base(z):
             if s.fur:
                 r=np.array(f['root']); e=np.array(f['tip']); w=r+(e-r)*t**f.get('rootP',.6)
@@ -139,7 +140,7 @@ def view(mod,clip='stand',i=0,age=1000,az=0,el=8,d=1.,at=None,w=500,h=500,fov=24
         if mod.fur:
             mode=0 if k==0 else (1 if k<f['blendFrom'] else 2); at_=mod.vol[k] if k else None
             on=on.copy()
-            sp=f['spec']*(k/17)**2
+            sp=f['spec']*mod.tk(k)**2
             draw(proj(sh[k]*g),n,M['T'],alb[tz],uv=M['UV'],al=on[tz],at_=at_,an=mod.vn,ct=mod.C if k else None,cn=mod.cn,mode=mode,cull=1,spec=sp,shin=8.,wz=mode!=2)
         else:
             draw(proj(sh[k]*g),n,M['T'],alb[tz],uv=M['UV'],al=on[tz],at_=mod.vol[k],an=0 if not k else mod.hn,ct=mod.C if k else None,cn=mod.cn,mode=1 if k else 0,cull=1)
@@ -161,7 +162,7 @@ def shells2(mod,q,p,age,sway=None):
     if sway is not None: dp=dp+np.array(sway)*(.25+.75*LG)[:,None]
     out=[]
     for k in range(18):
-        t=k/17; x=P+L[:,None]*(d*t+dp*t*t); x[:,1]=np.maximum(x[:,1],.0015*t); out.append(x)
+        t=mod.tk(k); x=P+L[:,None]*(d*t+dp*t*t); x[:,1]=np.maximum(x[:,1],.0015*t); out.append(x)
     return np.array(out),n,RT,g
 def sheet(ims,cols,labels=None):
     w,h=ims[0].size; r=(len(ims)+cols-1)//cols; o=Image.new('RGB',(w*cols,h*r),(255,255,255))

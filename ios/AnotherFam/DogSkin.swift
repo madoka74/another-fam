@@ -277,7 +277,7 @@ final class DogSkin {
 
     private static func shellMat(_ k: Int, clean: Float, thin: Float, kind: Kind = .dog, zone: Int = 0, dark: Float = 0, fur: String = "fur", look: String = "", paint: DogPaint = DogPaint(),
                                  lip: SIMD3<Float> = .zero, lipAmt: Float = 0) -> RealityKit.Material {
-        let t = Float(k) / Float(N - 1)
+        let t: Float = paint.vol?.height(k, of: N) ?? Float(k) / Float(N - 1)
         // 0.13.85 더러움 20단계 (clean 은 setTone 에서 0.05 단위로 맞춰 옴): 전엔 가장 더러워도 흰 털이 살짝 누레지는 정도(10단계)라 거의 구분이 안 갔음.
         // 이제 더러울수록 ① 흙빛(회갈색)으로 어두워지고 ② 털끝이 뭉쳐 듬성해 보이며(가닥 문턱 ↑) ③ 끝으로 갈수록 덜 밝아짐(먼지가 앉은 끝털)
         let dirty = max(0, min(1, 1 - clean))
@@ -1207,7 +1207,7 @@ final class DogSkin {
                 onFloor = abs(simd_dot(dv, fax)) <= fh.x && abs(simd_dot(dv, faz)) <= fh.y
             }
             for (i, k) in ks.enumerated() {
-                let t = Float(k) / Float(SkinK.N - 1)
+                let t: Float = vol?.height(k, of: SkinK.N) ?? Float(k) / Float(SkinK.N - 1)
                 var q: SIMD3<Float> = p + (d * t + droop * (t * t)) * L
                 let h: Float = simd_dot(q, fn) - (onFloor ? fd : fo) - 0.0015 * t
                 if h < 0 { q -= fn * h }

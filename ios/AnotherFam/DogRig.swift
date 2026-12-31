@@ -224,6 +224,8 @@ struct DogPaint: Sendable {
 /// 털 무늬를 문턱으로 자르는 대신 겹마다 그린 무늬 한 장씩(위로 갈수록 가늘고 옅어지며 휨)을 쓰고, blendFrom 겹부터는 투명 섞기로 그림
 struct FurVol: Sendable {
     var tex = "", size = 512, cols = 4, n = 17, blendFrom = 5
+    /// 겹 0 ~ 맨 바깥이 놓이는 털 높이 (0 뿌리 ~ 1 끝): 늘 꽉 찬 속과 거의 빈 맨 끝에 쓸 겹을 가운데로 모아 겹 사이를 좁힘 (가장자리 줄무늬가 덜 보이게)
+    var span = SIMD2<Float>(0, 1)
     var droop = SIMD2<Float>(0.20, 0.12), keep: Float = 0          // 처짐 (바탕, 긴 털 몫) · 살 속으로 눌리는 처짐을 덜어 내는 몫
     var root = SIMD3<Float>(1, 1, 1), tip = SIMD3<Float>(1, 1, 1), rootP: Float = 1
     var silver = SIMD3<Float>(1, 1, 1), silverAt: Float = 1, silverAmt: [Float] = [], rough: Float = 0.92
@@ -238,6 +240,7 @@ struct FurVol: Sendable {
         size = (m["size"] as? NSNumber)?.intValue ?? 512; cols = (m["cols"] as? NSNumber)?.intValue ?? 4
         n = (m["n"] as? NSNumber)?.intValue ?? 17; blendFrom = (m["blendFrom"] as? NSNumber)?.intValue ?? 5
         let d = a("droop"); if d.count == 2 { droop = SIMD2<Float>(d[0], d[1]) }
+        let sp = a("t"); if sp.count == 2 { span = SIMD2<Float>(sp[0], sp[1]) }
         keep = f("keep", 0)
         root = c("root"); tip = c("tip"); rootP = f("rootP", 1)
         silver = c("silver"); silverAt = f("silverAt", 1); silverAmt = a("silverAmt"); rough = f("rough", 0.92)
@@ -247,6 +250,8 @@ struct FurVol: Sendable {
     }
 
     private static func ss(_ x: Float, _ a: Float, _ b: Float) -> Float { let t = max(0, min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
+
+    func height(_ k: Int, of n: Int) -> Float { span.x + (span.y - span.x) * Float(k) / Float(n - 1) }
 
     /// 겹 높이 t(0 뿌리 ~ 1 끝)·구역의 털빛 (도구 그림 tools/shellrender.py 와 같은 식)
     func color(_ t: Float, zone: Int, dark: Float) -> SIMD3<Float> {
