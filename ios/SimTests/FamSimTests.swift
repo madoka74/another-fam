@@ -1854,16 +1854,7 @@ final class FamSimTests: XCTestCase {
                     XCTAssertFalse(b.resting)
                     s.simThrow(b, vel: SIMD3<Float>(0.3, 0.8, 1.6)); let b0 = b.pos
                     if stall { try await run(0.35); ahead(3.5) }
-                    // 앱 시계·그리기 시계·벽시계에 견줘 공이 실제로 얼마나 갔는지 (물리가 밀렸는지 숫자로: 빠르기 × 앱 시간과 간 거리가 같아야 안 밀린 것)
-                    let w0 = Date(), c0 = clock.t, a0 = t
-                    var trail: [String] = [], went: Float = 0, want: Float = 0
-                    for k in 1...100 {
-                        let p0 = b.pos, v0 = b.velocity
-                        try await run(0.1)
-                        went += simd_distance(p0, b.pos); want += (simd_length(v0) + simd_length(b.velocity)) / 2 * 0.1
-                        if k <= 20 || k % 10 == 0 { trail.append(String(format: "앱 %.1f 그림 %.1f 벽 %.1f 높이 %.0fcm 빠르기 (%.2f, %.2f, %.2f) 간 길 %.2f/%.2fm%@", t - a0, clock.t - c0, Date().timeIntervalSince(w0), b.pos.y * 100, b.velocity.x, b.velocity.y, b.velocity.z, went, want, b.resting ? " 잠" : "")) }
-                    }
-                    for l in trail { print("SIMTOY   공 " + l) }
+                    try await run(10)
                     // 느린 맥에선 물리가 밀려 10초 뒤에도 아직 튀는 길 위일 수 있음(깨어 있음, 52990064727). 공중에서 잠든 것은 바로 실패, 깨어 있으면 내려올 때까지 봄
                     var late = 0; while late < 60, !b.resting { try await run(0.5); late += 1 }
                     if late > 0 { print("SIMTOY 던진 공이 잠들기까지 \(10 + Double(late) / 2)초") }
