@@ -1186,6 +1186,10 @@ final class FamSimTests: XCTestCase {
                             if d.simErrand(kd) { at[i] = t; rest[i] = t + 1; re[i] = d.walkStat.regoal } else { turn[i] += 1 }
                         }
                     }
+                    // 장난감이 저절로 움직인 것은 까닭까지, 바닥에 묻힘·물건 묻힘은 줄 그대로
+                    for l in (s.simLog ?? []) where l.contains("저절로 움직임") { print("SIMWALK 장난감 \(on ? "뒤" : "전") 장면 \(ci) 씨앗 \(k) | " + l) }
+                    let n0 = kinds.map { "\($0) \(sum[on]![$0]?.ok ?? 0)/\(sum[on]![$0]?.n ?? 0)" }.joined(separator: " · ")
+                    print("SIMWALK 볼일 \(on ? "뒤" : "전") 장면 \(ci) 씨앗 \(k)까지: " + n0)
                     for kd in AnomalyWatch.Kind.allCases { odd[on]![kd.key, default: 0] += s.watch.counts[kd] ?? 0 }
                     s.simEnd()
                 }
