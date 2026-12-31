@@ -927,9 +927,17 @@ final class PlaySession {
         guard f else { return }
         let dy = PlaySession.yawOf(d)
         let fy = room.floorY
+        let pinned = Set(props.filter { pinnedNow($0) }.map { $0.uid })
+        let big = PlaySession.moved(d, 0.3)
         for p in props where p.heldBy == nil && !p.inMouth {
             if p.kind == .fixed, let id = propAnchor[p.id], anchorM[id] != nil { continue }
             if p.kind == .fixed, case .neighbor(_)? = placeSrc[p.id] { continue }      // 0.14.30: 곁 물건 기준으로 놓인 것은 그 물건을 따라감
+            // 0.14.87: 제 고정점이 있는 바닥 물건은 안 움직이는데 장난감만 집 고정점을 따라 옮겨져, 켠 뒤 25초 동안 장난감들이 한꺼번에 미끄러졌음.
+            // 고정점을 찾은 바닥 물건이 있으면 작은 고침엔 그대로, 큰 고침(30cm)은 바구니·쿠션 위의 것은 그 물건과 함께(carryToys), 나머지는 집과 함께
+            if Prop.stillOn, p.kind == .toy || p.kind == .tool, !pinned.isEmpty {
+                if !big { continue }
+                if p.resting, p.restOn.on.contains(where: { pinned.contains($0.id) }) { continue }
+            }
             let w = d * SIMD4<Float>(p.pos.x, p.pos.y, p.pos.z, 1)
             var q = SIMD3<Float>(w.x, w.y, w.z)
             if let fy, p.kind != .toy && p.kind != .tool { q.y = fy }
@@ -939,6 +947,7 @@ final class PlaySession {
         }
         for g in dogs { g.shift(d) }
         settleFixed()
+        if Prop.stillOn { rebaseToys() }
     }
 
     /// 바닥 물건 하나를 자기 고정점 자리로 (강아지가 그 위에 있었으면 같이)
@@ -963,6 +972,7 @@ final class PlaySession {
         p.entity.setPosition(at, relativeTo: nil)
         p.entity.setOrientation(Q.ry(PlaySession.yawOf(m)), relativeTo: nil)
         settleFixed()
+        carryToys(on: p, PlaySession.pose(p.pos, yaw: PlaySession.yawOf(m)) * before.inverse)
         for d in on { d.shift(PlaySession.pose(p.pos, yaw: PlaySession.yawOf(m)) * before.inverse) }
         // 0.14.30: 이 물건을 기준으로 예비 자리에 놓인 (제 고정점을 아직 못 찾은) 바닥 물건도 이 물건의 고친 자리를 따라감
         let refPose = PlaySession.placePose(m)
@@ -977,6 +987,7 @@ final class PlaySession {
             for (tid, ref) in relPending where ref == p.id {
                 relPending[tid] = nil
                 guard let t = prop(tid), t.heldBy == nil, !t.inMouth, let w = relWorld(tid) else { continue }
+                if Prop.stillOn { rouse(t, .place); toyWatch.rebase() }
                 t.setVelocity(.zero)
                 t.entity.setPosition(SIMD3<Float>(w.0.x, max(w.0.y, fy) + 0.03, w.0.z), relativeTo: nil)
                 t.entity.setOrientation(Q.ry(w.1), relativeTo: nil)
@@ -1195,6 +1206,9 @@ final class PlaySession {
                 let on = dogs.filter { $0.entity.isEnabled && $0.isOn(p) }
                 p.entity.setPosition(at, relativeTo: nil)
                 p.entity.setOrientation(Q.ry(got.0.yaw), relativeTo: nil)
+                if Prop.stillOn {
+                    if p.kind == .fixed { carryToys(on: p, PlaySession.pose(p.pos, yaw: got.0.yaw) * before.inverse) } else { rouse(p, .place); toyWatch.rebase() }
+                }
                 for d in on { d.shift(PlaySession.pose(at, yaw: got.0.yaw) * before.inverse) }
             }
             guard p.kind == .fixed else { continue }
@@ -1858,13 +1872,15 @@ final class PlaySession {
     private func settleFixed() {
         let flat: Set<String> = ["blanket", "pad", "bed", "litterbox", "scratcher", "steps", "snuffle", "house", "cattower", "fountain", "toybox", "tunnel", "hammock", "catwheel"]
         let list = props.filter { ($0.kind == .fixed || $0.kind == .mess) && $0.heldBy == nil }
+        var dy: [String: Float] = [:]
         for p in list.filter({ flat.contains($0.base) }) + list.filter({ !flat.contains($0.base) }) {
             let q = p.pos
             // 0.13.94: 깔개·패드 같은 납작한 것은 놓인 자리 실제 바닥(스캔 그물) 가장 높은 곳에 — 바닥 높이 하나(floorY)로 깔면 그물이 조금 높은
             // 구석·벽 둘레에서 바닥 그물이 패드를 가려 대각선으로 잘려 보였음
             let y = flat.contains(p.base) ? flatY(p) : restY(p, q.x, q.z)
-            if abs(q.y - y) > 0.0005 { p.entity.setPosition(SIMD3<Float>(q.x, y, q.z), relativeTo: nil) }
+            if abs(q.y - y) > 0.0005 { p.entity.setPosition(SIMD3<Float>(q.x, y, q.z), relativeTo: nil); dy[p.uid] = y - q.y }
         }
+        liftToys(dy)
     }
 
     private func add(_ p: Prop, at: SIMD3<Float>, yaw: Float) {
@@ -1875,6 +1891,7 @@ final class PlaySession {
         p.entity.position = at
         p.entity.orientation = Q.ry(yaw)
         root.addChild(p.entity)
+        p.rest.wake(.start, t: now)
         props.append(p)
         p.started()
     }
@@ -2544,6 +2561,7 @@ final class PlaySession {
         let dt = min(0.1, dt0)
         if simClock == nil { awayCatchUp(); sitterPoll() }
         now = simClock ?? CACurrentMediaTime()
+        Prop.clock = now
         // 0.14.35: 팸이 '조금 뒤에' 할 일은 이 시계로 — 벽시계(asyncAfter)로 미루면 장면이 끝난 뒤에도 불려 앱이 멈출 수 있고(unowned s), 시뮬레이션 결과도 매번 달라짐
         if !laters.isEmpty {
             let due = laters.filter { $0.at <= now }
@@ -2619,13 +2637,14 @@ final class PlaySession {
                     let n = (q2 - near) / dd, v = p.velocity, vn = v.x * n.x + v.z * n.y
                     if vn < -0.05 {
                         let out = SIMD2<Float>(v.x, v.z) - n * (1.35 * vn)
-                        p.setVelocity(SIMD3<Float>(out.x, v.y, out.y))
-                    } else if vn < 0.25 && dd < c.r && userMode != 0 && !p.resting {
+                        p.setVelocity(SIMD3<Float>(out.x, v.y, out.y), by: .body)
+                    } else if vn < 0.25 && dd < c.r && userMode != 0 && !p.resting && (!Prop.stillOn || now - p.rest.causeAt < 3) {
                         // 0.13.58: 서 있을 땐 멈춘 장난감을 밀지 않음 — 선 몸 둘레는 머리 위치로 어림해, 몸을 숙여 보거나 곁을 지나기만 해도
                         // 바닥 장난감이 혼자 밀려났음(장난감이 제멋대로 움직임). 앉아 있을 때 다리 위에 놓인 것만 굴러 내려옴
                         // 내 몸(앉은 다리 등) 자리에 멈춰 있는 장난감은 다리에서 굴러 떨어지듯 바깥으로 (0.12.9: 다리 둘레에 놓인 장난감을
                         // 팸이 줍지 못하고 다가가기만 끝없이 되풀이했음 — 실제로도 다리 위에 놓인 장난감은 굴러 내려옴)
-                        p.setVelocity(SIMD3<Float>(n.x * 0.35, v.y, n.y * 0.35))
+                        // 0.14.87: 막 놓거나 굴러온 3초 동안만 — 다리 둘레는 어림이라, 곁에 놓아 둔 것이 뒤늦게 깨면 또 밀려났음
+                        p.setVelocity(SIMD3<Float>(n.x * 0.35, v.y, n.y * 0.35), by: .body)
                     }
                     break
                 }
@@ -2655,7 +2674,7 @@ final class PlaySession {
             Store.save(family: fam, force: true)
         }
         for p in props where p.base == "treatball" && p.hiddenTreats > 0 && p.entity.isEnabled { p.settleTreats() }      // 0.14.36 공 안 간식은 늘 아래쪽
-        for d in dogs where !(hiddenForWalk && d.pid != outPid) { d.tick(dt) }
+        if !simStill { for d in dogs where !(hiddenForWalk && d.pid != outPid) { d.tick(dt) } }
         anomalyTick()
         pack(dt)
         let hold = dogs.contains { $0.holding }
@@ -2668,7 +2687,9 @@ final class PlaySession {
         if let fy = room.floorY {
             for p in props where (p.kind == .toy || p.kind == .tool) && p.heldBy == nil && !p.inMouth {
                 let q = p.pos
-                if q.y < fy - 0.4 || simd_distance(q, userPos) > 9 {
+                // 0.14.87: 가만히 있는 것은 내가 멀리 갔다고 옮기지 않음 (전엔 다른 방으로 9m 넘게 가면 장난감이 내 앞에 나타났음)
+                if q.y < fy - 0.4 || (simd_distance(q, userPos) > 9 && !(Prop.stillOn && p.resting)) {
+                    if Prop.stillOn { rouse(p, .place) }
                     p.setVelocity(.zero)
                     let q = outsideUser(SIMD2<Float>(userPos.x + userFwd.x * 0.6, userPos.z + userFwd.z * 0.6), 0.06, side: SIMD2<Float>(userPos.x + userFwd.x, userPos.z + userFwd.z))
                     p.entity.setPosition(SIMD3<Float>(q.x, fy + 0.2, q.y), relativeTo: nil)          // 내 다리 위가 아닌 곳 (0.12.8)
@@ -3012,7 +3033,7 @@ final class PlaySession {
                 t.p.entity.setTransformMatrix(bm * t.rel, relativeTo: nil)
                 t.p.resting = false
                 t.p.setMode(.dynamic)
-                t.p.setVelocity(SIMD3<Float>(0, -0.01, 0))
+                t.p.setVelocity(SIMD3<Float>(0, -0.01, 0), by: .hand)
             }
         }
         if p.kind == .fixed {
@@ -3109,9 +3130,9 @@ final class PlaySession {
         if p.item == "frisbee" {
             // 원반 (0.13.10): 손목을 튕겨 던지듯 원반 면 둘레로만 빠르게 돎 (예전엔 공처럼 아무렇게나 굴러 바로 떨어졌음) — 날기는 frisbeeFly
             let n = p.entity.convert(direction: SIMD3<Float>(0, 1, 0), to: nil)
-            p.setVelocity(v, spin: n * (n.y >= 0 ? 1 : -1) * 16 * min(1, sp / 1.5))
+            p.setVelocity(v, spin: n * (n.y >= 0 ? 1 : -1) * 16 * min(1, sp / 1.5), by: .hand)
         } else {
-            p.setVelocity(v, spin: SIMD3<Float>(Float.random(in: -3...3, using: &Rng.g), Float.random(in: -3...3, using: &Rng.g), Float.random(in: -3...3, using: &Rng.g)) * min(1, sp))
+            p.setVelocity(v, spin: SIMD3<Float>(Float.random(in: -3...3, using: &Rng.g), Float.random(in: -3...3, using: &Rng.g), Float.random(in: -3...3, using: &Rng.g)) * min(1, sp), by: .hand)
         }
         p.thrownAt = now
         p.releasePos = p.pos
@@ -3240,12 +3261,15 @@ final class PlaySession {
         // 멀리 날아간 원반·공에도 '곁에 내려놓음'(2.5m 안만 봄)으로 쳐서 팸들이 거의 반응하지 않았음 → 놓은 뒤 2.5초 안에
         // 실제로 90cm 넘게 날아가거나 굴러가면 그때 던진 것으로 알림
         // 0.13.55: 멈춘 장난감 재우기 (Prop.resting) — 0.8초 넘게 거의 안 움직이면 물리를 멈추고, 손에 들거나 팸이 건드리면 깸
-        if let fy = room.floorY {
+        // 0.14.87: 위의 규칙(멈추면 재우고 이러저러하면 깨움)은 깨우는 셈이 조금만 틀려도 다시 움직였음 → restToys 로 바꿈 (아래는 견줌용)
+        if Prop.stillOn { restToys(dt) }
+        else if let fy = room.floorY {
             for p in props where p.kind == .toy && p.item != "wand" {
+                if p.heldBy != nil { p.rest.wake(.hand, t: now) } else if p.inMouth { p.rest.wake(.pet, t: now) }
                 if p.heldBy != nil || p.inMouth { p.resting = false; p.stillT = 0; continue }
                 if p.resting {
                     // 0.13.94: 받치던 것이 비키면(밑에 깔렸던 고리·로프를 팸이 물어 감) 재운 채 공중에 떠 있었음 — 밑이 비었으면 깨워 떨어지게
-                    if !supported(p, fy) { p.resting = false; p.stillT = 0; p.setMode(.dynamic); p.setVelocity(SIMD3<Float>(0, -0.05, 0)); continue }
+                    if !supported(p, fy) { p.resting = false; p.stillT = 0; p.setMode(.dynamic); p.setVelocity(SIMD3<Float>(0, -0.05, 0), by: .support); continue }
                     // 0.13.75: 예전에 선 채 재워진 것도 깨워 넘어뜨림 (한 번 보고 다시는 안 봄)
                     if !p.tipChecked { p.tipChecked = true; if !inBox(p), let d = p.unstableTip() { p.resting = false; p.stillT = 0; tipOver(p, d) } }
                     continue
@@ -3271,7 +3295,7 @@ final class PlaySession {
                 for dg in dogs where dg.entity.isEnabled { dg.toyLaunched(p, thrown: true) }
             }
         }
-        freeStuckToys()
+        if !Prop.stillOn { freeStuckToys() }
         // 0.13.67: 놓은 장난감이 바닥에 멈추면(또는 4초) 그 둘레 팸에게 알림
         if let fy = room.floorY {
             for p in props where p.kind == .toy && p.landPending {
@@ -3289,7 +3313,7 @@ final class PlaySession {
     private func tipOver(_ p: Prop, _ d: SIMD3<Float>) {
         p.setMode(.dynamic)
         let axis = simd_normalize(simd_cross(SIMD3<Float>(0, 1, 0), d))
-        p.setVelocity(d * 0.12, spin: axis * 4)
+        p.setVelocity(d * 0.12, spin: axis * 4, by: .tip)
     }
 
     /// 팸이 닿을 수 없는 곳(구석·가구 틈·벽 밑)에 멈춘 장난감은 가장 가까운 갈 수 있는 바닥 쪽으로 살짝 굴러 나옴 (0.13.72).
@@ -3328,6 +3352,18 @@ final class PlaySession {
             guard p.pos.y < fy + 0.12, simd_length(p.velocity) < 0.15, now - p.thrownAt > 1 else { continue }
             if let t = stuckTries[p.uid], now < t.until { continue }
             if inBox(p) { continue }                    // 바구니 안은 놓아 둔 곳 (팸은 바구니에서 꺼내 감 — toyboxStep)
+            if reachable(p, fy) { stuckTries[p.uid] = nil; continue }
+            let n = (stuckTries[p.uid]?.n ?? 0) + 1
+            stuckTries[p.uid] = (n, n >= 4 ? now + 30 : now + 1.2)
+            guard let d = wayOut(p) else { continue }
+            let v = min(0.9, 0.35 + 1.6 * d.l)
+            p.setVelocity(SIMD3<Float>(d.dir.x * v, 0.4, d.dir.y * v), by: .corner)
+        }
+    }
+
+    /// 지금 있는 팸 가운데 누구든 이 장난감에 입이 닿는 몸 자리가 있는지
+    private func reachable(_ p: Prop, _ fy: Float) -> Bool {
+            let nav = room.nav
             // 0.13.93: 입이 닿는 곳인지는 정의서 공통 단계 '입 대기'(Fit.mouthStand)로 — 지금 있는 팸 중 누구든 장난감에 입이 닿는 몸 자리가 있으면 됨.
             // 0.13.90 까지는 길찾기 칸(살림 둘레 여유 원 포함)으로 봐, 0.13.90 에서 원이 넓어지자 바구니 안·캣타워·계단 곁 장난감이 모두
             // '닿지 않는 곳'이 되어 1.2초마다 위로 튕겨 굴러 나왔음 (바구니 안에서 끝없이 꿈틀·튐, 살림 곁 장난감이 저절로 움직임)
@@ -3340,17 +3376,163 @@ final class PlaySession {
                 if Fit.mouthStand(d.petBody, at: tq, items: items, from: tq, footY: fy, ok: { c in nav.walkable(c.x, c.y, body: false) }) != nil { ok = true; break }
             }
             nav.extra = exSaved
-            if ok { stuckTries[p.uid] = nil; continue }
-            let n = (stuckTries[p.uid]?.n ?? 0) + 1
-            stuckTries[p.uid] = (n, n >= 4 ? now + 30 : now + 1.2)
-            guard let c = nav.nearest(p.pos.x, p.pos.z, r: 10) else { continue }
-            let q = nav.center(c)
-            var d = SIMD2<Float>(q.x - p.pos.x, q.y - p.pos.z)
-            let l = simd_length(d)
-            guard l > 0.02 else { continue }
-            d /= l
-            let v = min(0.9, 0.35 + 1.6 * l)
-            p.setVelocity(SIMD3<Float>(d.x * v, 0.4, d.y * v))
+            return ok
+    }
+    /// 가장 가까운 갈 수 있는 바닥 쪽 (방향, 거리)
+    private func wayOut(_ p: Prop) -> (dir: SIMD2<Float>, l: Float)? {
+        guard let c = room.nav.nearest(p.pos.x, p.pos.z, r: 10) else { return nil }
+        let q = room.nav.center(c), d = SIMD2<Float>(q.x - p.pos.x, q.y - p.pos.z), l = simd_length(d)
+        return l > 0.02 ? (d / l, l) : nil
+    }
+
+    // MARK: 0.14.87 장난감은 건드려야만 움직임 (FamCore ToyRest — 까닭과 예전 고침들이 놓친 것은 그 파일 머리말·WORKLOG 0.14.87)
+    @ObservationIgnored let toyWatch = ToyWatch()
+    @ObservationIgnored private var baseAt: Double = 0
+    @ObservationIgnored private var baseN = 0
+
+    /// 손·입에 있지 않은 장난감과 바닥에 놓인 손 도구 (낚싯대·빗·봉지 — 전엔 재우지 않아 늘 물리에 맡겨져 있었음)
+    private func loose(_ p: Prop) -> Bool { (p.kind == .toy || p.kind == .tool) && p.heldBy == nil && !p.inMouth && p.entity.isEnabled }
+    /// 제 고정점을 찾은 바닥 물건
+    private func pinnedNow(_ p: Prop) -> Bool { p.kind == .fixed && p.heldBy == nil && propAnchor[p.id].flatMap { anchorM[$0] } != nil }
+
+    private func rouse(_ p: Prop, _ c: ToyRest.Cause, led: Bool = false) {
+        p.rest.wake(c, t: now, led: led)
+        p.resting = false
+        p.setMode(.dynamic)
+    }
+
+    private func restToys(_ dt: Float) {
+        guard let fy = room.floorY else { return }
+        let inHandBox = Set(boxLoad.values.flatMap { $0.map { $0.p.uid } })
+        let measure = now > baseAt
+        if measure { baseAt = now + 0.2; baseN += 1 }
+        for (k, p) in props.enumerated() where p.kind == .toy || p.kind == .tool {
+            if p.heldBy != nil || p.inMouth || inHandBox.contains(p.uid) {
+                p.rest.wake(p.inMouth ? .pet : .hand, t: now); p.resting = false; continue
+            }
+            guard p.entity.isEnabled else { continue }
+            if p.resting { if measure { checkBase(p, room: (baseN + k) % 5 == 0) }; continue }
+            guard p.dynamicNow else { continue }                 // 꺼내서 집기를 기다리며 떠 있는 손 도구
+            let v = p.velocity
+            if ["ball", "ball_mini", "squeak_ball"].contains(p.item), p.pos.y - max(fy, room.floorAt(p.pos.x, p.pos.z) ?? fy) < p.restHalf.y + 0.015 {
+                p.rollDrag(dt, decel: 0.8)
+            }
+            // 던지거나 팸이 찬 것이 닿지 않는 구석으로 굴러들면, 아직 구르는 동안 한 번만 트인 쪽으로 (멈춘 뒤에 다시 움직이지 않게)
+            if p.kind == .toy, p.rest.mayCorner(speed: simd_length(SIMD2<Float>(v.x, v.z))), p.pos.y < fy + 0.12, abs(v.y) < 0.2,
+               room.nav.ready, !room.nav.open, !hiddenForWalk, !inBox(p) {
+                if !reachable(p, fy), let d = wayOut(p) {
+                    let sp = min(0.9, 0.35 + 1.6 * d.l)
+                    p.setVelocity(SIMD3<Float>(d.dir.x * sp, 0.15, d.dir.y * sp), by: .corner)
+                    continue
+                }
+                p.rest.wake(.corner, t: now)                     // 닿는 곳 — 이번엔 더 안 봄
+            }
+            if p.rest.mayTip(now), !inBox(p), let d = p.unstableTip() { tipOver(p, d); continue }
+            switch p.rest.step(pos: p.pos, v: v, t: now) {
+            case .none: break
+            case .drag(let a): p.rollDrag(dt, decel: a)
+            case .sleep:
+                p.setVelocity(.zero); p.setMode(.kinematic); p.resting = true
+                var b = ToyBase()
+                b.on = supporters(p).map { (id: $0.uid, at: $0.pos) }
+                if b.on.isEmpty { b.gap = roomGap(p) }
+                p.restOn = b
+            }
+        }
+    }
+
+    /// 자는 장난감: 받치던 것이 정말 달라졌을 때만 깨움
+    private func checkBase(_ p: Prop, room look: Bool) {
+        let gone = p.restOn.lost { u in
+            guard let o = props.first(where: { $0.uid == u }), o.heldBy == nil, !o.inMouth, o.entity.isEnabled else { return nil }
+            return o.pos
+        }
+        var led = false
+        if let id = gone {
+            led = true
+            if let o = props.first(where: { $0.uid == id }), o.heldBy == nil, !o.inMouth {
+                led = o.kind != .fixed && o.rest.led && now - o.rest.causeAt < 8
+            }
+        } else {
+            guard look, p.restOn.roomLost(roomGap(p)) else { return }
+        }
+        rouse(p, .support, led: led)
+        p.entity.components.set(PhysicsMotionComponent(linearVelocity: SIMD3<Float>(0, -0.05, 0)))
+    }
+
+    /// 장난감 밑에 닿아 있을 만한 물건들 (넉넉하게 — 하나라도 달라지면 한 번 깨워 물리로 다시 앉힘)
+    private func supporters(_ p: Prop) -> [Prop] {
+        let hh = p.restHalf, q = SIMD2<Float>(p.pos.x, p.pos.z)
+        let bottom = p.pos.y - min(hh.x, min(hh.y, hh.z))
+        let boxed = inBox(p)
+        var out: [Prop] = []
+        for o in props where o !== p && o.heldBy == nil && !o.inMouth && o.entity.isEnabled && o.kind != .mess {
+            if o.kind == .fixed {
+                if let t = o.top(at: p.pos), t > 0.004, abs(o.pos.y + t - bottom) < 0.05 { out.append(o) }
+                else if boxed, o.base == "toybox", simd_distance(q, SIMD2<Float>(o.pos.x, o.pos.z)) < 0.3 { out.append(o) }
+                continue
+            }
+            let oh = o.restHalf
+            let r = max(oh.x, oh.z) + max(hh.x, hh.z) * 0.6
+            let top = o.pos.y + max(oh.x, max(oh.y, oh.z))
+            if simd_distance(q, SIMD2<Float>(o.pos.x, o.pos.z)) < r, top > bottom - 0.02, o.pos.y < p.pos.y - 0.005 { out.append(o) }
+        }
+        return out
+    }
+    /// 장난감 가운데에서 그 밑 방 면(바닥·스캔한 가구)까지
+    private func roomGap(_ p: Prop) -> Float? {
+        surfaceBelow(p.pos, from: p.pos.y + 0.02, roomOnly: true).map { p.pos.y - $0 }
+    }
+    /// 물건 자리를 맞춘 뒤, 자는 장난감들이 적어 둔 받침 자리를 지금 자리로
+    private func rebaseToys() {
+        toyWatch.rebase()
+        var at: [String: SIMD3<Float>] = [:]
+        for q in props { at[q.uid] = q.pos }
+        for p in props where p.resting { for i in p.restOn.on.indices { if let q = at[p.restOn.on[i].id] { p.restOn.on[i].at = q } } }
+    }
+
+    /// 바닥 높이를 고쳐 바닥 물건이 오르내리면(settleFixed), 그 위에서 자는 장난감도 그만큼 같이 (쌓인 것은 아래 것부터 차례로)
+    private func liftToys(_ dy: [String: Float]) {
+        guard Prop.stillOn, !dy.isEmpty else { return }
+        var up = dy
+        for p in props.filter({ loose($0) && $0.resting }).sorted(by: { $0.pos.y < $1.pos.y }) {
+            guard let u = p.restOn.on.compactMap({ up[$0.id] }).max(by: { abs($0) < abs($1) }) else { continue }
+            p.entity.setPosition(p.pos + SIMD3<Float>(0, u, 0), relativeTo: nil)
+            up[p.uid] = u
+        }
+        rebaseToys()
+    }
+    /// 바닥 물건이 제 고정점을 따라 옮겨지면 그 위(바구니 안·쿠션 위)에서 자는 장난감도 같이
+    private func carryToys(on o: Prop, _ d: simd_float4x4) {
+        guard Prop.stillOn else { return }
+        for p in props where loose(p) && p.resting && p.restOn.on.contains(where: { $0.id == o.uid }) {
+            p.entity.setTransformMatrix(d * p.entity.transformMatrix(relativeTo: nil), relativeTo: nil)
+        }
+        rebaseToys()
+    }
+
+    private func toyWatchTick() {
+        guard spawned, !hiddenForWalk else { return }
+        let inHandBox = Set(boxLoad.values.flatMap { $0.map { $0.p.uid } })
+        var ss: [ToyWatch.Sample] = []
+        for p in props where (p.kind == .toy || p.kind == .tool) && p.entity.isEnabled {
+            var s = ToyWatch.Sample(id: p.uid, name: Catalog.item(p.item)?.name ?? p.item, pos: p.pos)
+            s.free = p.heldBy == nil && !p.inMouth && !inHandBox.contains(p.uid)
+            s.alone = p.resting || p.rest.alone(now)
+            if s.alone {
+                let ago = now - p.rest.causeAt
+                s.why = (p.resting ? "자던 중" : "깨어 있음") + " · 마지막 까닭 " + p.rest.cause.rawValue + (ago < 36000 ? " \(Int(ago))초 전" : "")
+                if p.rest.wakes > 0 { s.why += " · 저절로 깸 \(p.rest.wakes)번" }
+            }
+            ss.append(s)
+        }
+        for e in toyWatch.feed(ss, t: now) {
+            var l = e.line
+            let near = dogs.filter { $0.entity.isEnabled }.min { simd_distance($0.pos, e.at) < simd_distance($1.pos, e.at) }
+            if let d = near { l += " · 가까운 팸 \(fam.pet(d.pid)?.name ?? "") \(Int(simd_distance(d.pos, e.at) * 100))cm" }
+            watch.note(.toy, who: e.name, v: e.d)
+            AnomalyLog.shared.add(l)
+            simLog?.append(l)
         }
     }
 
@@ -3375,7 +3557,7 @@ final class PlaySession {
             let fix = simd_quatf(from: n, to: simd_normalize(n + (SIMD3<Float>(0, 1, 0) - n) * min(1, 1.5 * dt)))
             p.entity.setOrientation(fix * p.entity.orientation(relativeTo: nil), relativeTo: nil)
             v.x += n.x * 1.2 * dt; v.z += n.z * 1.2 * dt
-            p.setVelocity(v, spin: SIMD3<Float>(0, 14, 0))
+            p.setVelocity(v, spin: SIMD3<Float>(0, 14, 0), by: .fly)
         }
     }
 
@@ -3893,6 +4075,7 @@ final class PlaySession {
     @ObservationIgnored let watch = AnomalyWatch()
     /// 화면 없는 시뮬레이션 (0.14.11, ios/SimTests): 정해 준 시계 · 이상 동작 글을 모아 둘 곳. 앱에선 늘 nil
     @ObservationIgnored var simClock: Double?
+    @ObservationIgnored private var simStill = false
     @ObservationIgnored var simLog: [String]?
     /// 0.14.25 이상 장면 기록 (FamCore/AnomalyScene.swift) — 이상이 잡힌 순간 앞 4초·뒤 3초
     @ObservationIgnored let scenes = SceneRecorder()
@@ -3961,6 +4144,7 @@ final class PlaySession {
                 if !ids.isEmpty { scenes.trigger(kind: e.kind.key, title: e.kind.title, ids: ids, line: e.line, t: now, canOpen: false) { nil } }
             }
         }
+        toyWatchTick()
         AnomalyLog.shared.tick(now: now)
     }
 
@@ -4462,13 +4646,34 @@ extension PlaySession {
         lastGrabAt = now
         p.setMode(.dynamic)
         let sp = simd_length(v)
-        p.setVelocity(v, spin: SIMD3<Float>(Float.random(in: -3...3, using: &Rng.g), Float.random(in: -3...3, using: &Rng.g), Float.random(in: -3...3, using: &Rng.g)) * min(1, sp))
+        p.setVelocity(v, spin: SIMD3<Float>(Float.random(in: -3...3, using: &Rng.g), Float.random(in: -3...3, using: &Rng.g), Float.random(in: -3...3, using: &Rng.g)) * min(1, sp), by: .hand)
         p.thrownAt = now
         p.releasePos = p.pos
         p.chaseSent = sp > 1.1
         p.landPending = true
         p.throwSpeed = sp
         for d in dogs where d.entity.isEnabled { d.toyLaunched(p, thrown: sp > 1.1) }
+    }
+    /// 시험: 팸을 멈춰 두고 멀리 치움 (장난감만 봄)
+    func simPetsAway() {
+        simStill = true
+        for (k, d) in dogs.enumerated() { d.entity.position = SIMD3<Float>(6.2, 0, -2 + Float(k) * 0.7) }
+    }
+    /// 시험: 바닥 물건들이 제 고정점을 찾은 것처럼
+    func simPinAll() {
+        for p in props where p.kind == .fixed {
+            let id = UUID()
+            propAnchor[p.id] = id
+            anchorM[id] = PlaySession.pose(p.pos, yaw: PlaySession.yawOf(p.entity.transformMatrix(relativeTo: nil)))
+            anchorApplied[id] = anchorM[id]
+        }
+    }
+    /// 시험: 집 고정점이 조금 고쳐짐 (켠 직후처럼)
+    func simHomeFix(_ d: SIMD3<Float>, yaw: Float) {
+        guard let m = homeM else { return }
+        spawnedAt = CACurrentMediaTime()
+        homeM = PlaySession.pose(d, yaw: yaw) * m
+        followHome()
     }
     /// 한 화면 (시계를 dt 만큼 나아가게 하고 tick)
     /// 0.14.85 시험용: 사람이 그 자리에 서 있는 것처럼 (선 몸 둘레)

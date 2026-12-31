@@ -1232,6 +1232,148 @@ final class FamSimTests: XCTestCase {
         }
     }
 
+    /// 0.14.87 아무도 안 건드린 장난감은 그대로 있는지 (형선님 12/31 4번). 팸은 멀리 치워 멈춰 두고, 장난감만 물리에 맡겨 본 뒤 고치기 전·뒤를 견줌.
+    /// · 기록: 기기 기록 세 자리 그대로 (물건·장난감·길찾기 칸)
+    /// · 면: 2.5초마다 새로 오는 울퉁불퉁한 스캔 그물 (바닥 러그 3cm · 소파 42cm, 3° 기욺, ±4mm) 위와 맨바닥·쿠션·쿠션 가장자리에 모든 장난감 종류,
+    ///   나란히 붙여 놓은 것, 벽에 기대 세운 것, 낚싯대. 도중에 바닥 높이 고침과 집 고정점 고침
+    /// 뒤에서는 이어서: 받치던 것을 치우면 떨어지는지 · 던지면 굴러가는지 · 팸이 건드리면 밀리는지 · 소파가 없어지면 떨어지는지
+    func testToyStill() async throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("scenes/toys-20261231.txt")
+        let rcs = ReplayCase.parse(try String(contentsOf: url, encoding: .utf8))
+        XCTAssertEqual(rcs.count, 3)
+        let was = Prop.stillOn
+        defer { Prop.stillOn = was; Rng.unseed() }
+        let toys = ["ball", "ball_mini", "squeak_ball", "squeak", "rope", "rope_ring", "frisbee", "chewbone", "antler", "blanky", "treatball", "catnip"]
+        var moved: [Bool: Int] = [:], seen: [Bool: Int] = [:]
+        func bumpy(_ c: SIMD3<Float>, _ w: Float) async -> ShapeResource? {
+            let n = 14
+            var v: [SIMD3<Float>] = [], f: [UInt16] = []
+            for j in 0...n { for i in 0...n {
+                let x = (Float(i) / Float(n) - 0.5) * w, z = (Float(j) / Float(n) - 0.5) * w
+                v.append(SIMD3<Float>(c.x + x, c.y + x * 0.052 + Float.random(in: -0.004...0.004), c.z + z))
+            } }
+            for j in 0..<n { for i in 0..<n {
+                let a = UInt16(j * (n + 1) + i), b = a + 1, d = a + UInt16(n + 1), e = d + 1
+                f += [a, d, b, b, d, e]
+            } }
+            return try? await ShapeResource.generateStaticMesh(positions: v, faceIndices: f)
+        }
+        for on in [false, true] {
+            Prop.stillOn = on
+            for sc in 0..<4 {
+                Rng.seed(UInt64(sc + 1) &* 7919)
+                let s = PlaySession()
+                let label = (on ? "뒤" : "전") + (sc < 3 ? " 기록\(sc + 1)" : " 면")
+                guard sc < 3 ? s.simBeginReplay(rcs[sc]) : s.simBegin(Self.family(now: Date().timeIntervalSince1970), t0: 1000) else { XCTFail("시작 못 함"); return }
+                try await host(s.root)
+                s.simPetsAway()
+                let rug = Entity(), sofa = Entity(), wall = Entity()
+                let rc = SIMD3<Float>(-1.6, 0.03, -1.2), sf = SIMD3<Float>(1.6, 0.42, -1.2)
+                var cushion: Prop?, onCushion: Prop?
+                if sc == 3 {
+                    for (e, c) in [(rug, rc), (sofa, sf)] {
+                        if let sh = await bumpy(c, 1.4) { e.components.set(CollisionComponent(shapes: [sh], isStatic: true)); e.components.set(PhysicsBodyComponent(mode: .static)) } else { XCTFail("그물") }
+                        s.root.addChild(e)
+                    }
+                    wall.components.set(CollisionComponent(shapes: [.generateBox(size: SIMD3<Float>(1.6, 1, 0.1))], isStatic: true))
+                    wall.components.set(PhysicsBodyComponent(mode: .static))
+                    wall.position = SIMD3<Float>(0, 0.5, -2.3)
+                    s.root.addChild(wall)
+                    // 켤 때처럼 3cm 위에서 놓음
+                    for (k, t) in toys.enumerated() {
+                        let gx = Float(k % 4) * 0.3 - 0.45, gz = Float(k / 4) * 0.35 - 0.35
+                        s.simAdd(t, at: rc + SIMD3<Float>(gx, 0.09, gz), yaw: Float(k))
+                        s.simAdd(t, at: sf + SIMD3<Float>(gx, 0.09, gz), yaw: Float(k) * 2)
+                        s.simAdd(t, at: SIMD3<Float>(gx, 0.06, -0.7 + gz), yaw: Float(k) * 3)
+                    }
+                    for k in 0..<4 { s.simAdd(toys[3 + k], at: SIMD3<Float>(0.55 + Float(k) * 0.03, 0.07 + Float(k) * 0.03, -0.2), yaw: 0.4) }      // 겹쳐 쌓임
+                    let c = s.simAdd("cushion", at: SIMD3<Float>(-0.3, 0, 0.6), yaw: 0.2); cushion = c
+                    onCushion = s.simAdd("antler", at: SIMD3<Float>(-0.3, 0.07, 0.6), yaw: 1)
+                    for (k, t) in ["squeak", "catnip", "ball"].enumerated() { s.simAdd(t, at: SIMD3<Float>(-0.3 + 0.27, 0.07, 0.45 + Float(k) * 0.15), yaw: 1.2) }   // 가장자리
+                    for (k, t) in ["rope_ring", "frisbee", "blanky"].enumerated() {
+                        let p = s.simAdd(t, at: SIMD3<Float>(-0.4 + Float(k) * 0.35, 0.11, -2.19), yaw: 0)
+                        p.entity.orientation = simd_quatf(angle: -1.45, axis: SIMD3<Float>(1, 0, 0))
+                    }
+                    s.simAdd("wand", at: SIMD3<Float>(0.9, 0.06, 0.5), yaw: 0.3).setMode(.dynamic)
+                }
+                s.simPinAll()
+                try await Task.sleep(nanoseconds: 300_000_000)
+                let clock = SimPhysClock()
+                let sub = s.root.scene?.subscribe(to: SceneEvents.Update.self, on: nil) { e in clock.t += e.deltaTime; clock.at = Date() }
+                let dt: Float = 1.0 / 60
+                var t = 0.0
+                func run(_ sec: Double, _ each: () -> Void = {}) async throws {
+                    let end = t + sec
+                    while t < end {
+                        let w0 = Date()
+                        while t > clock.t + 0.002 && Date().timeIntervalSince(w0) < 3 { try await Task.sleep(nanoseconds: 2_000_000) }
+                        s.simStep(dt); t += Double(dt); each()
+                    }
+                }
+                var nextMesh = 2.5, from: [String: SIMD3<Float>] = [:], far: [String: Float] = [:]
+                let loose = { s.props.filter { ($0.kind == .toy || $0.kind == .tool) && $0.entity.isEnabled } }
+                try await run(8)
+                for p in loose() { from[p.uid] = p.pos }
+                s.toyWatch.rebase()
+                var step = 0, early = 0
+                while step < 80 {
+                    try await run(0.5)
+                    step += 1
+                    for p in loose() { if let a = from[p.uid] { far[p.uid] = max(far[p.uid] ?? 0, simd_distance(SIMD2<Float>(a.x, a.z), SIMD2<Float>(p.pos.x, p.pos.z))) } }
+                    if sc == 3, t > nextMesh {
+                        nextMesh = t + 2.5
+                        for (e, c) in [(rug, rc), (sofa, sf)] { if let sh = await bumpy(c, 1.4) { e.components.set(CollisionComponent(shapes: [sh], isStatic: true)) } }
+                    }
+                    if step == 29 { early = far.values.filter { $0 > 0.03 }.count }
+                    if step == 30 { s.simHomeFix(SIMD3<Float>(0.025, 0, 0.01), yaw: 0.01) }
+                    if sc == 3, step == 45 { s.room.simFloor(0.022) }
+                    if sc == 3, step == 60 { s.room.simFloor(0) }
+                }
+                let bad = loose().filter { (far[$0.uid] ?? 0) > 0.03 }
+                moved[on, default: 0] += bad.count
+                seen[on, default: 0] += s.watch.counts[.toy] ?? 0
+                let awake = loose().filter { !$0.resting }.count
+                print("SIMTOY \(label): 40초 동안 저절로 3cm 넘게 움직인 것 \(bad.count)/\(loose().count) (고정점 고침 전까지 \(early)) · 안 잠든 것 \(awake) · 감시가 센 것 \(s.watch.counts[.toy] ?? 0)")
+                for p in bad.sorted(by: { far[$0.uid]! > far[$1.uid]! }) { print(String(format: "SIMTOY   %@ %@ %.0fcm (%.2f, %.2f, %.2f) 마지막 까닭 %@ 깸 %d", label, p.item, far[p.uid]! * 100, p.pos.x, p.pos.y, p.pos.z, p.rest.cause.rawValue, p.rest.wakes)) }
+                for l in (s.simLog ?? []).filter({ $0.contains("저절로 움직임") }).prefix(12) { print("SIMTOY   \(label) 기록 | " + l) }
+                if on {
+                    XCTAssertEqual(bad.count, 0, "\(label): 저절로 움직임"); XCTAssertEqual(awake, 0, "\(label): 안 잠든 장난감")
+                    XCTAssertEqual(s.watch.counts[.toy] ?? 0, 0, "\(label): 감시가 셈")
+                }
+                if on && sc == 3, let c = cushion, let a = onCushion {
+                    let y0 = a.pos.y
+                    s.removeProp(c)
+                    try await run(3)
+                    print(String(format: "SIMTOY 쿠션 치움: 뿔 높이 %.1f → %.1fcm · 잠 %@", y0 * 100, a.pos.y * 100, a.resting ? "예" : "아니오"))
+                    XCTAssertLessThan(a.pos.y, y0 - 0.015, "받치던 쿠션을 치웠는데 떠 있음"); XCTAssertTrue(a.resting)
+                    let up = loose().filter { $0.pos.y > 0.35 }
+                    s.simPetsAway(); sofa.removeFromParent()
+                    try await run(8)
+                    print("SIMTOY 소파 치움: \(up.count)개 가운데 떨어진 것 \(up.filter { $0.pos.y < 0.2 }.count)")
+                    XCTAssertGreaterThan(up.count, 8); XCTAssertEqual(up.filter { $0.pos.y >= 0.2 }.count, 0, "소파가 없는데 떠 있음")
+                    guard let b = s.props.first(where: { $0.item == "ball" && $0.resting }), let r = s.props.first(where: { $0.item == "squeak" && $0.resting && $0.pos.y < 0.06 && abs($0.pos.x) < 0.6 }) else { XCTFail("공·삑삑이 없음"); return }
+                    let r0 = r.pos
+                    r.setVelocity(SIMD3<Float>(0, 0.04, 0.5))          // 팸 발에 밀림
+                    try await run(3)
+                    print(String(format: "SIMTOY 팸이 건드림: %.0fcm · 잠 %@", simd_distance(r0, r.pos) * 100, r.resting ? "예" : "아니오"))
+                    XCTAssertGreaterThan(simd_distance(r0, r.pos), 0.02); XCTAssertTrue(r.resting)
+                    s.simLift(b, at: SIMD3<Float>(0, 1.0, 1.0)); try await run(0.5)
+                    XCTAssertFalse(b.resting)
+                    s.simThrow(b, vel: SIMD3<Float>(0.3, 0.8, 1.6)); let b0 = b.pos
+                    try await run(10)
+                    print(String(format: "SIMTOY 던짐: %.0fcm 굴러감 · 잠 %@", simd_distance(b0, b.pos) * 100, b.resting ? "예" : "아니오"))
+                    XCTAssertGreaterThan(simd_distance(b0, b.pos), 0.6); XCTAssertTrue(b.resting)
+                    XCTAssertLessThan(b.pos.y, 0.1)
+                }
+                sub?.cancel()
+                s.simEnd()
+            }
+        }
+        print("SIMTOY 견줌: 저절로 움직인 장난감 \(moved[false] ?? 0) → \(moved[true] ?? 0) · 감시가 센 것 \(seen[false] ?? 0) → \(seen[true] ?? 0)")
+        XCTAssertGreaterThan(moved[false] ?? 0, 0, "고치기 전 증상이 재현되지 않음")
+        XCTAssertGreaterThan(seen[false] ?? 0, 0, "감시가 고치기 전 움직임을 못 봄")
+    }
+
     /// 0.14.66 좁은 틈 길이 다른 장면에서 묻힘·끼임을 늘리지 않는지: 기기 장면 전부를 켜고 돌려 좁은 틈 길을 쓴 판만 같은 씨앗으로 끄고 다시 돌려 견줌
     /// (안 쓴 판은 켬·끔이 같은 코드라 견줄 것이 없음)
     func testTightReplays() async throws {

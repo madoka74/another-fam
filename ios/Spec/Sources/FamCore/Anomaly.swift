@@ -14,14 +14,15 @@ import simd
 ///   (뛰는 중·높은 곳 포함, 안김·실려 감만 뺌) — 몸 자리 높이만 보는 '뜸·가라앉음'이 못 보는 '몸은 맞는데 뒷다리만 방석 속'
 /// · 발 없이 미끄러짐: 걸음 동작 없이 몸이 바닥을 따라 12cm 넘게 나감 (뛰기·안김·실려 감은 뺌) — 끝날 때 모두 간 거리로 남김
 /// · 문 물건 (0.14.51): 문 물건이 입에서 1.5cm 넘게 떨어진 채 0.5초 넘게, 또는 48초 넘게 물고 있음 (Hold.maxSec 에 내려놓아야 함)
+/// · 장난감 저절로 움직임 (0.14.87): 손·팸이 건드리지 않았는데 3cm 넘게 옮겨짐 (ToyRest.swift 의 ToyWatch)
 /// · 짧은 동작 되풀이: 같은 동작(자세가 아닌 것)을 30초에 10번 넘게 새로 시작, 또는 같은 일·단계 바뀜을 60초에 8번 넘게
 /// · 멈춤: 걸음 동작인데 6초 넘게 10cm 도 못 감(제자리 걸음), 제자리 돌기가 5초 넘게 30° 도 못 돎 또는 8초 넘게 돎,
 ///   쉬는 일이 아닌데 같은 일·단계로 45초 넘게 5cm 도 안 움직임
 final class AnomalyWatch {
     enum Kind: Int, CaseIterable, Sendable {
-        case overlap, object, float, slide, loop, stuck, sink, hold
-        var title: String { ["팸끼리 겹침", "물건에 묻힘", "뜸·가라앉음", "발 없이 미끄러짐", "짧은 동작 되풀이", "멈춤·제자리 걸음", "발·몸통이 디딘 면 속", "문 물건"][rawValue] }
-        var key: String { ["overlap", "object", "float", "slide", "loop", "stuck", "sink", "hold"][rawValue] }
+        case overlap, object, float, slide, loop, stuck, sink, hold, toy
+        var title: String { ["팸끼리 겹침", "물건에 묻힘", "뜸·가라앉음", "발 없이 미끄러짐", "짧은 동작 되풀이", "멈춤·제자리 걸음", "발·몸통이 디딘 면 속", "문 물건", "장난감 저절로 움직임"][rawValue] }
+        var key: String { ["overlap", "object", "float", "slide", "loop", "stuck", "sink", "hold", "toy"][rawValue] }
     }
 
     /// 팸 하나의 이 화면 상태
@@ -176,7 +177,7 @@ final class AnomalyWatch {
             }.sorted().joined(separator: ", ")
             var w = ""
             if let v = worst[k] {
-                w = k == .slide || k == .overlap || k == .object || k == .float || k == .sink || k == .hold ? " · 가장 큰 것 \(Int(v * 100 + 0.5))cm" : " · 가장 긴 것 \(Int(v + 0.5))초"
+                w = k == .slide || k == .overlap || k == .object || k == .float || k == .sink || k == .hold || k == .toy ? " · 가장 큰 것 \(Int(v * 100 + 0.5))cm" : " · 가장 긴 것 \(Int(v + 0.5))초"
             }
             l.append("- \(k.title) \(n)번 (\(who))\(w)")
         }
@@ -341,6 +342,9 @@ final class AnomalyWatch {
     }
 
     // MARK: 세기·글
+
+    /// 팸이 아닌 것의 이상 (0.14.87 장난감 저절로 움직임 — ToyWatch 가 잰 것을 수에 넣음)
+    func note(_ k: Kind, who: String, v: Float) { count(k, who, v: v, len: nil) }
 
     private func mark(_ k: Kind, _ who: String, t: Double, v: Float, ctx: String, note: String, _ out: inout [Event],
                       startLine: Bool = false, pets: [String]? = nil) {

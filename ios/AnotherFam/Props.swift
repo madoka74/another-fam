@@ -433,6 +433,10 @@ final class Prop {
         if simd_length(d) < 0.05 { let a = Float.random(in: 0...(2 * .pi), using: &Rng.g); d = SIMD3<Float>(cos(a), 0, sin(a)) }
         return simd_normalize(d) * (ax[top].y >= 0 ? 1 : -1)
     }
+    /// 0.14.87 누가 언제 건드렸는지와 받치던 것 (FamCore ToyRest). 켬/끔은 시험에서 견주려고 둠
+    static var stillOn = false
+    var rest = ToyRest()
+    var restOn = ToyBase()
     var stillT: Float = 0
     var tipChecked = false                  // 재운 뒤 '선 채인지' 한 번 봤음 (0.13.75)
 
@@ -1898,7 +1902,9 @@ final class Prop {
         if b.mode != m { b.mode = m; entity.components.set(b) }
     }
 
-    func setVelocity(_ v: SIMD3<Float>, spin: SIMD3<Float> = .zero) {
+    /// by: 움직이게 한 것 (0.14.87) — 팸 코드가 가장 많이 불러 안 적으면 팸. 앱 시각은 clock
+    func setVelocity(_ v: SIMD3<Float>, spin: SIMD3<Float> = .zero, by: ToyRest.Cause = .pet, led: Bool = false) {
+        if simd_length(v) >= 1e-4 || simd_length(spin) >= 1e-4 { rest.wake(by, t: Prop.clock, led: led) }
         // 0.13.58: '멈춰라'(속도 0)는 재운 장난감을 깨우지 않음 — 고정점 맞춤(followHome)이 모든 장난감에 속도 0 을 넣을 때마다
         // 깨워 물리로 되돌려, 재워 둔 장난감이 다시 슬금슬금 움직였음
         if simd_length(v) < 1e-4 && simd_length(spin) < 1e-4 {
@@ -1907,6 +1913,8 @@ final class Prop {
         entity.components.set(PhysicsMotionComponent(linearVelocity: v, angularVelocity: spin))
     }
 
+    static var clock: Double = 0            // PlaySession.now (화면마다)
+    var dynamicNow: Bool { entity.components[PhysicsBodyComponent.self]?.mode == .dynamic }
     var velocity: SIMD3<Float> { entity.components[PhysicsMotionComponent.self]?.linearVelocity ?? .zero }
 
     /// 바닥에서 구르는 공의 구름 저항 (0.14.11): 물리 엔진엔 구름 마찰이 없어(공 속도 감쇠 0.05·회전 감쇠 0.15), 팸 몸에 살짝 밀린 공도
