@@ -5833,7 +5833,7 @@ final class Dog {
     private var footDbg = "-"
     /// 0.14.36 이번 화면 자세(발 IK 까지 넣은 것)의 발바닥 넷·몸통 세 점 (팸 부모 좌표) — 묻힘 감시가 씀. 몸 그물(skin)은 따로 셈해 한두 화면,
     /// 화면 없는 시뮬레이션에선 0.3초 남짓 늦게 와, 걷는 동안 그 늦은 발 자리를 지금 몸 자리에 붙이면 아직 바닥에 있는 발이 곁 물건(스크래처 5cm) 속으로 잡혔음
-    private var pawNow: [SIMD3<Float>] = [], trunkNow: [(p: SIMD3<Float>, r: Float)] = []
+    private(set) var pawNow: [SIMD3<Float>] = [], trunkNow: [(p: SIMD3<Float>, r: Float)] = []
     private func plantFeet(_ job: inout SkinJob, _ dt: Float) {
         let mode = footMode()
         let D = anim.D

@@ -1282,7 +1282,8 @@ final class FamSimTests: XCTestCase {
                 }
             }
         }
-        for on in [false, true] where only.isEmpty || only.contains("life") {
+        // replay=lifeon: 켠 쪽만 돌리며 발·몸통이 묻힌 순간마다 어느 물건·어느 자리인지 적음 (전후 여덟 판에서 페르시안이 늘 5~8cm)
+        for on in [false, true] where (only.isEmpty || only.contains("life")) && (on || !only.contains("lifeon")) {
             Dog.freeUse = on
             for k in 1...(seeds * 2) {
                 Rng.seed(UInt64(k) &* 104729)
@@ -1301,7 +1302,26 @@ final class FamSimTests: XCTestCase {
                 s.simAdd("catnip", at: SIMD3<Float>(1.0, 0.05, 1.2), yaw: 0)
                 s.simAdd("toybox", at: SIMD3<Float>(-0.6, 0, 1.6), yaw: 0)
                 for (i, id) in ["ball", "squeak", "rope"].enumerated() { s.simAdd(id, at: SIMD3<Float>(-0.7 + Float(i) * 0.1, 0.1, 1.6), yaw: 0) }
-                for n in 0..<(240 * 60) { s.simStep(dt); if n % 20 == 0 { try await Task.sleep(nanoseconds: 1_000_000) } }
+                var sinkAt: [String: Int] = [:], sinkN = 0
+                for n in 0..<(240 * 60) {
+                    s.simStep(dt)
+                    if n % 20 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                    guard only.contains("lifeon"), n % 6 == 0, sinkN < 60 else { continue }
+                    for d in s.dogs {
+                        let w = d.watchSample(measure: false)
+                        guard let deep = w.sink, deep > 0.03, n - (sinkAt[d.pid] ?? -999) >= 30 else { continue }
+                        sinkAt[d.pid] = n; sinkN += 1
+                        var l = String(format: "SIMSINK %ld %.1f초 %@ %@/%ld %@ %@ %@ %.1fcm 발%.2f 뜀%ld", k, Float(n) * dt, s.fam.pet(d.pid)?.species ?? "", w.act, w.phase, w.clip, w.posture, w.sinkPart, deep * 100, d.pos.y, w.airborne ? 1 : 0)
+                        for (i, q) in d.pawNow.enumerated() {
+                            for p in s.props where p.kind == .fixed && p.heldBy == nil {
+                                guard let tp = p.top(at: q), tp > 0.004 else { continue }
+                                let lc = p.entity.convert(position: q, from: nil)
+                                l += String(format: " | 발%ld %@ 윗면%.1f 발높이%.1f 자리(%.2f %.2f)", i, p.base, tp * 100, (q.y - p.pos.y) * 100, lc.x, lc.z)
+                            }
+                        }
+                        print(l)
+                    }
+                }
                 var one = Sum()
                 for d in s.dogs { for (w, n) in d.useCount { one.ways[w, default: 0] += n } }
                 for kd in AnomalyWatch.Kind.allCases { one.odd[kd.key, default: 0] += s.watch.counts[kd] ?? 0 }
