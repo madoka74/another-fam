@@ -831,7 +831,7 @@ final class DogData: @unchecked Sendable {
         if let nm = m["noseMesh"] as? [String: Any], let p = nm["p"] as? [NSNumber], let n = nm["n"] as? [NSNumber], let t = nm["t"] as? [NSNumber],
            p.count >= 9, p.count % 3 == 0, n.count == p.count, t.count >= 3, t.count % 3 == 0, t.allSatisfy({ $0.intValue >= 0 && $0.intValue < p.count / 3 }) {
             let pf = p.map(\.floatValue), nf = n.map(\.floatValue)
-            for i in stride(from: 0, to: pf.count, by: 3) {
+            for i in Swift.stride(from: 0, to: pf.count, by: 3) {
                 paint.nosePos.append(SIMD3<Float>(pf[i], pf[i + 1], pf[i + 2]))
                 paint.noseNrm.append(SIMD3<Float>(nf[i], nf[i + 1], nf[i + 2]))
             }
