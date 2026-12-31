@@ -47,7 +47,7 @@ final class PerchTurnTests: XCTestCase {
             return Fit.underPlate(PetBody(cat: false, g: g), at: .zero, y: 0.28, along: SIMD2<Float>(0, 1), plate: plate)
         }
         XCTAssertTrue(hit(0.04))
-        for g: Float in [0.5, 0.7, 0.87, 1.0] { XCTAssertFalse(hit(-0.125, g: g), "꼭 붙인 계단 (g \(g))") }
+        for g: Float in [0.5, 0.7, 0.87, 1.0, 1.08] { XCTAssertFalse(hit(-0.125, g: g), "꼭 붙인 계단 (g \(g))") }
         XCTAssertFalse(hit(0.04, y: 0.31), "배보다 낮은 면")
         XCTAssertFalse(hit(0.04, y: 0.75), "머리 위 면")
     }
