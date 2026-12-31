@@ -7825,6 +7825,11 @@ final class Dog {
     @discardableResult func simHop(_ to: Perch) -> Bool { hopShelf(to) }
     func simDown(_ q: SIMD2<Float>) { jumpDown(toward: q) }
     var simPerched: Bool { onPerch != nil }
+    var simTrunkY: Float { trunkNow.map { $0.p.y }.min() ?? 0 }
+    func simStairs(_ pc: Perch) -> String {
+        let st = stairPair(pc)
+        return String(format: "크기 %.2f 뛰는 높이 %.2f · 계단 %@ · 윗칸 가운데 z %.2f · 덮임 %@", g, jumpUpMax(), st == nil ? "안 씀" : "씀", st?.hi.center.z ?? 0, st.map { stairTucked(pc, $0, limit: jumpUpMax()) ? "예" : "아니오" } ?? "-")
+    }
     /// 오를 수 있는 면인지 (한 번에 뛰거나 붙여 둔 계단으로). 노견은 계단으로만 (관절)
     private func canClimb(_ pc: Perch, _ fy: Float) -> Bool {
         guard pc.stair == 0 else { return false }          // 계단 칸 자체를 가려고 오르지는 않음

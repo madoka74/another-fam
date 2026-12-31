@@ -1078,7 +1078,8 @@ final class FamSimTests: XCTestCase {
         let w0 = Dog.stairSkipOn, w1 = Dog.perchWayOn
         defer { Dog.stairSkipOn = w0; Dog.perchWayOn = w1; Rng.unseed() }
         let now = Date().timeIntervalSince1970, dt: Float = 1.0 / 60, fz: Float = -1.82, top: Float = 0.43
-        let seeds = Int(ProcessInfo.processInfo.environment["SIM_SEEDS"] ?? "") ?? 3
+        let diag = ProcessInfo.processInfo.environment["SIM_REPLAY"] == "diag"          // 까닭 볼 때: 로그와 같은 두 몸만, 지나는 자리를 다 적음
+        let seeds = diag ? 1 : Int(ProcessInfo.processInfo.environment["SIM_SEEDS"] ?? "") ?? 3
         func odd(_ s: PlaySession) -> String { AnomalyWatch.Kind.allCases.compactMap { (k: AnomalyWatch.Kind) -> String? in (s.watch.counts[k] ?? 0) > 0 ? "\(k.key)=\(s.watch.counts[k] ?? 0)" : nil }.joined(separator: " ") }
         func room(_ ids: [String], _ age: Double) async throws -> PlaySession? {
             var f = Self.family(now: now, ages: [age])
@@ -1116,7 +1117,7 @@ final class FamSimTests: XCTestCase {
             Dog.stairSkipOn = on; Dog.perchWayOn = on
             let tag = on ? "뒤" : "전"
             for (place, edge) in [("덮임", Float(0.04)), ("붙임", Float(-0.125))] {
-                for (sp, age) in [("maltese", 280.0), ("dachshund", 280), ("dachshund", 900), ("maltese", 120), ("bengal", 100)] {
+                for (sp, age) in diag ? [("maltese", 620.0), ("dachshund", 181)] : [("maltese", 620.0), ("dachshund", 181), ("dachshund", 900), ("maltese", 120), ("bengal", 100)] {
                     for k in 1...seeds {
                         Rng.seed(UInt64(k) &* 7919)
                         guard let s = try await room([sp], age), let d = s.dogs.first else { return }
@@ -1124,20 +1125,27 @@ final class FamSimTests: XCTestCase {
                         for _ in 0..<20 { s.simStep(dt) }
                         d.simPlace(SIMD3<Float>(0.15, 0, fz + 1.1), yaw: .pi, act: "", goal: nil)
                         d.simClimb(pc)
-                        var peak: Float = 0
-                        try await run(s, 25, { peak = max(peak, d.pos.y) }, until: { d.simPerched && d.pos.y > top - 0.03 && d.simStage == 4 })
+                        var peak: Float = 0, trail: [String] = [], was = ""
+                        let see = {
+                            peak = max(peak, d.pos.y)
+                            let w = "\(d.act) \(d.simStage) \(Int((d.pos.y * 20).rounded()) * 5)"
+                            if w != was { was = w; trail.append(String(format: "%@ (%.0f,%.0f)/%.0f 몸통%.0f", w, d.pos.x * 100, (d.pos.z - fz) * 100, d.pos.y * 100, d.simTrunkY * 100)) }
+                        }
+                        if diag { print("SIMSPOT   " + d.simStairs(pc)) }
+                        try await run(s, 25, see, until: { d.simPerched && d.pos.y > top - 0.03 && d.simStage == 4 })
                         let up = d.simPerched && d.pos.y > top - 0.03
                         let a = s.watch.counts[.sink] ?? 0
                         var down = false
                         if up {
                             d.simDown(SIMD2<Float>(0, fz + 0.9))
-                            try await run(s, 25, {}, until: { !d.simPerched && d.pos.y < 0.03 && d.act != .perch })
+                            try await run(s, 25, see, until: { !d.simPerched && d.pos.y < 0.03 && d.act != .perch })
                             down = d.pos.y < 0.05
                         }
                         try await run(s, 2, {}, until: { false })
                         let b = (s.watch.counts[.sink] ?? 0) - a, key = tag + place
                         sinks[key, default: 0] += a + b; ups[key, default: 0] += up ? 1 : 0; downs[key, default: 0] += down ? 1 : 0
                         print("SIMSPOT 계단 \(tag) \(place) \(sp) \(Int(age))일 씨앗 \(k): 오름 \(up ? "됨" : "안 됨") (가장 높이 \(Int(peak * 100))cm) 묻힘 \(a) · 내림 \(down ? "됨" : "안 됨") 묻힘 \(b) · \(odd(s))")
+                        if diag { print("SIMSPOT   길 " + trail.joined(separator: " → ")) }
                         if k == 1 { for l in (s.simLog ?? []) where l.contains("디딘 면 속") || l.contains("묻힘") { print("SIMSPOT   " + l) } }
                         s.simEnd()
                     }
@@ -1146,7 +1154,7 @@ final class FamSimTests: XCTestCase {
             // ② 소파 위 계단 머리에 누운 말티즈, 닥스훈트가 오르고 내려옴
             for k in 1...(seeds * 2) {
                 Rng.seed(UInt64(k) &* 7919)
-                guard let s = try await room(["maltese", "dachshund"], 280), let still = dog(s, "maltese"), let d = dog(s, "dachshund") else { return }
+                guard let s = try await room(["maltese", "dachshund"], 181), let still = dog(s, "maltese"), let d = dog(s, "dachshund") else { return }
                 let pc = sofa(s, edge: 0.04)
                 for _ in 0..<20 { s.simStep(dt) }
                 still.simOn(pc, at: SIMD3<Float>(0.06, top, fz - 0.27), yaw: 1.2, posture: "curl")
