@@ -878,9 +878,10 @@ final class FamSimTests: XCTestCase {
         let aheadWas = Dog.aheadOn, solidWas = Dog.aheadSolid
         if ProcessInfo.processInfo.environment["SIM_REPLAY"] == "aheadoff" { Dog.aheadOn = false }
         if ["aheadnew", "aheadroam"].contains(ProcessInfo.processInfo.environment["SIM_REPLAY"] ?? "") { Dog.aheadSolid = true }
-        if ProcessInfo.processInfo.environment["SIM_REPLAY"] == "aheadroam" { Dog.aheadRoam = true }
+        let roamWas = Dog.aheadRoam
+        if ["aheadnew", "aheadon"].contains(ProcessInfo.processInfo.environment["SIM_REPLAY"] ?? "") { Dog.aheadRoam = false }
         print("SIMPOTTY 미리 피하기 \(Dog.aheadOn ? "켬" : "끔") · 물건 모양 보기 \(Dog.aheadSolid ? "켬" : "끔") · 돌아다닐 때만 \(Dog.aheadRoam ? "켬" : "끔")")
-        defer { Dog.tightOn = true; Dog.simWhy = false; Dog.aheadOn = aheadWas; Dog.aheadSolid = solidWas; Dog.aheadRoam = false }
+        defer { Dog.tightOn = true; Dog.simWhy = false; Dog.aheadOn = aheadWas; Dog.aheadSolid = solidWas; Dog.aheadRoam = roamWas }
         // 같은 씨앗으로 고치기 전(끔)과 뒤(켬)를 견줌
         for on in [false, true] {
         Dog.tightOn = on
@@ -1011,10 +1012,10 @@ final class FamSimTests: XCTestCase {
         let cases = ReplayCase.parse(try String(contentsOf: url, encoding: .utf8))
         guard !cases.isEmpty else { XCTFail("장면이 없음"); return }
         let env = ProcessInfo.processInfo.environment
-        let seeds = Int(env["SIM_SEEDS"] ?? "") ?? 2, only = ["new", "roam"].contains(env["SIM_REPLAY"] ?? "") ? "on" : (env["SIM_REPLAY"] ?? ""), solidWas = Dog.aheadSolid
-        if only == "on" && env["SIM_REPLAY"] != "on" { Dog.aheadSolid = true; Dog.aheadRoam = env["SIM_REPLAY"] == "roam" }
+        let seeds = Int(env["SIM_SEEDS"] ?? "") ?? 2, only = ["new", "roam"].contains(env["SIM_REPLAY"] ?? "") ? "on" : (env["SIM_REPLAY"] ?? ""), solidWas = Dog.aheadSolid, roamWas = Dog.aheadRoam
+        if ["new", "roam"].contains(env["SIM_REPLAY"] ?? "") { Dog.aheadSolid = true; Dog.aheadRoam = env["SIM_REPLAY"] == "roam" }
         print("SIMWALK 물건 모양 보기 \(Dog.aheadSolid ? "켬" : "끔")")
-        defer { Dog.aheadSolid = solidWas; Dog.aheadRoam = false }
+        defer { Dog.aheadSolid = solidWas; Dog.aheadRoam = roamWas }
         let was = Dog.aheadOn
         Dog.simWhy = true
         defer { Dog.aheadOn = was; Dog.simWhy = false; Rng.unseed() }
@@ -1115,10 +1116,10 @@ final class FamSimTests: XCTestCase {
         let cases = ReplayCase.parse(try String(contentsOf: url, encoding: .utf8))
         guard !cases.isEmpty else { XCTFail("장면이 없음"); return }
         let env = ProcessInfo.processInfo.environment
-        let seeds = Int(env["SIM_SEEDS"] ?? "") ?? 2, only = ["new", "roam"].contains(env["SIM_REPLAY"] ?? "") ? "on" : (env["SIM_REPLAY"] ?? ""), solidWas = Dog.aheadSolid
-        if only == "on" && env["SIM_REPLAY"] != "on" { Dog.aheadSolid = true; Dog.aheadRoam = env["SIM_REPLAY"] == "roam" }
+        let seeds = Int(env["SIM_SEEDS"] ?? "") ?? 2, only = ["new", "roam"].contains(env["SIM_REPLAY"] ?? "") ? "on" : (env["SIM_REPLAY"] ?? ""), solidWas = Dog.aheadSolid, roamWas = Dog.aheadRoam
+        if ["new", "roam"].contains(env["SIM_REPLAY"] ?? "") { Dog.aheadSolid = true; Dog.aheadRoam = env["SIM_REPLAY"] == "roam" }
         print("SIMWALK 물건 모양 보기 \(Dog.aheadSolid ? "켬" : "끔")")
-        defer { Dog.aheadSolid = solidWas; Dog.aheadRoam = false }
+        defer { Dog.aheadSolid = solidWas; Dog.aheadRoam = roamWas }
         let was = Dog.aheadOn
         Dog.simWhy = true
         defer { Dog.aheadOn = was; Dog.simWhy = false; Rng.unseed() }

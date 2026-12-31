@@ -35,9 +35,9 @@ final class Dog {
     static var aheadOn = true         // 견줌 시험(testWalkAhead · testAheadErrands) 뒤 켬 (12/31)
     /// 0.14.85 다듬기: 휘어 갈 길은 갈 수 있는 칸만 보고 물건의 실제 모양은 몰라, 물건 사이에서 옆으로 휘다 막혔음 → 고른 길에 물건이 닿으면 찾은 길 그대로 걷고,
     /// 막힌 걸음 뒤 3초와 좁은 틈 길에선 예전 걸음으로
-    static var aheadSolid = false      // 견줌 시험 통과 전까지 끔
-    /// 다른 방법: 그냥 돌아다니는 걸음만 휘어 가고, 갈 곳이 있는 걸음(밥·물·볼일·잠자리·부름 등)은 예전 걸음
-    static var aheadRoam = false       // 견줌용, 꺼 둠
+    static var aheadSolid = false      // 쿤스 장면을 못 고쳐 끔 (53016628495 · 53021641247)
+    /// 그냥 돌아다니는 걸음만 휘어 가고, 갈 곳이 있는 걸음(밥·물·볼일·잠자리·부름 등)은 예전 걸음 — 좁은 틈에서 쿤스가 패드에 못 가던 것 (1/1)
+    static var aheadRoam = true        // 견줌 시험(testTightGaps) 통과로 켬
     private var plainUntil: Double = 0
     private var aheadAt: Double = 0, aheadTryAt: Double = 0, aheadFail = 0, aheadSlow: Double = 0, reGoalN = 0
     private var steerAt: Double = 0, steerK: Float = 0, steerClear: Float?
