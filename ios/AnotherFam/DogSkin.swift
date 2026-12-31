@@ -337,7 +337,13 @@ final class DogSkin {
             var pm = MaterialParameters.Texture(tx)
             pm.sampler = repeatSampler
             m.blending = .transparent(opacity: .init(scale: 1, texture: pm))
-            if k < v.blendFrom { m.opacityThreshold = 0.5 } else { m.writesDepth = false }
+            if k < v.blendFrom { m.opacityThreshold = 0.5 } else {
+                m.writesDepth = false
+                // 투명 섞기에서도 반사광은 비치는 만큼 줄지 않고 겹마다 그대로 더해짐 → 비껴 보이는 털(볼 아래, 다리 사이, 꼬리 가장자리)이
+                // 겹 수만큼 하얗게 번쩍였음 (0.14.91 앱 화면). 섞는 겹은 반사광을 끔 — 윤기는 속 겹에만
+                m.specular = .init(floatLiteral: 0)
+                m.roughness = .init(floatLiteral: 1)
+            }
             return m
         }
         if k == 0 {
