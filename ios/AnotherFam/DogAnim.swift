@@ -556,6 +556,7 @@ final class DogAnimator {
         breathPh += dt * br * 2 * .pi
         let b = sin(breathPh)
         p.sq = b * (asleep ? 1.0 : 0.55)
+        p.belly = sin(breathPh - 0.9) * (asleep ? 1.0 : 0.55)          // 0.14.87 가슴이 먼저, 배가 뒤따라 부풂
         p.q[J.chest] = p.q[J.chest] * Q.rx(-0.012 * b)
         // 눈 깜빡임
         if !asleep {

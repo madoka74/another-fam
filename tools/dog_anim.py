@@ -176,6 +176,8 @@ def solve(s, pre=0., skip={}):
     if s["tailY"]:
         q[IDX["tail1"]] = qmul(ry(s["tailY"]), q[IDX["tail1"]]); q[IDX["tail2"]] = qmul(ry(s["tailY"] * .4), q[IDX["tail2"]])
         if CAT: q[IDX["tail3"]] = qmul(ry(s["tailY"] * .3), q[IDX["tail3"]]); q[IDX["tail4"]] = qmul(ry(s["tailY"] * .2), q[IDX["tail4"]])
+    if "tw" in s:                                                # 0.14.87 걸음 따라 꼬리가 마디마다 늦게 출렁임 (위아래, 옆) — 모든 종 같은 각
+        for n, (a, b) in zip(("tail1", "tail2", "tail3", "tail4"), s["tw"]): q[IDX[n]] = qmul(qmul(ry(b), rx(a)), q[IDX[n]])
     pos = np.array([s["dx"], s["dy"] * DYK, s["dz"]])
     far = {}; E0 = {}; last = None
     for it in range(24):
@@ -235,6 +237,8 @@ def solve(s, pre=0., skip={}):
 
 
 CLIPS = []
+# 0.14.87 --only=walk,trot: 그 동작만 다시 구워 지금 파일에 끼움 (나머지 동작은 한 바이트도 안 바뀜). 모두 굽는 데 종마다 몇 분
+ONLY = set(next((a[7:] for a in sys.argv if a.startswith('--only=')), '').split(',')) - {''}
 LEGLEN = {l: float(np.linalg.norm(REST[IDX[l + "1"]] - REST[IDX[l + "0"]]) + np.linalg.norm(REST[IDX[l + "2"]] - REST[IDX[l + "1"]])) for l in LEGS}
 
 
@@ -367,6 +371,7 @@ def ease(t):
 def clip(name, keys, loop=False, speed=0., mod=None, events=(), mask=None, tag="", lin=False, fps=FPS):
     """keys: [(시각, 자세)]. mod(자세, t) → 자세 (걸음처럼 식으로 만드는 움직임). mask='head' 면 머리 겹치기 동작.
     fps: 동작마다 장 수 (0.13.34 — 한 바퀴 0.3초 남짓인 빠른 걸음은 30장/초로는 장 사이 발이 반 바퀴 넘게 돌아 앱이 잇는 길이 거꾸로였음)"""
+    if ONLY and name not in ONLY: return
     dur = keys[-1][0]
     n = max(2, int(round(dur * fps)) + (0 if loop else 1))
     fr = []; st = []
@@ -702,6 +707,40 @@ trans("bow", "stand", BOW, STAND, .35)
 
 
 # ---------------- 걸음 ----------------
+def sway(T, duty, offs, bob=0., twist=0., bend=0., nod=0., tail=0., tside=0., lag=.10, spring=True, k2=2):
+    """0.14.87 걸음에 맞춰 몸이 마디마다 따로 움직임 (형선님 12/31 '몸통들이 다들 통나무같아 — 그림이 옆으로 움직이는 거처럼').
+    전엔 종종걸음에서 엉덩이·가슴·머리·꼬리가 같은 때에 같은 만큼(12mm) 오르내리고 기울기는 1.4° 뿐이라 한 덩어리로 보였음.
+    모두 발이 닿는 때(offs·duty)에서 셈 — 걸음마다 때를 따로 적지 않음:
+    · 어깨와 엉덩이가 저마다 제 두 발에 맞춰 오르내림 (bob). spring: 종종걸음은 디딘 다리가 눌려 가운데서 가장 낮고, 걷기는 다리를 넘어가며 가장 높음.
+      어깨는 엉덩이보다 lag 만큼 늦음 → 등이 앞뒤로 흔들림
+    · 디딘 쪽 어깨·엉덩이가 올라가고 든 쪽은 내려감 (twist) — 어깨와 엉덩이가 서로 반대로 비틀림
+    · 앞으로 뻗는 다리 쪽 어깨·엉덩이가 앞으로 나감 (bend) — 등이 옆으로 물결침
+    · 머리는 가슴을 조금 늦게 따라 끄덕이고(nod) 비틀림·옆 돌림은 목에서 풀어 앞을 봄. 꼬리는 엉덩이보다 늦게, 끝으로 갈수록 더.
+    k2: 한 걸음(네 발)에 몇 번 출렁이는지 — 걷기·종종걸음 2, 뛰기 1"""
+    sg = -1 if spring else 1
+    tdF, tdH = (1 - offs["FL"]) % 1, (1 - offs["HL"]) % 1          # 왼 앞·뒷발이 닿는 때
+    mF, mH = tdF + duty / 2, tdH + duty / 2                          # 왼발 디딤 가운데
+    span = float(REST[IDX["chest"]][2] - REST[IDX["root"]][2])
+    def m(s, t):
+        u = t / T; c = lambda k, x: np.cos(2 * np.pi * k * (u - x))
+        hF, hH = sg * bob * c(2, mF + lag / 2), sg * bob * .85 * c(2, mH - lag / 2)
+        s["dy"] += hH
+        p = -(hF - hH) * DYK / span                                    # + 가 앞으로 숙임
+        s["pitch"] += p * .55
+        rF, rH = twist * c(1, mF), twist * .85 * c(1, mH)
+        yF, yH = -bend * c(1, tdF), -bend * c(1, tdH)
+        s["roll"] += rH; s["yaw"] += yH
+        sp, ch, nk, hd = s["sp"], s["ch"], s["nk"], s["hd"]
+        s["sp"] = (sp[0] + p * .25, sp[1] + (yF - yH) * .5, sp[2] + (rF - rH) * .5)
+        s["ch"] = (ch[0] + p * .20, ch[1] + (yF - yH) * .5, ch[2] + (rF - rH) * .5)
+        n1, n2 = nod * c(k2, mF + lag / 2 + .18 / k2), nod * c(k2, mF + lag / 2 + .30 / k2)
+        s["nk"] = (nk[0] + n1 - p * .6, nk[1] - yF * .55, nk[2] - rF * .6)
+        s["hd"] = (hd[0] - n2 * .75, hd[1] - yF * .35, hd[2] - rF * .3)
+        s["tw"] = [(tail * w * c(k2, mH + (.48 + .10 * k) / k2), tside * w * c(1, tdH + .15 + .06 * k)) for k, w in enumerate((.55, .6, .7, .8))]
+        return s
+    return m
+
+
 def gait(T, stride, duty, offs, lift, bob=0., pitchA=0., rollA=0., spineA=0., fp=.55, yawA=0., headA=0., nb=2, wide=0.):
     def m(s, t):
         for leg in LEGS:
@@ -744,12 +783,19 @@ def loco(name, base, T, stride, duty, offs, **kw):
     # 0.13.34: 디딘 발이 한 걸음에 쓸고 가는 길(stride)을 다리 길이(성견 10cm)로 닿을 수 있는 만큼으로 — 뛰기는 30cm 를 쓸게 해
     # 발을 땅에 붙이려 몸을 내려(solve) 가슴이 바닥 1.7cm 까지 내려앉은 채 달렸고(종종걸음도 3cm), 너무 접힌 다리가 한 장 만에 뒤집혔음.
     # 0.13.35: 걸음 박자는 예전 그대로(빨라 보였음) 두고 빠르기를 조금 낮춤 (뛰기 3.45→2.0m/s, 종종걸음 1.0→0.9). 걸음은 60장/초 (빠른 걸음의 장 사이가 너무 벌어지지 않게)
-    g = gait(T, stride, duty, offs, **{k: v for k, v in kw.items() if k not in ("tag", "extra", "fps")})
+    g = gait(T, stride, duty, offs, **{k: v for k, v in kw.items() if k not in ("tag", "extra", "fps", "body")})
     m = chain(g, kw["extra"]) if "extra" in kw else g
+    if "body" in kw: m = chain(m, sway(T, duty, offs, **kw["body"]))      # 0.14.87
     clip(name, [(0, base), (T, base)], loop=True, speed=stride * LK / (duty * T), mod=m, events=steps(T, offs), tag="loco", lin=True, fps=kw.get("fps", 60))
 
 
-loco("walk", S(tail=(.05, 0), wag=.35), .46, .105, .62, LAT, lift=.018, bob=.0025, rollA=.025, yawA=.03, headA=.02)
+# 0.14.87 몸 마디 움직임 세기 (sway): 강아지는 위아래로 통통, 고양이는 위아래는 작고 옆으로 부드럽게
+WALK_B = dict(bob=.0022, twist=.035, bend=.045, nod=.030, tail=.05, tside=.10, lag=0., spring=False) if CAT else \
+    dict(bob=.0028, twist=.045, bend=.040, nod=.045, tail=.07, tside=.08, lag=0., spring=False)
+TROT_B = dict(bob=.0070, twist=.050, bend=.055, nod=.050, tail=.12, tside=.12) if CAT else \
+    dict(bob=.0080, twist=.052, bend=.050, nod=.070, tail=.16, tside=.10)
+RUN_B = dict(twist=.035, bend=.030, nod=.05, tail=.20, tside=.08, k2=1)       # 뛰기는 등을 접었다 펴는 큰 움직임이 이미 있어 비틀림·머리·꼬리만 더함
+loco("walk", S(tail=(.05, 0), wag=.35), .46, .105, .62, LAT, lift=.018, body=WALK_B)
 # 제자리에서 몸 돌리기 걸음 (0.10.13): 앞으로 나가는 보폭 없이 앞발은 도는 쪽, 뒷발은 반대쪽으로 한 발씩 옮겨 디딤
 # (0.10.12 까지 제자리에서 돌 땐 '걷기' 동작을 틀어 발이 앞뒤로 미끄러지며 스케이트 타듯 돌았음)
 # 0.13.45: 디딘 발이 땅에 붙어 있게 — 몸이 PIVOT_W(라디안/초, 앱 Dog.pivotW 와 같은 값)로 도는 만큼 디딘 발이 몸에 대해 반대로 돌아감
@@ -783,15 +829,15 @@ def pivot(name, sgn, T=.44):
 
 
 pivot("pivot_l", 1); pivot("pivot_r", -1)
-loco("walk_sniff", S(pitch=.1, nk=(.75, 0, 0), hd=(.5, 0, 0), tail=(-.2, 0), wag=.25), .56, .085, .66, LAT, lift=.014, bob=.002, rollA=.02, yawA=.035,
+loco("walk_sniff", S(pitch=.1, nk=(.75, 0, 0), hd=(.5, 0, 0), tail=(-.2, 0), wag=.25), .56, .085, .66, LAT, lift=.014, body=dict(WALK_B, nod=.02),
      extra=osc("hd", .12, 3.2, idx=1))
-loco("walk_senior", S(dy=-.006, pitch=.04, nk=(.22, 0, 0), sp=(.06, 0, 0), tail=(-.7, -.3), wag=.12), .68, .075, .7, LAT, lift=.01, bob=.002, rollA=.035, yawA=.02, headA=.03, fp=.3)
+loco("walk_senior", S(dy=-.006, pitch=.04, nk=(.22, 0, 0), sp=(.06, 0, 0), tail=(-.7, -.3), wag=.12), .68, .075, .7, LAT, lift=.01, fp=.3, body=dict(WALK_B, bob=.002, nod=.035, tail=.04))
 loco("stalk", S(dy=-.035, pitch=.06, nk=(.1, 0, 0), hd=(-.1, 0, 0), tail=(-.6, -.2), wag=.1, ear=(.2, -.1)), 1.1, .07, .78, LAT, lift=.012, rollA=.01)
 loco("backup", S(dy=-.008, nk=(-.1, 0, 0), tail=(-.4, 0)), .5, -.06, .64, LAT, lift=.014, bob=.002, rollA=.02)
-loco("trot", S(nk=(-.06, 0, 0), tail=(.1, 0), wag=.5), .33, .11, .38, TROT, lift=.024, bob=.006, pitchA=.012, rollA=.012, headA=.03)
-loco("prance", S(nk=(-.3, 0, 0), hd=(.18, 0, 0), tail=(.25, .1), wag=1, ear=(.2, 0)), .36, .10, .37, TROT, lift=.04, bob=.01, pitchA=.02, rollA=.02, headA=.05, fp=.9)
-loco("run", S(dy=-.008, nk=(.1, 0, 0), hd=(-.12, 0, 0), tail=(-.5, -.3), ear=(.5, .5), wag=.2), .29, .13, .22, GAL, lift=.03, bob=.014, pitchA=.11, spineA=.22, nb=1, fp=.9)
-loco("bound", S(nk=(-.1, 0, 0), tail=(.1, 0), ear=(.4, .3), wag=.7), .36, .11, .30, BND, lift=.03, bob=.014, pitchA=.10, spineA=.16, nb=1, fp=.8)
+loco("trot", S(nk=(-.06, 0, 0), tail=(.1, 0), wag=.5), .33, .11, .38, TROT, lift=.024, body=TROT_B)
+loco("prance", S(nk=(-.3, 0, 0), hd=(.18, 0, 0), tail=(.25, .1), wag=1, ear=(.2, 0)), .36, .10, .37, TROT, lift=.04, fp=.9, body=dict(TROT_B, twist=.035, bend=.035))
+loco("run", S(dy=-.008, nk=(.1, 0, 0), hd=(-.12, 0, 0), tail=(-.5, -.3), ear=(.5, .5), wag=.2), .29, .13, .22, GAL, lift=.03, bob=.014, pitchA=.11, spineA=.22, nb=1, fp=.9, body=RUN_B)
+loco("bound", S(nk=(-.1, 0, 0), tail=(.1, 0), ear=(.4, .3), wag=.7), .36, .11, .30, BND, lift=.03, bob=.014, pitchA=.10, spineA=.16, nb=1, fp=.8, body=RUN_B)
 loco("toddle", S(dy=-.012, nk=(.1, 0, 0), tail=(-.3, 0), wag=.5), .6, .06, .7, LAT, lift=.012, bob=.004, rollA=.07, yawA=.07, headA=.06, wide=.01,
      extra=chain(osc("roll", .03, .7), osc("yaw", .05, .45, .3)))
 loco("crawl", S(NEWBORN, lid=0, dy=-.10,   # 0.14.46 눈은 나이(앱 eyeOpen)가 감김 — 갓난 자세의 lid 1 을 그대로 물려 2~3주(눈 뜬 뒤)에 기면 눈을 감았음
@@ -1140,8 +1186,8 @@ if CAT:
     hold("loaf", LOAF, 2.0, tag="pose")
     # 달리기: 페르시안은 다리가 짧고 몸이 무거워 보폭을 줄임 (말티즈 보폭이면 몸이 바닥까지 내려앉음)
     drop("run", "bound")
-    loco("bound", S(nk=(-.1, 0, 0), tail=(.1, 0), ear=(.4, .3), wag=.7), .36, .09, .32, BND, lift=.032, bob=.014, pitchA=.10, spineA=.12, nb=1, fp=.7)
-    loco("run", S(dy=-.008, nk=(.1, 0, 0), hd=(-.12, 0, 0), tail=(-.5, -.3), ear=(.5, .5), wag=.2), .30, .12, .24, GAL, lift=.028, bob=.012, pitchA=.09, spineA=.18, nb=1, fp=.9)
+    loco("bound", S(nk=(-.1, 0, 0), tail=(.1, 0), ear=(.4, .3), wag=.7), .36, .09, .32, BND, lift=.032, bob=.014, pitchA=.10, spineA=.12, nb=1, fp=.7, body=RUN_B)
+    loco("run", S(dy=-.008, nk=(.1, 0, 0), hd=(-.12, 0, 0), tail=(-.5, -.3), ear=(.5, .5), wag=.2), .30, .12, .24, GAL, lift=.028, bob=.012, pitchA=.09, spineA=.18, nb=1, fp=.9, body=RUN_B)
     # 0.13.35: 가운데 자세의 앞발이 바닥 밑 9cm 를 지나갔음 → 앞발을 살짝 들어 손목을 말아 가슴 밑으로 (두 발 엇갈려)
     # 0.14.49 엎드림 ↔ 식빵: 손목이 바닥 위로 살짝 들려 가슴 밑으로 들어가며 발을 뒤로 접음 (가운데 자세는 손목 자리로 적음 — 발끝 자리를 곧장 섞으면
     # 손목이 파이고 팔이 뒤집혔음)
@@ -1239,13 +1285,30 @@ if BENGAL:
             return s
         return m
     drop("walk", "trot", "run", "bound")
-    loco("walk", S(tail=(.15, 0), wag=.3), .48, .108, .63, LAT, lift=.019, bob=.0016, rollA=.018, yawA=.04, headA=.012, extra=flex(.48, .07))
-    loco("trot", S(nk=(-.06, 0, 0), tail=(.15, 0), wag=.4), .32, .12, .40, TROT, lift=.024, bob=.004, pitchA=.010, rollA=.010, headA=.015, extra=flex(.32, .045))
-    loco("bound", S(nk=(-.1, 0, 0), tail=(.1, 0), ear=(.4, .3), wag=.6), .34, .10, .30, BND, lift=.032, bob=.012, pitchA=.10, spineA=.16, nb=1, fp=.7, extra=flex(.34, .03))
-    loco("run", S(dy=-.008, nk=(.1, 0, 0), hd=(-.12, 0, 0), tail=(-.4, -.2), ear=(.5, .5), wag=.2), .28, .13, .22, GAL, lift=.030, bob=.010, pitchA=.08, spineA=.24, nb=1, fp=.9)
+    loco("walk", S(tail=(.15, 0), wag=.3), .48, .108, .63, LAT, lift=.019, extra=flex(.48, .07), body=dict(WALK_B, bend=.015))
+    loco("trot", S(nk=(-.06, 0, 0), tail=(.15, 0), wag=.4), .32, .12, .40, TROT, lift=.024, extra=flex(.32, .045), body=dict(TROT_B, bend=.025))
+    loco("bound", S(nk=(-.1, 0, 0), tail=(.1, 0), ear=(.4, .3), wag=.6), .34, .10, .30, BND, lift=.032, bob=.012, pitchA=.10, spineA=.16, nb=1, fp=.7, extra=flex(.34, .03), body=dict(RUN_B, bend=.01))
+    loco("run", S(dy=-.008, nk=(.1, 0, 0), hd=(-.12, 0, 0), tail=(-.4, -.2), ear=(.5, .5), wag=.2), .28, .13, .22, GAL, lift=.030, bob=.010, pitchA=.08, spineA=.24, nb=1, fp=.9, body=RUN_B)
+
+
+def splice():
+    """--only: 다시 구운 동작을 지금 _anim.bin 의 같은 자리에 (장 수가 같아야 함)"""
+    path = os.path.join(OUT, (LOOK or ('cat' if CAT else 'dog')) + '_anim.bin')
+    d = bytearray(open(path, 'rb').read()); jl = struct.unpack('<I', d[4:8])[0]; js = json.loads(d[8:8 + jl])
+    at = {c["name"]: c for c in js["clips"]}; st = js["stride"]
+    for c in CLIPS:
+        m = at[c["name"]]
+        assert m["n"] == c["n"] and m["fps"] == c["fps"] and abs(m["speed"] - c["speed"]) < 1e-3 and [list(e) for e in c["events"]] == m["events"], (c["name"], '장 수·빠르기·사건이 달라 끼울 수 없음 — 모두 다시 굽기')
+        o = 8 + jl + m["off"]
+        for k, (p, q, e) in enumerate(c["fr"]):
+            a = np.concatenate([np.clip(p * 20000, -32767, 32767), np.clip(q.reshape(-1) * 32767, -32767, 32767), np.clip(e * 8000, -32767, 32767)])
+            d[o + k * st * 2:o + (k + 1) * st * 2] = np.round(a).astype('<i2').tobytes()
+    open(path, 'wb').write(d)
+    print('끼움', os.path.basename(path), [c["name"] for c in CLIPS])
 
 
 def write():
+    if ONLY: return splice()
     meta = []; blob = bytearray()
     for c in CLIPS:
         meta.append(dict(name=c["name"], n=c["n"], fps=c["fps"], loop=c["loop"], speed=round(float(c["speed"]), 4), events=c["events"], mask=c["mask"], tag=c["tag"], off=len(blob)))

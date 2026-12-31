@@ -153,6 +153,8 @@ struct Pose: Sendable {
     var root = SIMD3<Float>(0, 0, 0)                      // 쉬는 자리에서 옮긴 만큼 (성견 크기)
     var q = [simd_quatf](repeating: Q.id, count: J.count)
     var lid: Float = 0, tongue: Float = 0, wag: Float = 0.3, sq: Float = 0
+    /// 0.14.87 배 숨 (−1 ~ 1, 가슴 숨 sq 보다 조금 늦음) — 몸통 살만 부풀림 (DogSkin.compute), 뼈·발은 그대로
+    var belly: Float = 0
 
     static func mix(_ a: Pose, _ b: Pose, _ t: Float) -> Pose {
         if t <= 0 { return a }
@@ -164,6 +166,7 @@ struct Pose: Sendable {
         o.tongue = a.tongue + (b.tongue - a.tongue) * t
         o.wag = a.wag + (b.wag - a.wag) * t
         o.sq = a.sq + (b.sq - a.sq) * t
+        o.belly = a.belly + (b.belly - a.belly) * t
         return o
     }
 }

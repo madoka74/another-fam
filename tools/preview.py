@@ -75,9 +75,25 @@ def hinge_arc(p, V, BI, BW, A, b, T):
     return out
 
 
+BREATH = ((.045, .030), (.070, .050))          # 0.14.87 갈비·배 (옆, 위아래) — 앱 SkinK.ribs·gut
+
+
+def breathe(S):
+    """0.14.87 숨: 환경값 AF_BREATH='가슴,배' (−1~1) 만큼 갈비·배 살을 부풀림 (앱 DogSkin.compute 와 같은 셈, 뼈 자리는 그대로)"""
+    v = os.environ.get('AF_BREATH')
+    if not v: return S
+    a, g = map(float, v.split(',')); S = S.copy(); one = np.ones(3)
+    k = {IDX['chest']: one + [BREATH[0][0] * a, BREATH[0][1] * a, 0], IDX['spine']: one + [BREATH[1][0] * g, BREATH[1][1] * g, 0]}
+    from dogrig import EXTRA
+    for i, m in k.items(): S[i] = S[i] * m
+    for j, e in enumerate(EXTRA):
+        if e['k'] == 'mid' and e.get('g') == 0: S[NJ + j] = S[NJ + j] * (k.get(e['a'], one) * (1 - e['t']) + k.get(e['b'], one) * e['t'])
+    return S
+
+
 def shells(rot, root_pos=(0, 0, 0), age=None, grav=(0, -1, 0), floor=None, nsh=NSH):
     R, T, S = extras(rot, *fk(rot, root_pos, age))      # 0.14.28 덧뼈 (닥스훈트 등뼈 7마디·귀 3마디) — 앱 DogRig.fkAll 과 같음
-    A, b = skin_mats(R, T, S)
+    A, b = skin_mats(R, T, breathe(S))
     V, N, CB, BI, BW = C['V'], C['N'], C['CB'], C['BI'], C['BW']
     rig = None
     if LIDV > 0 and _meta().get('lids'):

@@ -65,6 +65,8 @@ private final class SkinResult: @unchecked Sendable {
 /// 겹 수 (어느 스레드에서나 읽음)
 enum SkinK {
     static let N = 18
+    /// 0.14.87 깊이 숨 쉴 때 갈비·배가 부푸는 비율 (옆, 위아래) — tools/preview.py BREATH 와 같은 값
+    static let ribs = SIMD2<Float>(0.045, 0.030), gut = SIMD2<Float>(0.070, 0.050)
 }
 
 /// 0.14.30: 여러 팸의 털 계산이 한 줄로 서서 기다리지 않고 나란히 돎 (팸 여섯이면 전엔 한 팸이 다섯 팸의 계산이 끝나길 기다려
@@ -935,8 +937,23 @@ final class DogSkin {
         let nj = R.count
         var A = [simd_float3x3](repeating: matrix_identity_float3x3, count: nj)
         var B = [SIMD3<Float>](repeating: .zero, count: nj)
+        // 0.14.87 숨 (형선님 12/31 '몸통들도 … 호흡할때도 잠잘때도 조금씩'): 전엔 가슴 뼈가 0.7° 까딱하는 것뿐이라 몸통이 그대로였음.
+        // 갈비(가슴 뼈)·배(허리 뼈)를 따르는 살만 옆·위아래로 부풀림. 뼈 자리(T)는 그대로라 다리·발·머리는 움직이지 않음 — 더 드는 셈 없음
+        let sqv = max(-1, min(1, job.pose.sq)), blv = max(-1, min(1, job.pose.belly))
+        let ribs = SIMD3<Float>(1 + SkinK.ribs.x * sqv, 1 + SkinK.ribs.y * sqv, 1)
+        let gut = SIMD3<Float>(1 + SkinK.gut.x * blv, 1 + SkinK.gut.y * blv, 1)
+        let nJ = J.count, ex = D.extras
         for i in 0..<nj {
-            let sc = simd_float3x3(diagonal: S[i])
+            var br = SIMD3<Float>(1, 1, 1)
+            if i == J.chest { br = ribs } else if i == J.spine { br = gut }
+            else if i >= nJ, i - nJ < ex.count, ex[i - nJ].mid, ex[i - nJ].group == 0 {      // 닥스훈트 등뼈 마디: 양 끝 뼈 사이로
+                let e = ex[i - nJ]
+                var u = br, w = br
+                if e.a == J.chest { u = ribs } else if e.a == J.spine { u = gut }
+                if e.b == J.chest { w = ribs } else if e.b == J.spine { w = gut }
+                br = u + (w - u) * e.t
+            }
+            let sc = simd_float3x3(diagonal: S[i] * br)
             A[i] = R[i] * sc
             B[i] = T[i] - A[i] * D.restAll[i]
         }
