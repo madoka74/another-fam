@@ -51,6 +51,16 @@ final class ToyRestTests: XCTestCase {
         XCTAssertEqual(r.cause, .hand)
     }
 
+    /// 오래 튀는 공은 저절로가 아니고, 느려진 뒤 기어가는 것은 저절로
+    func testLongBounceIsNotAlone() {
+        var r = ToyRest(), t = 0.0
+        r.wake(.hand, t: 0)
+        for _ in 0..<600 { t += dt; _ = r.step(pos: SIMD3<Float>(Float(t), 0.2, 0), v: SIMD3<Float>(0.8, 0.5, 0), t: t) }
+        XCTAssertFalse(r.alone(t))
+        for _ in 0..<60 { t += dt; _ = r.step(pos: SIMD3<Float>(Float(t), 0.02, 0), v: SIMD3<Float>(0.1, 0, 0), t: t) }
+        XCTAssertTrue(r.alone(t))
+    }
+
     func testCornerOnlyWhileRolling() {
         var r = ToyRest(), t = 0.0
         r.wake(.hand, t: t)

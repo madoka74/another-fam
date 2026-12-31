@@ -28,6 +28,9 @@ struct ToyRest: Sendable {
     private(set) var cornered = false
     private(set) var wakes = 0                 // 건드리지 않았는데 깬 수 (기록에 씀)
     private(set) var peak: Float = 0           // 이번에 가장 빨랐던 수평 빠르기
+    /// 이번에 한 번이라도 느려졌는지 (던진 공이 8초 넘게 튀고 구르는 것을 '저절로'로 세지 않게)
+    private(set) var calm = false
+    private var slowT: Double = -1
     private var from = SIMD3<Float>(0, 0, 0), fromT: Double = -1
 
     init() {}
@@ -45,13 +48,14 @@ struct ToyRest: Sendable {
         if c == .tip { tips += 1; fromT = -1; return }
         if c == .corner { cornered = true; fromT = -1; return }
         cause = c; causeAt = t; led = c.touched || l
-        tips = 0; cornered = false; peak = 0; fromT = -1
+        tips = 0; cornered = false; peak = 0; fromT = -1; calm = false; slowT = -1
     }
 
     /// 깨어 있는(물리가 움직이는) 장난감의 한 화면
     mutating func step(pos: SIMD3<Float>, v: SIMD3<Float>, t: Double) -> Act {
         let sp = simd_length(SIMD2<Float>(v.x, v.z))
         peak = max(peak, sp)
+        if sp < 0.15 && abs(v.y) < 0.15 { if slowT < 0 { slowT = t }; if t - slowT > 0.3 { calm = true } } else { slowT = -1 }
         if fromT < 0 || simd_distance(pos, from) > ToyRest.stillMove { from = pos; fromT = t }
         if t - fromT >= ToyRest.stillFor { return .sleep }
         // 힘이 다했는데 아직 기어감 (기운 그물 위에서 밀림): 점점 세게 붙잡음 — 떨어지는 중은 그대로
@@ -68,8 +72,8 @@ struct ToyRest: Sendable {
         !cornered && (cause == .hand || cause == .pet) && peak > 0.4 && speed < 0.3 && speed > 0.05
     }
 
-    /// 저절로 움직인 것으로 셀지: 건드린 지 오래거나, 건드린 것이 아닌 까닭
-    func alone(_ t: Double) -> Bool { !led || t - causeAt > ToyRest.coast + 3 }
+    /// 저절로 움직인 것으로 셀지: 건드린 것이 아닌 까닭이거나, 한 번 느려진 뒤 건드린 지 오래됨
+    func alone(_ t: Double) -> Bool { !led || (calm && t - causeAt > ToyRest.coast + 3) }
 }
 
 /// 잠든 장난감을 받치는 것: 잠들 때 무엇이 어디에 있었는지 적어 두고 **그것이 달라졌을 때만** 깨움.

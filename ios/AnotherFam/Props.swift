@@ -434,7 +434,7 @@ final class Prop {
         return simd_normalize(d) * (ax[top].y >= 0 ? 1 : -1)
     }
     /// 0.14.88 누가 언제 건드렸는지와 받치던 것 (FamCore ToyRest). 켬/끔은 시험에서 견주려고 둠
-    static var stillOn = false
+    static var stillOn = true
     var rest = ToyRest()
     var restOn = ToyBase()
     var stillT: Float = 0
