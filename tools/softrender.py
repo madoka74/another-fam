@@ -265,6 +265,8 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
             p0, n0, tr0 = _sphere([0, 0, 0], 1, rr)
             M0 = np.array(M0)
             parts.append((np.array(c0) * g + p0 @ M0.T * g, n0 @ M0.T, tr0, col))
+        if J.get('tongueMesh'):                # 0.14.87 휘는 혀 (tools/tongue.py)
+            tm = J['tongueMesh']; parts.append((np.array(tm['P']) * g, np.array(tm['N']), np.array(tm['T'], dtype=np.int64), tm['col']))
         for p, n, tr, col in parts:
             _raster(proj(p), n, np.zeros((len(p), 2)), tr, np.tile(col, (len(tr), 1)), hi, ci, 0., zb, cb, cw, ch, False, L, amb, dif + .2, _Z2, _Z3, False, 1.0)
         x0 = (i % cols) * cw; y0 = (i // cols) * ch

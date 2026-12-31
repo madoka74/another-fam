@@ -87,6 +87,8 @@ targets:
       - path: Spec/Sources/FamCore/TouchZone.swift
       # 0.14.40b 엎드린 발을 바닥에 (DogAnimator.restPaws — FamCore FootLock 두 마디 IK, 비전 앱과 같은 파일)
       - path: Spec/Sources/FamCore/FootLock.swift
+      # 0.14.87 혀 모양 (DogSkin — 비전 앱과 같은 파일)
+      - path: Spec/Sources/FamCore/Tongue.swift
       - path: AnotherFam/DogAnim.swift
       - path: AnotherFam/DogSkin.swift
       - path: AnotherFam/Model

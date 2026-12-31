@@ -89,7 +89,8 @@ final class DogSkin {
     private var eyeInner: [[ModelEntity]] = []           // 고양이: 홍채·동공
     /// 0.14.44 수염 (한쪽씩, 패드가 원점): 어린 팸은 머리를 크게 그리는 만큼 수염이 길어지지 않게 머리 배율의 제곱근으로 되돌림
     private var whiskerEnts: [ModelEntity] = []
-    private var tongue: ModelEntity?
+    private var tongueMesh: LowLevelMesh?, tongueShape: TongueShape?
+    private var tongueNow = SIMD2<Float>(repeating: -9)              // 지금 그물의 (혀 값, 턱 벌림)
     private var mouthWall: ModelEntity?
     private var palate: ModelEntity?, throatBall: ModelEntity?, palateK: Float = 1      // 0.14.53
     private var busy = false
@@ -759,11 +760,48 @@ final class DogSkin {
         var tm = PhysicallyBasedMaterial()
         tm.baseColor = .init(tint: DogSkin.color(SIMD3<Float>(0.92, 0.50, 0.55)))
         tm.roughness = .init(floatLiteral: 0.35)
-        let tg = ModelEntity(mesh: .generateSphere(radius: 1), materials: [tm])
-        tg.position = D.tongueP - jr
-        tg.scale = D.tongueS
-        jawPivot.addChild(tg)
-        tongue = tg
+        // 0.14.87 휘는 혀 (FamCore TongueShape): 아랫입술 테두리를 타고 넘음. 점은 턱 뼈 좌표
+        var jawV: [SIMD3<Float>] = []
+        for v in 0..<D.nv {
+            var w: Float = 0
+            for k in 0..<4 where Int(D.bi[v * 4 + k]) == J.jaw { w += D.bw[v * 4 + k] }
+            if w > 0.5 { jawV.append(D.pos[v]) }
+        }
+        let shape = TongueShape(p: D.tongueP, s: D.tongueS, floorTop: D.mouthLow.map { $0.p.y + $0.s.y } ?? D.tongueP.y,
+                                lipFront: D.mouthP.z + D.mouthS.z + 0.0016, rim: TongueShape.measure(jawV, p: D.tongueP, s: D.tongueS))
+        let ids = TongueShape.triangles()
+        let attrs = [LowLevelMesh.Attribute(semantic: .position, format: .float3, offset: MemoryLayout<DogVert>.offset(of: \DogVert.p) ?? 0),
+                     LowLevelMesh.Attribute(semantic: .normal, format: .float3, offset: MemoryLayout<DogVert>.offset(of: \DogVert.n) ?? 16),
+                     LowLevelMesh.Attribute(semantic: .uv0, format: .float2, offset: MemoryLayout<DogVert>.offset(of: \DogVert.uv) ?? 32)]
+        let desc = LowLevelMesh.Descriptor(vertexCapacity: TongueShape.count, vertexAttributes: attrs,
+                                           vertexLayouts: [LowLevelMesh.Layout(bufferIndex: 0, bufferStride: MemoryLayout<DogVert>.stride)],
+                                           indexCapacity: ids.count)
+        guard let tmesh = try? LowLevelMesh(descriptor: desc) else { return }
+        tmesh.withUnsafeMutableIndices { raw in
+            ids.withUnsafeBytes { src in raw.copyMemory(from: UnsafeRawBufferPointer(rebasing: src[0..<min(src.count, raw.count)])) }
+        }
+        // 다 내밀어도 드는 넉넉한 상자
+        let bl = D.tongueS.z * 3
+        let bb = BoundingBox(min: D.tongueP - jr - SIMD3<Float>(repeating: bl), max: D.tongueP - jr + SIMD3<Float>(repeating: bl))
+        tmesh.parts.replaceAll([LowLevelMesh.Part(indexCount: ids.count, topology: .triangle, bounds: bb)])
+        tongueMesh = tmesh; tongueShape = shape
+        shapeTongue(tv: 0, jaw: 0)
+        guard let res = try? MeshResource(from: tmesh) else { return }
+        jawPivot.addChild(ModelEntity(mesh: res, materials: [tm]))
+    }
+
+    /// 0.14.87 혀 값이나 턱 벌림이 눈에 띄게 달라졌을 때만 혀 그물을 고쳐 씀 (점 368개, 입을 다물고 있으면 셈 없음)
+    private func shapeTongue(tv: Float, jaw: Float) {
+        guard let m = tongueMesh, let sh = tongueShape else { return }
+        let j = tv > 0.4 ? jaw : 0                               // 턱 벌림은 내민 혀 끝이 처지는 데만 씀
+        if abs(tv - tongueNow.x) < 0.012 && abs(j - tongueNow.y) < 0.02 { return }
+        tongueNow = SIMD2<Float>(tv, j)
+        let g = sh.build(tv: tv, jaw: j)
+        let jr = D.rest[J.jaw]
+        let vs = zip(g.pos, g.nrm).map { DogVert(p: $0.0 - jr, n: $0.1, uv: .zero) }
+        m.withUnsafeMutableBytes(bufferIndex: 0) { raw in
+            vs.withUnsafeBytes { src in raw.copyMemory(from: UnsafeRawBufferPointer(rebasing: src[0..<min(src.count, raw.count)])) }
+        }
     }
 
     // MARK: 자세 놓기
@@ -886,25 +924,9 @@ final class DogSkin {
             let k = 1 / max(0.6, r.S[J.head].x).squareRoot()
             for w in whiskerEnts where w.scale.x != k { w.scale = SIMD3<Float>(repeating: k) }
         }
-        if let tg = tongue {
-            let tv = min(1, max(0, r.job.pose.tongue))
-            let jr = D.rest[J.jaw]
-            let tl = D.tongueS.z
-            // 0.14.38 (형선님 12/22 20:36 4번 '하품할 때 혀가 아래턱을 뚫고 보임'): 전엔 혀를 앞으로 길게 늘이며 0.4 rad 숙여, 늘어난 앞끝이
-            // 입바닥(아래턱) 밑으로 내려가 턱 밑으로 삐져나왔음. 이제 혀는 입바닥을 따라 눕힌 채(턱과 같이 돌아감) 앞으로만 나와
-            // 끝이 아랫입술 앞으로 제 길이의 3분의 1 남짓만 넘고, 나올수록 입술을 넘게 조금 들림
-            let lipFront = (D.mouthP.z + D.mouthS.z + 0.0016)
-            let tipNow = D.tongueP.z + tl
-            // 내밀기는 혀 값 0.4 넘어서부터 (하품 0.5 는 입 안에 누운 채 끝만 살짝, 핥기·헐떡임 0.8~1 은 입술 밖으로) — 끝이 입술 앞 tl*0.7 까지
-            let out = max(0, tv - 0.4) / 0.6
-            let ext = max(0, lipFront + tl * 0.7 - tipNow) * out
-            let len = tl * (1 + 0.35 * out)
-            // 혀가 입바닥 덩어리 속에 묻혀 내밀 때만 갑자기 보였음 — 내밀수록 입바닥 위로 올라와 눕게 (입바닥 윗면 + 혀 두께 30%)
-            let floorTop = D.mouthLow.map { $0.p.y + $0.s.y } ?? D.tongueP.y
-            let lift = max(0, floorTop + D.tongueS.y * 0.3 - D.tongueP.y) * min(1, tv * 2)
-            tg.position = D.tongueP + SIMD3<Float>(0, lift, ext - (len - tl)) - jr
-            tg.scale = SIMD3<Float>(D.tongueS.x, D.tongueS.y, len)
-            tg.orientation = simd_quatf(angle: 0, axis: SIMD3<Float>(1, 0, 0))
+        if tongueMesh != nil {
+            let Rj = simd_transpose(r.R[J.head]) * r.R[J.jaw]
+            shapeTongue(tv: min(1, max(0, r.job.pose.tongue)), jaw: abs(atan2(Rj[1][2], Rj[1][1])))
         }
     }
 

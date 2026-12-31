@@ -128,11 +128,6 @@ def mouth_parts(m, R, T, S):
     if 'mouthLow' in m:
         out.append((W(jw, m['mouthLow']), np.array(m['mouthLowS']) * S[jw], R[jw], [.48, .21, .23]))
     tP = np.array(m.get('tongue', [0, .2215, .176])); tS = np.array(m.get('tongueS', [.0078, .0028, .014]))
-    if os.environ.get('AF_TONGUE'):      # 혀 내민 값 0~1 (앱 DogSkin.apply 와 같은 셈)
-        tv = float(os.environ['AF_TONGUE']); o = max(0, tv - .4) / .6; tl = tS[2]; ext = max(0, mP[2] + mS[2] + .0016 + tl * .7 - tP[2] - tl) * o; ln = tl * (1 + .35 * o)
-        ft = m['mouthLow'][1] + m['mouthLowS'][1] if 'mouthLow' in m else tP[1]
-        tP = tP + [0, max(0, ft + tS[1] * .3 - tP[1]) * min(1, tv * 2), ext - (ln - tl)]; tS = np.array([tS[0], tS[1], ln])
-    out.append((W(jw, tP), tS * S[jw], R[jw], [.92, .50, .55]))
     # 입 안 벽 (DogSkin.apply): 머리 기준 턱 돌림 a 가 0.06 넘을 때
     Rrel = R[hd].T @ R[jw]
     a = np.arctan2(Rrel[2, 1], Rrel[1, 1])
@@ -145,6 +140,18 @@ def mouth_parts(m, R, T, S):
         c, s_ = np.cos(a / 2), np.sin(a / 2); Rh = np.array([[1, 0, 0], [0, c, -s_], [0, s_, c]])
         out.append((W(hd, (U + Lw) / 2), np.array([wv * .92, max(.0006, gap * .62), dd * .95]) * S[hd], R[hd] @ Rh, [.24, .09, .10]))
     return [[list(map(float, c)), list(map(float, r)), np.asarray(M).tolist(), col] for c, r, M, col in out]
+
+
+def tongue_mesh(m, R, T, S):
+    """0.14.87 혀 (앱 FamCore/Tongue 와 같은 셈, tools/tongue.py) — 세계 좌표 점·법선·삼각형. 혀 내민 값은 AF_TONGUE (0~1)"""
+    import tongue
+    hd, jw = IDX['head'], IDX['jaw']
+    tP, tS = np.array(m.get('tongue', [0, .2215, .176])), np.array(m.get('tongueS', [.0078, .0028, .014]))
+    mP, mS = np.array(m.get('mouth', [0, .2165, .176])), np.array(m.get('mouthS', [.0135, .0055, .017]))
+    Rr = R[hd].T @ R[jw]; a = abs(float(np.arctan2(Rr[2, 1], Rr[1, 1])))
+    ft = m['mouthLow'][1] + m['mouthLowS'][1] if 'mouthLow' in m else tP[1]
+    P, N, tri = tongue.shape(tP, tS, ft, mP[2] + mS[2] + .0016, tongue.rim(C['V'], C['BI'], C['BW'], jw, tP, tS), float(os.environ.get('AF_TONGUE', '0')), a)
+    return dict(P=(T[jw] + ((P - REST[jw]) * S[jw]) @ R[jw].T).tolist(), N=(N @ R[jw].T).tolist(), T=tri.tolist(), col=[.92, .50, .55])
 
 
 def export(name, rot, root_pos=(0, 0, 0), age=None, extra=None):
@@ -182,7 +189,7 @@ def export(name, rot, root_pos=(0, 0, 0), age=None, extra=None):
         md = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'ios', 'AnotherFam', 'Model')
         mname = {'': ('cat' if CAT else 'dog'), 'cocker': 'cocker'}.get(LOOK, LOOK)
         raw = open(os.path.join(md, mname + '.bin'), 'rb').read(); mm = json.loads(raw[8:8 + int.from_bytes(raw[4:8], 'little')])
-        d["mouthParts"] = mouth_parts(mm, R, T, S)
+        d["mouthParts"] = mouth_parts(mm, R, T, S); d["tongueMesh"] = tongue_mesh(mm, R, T, S)
         if "mouthZone" in mm: d["mouthZone"] = mm["mouthZone"]; d["zones"] = mm["zones"]
         if mm.get("zoneShade"): d["zoneShade"] = mm["zoneShade"]; d["lipRGB"] = mm.get("lipRGB", [.12, .09, .08]); d["lidRGB"] = mm.get("lidRGB", [.09, .07, .06])     # 0.14.42 입 둘레 구역 · 0.14.46 눈꺼풀 띠
         if mm.get("whiskers"):                                                       # 0.14.42 수염 (머리 뼈 돌림·자리·크기)
