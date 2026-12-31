@@ -51,6 +51,17 @@ final class PlaySession {
     @ObservationIgnored private var toastE: Entity?
     @ObservationIgnored private var toastGoal: (at: SIMD3<Float>, look: SIMD3<Float>)?
     @ObservationIgnored var userLook = SIMD3<Float>(0, 0, -1)          // 머리가 보는 쪽 (위아래 포함)
+    /// 사람이 걷는 빠르기 (0.14.85 — 팸이 걸으며 앞을 볼 때 씀). 고개만 움직인 것은 0
+    @ObservationIgnored private(set) var userVel = SIMD2<Float>(0, 0)
+    @ObservationIgnored private var userVelRaw = SIMD2<Float>(0, 0), userVelAt = SIMD2<Float>(9e9, 9e9)
+    private func trackUser(_ dt: Float) {
+        let u = SIMD2<Float>(userPos.x, userPos.z)
+        defer { userVelAt = u }
+        guard dt > 1e-4, simd_distance(u, userVelAt) < 0.3 else { userVelRaw = .zero; userVel = .zero; return }
+        userVelRaw += ((u - userVelAt) / dt - userVelRaw) * min(1, 3 * dt)
+        let l = simd_length(userVelRaw)
+        userVel = userMode == 0 && l > 0.2 ? userVelRaw * min(1, 1.5 / l) : .zero
+    }
     /// 내 몸이 차지한 바닥 (0.12.8): 캡슐(선분 + 반지름) 몇 개 — updateBody
     @ObservationIgnored private(set) var userCaps: [(a: SIMD2<Float>, b: SIMD2<Float>, r: Float)] = []
     /// 0 서 있음 · 1 의자·소파에 앉음 · 2 바닥에 앉음 (그 자세가 4초 넘게 이어져야 바뀜)
@@ -2674,6 +2685,7 @@ final class PlaySession {
             Store.save(family: fam, force: true)
         }
         for p in props where p.base == "treatball" && p.hiddenTreats > 0 && p.entity.isEnabled { p.settleTreats() }      // 0.14.36 공 안 간식은 늘 아래쪽
+        trackUser(dt)
         if !simStill { for d in dogs where !(hiddenForWalk && d.pid != outPid) { d.tick(dt) } }
         anomalyTick()
         pack(dt)

@@ -34,6 +34,7 @@ final class Dog {
     /// 0.14.85 걸으며 앞 보기 (FamCore WalkAhead): 가는 길 앞이 막히면 닿기 전에 길을 다시 찾아 걸음을 멈추지 않고 휘어 감. 끄면 예전 그대로
     static var aheadOn = false        // 견줌 시험(testWalkAhead) 통과 전까지 끔
     private var aheadAt: Double = 0, aheadTryAt: Double = 0, aheadFail = 0, aheadSlow: Double = 0, reGoalN = 0
+    private var steerAt: Double = 0, steerK: Float = 0, steerClear: Float?
     /// 시험용(simWhy): 걷다 선 것 셈 — 걸은 거리, 선 까닭마다 번 수, 2초 안에 다시 걸은 것(움찔), 물건·벽을 스치며 걸은 시간, 길 찾은 번 수
     struct WalkStat { var m: Float = 0, stop: [String: Int] = [:], twitch: [String: Int] = [:], rub: Float = 0, plans = 0, early = 0, regoal = 0, arrive = 0, turn: Float = 0, walkT: Float = 0 }
     var walkStat = WalkStat()
@@ -839,7 +840,7 @@ final class Dog {
             simd_distance($0, me) < 0.12 || nav.walkable($0.x, $0.y)
         }
     }
-    /// 걷는 동안 0.1초마다 가는 길 앞을 봄. 막히면 닿기 전에 새 길로 바꿈 (걸음은 그대로). 돌려주는 값: true 면 이 목표로는 갈 길이 없음
+    /// 걷는 동안 0.1초마다 가는 길 앞을 봄. 막히면 닿기 전에 새 길로 바꿈 (걸음은 그대로). 돌려주는 값: true 면 다른 자리로 바꿈 (다음 화면에 그리로)
     private func watchAhead(_ t: SIMD2<Float>) -> Bool {
         guard s.now >= aheadAt else { return false }
         aheadAt = s.now + 0.1
@@ -865,9 +866,32 @@ final class Dog {
             }
             return false
         }
-        // 길이 정말 없음: 지나가는 팸이면 비킬 때까지 천천히, 멈춰 있는 것이면 두 번 확인하고 닿기 전에 그만둠
+        // 길이 정말 없음: 지나가는 팸이면 비킬 때까지 천천히, 멈춰 있는 것이고 그냥 돌아다니는 중이면 닿기 전에 다른 자리로
         aheadFail += 1
-        return !moving && aheadFail >= 2 && hit.at < 0.7
+        if !moving && aheadFail >= 2 && hit.at < 0.9 {
+            aheadFail = 0
+            if strolling, let q = otherWander() { reGoalN += 1; walkStat.regoal += 1; spot = q; stuckN = 0; path = []; return true }
+        }
+        return false
+    }
+    /// 정한 볼일 없이 돌아다니는 중 (다른 자리로 바꿔도 되는 걸음)
+    private var strolling: Bool { act == .wander && routine == nil && lieGoal == nil && escapeGoal == nil && !mischiefPad && !mischiefBed && s.explorePid != pid && reGoalN < 3 && onPerch == nil && !baby }
+    /// 걸음 고르기에 넣을 내 몸과 걸음
+    private func aheadMe() -> WalkAhead.Me {
+        let v = max(abs(anim.speed), 0.25 * g)
+        let rad: Float = (0.2 + 0.1 * min(1.5, max(0, v / max(0.3, g) - 0.5))) * g
+        return WalkAhead.Me(at: xz, yaw: yaw, size: size, v: v, om: min(4.5, max(0.5, v / rad)))
+    }
+    /// 그 자리·방향으로 t 초 뒤 섰을 때 사람 몸에 더 들어가는지 (사람은 걷던 대로 간다고 봄)
+    private func personIn() -> (SIMD2<Float>, Float, Float) -> Bool {
+        guard !s.userCaps.isEmpty else { return { _, _, _ in false } }
+        let now = userDepth(xz), uv = s.userVel, s = self.s, g = self.g
+        return { q, y, t in
+            let f = SIMD2<Float>(sin(y), cos(y)), c = q - uv * min(t, 1.5), r = 0.055 * g + 0.008
+            var d = s.userDepth(c + f * 0.16 * g, 0.04 * g + 0.006)
+            d = max(d, s.userDepth(c + f * 0.06 * g, r)); d = max(d, s.userDepth(c - f * 0.04 * g, r)); d = max(d, s.userDepth(c - f * 0.12 * g, r * 0.9))
+            return d > 0 && d > now + 0.002
+        }
     }
     /// 돌아다니다 갈 길이 막혔을 때: 멈춰 서지 않고 가던 쪽 둘레의 다른 자리로 (길이 이어지는 곳만)
     private func otherWander() -> SIMD2<Float>? {
@@ -876,12 +900,12 @@ final class Dog {
         nav.body = wideBody(bd); nav.extra = ex + aheadRings(0.05)
         defer { nav.extra = ex; nav.body = bd }
         var tries = 0
-        for _ in 0..<10 where tries < 3 {
+        for i in 0..<14 where tries < 5 {
             guard let q = nav.randomSpot(near: xz, rMin: 0.6, rMax: 2.0) else { return nil }
-            if abs(Q.adiff(atan2(q.x - xz.x, q.y - xz.y), yaw)) > 1.35 { continue }
+            if abs(Q.adiff(atan2(q.x - xz.x, q.y - xz.y), yaw)) > 1.35 && i < 5 { continue }           // 가던 쪽 먼저, 없으면 어느 쪽이든
             tries += 1
             guard let p = nav.path(from: xz, to: q), let f = p.first else { continue }
-            if abs(Q.adiff(atan2(f.x - xz.x, f.y - xz.y), yaw)) < 1.35 { return q }
+            if abs(Q.adiff(atan2(f.x - xz.x, f.y - xz.y), yaw)) < 1.35 || i >= 5 { return q }
         }
         return nil
     }
@@ -961,12 +985,9 @@ final class Dog {
         if d < bestD - 0.08 { bestD = d; bestAt = s.now }
         if retracing { bestAt = s.now; bestD = d }             // 온 길을 되짚는 동안은 목표와 멀어져도 포기하지 않음
         if s.now - bestAt > 4 { bestAt = s.now; bestD = d; stopMoving(); stuckN = 0; travWhy = "4초 못 다가감"; return -1 }
-        let ahead = Dog.aheadOn && !baby
+        let ahead = Dog.aheadOn && !baby && stage.rawValue >= Stage.social.rawValue
         if ahead, !path.isEmpty, !retracing, pathPad == nil, !pathOut, walkingBy, nav.ready, watchAhead(t) {
-            travWhy = "앞이 막혀 그만둠"
-            aheadFail = 0
-            stopMoving()
-            return -1
+            return 0
         }
         if !retracing && (path.isEmpty || simd_distance(pathGoal, t) > 0.2 || s.now > repathAt) {
             walkStat.plans += 1
@@ -1068,15 +1089,20 @@ final class Dog {
                 }
             }
         }
-        // 0.14.85: 걷는 빠르기만큼 더 앞의 길을 보며 휘어 듦 (곧게 갈 수 있고 다른 몸에 안 걸릴 때만)
-        if ahead && path.count > 1 && !retracing && pathPad == nil {
-            for look in [0.25 * g + 0.1 + 0.45 * abs(anim.speed), 0.2 * g + 0.1 + 0.2 * abs(anim.speed)] {
-                let c = WalkAhead.point(from: xz, path: path, at: look)
-                if simd_distance(c, xz) > dw * 0.8 || dw < look, nav.clearLine(xz, c), aheadHit([c]) == nil { aim = c; break }
+        // 0.14.85: 걷는 동안은 0.1초마다 걸어갈 둥근 길들을 미리 그려 보고 닿지 않는 쪽으로 휨 (WalkAhead.steer). 바로 앞(10cm)이 막혔으면 아래 예전 걸음으로
+        var steering = false
+        if ahead && !retracing && !pathOut && walkingBy && !pivoting {
+            if s.now >= steerAt {
+                steerAt = s.now + 0.1
+                let me = aheadMe()
+                let r = WalkAhead.steer(me, path: path, last: steerK, tight: me.v < 0.6 * g, movers: movers(), ok: { nav.walkable($0.x, $0.y) }, person: personIn())
+                steerK = r.k; steerClear = r.clear
             }
-        }
+            steering = (steerClear ?? 9) > 0.1
+            if let c = steerClear, c < 0.35 { aheadSlow = s.now + 0.3 }
+        } else { steerK = 0; steerAt = 0 }
         let av = aim - xz
-        let want = atan2(av.x, av.y)
+        let want = steering ? yaw + steerK * aheadMe().om * 0.3 : atan2(av.x, av.y)
         let dy = Q.adiff(want, yaw)
         // 0.13.45 걷기·돌기 규칙 하나 (모든 팸·AR/VR 같음) — 발과 몸이 따로 놀던 까닭과 고친 것:
         // ① 크게 틀어져 있으면(55° 넘음, 17° 안으로 들어올 때까지) 앞으로 가지 않고 제자리 돌기 걸음으로 돎 — 그 걸음이 발을 붙인 채 도는 빠르기(pivotW)로.
@@ -1097,6 +1123,15 @@ final class Dog {
             anim.setGait(side > 0 ? "pivot_l" : "pivot_r")
             let r = (anim.pivotRate ?? 0) * dt
             yaw += (side > 0) == (dy > 0) ? max(-r, min(r, dy)) : side * r
+            return 0
+        }
+        // 0.14.85: 서 있다 나설 때 휘어 나서는 길이 곁의 것을 스치면, 그쪽으로 마저 돌고 나서 걸음
+        if ahead && !crawler && !walkingBy && !retracing && abs(dy) > 0.12,
+           WalkAhead.arcHits(aheadMe(), to: aim, look: 0.45, movers: movers(), ok: { nav.walkable($0.x, $0.y) }, person: personIn()) {
+            travWhy = "돌고 나섬"
+            anim.setGait(dy > 0 ? "pivot_l" : "pivot_r")
+            let r = (anim.pivotRate ?? 0) * dt
+            yaw += max(-r, min(r, dy))
             return 0
         }
         pivoting = false
@@ -1132,7 +1167,7 @@ final class Dog {
         let rad: Float = (0.2 + 0.1 * min(1.5, max(0, v / max(0.3, g) - 0.5))) * g
         let omega: Float = crawler ? 1.2 : min(4.5, max(0.5, v / rad, anim.pivotCarry))
         let yaw0 = yaw
-        yaw += max(-omega * dt, min(omega * dt, dy))
+        if steering { yaw += steerK * omega * dt } else { yaw += max(-omega * dt, min(omega * dt, dy)) }
         let step: Float = min(dw, v * dt)
         let dir = SIMD2<Float>(sin(yaw), cos(yaw))
         let np = xz + dir * step
@@ -3801,7 +3836,7 @@ final class Dog {
             }
             var r = travel(dt, to: spot, reach: 0.1, fast: exFast(spot))
             // 0.14.85: 그냥 돌아다니다 길이 막힌 것이면 서서 쉬지 않고 가던 걸음 그대로 다른 자리로
-            if r == -1, Dog.aheadOn, !baby, routine == nil, !mischiefPad, !mischiefBed, s.explorePid != pid, reGoalN < 3, onPerch == nil, let q = otherWander() {
+            if r == -1, Dog.aheadOn, !baby, strolling, let q = otherWander() {
                 reGoalN += 1; walkStat.regoal += 1
                 spot = q; stuckN = 0; failN[.wander] = nil
                 r = travel(dt, to: spot, reach: 0.1, fast: exFast(spot))
