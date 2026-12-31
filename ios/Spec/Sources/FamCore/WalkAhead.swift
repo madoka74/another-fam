@@ -144,7 +144,7 @@ enum WalkAhead {
     /// 코앞이 막혔을 때 걸음을 끊지 않고 돌아 나설 쪽: 35cm 곧게 나설 수 있고, 그쪽으로 도는 동안 몸이 다른 몸·물건을 스치지 않는 방향 가운데
     /// 가려던 쪽(want)에 가깝고 덜 도는 것. 없으면 nil. solid 는 제자리에서 그 방향을 볼 때 물건에 (지금보다) 묻히는지
     static func openHeading(_ me: Me, want: Float, movers: [Mover], ok: (SIMD2<Float>) -> Bool, person: (SIMD2<Float>, Float, Float) -> Bool,
-                            solid: (Float) -> Bool) -> (yaw: Float, left: Bool)? {
+                            solid: (Float) -> Bool, out ahead: (Float) -> Bool = { _ in false }) -> (yaw: Float, left: Bool)? {
         let in0 = ok(me.at)
         var best: Float = .infinity, out: (yaw: Float, left: Bool)?
         let now = movers.map { gap(me, me.at, me.yaw, $0, 0) }
@@ -153,7 +153,7 @@ enum WalkAhead {
             let g0 = movers.map { gap(me, me.at, h, $0, 0) }
             var free = true, s: Float = 0
             while s < 0.35 && free { s += 0.04; free = touch(me, me.at + f * s, h, s / me.v, s, movers, g0, in0, ok, person) != nil }
-            if !free { continue }
+            if !free || abs(turn(h, want)) >= best || ahead(h) { continue }
             for left in [true, false] {
                 let td: Float = (d > 0) == left ? d : (left ? d + 2 * .pi : d - 2 * .pi)
                 let sc = abs(turn(h, want)) + 0.35 * abs(td)

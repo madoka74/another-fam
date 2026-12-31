@@ -34,11 +34,10 @@ final class Dog {
     /// 0.14.85 걸으며 앞 보기 (FamCore WalkAhead): 가는 길 앞이 막히면 닿기 전에 길을 다시 찾아 걸음을 멈추지 않고 휘어 감. 끄면 예전 그대로
     static var aheadOn = true         // 견줌 시험(testWalkAhead · testAheadErrands) 뒤 켬 (12/31)
     /// 0.14.85 다듬기: 휘어 갈 길은 갈 수 있는 칸만 보고 물건의 실제 모양은 몰라, 물건 사이에서 옆으로 휘다 막혔음 → 고른 길에 물건이 닿으면 찾은 길 그대로 걷고,
-    /// 막힌 걸음 뒤 3초와 좁은 틈 길에선 예전 걸음으로
+    /// 돌아 나서는 쪽과 나서기 전 돌 쪽도 실제 모양으로 고름. 좁은 틈 길에선 예전 걸음으로
     static var aheadSolid = false      // 쿤스 장면을 못 고쳐 끔 (53016628495 · 53021641247)
     /// 그냥 돌아다니는 걸음만 휘어 가고, 갈 곳이 있는 걸음(밥·물·볼일·잠자리·부름 등)은 예전 걸음 — 좁은 틈에서 쿤스가 패드에 못 가던 것 (1/1)
     static var aheadRoam = true        // 견줌 시험(testTightGaps) 통과로 켬
-    private var plainUntil: Double = 0
     private var aheadAt: Double = 0, aheadTryAt: Double = 0, aheadFail = 0, aheadSlow: Double = 0, reGoalN = 0
     private var steerAt: Double = 0, steerK: Float = 0, steerClear: Float?
     private var outYaw: Float?, outLeft = true, outAt: Double = 0, outN = 0, outTryAt: Double = 0          // 막혀서 걸음을 이어 돌아 나서는 쪽
@@ -1006,6 +1005,12 @@ final class Dog {
         }
         return false
     }
+    /// 그쪽을 보고 곧게 나서면 24cm 안에서 물건의 실제 모양에 (지금보다 더) 닿는지 — 갈 수 있는 칸은 비었어도 몸이 물건에 걸리는 쪽이 있음
+    private func outIntoSolid(_ y: Float, _ now: Float, _ t: SIMD2<Float>) -> Bool {
+        let f = SIMD2<Float>(sin(y), cos(y))
+        for k in 0..<4 where solidScan(at: xz + f * (0.03 + 0.07 * Float(k)), yaw: y, goal: t).pen > max(0.003, now + 0.001) { return true }
+        return false
+    }
     /// 코앞이 막혔을 때: 서서 기다리지 않고 걸음을 이어 트인 쪽으로 돌아 나섬. 트인 쪽이 없거나 한 일에 네 번 넘으면 false (예전처럼 기다림)
     private func turnOut(_ t: SIMD2<Float>) -> Bool {
         guard Dog.aheadOn, outN < 4, s.now >= outTryAt, !baby, stage.rawValue >= Stage.social.rawValue, !retracing, onPerch == nil else { return false }
@@ -1014,7 +1019,8 @@ final class Dog {
         if path.count > 1 && simd_distance(a, xz) < 0.1 { a = path[1] }
         let pen0 = solidScan(at: xz, yaw: yaw).pen
         guard let r = WalkAhead.openHeading(aheadMe(), want: atan2(a.x - xz.x, a.y - xz.y), movers: movers(), ok: { nav.walkable($0.x, $0.y) }, person: personIn(),
-                                            solid: { self.solidScan(at: self.xz, yaw: $0).pen > max(0.002, pen0 + 0.001) }) else { outTryAt = s.now + 0.4; return false }
+                                            solid: { self.solidScan(at: self.xz, yaw: $0).pen > max(0.002, pen0 + 0.001) },
+                                            out: { Dog.aheadSolid && self.outIntoSolid($0, pen0, t) }) else { outTryAt = s.now + 0.4; return false }
         outYaw = r.yaw; outLeft = r.left; outAt = s.now; outN += 1
         path = []; repathAt = 0
         if Dog.simWhy { walkStat.turnOut += 1 }
@@ -1113,7 +1119,7 @@ final class Dog {
         if retracing { bestAt = s.now; bestD = d }             // 온 길을 되짚는 동안은 목표와 멀어져도 포기하지 않음
         if s.now - bestAt > 4 { bestAt = s.now; bestD = d; stopMoving(); stuckN = 0; travWhy = "4초 못 다가감"; return -1 }
         let aheadMay = Dog.aheadOn && !baby && stage.rawValue >= Stage.social.rawValue && (!Dog.aheadRoam || (roaming && act == .wander))
-        let ahead = aheadMay && !(Dog.aheadSolid && (s.now < plainUntil || pathPad != nil))
+        let ahead = aheadMay && !(Dog.aheadSolid && pathPad != nil)
         if let oy = outYaw {
             let dy = Q.adiff(oy, yaw)
             if !aheadMay || abs(dy) < 0.2 || s.now - outAt > 1.6 {
@@ -1261,9 +1267,7 @@ final class Dog {
         // 0.13.66: 0.13.65 에서 걷는 중엔 크게 꺾여도 제자리 돌기 대신 걸음을 1/4 까지 줄이며 휘어 돌게 했더니, 다리 박자는 0.5 아래로
         // 안 내려가 몸보다 두 배 빨리 움직여 '제자리에서 발 동동'이 훨씬 잦아졌음(가구·구석·출발마다) — 되돌림.
         // 대신 꺾이는 일 자체를 줄임: 아래 '앞 길 보며 가기' (다음 길 점이 가까우면 미리 그쪽으로 휘어 듦)
-        // 막힌 걸음 바로 뒤엔 갈 쪽을 거의 다 보고 나서 걸음 (비스듬히 나서다 같은 데 또 막힘)
-        let squared = Dog.aheadSolid && aheadMay && s.now < plainUntil
-        if !crawler && (abs(dy) > (squared ? 0.35 : 1.4) || (pivoting && abs(dy) > (squared ? 0.2 : 0.9))) {
+        if !crawler && (abs(dy) > 1.4 || (pivoting && abs(dy) > 0.9)) {
             pivoting = true
             travWhy = "제자리 돎"
             let side = pivotSide(dy)
@@ -1273,8 +1277,10 @@ final class Dog {
             return 0
         }
         // 0.14.85: 서 있다 나설 때 휘어 나서는 길이 곁의 것을 스치면, 그쪽으로 마저 돌고 나서 걸음
+        // (다 돌아 곧게 나서는 쪽이 물건에 걸리면 돌지 않음 — 쿤스가 물건을 정면으로 보고 서서 못 나서던 것, 53043049496)
         if ahead && !crawler && !walkingBy && !retracing && abs(dy) > 0.12,
-           WalkAhead.arcHits(aheadMe(), to: aim, look: 0.45, movers: movers(), ok: { nav.walkable($0.x, $0.y) }, person: personIn()) {
+           WalkAhead.arcHits(aheadMe(), to: aim, look: 0.45, movers: movers(), ok: { nav.walkable($0.x, $0.y) }, person: personIn()),
+           !(Dog.aheadSolid && outIntoSolid(want, solidScan(at: xz, yaw: yaw, goal: t).pen, t)) {
             travWhy = "돌고 나섬"
             anim.setGait(dy > 0 ? "pivot_l" : "pivot_r")
             let r = (anim.pivotRate ?? 0) * dt
@@ -1368,7 +1374,6 @@ final class Dog {
             // 발을 동동 굴렀음 → 0.35초 서서 기다렸다 다시 찾고, 네 번 막히면 그 일을 그만둠
             yaw = yaw0
             travWhy = "막힌 걸음"
-            if Dog.aheadSolid && aheadMay { plainUntil = s.now + 3 }
             if ahead && turnOut(t) { return 0 }
             path.removeAll()
             stopMoving()
@@ -12176,7 +12181,7 @@ extension Dog {
     /// 시험용: 휘어 가기가 지금 무엇을 고르고 있는지 한 줄
     var simAheadNow: String {
         let ps = path.prefix(4).map { String(format: "(%.2f,%.2f)", $0.x, $0.y) }.joined(separator: "")
-        return String(format: "방향 %.0f° · 휨 %.1f · 앞 %.2f · 돌아나섬 %@ · 막힘 %ld · 목표 (%.2f,%.2f) · 길 %@ · %@ · %@", yaw * 57.3, steerK, steerClear ?? 9, outYaw.map { String(format: "%.0f°", $0 * 57.3) } ?? "-", stuckN, spot.x, spot.y, ps, travWhy, anim.gait ?? "-")
+        return String(format: "방향 %.0f° · 휨 %.1f · 앞 %.2f · 돌아나섬 %@ · 막힘 %ld · 목표 (%.2f,%.2f) · 길 %@ · %@ · %@ · %@", yaw * 57.3, steerK, steerClear ?? 9, outYaw.map { String(format: "%.0f°", $0 * 57.3) } ?? "-", stuckN, spot.x, spot.y, ps, travWhy, anim.gait ?? "-", stuckN > 0 || outYaw != nil ? simWhyNow : "")
     }
     var simWhyNow: String {
         let at = Fit.Pose(at: xz, yaw: yaw, footY: pos.y)
