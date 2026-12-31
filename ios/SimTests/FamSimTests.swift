@@ -37,7 +37,7 @@ final class FamSimTests: XCTestCase {
     static var simThrows = 0
 
     /// 0.14.47 움직임을 세는 시험은 털 겹을 그리지 않음 (그림을 보지 않음 — 몸 셈은 같음). 그리는 것은 testDrawHold 가 따로 봄
-    override func setUp() async throws { DogSkin.noDraw = true }
+    override func setUp() async throws { DogSkin.noDraw = true; Prop.stillOn = true }      // 0.14.88 장난감 재우기 켠 채로 시험
 
     /// 시험 가족: 모든 종 하나씩, 젊은 어른(약 280일)
     static func family(now: Double, ages: [Double] = []) -> Family {
@@ -1308,9 +1308,9 @@ final class FamSimTests: XCTestCase {
                     }
                     s.simAdd("wand", at: SIMD3<Float>(0.9, 0.06, 0.5), yaw: 0.3).setMode(.dynamic)
                 }
-                var corner: Set<String> = []
+                var corner: [String: SIMD3<Float>] = [:]
                 if sc == 0 {
-                    for k in 0..<4 { let p = s.simAdd(toys[k * 2], at: SIMD3<Float>(0, 0.06, 0), yaw: Float(k)); if s.simCorner(p, skip: k * 3) { corner.insert(p.uid) } else { s.removeProp(p) } }
+                    for k in 0..<4 { let p = s.simAdd(toys[k * 2], at: SIMD3<Float>(0, 0.06, 0), yaw: Float(k)); if s.simCorner(p, skip: k * 3) { corner[p.uid] = p.pos } else { s.removeProp(p) } }
                     print("SIMTOY \(label): 팸 입이 안 닿는 구석에 놓은 장난감 \(corner.count)")
                     XCTAssertGreaterThan(corner.count, 1)
                 }
@@ -1332,6 +1332,11 @@ final class FamSimTests: XCTestCase {
                 var nextMesh = 2.5, from: [String: SIMD3<Float>] = [:], far: [String: Float] = [:]
                 let loose = { s.props.filter { ($0.kind == .toy || $0.kind == .tool) && $0.entity.isEnabled } }
                 try await run(8)
+                if !corner.isEmpty {
+                    let ds = loose().compactMap { p in corner[p.uid].map { simd_distance(SIMD2<Float>($0.x, $0.z), SIMD2<Float>(p.pos.x, p.pos.z)) * 100 } }
+                    print("SIMTOY \(label): 구석에 놓아 둔 것이 8초 동안 간 거리 " + ds.map { String(format: "%.0f", $0) }.joined(separator: "·") + "cm")
+                    if on { XCTAssertLessThan(ds.max() ?? 99, 6, "구석에 놓아 둔 것이 저절로 굴러 나옴") } else { XCTAssertGreaterThan(ds.max() ?? 0, 10, "고치기 전 구석 밀어내기가 재현되지 않음") }
+                }
                 for p in loose() { from[p.uid] = p.pos }
                 s.toyWatch.rebase()
                 var step = 0, early = 0
