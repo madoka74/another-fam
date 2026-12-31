@@ -33,6 +33,10 @@ final class Dog {
     static var packSpotOn = true      // 견줌 시험(testPackSpots) 통과로 켬 (12/31, 터널 씨앗 16 · 바구니 8)
     /// 0.14.85 걸으며 앞 보기 (FamCore WalkAhead): 가는 길 앞이 막히면 닿기 전에 길을 다시 찾아 걸음을 멈추지 않고 휘어 감. 끄면 예전 그대로
     static var aheadOn = true         // 견줌 시험(testWalkAhead · testAheadErrands) 뒤 켬 (12/31)
+    /// 0.14.85 다듬기: 휘어 갈 길은 갈 수 있는 칸만 보고 물건의 실제 모양은 몰라, 물건 사이에서 옆으로 휘다 막혔음 → 고른 길에 물건이 닿으면 찾은 길 그대로 걷고,
+    /// 막힌 걸음 뒤 3초와 좁은 틈 길에선 예전 걸음으로
+    static var aheadSolid = false      // 견줌 시험 통과 전까지 끔
+    private var plainUntil: Double = 0
     private var aheadAt: Double = 0, aheadTryAt: Double = 0, aheadFail = 0, aheadSlow: Double = 0, reGoalN = 0
     private var steerAt: Double = 0, steerK: Float = 0, steerClear: Float?
     private var outYaw: Float?, outLeft = true, outAt: Double = 0, outN = 0, outTryAt: Double = 0          // 막혀서 걸음을 이어 돌아 나서는 쪽
@@ -987,6 +991,19 @@ final class Dog {
             return d > 0 && d > now + 0.002
         }
     }
+    /// 고른 휘는 길로 12·24cm 갔을 때 물건의 실제 모양에 (지금보다 더) 닿는지
+    private func steerIntoSolid(_ t: SIMD2<Float>) -> Bool {
+        let m = aheadMe(), w = steerK * m.om, now = solidScan(at: xz, yaw: yaw, goal: t).pen
+        var q = xz, y = yaw
+        for _ in 0..<2 {
+            let dtS = 0.12 / max(0.05, m.v)
+            let mid = y + w * dtS * 0.5
+            q += SIMD2<Float>(sin(mid), cos(mid)) * 0.12
+            y += w * dtS
+            if solidScan(at: q, yaw: y, goal: t).pen > max(0.003, now + 0.001) { return true }
+        }
+        return false
+    }
     /// 코앞이 막혔을 때: 서서 기다리지 않고 걸음을 이어 트인 쪽으로 돌아 나섬. 트인 쪽이 없거나 한 일에 네 번 넘으면 false (예전처럼 기다림)
     private func turnOut(_ t: SIMD2<Float>) -> Bool {
         guard Dog.aheadOn, outN < 4, s.now >= outTryAt, !baby, stage.rawValue >= Stage.social.rawValue, !retracing, onPerch == nil else { return false }
@@ -1093,10 +1110,11 @@ final class Dog {
         if d < bestD - 0.08 { bestD = d; bestAt = s.now }
         if retracing { bestAt = s.now; bestD = d }             // 온 길을 되짚는 동안은 목표와 멀어져도 포기하지 않음
         if s.now - bestAt > 4 { bestAt = s.now; bestD = d; stopMoving(); stuckN = 0; travWhy = "4초 못 다가감"; return -1 }
-        let ahead = Dog.aheadOn && !baby && stage.rawValue >= Stage.social.rawValue
+        let aheadMay = Dog.aheadOn && !baby && stage.rawValue >= Stage.social.rawValue
+        let ahead = aheadMay && !(Dog.aheadSolid && (s.now < plainUntil || pathPad != nil))
         if let oy = outYaw {
             let dy = Q.adiff(oy, yaw)
-            if !ahead || abs(dy) < 0.2 || s.now - outAt > 1.6 {
+            if !aheadMay || abs(dy) < 0.2 || s.now - outAt > 1.6 {
                 outYaw = nil; steerAt = 0; steerK = 0
                 anim.setGait(gaitName(0)); gaitSwitchAt = s.now; travelLevel = 0
             } else {
@@ -1222,6 +1240,7 @@ final class Dog {
             steering = (steerClear ?? 9) > 0.1
             if let c = steerClear, c < 0.35 { aheadSlow = s.now + 0.3 }
             if !steering && turnOut(t) { travWhy = "돌아 나섬"; return 0 }
+            if steering && Dog.aheadSolid && steerIntoSolid(t) { steering = false }
         } else { steerK = 0; steerAt = 0 }
         let av = aim - xz
         let want = steering ? yaw + steerK * aheadMe().om * 0.3 : atan2(av.x, av.y)
@@ -1343,6 +1362,7 @@ final class Dog {
             // 발을 동동 굴렀음 → 0.35초 서서 기다렸다 다시 찾고, 네 번 막히면 그 일을 그만둠
             yaw = yaw0
             travWhy = "막힌 걸음"
+            if Dog.aheadSolid && aheadMay { plainUntil = s.now + 3 }
             if ahead && turnOut(t) { return 0 }
             path.removeAll()
             stopMoving()
