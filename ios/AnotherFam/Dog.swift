@@ -31,6 +31,13 @@ final class Dog {
     static var tightOn = true
     /// 0.14.83 시험에서만 끔 (고치기 전과 견주기): 설 자리·나가는 길에 다른 팸이 있는지 보기
     static var packSpotOn = true      // 견줌 시험(testPackSpots) 통과로 켬 (12/31, 터널 씨앗 16 · 바구니 8)
+    /// 0.14.85 걸으며 앞 보기 (FamCore WalkAhead): 가는 길 앞이 막히면 닿기 전에 길을 다시 찾아 걸음을 멈추지 않고 휘어 감. 끄면 예전 그대로
+    static var aheadOn = false        // 견줌 시험(testWalkAhead) 통과 전까지 끔
+    private var aheadAt: Double = 0, aheadTryAt: Double = 0, aheadFail = 0, aheadSlow: Double = 0, reGoalN = 0
+    /// 시험용(simWhy): 걷다 선 것 셈 — 걸은 거리, 선 까닭마다 번 수, 2초 안에 다시 걸은 것(움찔), 물건·벽을 스치며 걸은 시간, 길 찾은 번 수
+    struct WalkStat { var m: Float = 0, stop: [String: Int] = [:], twitch: [String: Int] = [:], rub: Float = 0, plans = 0, early = 0, regoal = 0, arrive = 0, turn: Float = 0, walkT: Float = 0 }
+    var walkStat = WalkStat()
+    private var wsRun: Float = 0, wsStop: (at: Double, why: String)?, wsRub = false
     /// 시험용: '길없음'이 나온 번 수
     private(set) var noWayN = 0
     private(set) var tightN = 0, tightPen: Float = 0
@@ -753,7 +760,10 @@ final class Dog {
         let tz = xz
         defer { travMoved += simd_distance(xz, tz) }
         travWhy = "걷는중"
+        let walking0 = walkingBy, yaw00 = yaw
+        wsRub = false
         var r = travelCore(dt, to: t0, reach: reach, fast: fast)
+        defer { if Dog.simWhy { countWalk(r, walking0, simd_distance(xz, tz), abs(Q.adiff(yaw, yaw00)), dt) } }
         lastTravR = r
         if r == 0 && jammed {
             dbg("길: 몸이 끼어 못 감")
@@ -785,6 +795,95 @@ final class Dog {
             if f.n >= 2 { blockedUntil[act] = now + 20; failN[act] = nil }
         } else if r == 1 { failN[act] = nil }
         return r
+    }
+
+    private func countWalk(_ r: Int, _ was: Bool, _ moved: Float, _ turned: Float, _ dt: Float) {
+        let now = walkingBy
+        walkStat.m += moved
+        if now { walkStat.walkT += dt; walkStat.turn += turned }
+        if wsRub { walkStat.rub += dt }
+        if was || now { wsRun += moved }
+        if r == 1 { walkStat.arrive += 1; wsRun = 0; wsStop = nil; return }
+        if now, let w = wsStop, w.at == s.now { walkStat.stop[w.why, default: 1] -= 1; wsStop = nil }      // 같은 화면에서 다른 자리로 이어 걸음 — 선 것이 아님
+        if now, let w = wsStop, wsRun > 0.03 { if s.now - w.at < 2 { walkStat.twitch[w.why, default: 0] += 1 }; wsStop = nil }
+        guard was, !now else { return }
+        if wsRun > 0.08 { walkStat.stop[travWhy, default: 0] += 1; wsStop = (s.now, travWhy) }
+        wsRun = 0
+    }
+
+    // MARK: 0.14.85 걸으며 앞 보기
+    /// 비켜 가야 할 다른 팸들의 몸 (걸음을 막는 몸 — intoPack 과 같은 모양) + 걷는 빠르기
+    private func movers() -> [WalkAhead.Mover] {
+        others.compactMap { o in
+            if act == .social && mate === o { return nil }
+            if o.act == .fall || (o.act == .held && !heldInMyWay(o)) { return nil }
+            let c = o.capsule()
+            return WalkAhead.Mover(a: c.0, b: c.1, w: c.2, v: o.walkingBy ? SIMD2<Float>(sin(o.yaw), cos(o.yaw)) * abs(o.anim.speed) : .zero)
+        }
+    }
+    private var walkVel: SIMD2<Float> { SIMD2<Float>(sin(yaw), cos(yaw)) * (walkingBy ? abs(anim.speed) : 0) }
+    /// 길찾기에 넣을 다른 팸 둘레 (몸 모양 + 내 반폭 + 여유 margin)
+    private func aheadRings(_ margin: Float) -> [(c: SIMD2<Float>, r: Float)] {
+        let v = walkVel
+        return movers().flatMap { WalkAhead.circles($0, me: xz, vel: v, half: 0.06 * size + margin) }
+    }
+    /// 사람 몸 둘레도 걸음을 막는 몸 폭(bodyPts)만큼 — 전엔 뿌리 + 5cm 라 길은 있는데 옆구리가 닿아 '사람에 막힘'으로 섰음
+    private func wideBody(_ list: [(c: SIMD2<Float>, r: Float)]) -> [(c: SIMD2<Float>, r: Float)] {
+        let w = max(0, 0.055 * g + 0.028 - 0.05)
+        return list.map { (e: (c: SIMD2<Float>, r: Float)) -> (c: SIMD2<Float>, r: Float) in (c: e.c, r: max(e.r, min(e.r + w, simd_distance(xz, e.c) - 0.04))) }
+    }
+    /// 이 길로 가면 처음 막히는 곳
+    private func aheadHit(_ p: [SIMD2<Float>]) -> (at: Float, body: Int?)? {
+        let nav = s.room.nav, v = max(0.2, abs(anim.speed)), me = xz
+        return WalkAhead.blocked(from: me, path: p, look: min(1.6, 0.4 + 1.3 * v), speed: v, half: 0.06 * size + 0.02, movers: movers()) {
+            simd_distance($0, me) < 0.12 || nav.walkable($0.x, $0.y)
+        }
+    }
+    /// 걷는 동안 0.1초마다 가는 길 앞을 봄. 막히면 닿기 전에 새 길로 바꿈 (걸음은 그대로). 돌려주는 값: true 면 이 목표로는 갈 길이 없음
+    private func watchAhead(_ t: SIMD2<Float>) -> Bool {
+        guard s.now >= aheadAt else { return false }
+        aheadAt = s.now + 0.1
+        guard let hit = aheadHit(path) else { aheadFail = 0; return false }
+        let ms = movers()
+        let moving = hit.body.map { simd_length(ms[$0].v) > 0.05 } ?? false
+        if hit.at < 0.6 { aheadSlow = s.now + 0.4 }
+        guard s.now >= aheadTryAt else { return false }
+        aheadTryAt = s.now + 0.35
+        let nav = s.room.nav, ex = nav.extra, bd = nav.body
+        nav.body = wideBody(bd)
+        nav.extra = ex + aheadRings(0.05) + fixedRings(goal: t)
+        let p = nav.path(from: xz, to: t)
+        nav.extra = ex; nav.body = bd
+        walkStat.plans += 1
+        if let p {
+            let h2 = aheadHit(p)
+            if h2 == nil || h2!.at > hit.at + 0.15 {
+                path = p; pathGoal = t; crumbTail = Int.max; pathOut = false; repathAt = s.now + 4
+                pathShort = simd_distance(p.last ?? t, t) > 0.15
+                aheadFail = 0; walkStat.early += 1
+                return false
+            }
+            return false
+        }
+        // 길이 정말 없음: 지나가는 팸이면 비킬 때까지 천천히, 멈춰 있는 것이면 두 번 확인하고 닿기 전에 그만둠
+        aheadFail += 1
+        return !moving && aheadFail >= 2 && hit.at < 0.7
+    }
+    /// 돌아다니다 갈 길이 막혔을 때: 멈춰 서지 않고 가던 쪽 둘레의 다른 자리로 (길이 이어지는 곳만)
+    private func otherWander() -> SIMD2<Float>? {
+        let nav = s.room.nav
+        let ex = nav.extra, bd = nav.body
+        nav.body = wideBody(bd); nav.extra = ex + aheadRings(0.05)
+        defer { nav.extra = ex; nav.body = bd }
+        var tries = 0
+        for _ in 0..<10 where tries < 3 {
+            guard let q = nav.randomSpot(near: xz, rMin: 0.6, rMax: 2.0) else { return nil }
+            if abs(Q.adiff(atan2(q.x - xz.x, q.y - xz.y), yaw)) > 1.35 { continue }
+            tries += 1
+            guard let p = nav.path(from: xz, to: q), let f = p.first else { continue }
+            if abs(Q.adiff(atan2(f.x - xz.x, f.y - xz.y), yaw)) < 1.35 { return q }
+        }
+        return nil
     }
 
     private func travelCore(_ dt: Float, to t0: SIMD2<Float>, reach: Float, fast: Int) -> Int {
@@ -862,15 +961,29 @@ final class Dog {
         if d < bestD - 0.08 { bestD = d; bestAt = s.now }
         if retracing { bestAt = s.now; bestD = d }             // 온 길을 되짚는 동안은 목표와 멀어져도 포기하지 않음
         if s.now - bestAt > 4 { bestAt = s.now; bestD = d; stopMoving(); stuckN = 0; travWhy = "4초 못 다가감"; return -1 }
+        let ahead = Dog.aheadOn && !baby
+        if ahead, !path.isEmpty, !retracing, pathPad == nil, !pathOut, walkingBy, nav.ready, watchAhead(t) {
+            travWhy = "앞이 막혀 그만둠"
+            aheadFail = 0
+            stopMoving()
+            return -1
+        }
         if !retracing && (path.isEmpty || simd_distance(pathGoal, t) > 0.2 || s.now > repathAt) {
+            walkStat.plans += 1
+            let bodySaved = nav.body
+            if ahead { nav.body = wideBody(bodySaved) }
+            defer { nav.body = bodySaved }
             // 다른 팸 몸은 길찾기에서 비켜 감 (지금 붙어 있는 팸은 빼고 — 시작 자리가 막혀 길을 못 찾지 않게)
             if pathPad != nil { nav.extra = mine(exSaved) }          // 다시 찾을 땐 보통 여유부터
             let saved = nav.extra
             // 0.13.71: 이미 그 팸 둘레 안에 들어와 있으면 둘레를 지금 거리만큼 줄여서라도 넣음 — 전엔 아예 빼서, 바로 곁의 팸을
             // 가로지르는 길이 나왔고 한 걸음 만에 그 팸 몸에 막혀 기다렸다 같은 길을 또 찾기를 되풀이했음(잠자리 곁에서 한참 못 감)
-            for o in others where !(act == .social && mate === o) {
-                let r = min(0.17 * o.size + 0.12 * g, simd_distance(xz, o.xz) - 0.04)
-                if r > 0.06 { nav.extra.append((c: o.xz, r: r)) }
+            if ahead { nav.extra += aheadRings(0.05) }           // 0.14.85: 걸음을 막는 몸 모양 그대로, 닿을 무렵의 자리로
+            else {
+                for o in others where !(act == .social && mate === o) {
+                    let r = min(0.17 * o.size + 0.12 * g, simd_distance(xz, o.xz) - 0.04)
+                    if r > 0.06 { nav.extra.append((c: o.xz, r: r)) }
+                }
             }
             // 모래 화장실(벽 높이 7.5~11cm)은 비켜 감 — 고양이도 볼일 볼 땐 들어가는 자리(앞 낮은 벽 앞)까지 걸어가 뛰어 들어감 (0.12.8:
             // 0.12.7 까지 고양이는 화장실 한가운데로 그냥 걸어 들어가 벽을 뚫고 지나갔음)
@@ -913,7 +1026,7 @@ final class Dog {
                 stopMoving()
                 return stuckN > 2 ? -1 : 0
             }
-            path = p; pathGoal = t; repathAt = s.now + 1.5; crumbTail = tail
+            path = p; pathGoal = t; repathAt = s.now + (ahead && tight == nil ? 4 : 1.5); crumbTail = tail
             if let pad = tight { navX.extra = mine(s.navTight(pad)); if pathPad == nil { tightN += 1; tightPen0 = Dog.simWhy ? solidScan(at: xz, yaw: yaw, goal: t).pen : 0; dbg("길: 좁은 틈으로") } }
             pathPad = tight
             pathOut = out
@@ -921,7 +1034,7 @@ final class Dog {
         }
         // 이미 지나친 길 점은 건너뜀 (다음 점 쪽으로 넘어섰으면 되돌아가 맴돌지 않게)
         // 0.14.48: 다음 점까지 곧게 갈 수 있을 때만 — 막힌 칸에 걸쳐 섰으면 첫 점(가장 가까운 빈 칸)으로 먼저 나와야 함
-        if path.count > 1, simd_dot(path[1] - path[0], xz - path[0]) > 0, simd_distance(xz, path[0]) < 0.3, nav.open || nav.clearStart(xz, path[1]) { path.removeFirst() }
+        if path.count > 1, simd_dot(path[1] - path[0], xz - path[0]) > 0, simd_distance(xz, path[0]) < (ahead ? 0.5 : 0.3), nav.open || nav.clearStart(xz, path[1]) { path.removeFirst() }
         guard let wp = path.first else { return 1 }
         let dv = wp - xz
         let dw = simd_length(dv)
@@ -953,6 +1066,13 @@ final class Dog {
                     let c = wp + seg / sl * min(sl, look - dw)
                     if nav.open || nav.clearLine(xz, c) { aim = c }
                 }
+            }
+        }
+        // 0.14.85: 걷는 빠르기만큼 더 앞의 길을 보며 휘어 듦 (곧게 갈 수 있고 다른 몸에 안 걸릴 때만)
+        if ahead && path.count > 1 && !retracing && pathPad == nil {
+            for look in [0.25 * g + 0.1 + 0.45 * abs(anim.speed), 0.2 * g + 0.1 + 0.2 * abs(anim.speed)] {
+                let c = WalkAhead.point(from: xz, path: path, at: look)
+                if simd_distance(c, xz) > dw * 0.8 || dw < look, nav.clearLine(xz, c), aheadHit([c]) == nil { aim = c; break }
             }
         }
         let av = aim - xz
@@ -998,6 +1118,7 @@ final class Dog {
                 if tturn > 0.6 { turnCap = min(turnCap, tturn > 1.05 ? 0 : 1) }
             }
         }
+        if ahead && s.now < aheadSlow { turnCap = 0 }
         let slowForTurn = level > turnCap
         level = min(level, turnCap)
         // 0.13.48: 걸음 바꾸기는 0.7초에 한 번까지 — 거리·살금살금 경계(1.2m 등)에서 걸음이 매 화면 바뀌면 섞는 중인 다리는 거의 안 움직이는데
@@ -1046,12 +1167,15 @@ final class Dog {
             stuckN = 0
             if pathPad != nil, Dog.simWhy { tightPen = max(tightPen, solidScan(at: xz, yaw: yaw, goal: t).pen - tightPen0) }
         } else if step > 0, !intoPack(np), let q = slideAlongSolid(dir, step, goal: t) {
+            wsRub = true
             slideFace(q - xz, dt, omega)
             pos.x = q.x; pos.z = q.y
         } else if step > 0, nav.walkable(xz.x + dir.x * step, xz.y), !intoFixed(SIMD2<Float>(xz.x + dir.x * step, xz.y), goal: t), abs(dv.x) > 0.01 {
+            wsRub = true
             pos.x += dir.x * step                              // 막힌 쪽은 미끄러지듯 비켜 감 (모서리에 걸리지 않게)
             slideFace(SIMD2<Float>(dir.x, 0), dt, omega)
         } else if step > 0, nav.walkable(xz.x, xz.y + dir.y * step), !intoFixed(SIMD2<Float>(xz.x, xz.y + dir.y * step), goal: t), abs(dv.y) > 0.01 {
+            wsRub = true
             pos.z += dir.y * step
             slideFace(SIMD2<Float>(0, dir.y), dt, omega)
         } else if step > 0 {
@@ -2113,7 +2237,7 @@ final class Dog {
         // 0.13.46: 팸마다 제 빠르기(tempo) — 정해진 시간(조르기 6초 등)이 모두 같아 여러 팸이 같은 때 와서 같은 때 툭툭 치고 같은 때 돌아섰음.
         // 종·나이·제 성격(아이디로 정해진 값)마다 머무는 시간이 다르고, 매번도 조금씩 다르게
         until = dur > 0 ? s.now + dur * tempo * Double.random(in: 0.75...1.3, using: &Rng.g) : 0
-        stuckN = 0
+        stuckN = 0; reGoalN = 0; aheadFail = 0
         turning = false; turnGait = false
         // 0.14.5: 오르는 중이 아닌 일로 바뀌면 남은 이어 오를 면은 버림 (그만둔 오르기의 다음 칸으로 나중에 엉뚱하게 뛰지 않게)
         if a != .perch { stairQ = [] }
@@ -2559,6 +2683,9 @@ final class Dog {
     }
     var simStage: Int { phase }
     var simOnFeet: Bool { anim.gait != nil }
+    /// 0.14.85 시험용: 지금 선 자리에서 그 자리로 걸어가기 시작
+    func simGo(_ q: SIMD2<Float>) { spot = q; begin(.wander); sniffy = false }
+    var simIdle: Bool { (act == .idle || act == .watch) && !baby && onPerch == nil }
     func simForce(_ a: Act, phase p: Int = 0) { act = a; phase = p; actT = 0; until = s.now + 90 }
     func simUntil(_ sec: Double) { until = s.now + sec }
     /// 화면 없는 시뮬레이션 (0.14.11): 손으로 안아 올렸다가 그 자리(p)에서 놓은 것과 같게 — 안김 → 떨어짐 → 아래 면에 내려앉음
@@ -3659,7 +3786,13 @@ final class Dog {
                 if r != 0 || actT > 6 { escapeGoal = nil; stopMoving(); begin(.idle, for: Double.random(in: 1...2.5, using: &Rng.g)) }
                 return
             }
-            let r = travel(dt, to: spot, reach: 0.1, fast: exFast(spot))
+            var r = travel(dt, to: spot, reach: 0.1, fast: exFast(spot))
+            // 0.14.85: 그냥 돌아다니다 길이 막힌 것이면 서서 쉬지 않고 가던 걸음 그대로 다른 자리로
+            if r == -1, Dog.aheadOn, !baby, routine == nil, !mischiefPad, !mischiefBed, s.explorePid != pid, reGoalN < 3, onPerch == nil, let q = otherWander() {
+                reGoalN += 1; walkStat.regoal += 1
+                spot = q; stuckN = 0; failN[.wander] = nil
+                r = travel(dt, to: spot, reach: 0.1, fast: exFast(spot))
+            }
             if r != 0 && (mischiefPad || mischiefBed) {
                 // 도착: 앞발로 파헤치고 물어 흔듦 → 패드면 못 쓰게 됨 (알림)
                 let pad = mischiefPad

@@ -994,6 +994,84 @@ final class FamSimTests: XCTestCase {
         XCTAssertLessThan(long["길막"]![true]!, long["길막"]![false]! + 0.5, "끝까지 안 비키는 팸과 더 오래 겹침")
     }
 
+    /// 0.14.85 (형선님 12/31 '장애물 앞에서 움찔하다 다른 길로'): 기기 기록의 실제 방 칸·물건에서 여섯 팸이 이리저리 걸어 다니게 하고, 걷다 선 것·2초 안에
+    /// 다시 걸은 것(움찔)을 까닭마다 셈. 같은 씨앗으로 고치기 전(끔)과 뒤(켬). 짝수 씨앗은 사람도 방을 오감. SIM_REPLAY=off|on 이면 한쪽만
+    func testWalkAhead() async throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("scenes/walk-20261231.txt")
+        let cases = ReplayCase.parse(try String(contentsOf: url, encoding: .utf8))
+        guard !cases.isEmpty else { XCTFail("장면이 없음"); return }
+        let env = ProcessInfo.processInfo.environment
+        let seeds = Int(env["SIM_SEEDS"] ?? "") ?? 2, only = env["SIM_REPLAY"] ?? ""
+        let was = Dog.aheadOn
+        Dog.simWhy = true
+        defer { Dog.aheadOn = was; Dog.simWhy = false; Rng.unseed() }
+        let dt: Float = 1.0 / 60, len = 45
+        var sum: [Bool: Dog.WalkStat] = [:], odd: [Bool: [String: Int]] = [false: [:], true: [:]]
+        func line(_ d: [String: Int]) -> String { d.filter { $0.value > 0 }.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map { "\($0.key) \($0.value)" }.joined(separator: " · ") }
+        for on in [false, true] where only.isEmpty || only == (on ? "on" : "off") {
+            Dog.aheadOn = on
+            var all = Dog.WalkStat()
+            for (ci, rc) in cases.enumerated() {
+                for k in 1...max(1, seeds) {
+                    Rng.seed(UInt64(k) &* 7919)
+                    let s = PlaySession()
+                    guard s.simBeginReplay(rc) else { XCTFail("팸 몸을 만들지 못함"); return }
+                    try await host(s.root)
+                    try await Task.sleep(nanoseconds: 300_000_000)
+                    // 갈 자리: 방 칸에서 걸어 닿는 자리 (씨앗마다 같은 차례 — 켬·끔이 같은 곳들을 받음)
+                    var g = SystemSeed(UInt64(ci * 100 + k))
+                    let nav = s.room.nav
+                    s.simStep(dt)
+                    let from = s.dogs.first.map { SIMD2<Float>($0.pos.x, $0.pos.z) } ?? .zero
+                    let cells = nav.flood(from: from).sorted()
+                    guard cells.count > 30 else { print("SIMWALK 장면 \(ci) 걸을 칸 \(cells.count) — 건너뜀"); s.simEnd(); break }
+                    var restAt = [Double](repeating: 0, count: s.dogs.count), t = 0.0
+                    let u0 = nav.center(cells[Int(g.next() % UInt64(cells.count))])
+                    var uTo = nav.center(cells[Int(g.next() % UInt64(cells.count))]), uAt = u0
+                    let wall = Date()
+                    for n in 0..<(len * 60) {
+                        if k % 2 == 0 {                              // 사람: 초당 45cm 로 걸어 다님
+                            let dv = uTo - uAt, dl = simd_length(dv)
+                            if dl < 0.1 { uTo = nav.center(cells[Int(g.next() % UInt64(cells.count))]) } else { uAt += dv / dl * min(dl, 0.45 * dt) }
+                            s.simStand(at: uAt, facing: dl > 0.01 ? dv / dl : SIMD2<Float>(0, 1))
+                        }
+                        s.simStep(dt); t += Double(dt)
+                        if n % 20 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                        for (i, d) in s.dogs.enumerated() where d.simIdle {
+                            if restAt[i] == 0 { restAt[i] = t + 0.8; continue }
+                            guard t > restAt[i] else { continue }
+                            restAt[i] = 0
+                            let me = SIMD2<Float>(d.pos.x, d.pos.z)
+                            for _ in 0..<20 {
+                                let q = nav.center(cells[Int(g.next() % UInt64(cells.count))])
+                                if simd_distance(q, me) > 0.8 { d.simGo(q); break }
+                            }
+                        }
+                    }
+                    var one = Dog.WalkStat()
+                    for d in s.dogs { one.add(d.walkStat) }
+                    all.add(one)
+                    for kd in AnomalyWatch.Kind.allCases { odd[on]![kd.key, default: 0] += s.watch.counts[kd] ?? 0 }
+                    let tw: Int = one.twitch.values.reduce(0, +), st: Int = one.stop.values.reduce(0, +), sec: Double = Date().timeIntervalSince(wall)
+                    let head = String(format: "장면 %d 씨앗 %d: %.0fm · 움찔 %d · 섬 %d", ci, k, one.m, tw, st)
+                    print("SIMWALK \(on ? "뒤" : "전") " + head + " (" + line(one.stop) + ") · 길찾기 \(one.plans) · 실제 \(Int(sec))초")
+                    s.simEnd()
+                }
+            }
+            sum[on] = all
+            let p = 100 / max(1, all.m)
+            let tw = Float(all.twitch.values.reduce(0, +)) * p, st = Float(all.stop.values.reduce(0, +)) * p, pm = Float(all.plans) / max(1, all.walkT) * 60, deg = all.turn * 57.3 / max(1, all.m)
+            print("SIMWALK == \(on ? "뒤" : "전") " + String(format: "%.0fm 걸음 · 100m 마다 움찔 %.1f · 섬 %.1f · 스침 %.1f초", all.m, tw, st, all.rub * p))
+            print("SIMWALK    " + String(format: "닿음 %d · 길찾기 걸음 1분에 %.0f · 미리 바꿈 %d · 다른 자리로 %d · 돈 각 %.0f°/m", all.arrive, pm, all.early, all.regoal, deg))
+            print("SIMWALK    움찔 까닭: " + line(all.twitch))
+            print("SIMWALK    선 까닭: " + line(all.stop))
+            print("SIMWALK    이상: " + line(odd[on]!))
+        }
+        if let a = sum[false], let b = sum[true] {
+            XCTAssertLessThan(Float(b.twitch.values.reduce(0, +)) / b.m, 0.6 * Float(a.twitch.values.reduce(0, +)) / a.m, "움찔이 충분히 줄지 않음")
+        }
+    }
+
     /// 0.14.66 좁은 틈 길이 다른 장면에서 묻힘·끼임을 늘리지 않는지: 기기 장면 전부를 켜고 돌려 좁은 틈 길을 쓴 판만 같은 씨앗으로 끄고 다시 돌려 견줌
     /// (안 쓴 판은 켬·끔이 같은 코드라 견줄 것이 없음)
     func testTightReplays() async throws {
@@ -1603,5 +1681,24 @@ final class FamSimTests: XCTestCase {
         XCTAssertLessThan(f.home.fountain, 0.9, "흐르는 물그릇도 마심")
         XCTAssertGreaterThan(padsBefore - padsAfter + litterBefore - f.home.litterUses, f.pets.count, "12시간에 한 마리 한 번 넘게 화장실을 씀")
         XCTAssertEqual(f.home.poops, 0, "패드·모래가 있으면 바닥에 싸지 않음")
+    }
+}
+
+/// 시험용 정해진 무작위 (splitmix64)
+struct SystemSeed {
+    var x: UInt64
+    init(_ s: UInt64) { x = s &* 0x9E3779B97F4A7C15 &+ 1 }
+    mutating func next() -> UInt64 {
+        x = x &+ 0x9E3779B97F4A7C15
+        var z = x
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
+}
+extension Dog.WalkStat {
+    mutating func add(_ o: Dog.WalkStat) {
+        m += o.m; rub += o.rub; plans += o.plans; early += o.early; regoal += o.regoal; arrive += o.arrive; turn += o.turn; walkT += o.walkT
+        stop.merge(o.stop, uniquingKeysWith: +); twitch.merge(o.twitch, uniquingKeysWith: +)
     }
 }

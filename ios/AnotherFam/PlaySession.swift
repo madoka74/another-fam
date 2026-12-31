@@ -4471,6 +4471,11 @@ extension PlaySession {
         for d in dogs where d.entity.isEnabled { d.toyLaunched(p, thrown: sp > 1.1) }
     }
     /// 한 화면 (시계를 dt 만큼 나아가게 하고 tick)
+    /// 0.14.85 시험용: 사람이 그 자리에 서 있는 것처럼 (선 몸 둘레)
+    func simStand(at q: SIMD2<Float>, facing f: SIMD2<Float>) {
+        userPos = SIMD3<Float>(q.x, 1.55, q.y)
+        userCaps = [(q - f * 0.03, q + f * 0.06, 0.15)]
+    }
     func simStep(_ dt: Float) {
         simClock = (simClock ?? 0) + Double(dt)
         tick(dt)
