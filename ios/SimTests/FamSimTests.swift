@@ -1204,6 +1204,51 @@ final class FamSimTests: XCTestCase {
         XCTAssertLessThanOrEqual(tower[true] ?? 9, tower[false] ?? 0, "캣타워에서 더 겹침")
     }
 
+    /// 0.14.86 가만히 선 내 발치에 걸친 팸이 한 번에 비켜서는지 (443 기록 깨몽: 1초마다 일어섰다 엎드리기를 56초). 같은 씨앗으로 끔/켬
+    func testYieldUser() async throws {
+        let y0 = Dog.yieldFarOn
+        defer { Dog.yieldFarOn = y0; Rng.unseed() }
+        let now = Date().timeIntervalSince1970, dt: Float = 1.0 / 60
+        var tries: [Bool: Int] = [:], stay: [Bool: Float] = [:], loops: [Bool: Int] = [:], most: [Bool: Int] = [:]
+        for on in [false, true] {
+            Dog.yieldFarOn = on
+            for (bi, b) in Breeds.all.enumerated() {
+                for (di, dist) in [Float(0.18), 0.22, 0.26].enumerated() {
+                    Rng.seed(UInt64(bi * 10 + di + 1) &* 7919)
+                    var f = Self.family(now: now, ages: [620])
+                    f.pets = f.pets.filter { $0.species == b.id }
+                    f.active = f.pets[0].id
+                    let s = PlaySession()
+                    guard s.simBegin(f, t0: 1000), let d = s.dogs.first else { XCTFail("팸 몸을 만들지 못함"); return }
+                    try await host(s.root)
+                    try await Task.sleep(nanoseconds: 200_000_000)
+                    for _ in 0..<10 { s.simStep(dt) }
+                    let me = SIMD2<Float>(0, -1.5), a = Float(di) * 2.1 + Float(bi)
+                    let u = me + SIMD2<Float>(sin(a), cos(a)) * dist
+                    d.simPlace(SIMD3<Float>(me.x, 0, me.y), yaw: 0.4, act: "", goal: nil)
+                    var n = 0, was = false, near: Float = 0
+                    for k in 0..<(25 * 60) {
+                        s.simStand(at: u, facing: SIMD2<Float>(0, 1))
+                        s.simStep(dt)
+                        if k % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                        let w = d.act == .wander
+                        if w && !was { n += 1 }
+                        was = w
+                        if simd_distance(SIMD2<Float>(d.pos.x, d.pos.z), u) < dist + 0.03 { near += dt }
+                    }
+                    let lp = s.watch.counts[.loop] ?? 0
+                    tries[on, default: 0] += n; stay[on, default: 0] += near; loops[on, default: 0] += lp; most[on] = max(most[on] ?? 0, n)
+                    print(String(format: "SIMSPOT 발치 %@ %@ %.0fcm: 일어나 걸음 %ld번 · 발치에 %.1f초 · 되풀이 %ld", on ? "뒤" : "전", b.name, dist * 100, n, near, lp))
+                    s.simEnd()
+                }
+            }
+        }
+        print(String(format: "SIMSPOT 발치 견줌: 걸음 %ld → %ld번 (가장 많은 판 %ld → %ld) · 발치 %.0f → %.0f초 · 되풀이 %ld → %ld", tries[false] ?? 0, tries[true] ?? 0, most[false] ?? 0, most[true] ?? 0, stay[false] ?? 0, stay[true] ?? 0, loops[false] ?? 0, loops[true] ?? 0))
+        XCTAssertGreaterThan(loops[false] ?? 0, 0, "고치기 전 되풀이가 재현되지 않음")
+        XCTAssertEqual(loops[true] ?? 9, 0, "아직 되풀이")
+        XCTAssertLessThan(stay[true] ?? 999, 0.5 * (stay[false] ?? 0), "발치에서 덜 비킴")
+    }
+
     /// 443 기록의 되풀이·바구니 앞 겹침 장면을 씨앗마다 돌려 다시 생기는지와 그때 까닭만 적음 (판정 없음)
     func testLog1231() async throws {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("scenes")
