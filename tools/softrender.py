@@ -168,7 +168,7 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
         rk = J.get('rootK', .85)
         for k in range(1 if os.environ.get('AF_SKIN') else nsh):      # AF_SKIN=1: 맨살(털 없이)만 — 꼴 보기용
             t = k / (nsh - 1)
-            th = 0. if k == 0 else min(0.97, 0.14 + 0.84 * t)
+            th = 0. if k == 0 else min(0.95, 0.08 + 0.84 * t * t)      # 0.14.91 앱 DogSkin.cutoff 와 같은 문턱 — 전 식(.14 + .84 t)은 바깥 겹 가닥이 앱의 1/3~1/8 이라 앱의 뻣뻣하고 굵은 털이 그림에서 안 보였음
             P = proj(pos[k] * g)
             alb = np.zeros((len(tri), 3))
             if zones and 'zcol' in J:                 # 0.14.18: 몸 파일 빛깔 값이 있으면 종류와 상관없이 (샴·닥스훈트)
