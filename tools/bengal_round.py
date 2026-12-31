@@ -21,10 +21,16 @@ PUFF = [(8.0, 19., 8., 199.5, 8.5, 6., 14.), (6.0, 14., 7., 192., 7., 4., 10.)] 
 LIFT = [(170., 0.), (182., .8), (191., 2.6), (199., 3.0), (207.6, 2.4), (216., 0.), (260., 0.)]
 SLIDE = dict(d=3.2, x0=3., x1=11., x2=13., x3=26., sy=6.5)               # 입꼬리를 얼굴 겉을 따라 안쪽으로 d (사진: 입 폭 = 얼굴 폭의 .24) — 얼굴 꼴은 그대로, 살이 미끄러지기만
 # 눈: 새 눈알 배율(가로·세로, 지금 것에 곱함) · 구멍 꼴(rim_y, 여섯째 = 둥글기) · 바깥 올림(°)
+# 둘째 손질 (형선님 첫째 요청 '주둥이 짧게', 앱 화면 455 에서 본 것): 옆에서 뾰족한 쐐기 → 이마를 앞으로 둥글게, 주둥이 더 뒤로, 턱을 앞으로. 눈 바깥은 상자 모서리처럼 꺾여 고글로 보임 → 옆으로 돌아가게 깎음
+DOME = dict(d=6.5, y=240., sy=8.5, up=.35, z0=110., z1=132.)               # 이마: 앞(+위 up 배)으로 mm
+SNOUT = dict(d=4.0, z0=151., z1=163.)                                    # 주둥이 더 뒤로 mm
+CHIN = dict(d=4.5, y=186., sy=6.5, x=16.)                                # 턱을 앞으로 mm
+CORNER = dict(d=8.0, x0=18.5, x1=29.5, y=221., sy=11.)                    # 눈 바깥 모서리를 뒤로 mm
 EYE = dict(w=1.0, h=1.085, alm=(.95, .90, .86, 0., .04, .60), roll=10., bow=.20)
 PUPIL = (.42, .54)
-IRIS = dict(r=[0., .72, .85, 1.], k=[1.06, 1., .16, .08], glow=.08)     # 홍채: 빛은 그대로, 바깥 둘레만 짙은 테 (매끈한 눈알 그물이라 톱니가 안 짐)
+IRIS = dict(r=[0., .72, .85, 1.], k=[1.06, 1., .16, .08], glow=.02)     # 홍채: 빛은 그대로, 바깥 둘레만 짙은 테 (매끈한 눈알 그물이라 톱니가 안 짐)
 RIM = .42                                                              # 눈 구멍 둘레 살의 짙기 (짙은 테는 눈알 그물의 매끈한 바깥 고리가 맡음)
+BLEND = (.0, 1.0, .88)                                                   # 눈 구멍에서의 거리(눈 반지름 단위) 여기부터 여기까지 크림 → 주황, 가장 많이 섞는 양
 NOSE = dict(w=4.3, h=3.5, d=2.8); NOSE_RGB = [.65, .355, .29]
 
 
@@ -42,6 +48,11 @@ def warp(eye, V, N, lip):
         q_ = sum(d * np.exp(-((ax - x_) / sx) ** 2 - ((y - y_) / sy) ** 2) * ss(ax, a0, a1) for d, x_, sx, y_, sy, a0, a1 in PUFF)
         q[:, 2] += q_ * ss(z, 105., 132.) * (1 - ss(z, 152., 164.)) * ss(r, 6.5, 12.)
         q[:, 1] += lf(y) * ss(z, 140., 154.) * (1 - ss(ax, 16., 30.)) * ss(r, 6., 11.)
+        ax = np.abs(q[:, 0]); y, z = q[:, 1].copy(), q[:, 2].copy(); r2 = np.hypot(ax - e[0], y - e[1]); kp = ss(r2, 6.5, 12.)
+        a = DOME['d'] * np.exp(-((y - DOME['y']) / DOME['sy']) ** 2) * ss(z, DOME['z0'], DOME['z1']) * (1 - ss(ax, 20., 30.)) * kp; q[:, 2] += a; q[:, 1] += a * DOME['up']
+        q[:, 2] -= SNOUT['d'] * ss(z, SNOUT['z0'], SNOUT['z1']) * kp * (1 - ss(y, 217., 228.))
+        q[:, 2] += CHIN['d'] * np.exp(-((y - CHIN['y']) / CHIN['sy']) ** 2) * ss(z, 118., 136.) * (1 - ss(ax, .5 * CHIN['x'], 1.5 * CHIN['x']))
+        q[:, 2] -= CORNER['d'] * ss(ax, CORNER['x0'], CORNER['x1']) * np.exp(-((y - CORNER['y']) / CORNER['sy']) ** 2) * ss(z, 120., 140.)
         if prof[0] is not None:
             a = np.abs(q[:, 0]); g = np.exp(-((q[:, 1] - ly) / S['sy']) ** 2) * ss(z, 138., 148.); a1 = a - S['d'] * g * ss(a, S['x0'], S['x1']) * (1 - ss(a, S['x2'], S['x3']))
             q[:, 2] += prof[0](a1) - prof[0](a); q[:, 0] = np.sign(q[:, 0]) * a1
@@ -124,6 +135,25 @@ def eye_paint(look='bengal'):
         im[g] = C * (1 - reg[:, None]) + out * reg[:, None]; Image.fromarray(np.clip(im + .5, 0, 255).astype(np.uint8)).save(fn, optimize=True); print(look + kk, '눈 둘레 고친 화소', int((reg > .2).sum()), M0.astype(int))
 
 
+def patch_paint(look='bengal'):
+    """눈 둘레 밝은 크림빛 판을 바깥으로 갈수록 이마·콧등의 주황 털로 부드럽게 섞음 (전엔 경계가 또렷해, 눈을 감으면 안경처럼 보임). 짙은 줄무늬는 그대로"""
+    from PIL import Image
+    m, b = famload.chunk(os.path.join(famload.MODEL, look + '.bin'), 'AFD1'); nv, nt = m['nv'], m['nt']; R = np.frombuffer(b[:nv * 84], '<f4').reshape(nv, 21).astype(float); T = np.frombuffer(b[nv * 84:nv * 84 + nt * 12], '<u4').reshape(nt, 3).astype(int); uv = np.frombuffer(b[nv * 84 + nt * 12:], '<f4')[:nv * 2].reshape(-1, 2).astype(float); V = R[:, :3]
+    s0 = m['lids']['spec']; sp = dict(s0, eye=np.array(s0['eye']), es=np.array(s0['es']), flat=True); D = np.full(nv, 9.); famload.setenv(look); import dogrig; importlib.reload(dogrig); ear = (R[:, 17:21] * np.isin(np.rint(R[:, 13:17]), [dogrig.IDX['earL'], dogrig.IDX['earR']])).sum(1) > .05
+    for s in (1, -1): Q = EL._to_eye(V, sp, s); k = (np.sign(V[:, 0]) == s) & (Q[:, 2] < 2.5) & (V[:, 2] > .10); D[k] = (np.hypot(Q[:, 0], Q[:, 1]) - EL.rim_r(sp['alm'], np.arctan2(Q[:, 1], s * Q[:, 0])))[k]
+    sel = np.nonzero((D[T].min(1) < 4.) & (V[T][..., 1].max(1) > .204) & ~ear[T].any(1))[0]
+    for kk in ('', '_young'):
+        fn = os.path.join(famload.MODEL, f'{look}_paint{kk}.png'); im = np.asarray(Image.open(fn).convert('RGB')).astype(float); h, W = im.shape[:2]; A = np.zeros((h, W, 3)); F = np.zeros((h, W, 3))
+        for t in T[sel]:
+            p = np.stack([uv[t, 0] * W - .5, (1 - uv[t, 1]) * h - .5], 1); lo = np.floor(p.min(0) - 1.5).astype(int); hi = np.ceil(p.max(0) + 1.5).astype(int); gx, gy = np.meshgrid(np.arange(max(0, lo[0]), min(W, hi[0] + 1)), np.arange(max(0, lo[1]), min(h, hi[1] + 1))); M = np.stack([p[1] - p[0], p[2] - p[0]], 1)
+            if not gx.size or abs(np.linalg.det(M)) < 1e-6: continue
+            q = np.linalg.solve(M, np.stack([gx.ravel() - p[0, 0], gy.ravel() - p[0, 1]])); B = np.stack([1 - q[0] - q[1], q[0], q[1]], 1); g = 1.6 / np.sqrt(abs(np.linalg.det(M))); inn = (B > -1e-6).all(1); ok = (B > -g).all(1) & ~inn; B = np.clip(B, 0, 1); B /= B.sum(1, keepdims=True); yy, xx = gy.ravel(), gx.ravel(); q = np.c_[B @ np.c_[D[t], V[t, 1] / u], np.ones(len(B))]; A[yy[inn], xx[inn]] += q[inn]; F[yy[ok], xx[ok]] += q[ok]
+        A = np.where(A[..., 2:] > 0, A, F); g = A[..., 2] > 0; d, y = (A[g][:, :2] / A[g][:, 2:]).T; C = im[g]; lum = C.mean(1); red = C[:, 0] / np.maximum(C[:, 2], 1)
+        n_ = (d > .5) & (d < .9) & (lum > np.percentile(lum, 50)); cr = np.median(C[n_], 0); o_ = (red > np.percentile(red[(d > 1.) & (lum > 90)], 80)) & (lum > 90); og = np.median(C[o_], 0)
+        s = np.clip(((C - og) @ (cr - og)) / ((cr - og) @ (cr - og)), 0, 1) * ss(lum, 90, 125); w = (BLEND[2] * ss(d, *BLEND[:2])) * ss(y, 205.5, 210.5); im[g] = C - (s * w)[:, None] * (cr - og); print(look + kk, '눈 둘레 크림', cr.astype(int), '→ 주황', og.astype(int), int((s * w > .2).sum()))
+        Image.fromarray(np.clip(im + .5, 0, 255).astype(np.uint8)).save(fn, optimize=True)
+
+
 def fix(look='bengal', src=None, dst=None):
     path = os.path.join(famload.MODEL, look + '.bin'); raw = open(src or path, 'rb').read(); jl = struct.unpack('<I', raw[4:8])[0]; m = json.loads(raw[8:8 + jl]); b = raw[8 + jl:]
     if m.get('roundFace'): print(look, '이미 고침'); return
@@ -155,4 +185,4 @@ def fix(look='bengal', src=None, dst=None):
     print(look, '코', np.round(np.array(m['nose']) * 1e3, 1), '· 가장 크게 옮김 %.1fmm' % (d.max() * 1e3), '· 뒤집힌 삼각형', int(fl))
 
 
-if __name__ == '__main__': (lip_paint(), eye_paint()) if '--lips' in sys.argv else fix()
+if __name__ == '__main__': (lip_paint(), eye_paint(), patch_paint()) if '--lips' in sys.argv else fix()
