@@ -3239,11 +3239,26 @@ final class Dog {
     /// 보던 방향 그대로 40cm 안의 가장 가까운 빈자리. 닿지 않거나 자리가 없으면 nil (놓은 자리 그대로).
     /// 몸 가운데가 물건 안이면 거기 넣으려는 것(화장실·잠자리·하우스·캣휠·바구니)이라 그 물건은 안 봄
     static var dropClearOn = false          // 견줌 시험(testPutDownPet) 통과 전까지 끔
+    static var dropReach: Float = 0.40      // 이 안에 빈자리가 없으면 놓은 자리 그대로
     private var fallTo: SIMD2<Float>?
+    private var fallFrom = SIMD3<Float>(0, 0, 0), fallT0: Float = 0, fallDur: Float = 0.22
+    /// 내려앉을 때 보는 몸 크기: 걸음이 쓰는 몸(petBody)과 지금 모델을 잰 값 중 큰 쪽 — 종 모양이 바뀌어도 여기 적은 값 없이 따라감
+    private var landBodySize: PetBody {
+        var b = petBody
+        let m = anim.D.standSize(age: Float(age))
+        guard m.x > 0.01, g > 0.01 else { return b }
+        b.k.nose = max(b.k.nose, b.k.nose * m.x * g / b.nose)
+        b.k.halfW = max(b.k.halfW, b.k.halfW * m.y * g / b.halfW)
+        b.k.rear = max(b.k.rear, b.k.rear * m.w * g / b.rear)
+        return b
+    }
     private func clearLanding(_ y: Float) -> SIMD2<Float>? {
         guard s.walkWorld?.hidesReal != true else { return nil }
-        let c = xz, b = petBody, nav = s.room.nav
-        let near = s.props.filter { $0.kind == .fixed && $0.heldBy == nil && $0.entity.isEnabled && !solidFree($0) }.compactMap { $0.placed }.filter { pl in
+        let c = xz
+        // 다른 팸 위에 놓으면 그 뜻 그대로 (전과 같이 둠)
+        if others.contains(where: { $0.act != .held && gap(to: $0) < -0.02 }) { return nil }
+        let b = landBodySize, nav = s.room.nav
+        let near = s.props.filter { $0.kind == .fixed && !["bed", "blanket", "cushion"].contains($0.base) && $0.heldBy == nil && $0.entity.isEnabled && !solidFree($0) }.compactMap { $0.placed }.filter { pl in
             guard !pl.spec.blocks.isEmpty, simd_distance(pl.o, c) < 1.8 else { return false }
             let l = pl.local(c)
             let hx = pl.spec.blocks.map { abs($0.c.x) + $0.h.x }.max() ?? 0, hz = pl.spec.blocks.map { abs($0.c.y) + $0.h.y }.max() ?? 0
@@ -3251,11 +3266,12 @@ final class Dog {
         }
         func pen(_ q: SIMD2<Float>) -> Float { Fit.overlap(b, Fit.Pose(at: q, yaw: yaw, footY: y, lying: baby), near).pen }
         guard !near.isEmpty, pen(c) > 0.01 else { return nil }
-        for d in Swift.stride(from: Float(0.03), through: 0.40, by: 0.03) {
+        for d in Swift.stride(from: Float(0.03), through: Dog.dropReach, by: 0.03) {
             for k in 0..<16 {
                 let a = Float(k) * .pi / 8, q = c + SIMD2<Float>(sin(a), cos(a)) * d
                 if pen(q) > 0.002 || intoUser(q) || intoPack(q) { continue }
                 if nav.ready && !nav.open && !nav.walkable(q.x, q.y) { continue }
+                if let ly = s.surfaceBelow(SIMD3<Float>(q.x, pos.y, q.y), from: pos.y + 0.06), abs(ly - y) > 0.03 { continue }
                 s.simLog?.append("\(pet.name) 내려놓은 자리가 물건에 걸쳐 \(Int(d * 100))cm 곁에 내려앉음")
                 return q
             }
@@ -4187,7 +4203,9 @@ final class Dog {
         case .fall:
             // 내려놓은 자리 아래 처음 닿는 면(소파·탁자·바닥)에 내려앉음 — 0.5.x 까지는 늘 바닥까지 떨어져 소파 속으로 사라졌음
             let fy = s.room.floorY ?? pos.y
-            if phase == 0 || Int(actT * 10) % 3 == 0 {
+            let first = phase == 0
+            if first { fallTo = nil }
+            if fallTo == nil && (first || Int(actT * 10) % 3 == 0) {
                 phase = 1
                 landY = s.surfaceBelow(pos, from: pos.y + 0.06) ?? fy
                 landBody = false
@@ -4198,14 +4216,26 @@ final class Dog {
                 // 0.14.9: 해먹 틀 안에 내려놓으면 천 위로 (전엔 틀 기둥 꼭대기·충돌 상자 윗면 등 그 자리의 아무 면에 내려앉았음)
                 if !landBody, let hm = hammockBelow() { landY = hm.hammockSurface(xz) }
                 // 0.14.95: 바닥에 내려앉는데 몸이 곁 물건에 걸치면 내려가며 곁 빈자리로
-                fallTo = Dog.dropClearOn && !landBody && landY < fy + 0.12 ? clearLanding(landY) : nil
+                // (소파·침대·계단 칸·방석처럼 무엇 위에 놓는 것은 그 뜻 그대로 둠)
+                if first, Dog.dropClearOn, !landBody, landY < fy + 0.02, let q = clearLanding(landY) {
+                    let h = max(0, pos.y - landY)
+                    fallTo = q; fallFrom = pos; fallT0 = actT
+                    fallDur = max(0.22, sqrt(2 * h / 9.8), simd_distance(q, xz) / 0.9)
+                }
             }
-            vy -= 9.8 * dt
-            pos.y += vy * dt
             if let q = fallTo {
-                let v = q - xz, l = simd_length(v), m = min(l, 1.2 * dt)
-                if l > 1e-4 { pos.x += v.x / l * m; pos.z += v.y / l * m }
-                if l - m < 0.005 { fallTo = nil } else if pos.y <= landY { pos.y = landY + 0.004; vy = 0 }        // 다 비킨 뒤에 내려앉음 (0.2초 남짓)
+                // 튀지 않게: 놓은 높이에서 빈자리까지 한 번에 부드러운 곡선으로 (처음·끝이 느림). 거의 바닥에서 놓아도 발이 끌리지 않게 살짝 들어 옮김
+                let u = min(1, max(0, actT - fallT0) / fallDur), e = u * u * (3 - 2 * u)
+                let lift = min(0.04, simd_distance(q, SIMD2<Float>(fallFrom.x, fallFrom.z)) * 0.15) * 4 * u * (1 - u)
+                pos.x = fallFrom.x + (q.x - fallFrom.x) * e
+                pos.z = fallFrom.z + (q.y - fallFrom.z) * e
+                pos.y = fallFrom.y + (landY - fallFrom.y) * u * u + lift
+                vy = -2 * max(0, fallFrom.y - landY) / fallDur
+                if u < 1 { break }
+                fallTo = nil; pos.y = landY
+            } else {
+                vy -= 9.8 * dt
+                pos.y += vy * dt
             }
             if (pos.y <= landY || landY > pos.y) && landBody {
                 pos.y = landY
@@ -12253,9 +12283,21 @@ extension DogData {
     /// 선 자세를 지금 나이 비율(Growth)로 앱과 같은 셈(fkAll + 점 무게)으로 옮겨, 다 큰 몸(800일)과 견준 배수 — 코끝(머리·주둥이 점 가장 앞),
     /// 몸통 폭(몸통 점), 키(꼬리 빼고 가장 높은 곳 − 가장 낮은 곳). 크기(g)는 fk 밖에서 곱하므로 여기 값은 비율만. 종·모델마다 따로 적은 값 없음
     func babyShape(age: Float) -> PetBody.Shape {
-        guard let c = clips["stand"] else { return PetBody.Shape() }
-        let p = sample(c, 0)
-        func m(_ gr: Growth) -> SIMD4<Float> {
+        func m(_ gr: Growth) -> SIMD4<Float> { standSize(gr) }
+        let b = m(Growth.at(800, kind, look: look))
+        guard b.x > 0.01, b.y > 0.005, b.z > 0.01, b.w > 0.01 else { return PetBody.Shape() }
+        // 0.14.43 다 큰 몸의 엉덩이 끝이 기본 값(PetBody.rear)보다 뒤면 그만큼 (짧으면 기본 값 그대로 — 지금 종들 그대로)
+        let rear0 = max(1, min(1.3, b.w / (kind == .cat ? 0.146 : 0.157)))
+        guard age < 700 else { return PetBody.Shape(rear: rear0) }
+        let a = m(Growth.at(age, kind, look: look))
+        func cl(_ v: Float) -> Float { max(0.7, min(1.4, v)) }
+        return PetBody.Shape(nose: cl(a.x / b.x), halfW: cl(a.y / b.y), height: cl(a.z / b.z), rear: cl(a.w / b.w) * rear0)
+    }
+    /// 0.14.95 지금 나이의 선 몸을 모델에서 잰 값 (코끝 · 반폭 · 키 · 엉덩이 끝, 크기 g 곱하기 전)
+    func standSize(age: Float) -> SIMD4<Float> { standSize(Growth.at(age, kind, look: look)) }
+    private func standSize(_ gr: Growth) -> SIMD4<Float> {
+            guard let c = clips["stand"] else { return .zero }
+            let p = sample(c, 0)
             let (R, T, S) = fkAll(p, gr)
             var nose: Float = -9, w: Float = 0, top: Float = -9, lo: Float = 9, rear: Float = 0
             for v in 0..<nv {
@@ -12275,14 +12317,5 @@ extension DogData {
                 if gp != 4 { top = max(top, q.y) }
             }
             return SIMD4<Float>(nose, w, top - lo, rear)
-        }
-        let b = m(Growth.at(800, kind, look: look))
-        guard b.x > 0.01, b.y > 0.005, b.z > 0.01, b.w > 0.01 else { return PetBody.Shape() }
-        // 0.14.43 다 큰 몸의 엉덩이 끝이 기본 값(PetBody.rear)보다 뒤면 그만큼 (짧으면 기본 값 그대로 — 지금 종들 그대로)
-        let rear0 = max(1, min(1.3, b.w / (kind == .cat ? 0.146 : 0.157)))
-        guard age < 700 else { return PetBody.Shape(rear: rear0) }
-        let a = m(Growth.at(age, kind, look: look))
-        func cl(_ v: Float) -> Float { max(0.7, min(1.4, v)) }
-        return PetBody.Shape(nose: cl(a.x / b.x), halfW: cl(a.y / b.y), height: cl(a.z / b.z), rear: cl(a.w / b.w) * rear0)
     }
 }

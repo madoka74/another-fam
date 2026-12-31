@@ -157,7 +157,8 @@ final class FamSimTests: XCTestCase {
             let dirs = (0..<8).map { i -> SIMD2<Float> in let a = Float(k) * 2.4 + Float(i) * .pi / 4; return SIMD2<Float>(sin(a), cos(a)) }
             // 1/1: 내려놓는 자리의 몸이 곁 물건에 걸치는 쪽은 뺌 — 455 뒤 판에서 새끼 말티즈를 스크래처 앞에 놓으며 뒤가 계단에 걸친 채(6cm) 시작함 (앱이 아니라 시험 탓)
             let blocks = ps.compactMap { $0.placed }
-            func free(_ t: SIMD2<Float>) -> Bool { Fit.overlap(d.petBody, Fit.Pose(at: c - t * 0.48, yaw: atan2(t.x, t.y), footY: 0), blocks).pen < 0.005 }
+            let body = d.petBody
+            func free(_ t: SIMD2<Float>) -> Bool { Fit.overlap(body, Fit.Pose(at: c - t * 0.48, yaw: atan2(t.x, t.y), footY: 0), blocks).pen < 0.005 }
             let open = dirs.filter { free($0) }, cand = open.isEmpty ? dirs : open
             var dir = cand[0]
             for t in cand where room(c - t * 0.48) > room(c - dir * 0.48) + 0.01 { dir = t }
@@ -1288,6 +1289,7 @@ final class FamSimTests: XCTestCase {
         defer { Dog.dropClearOn = was; Rng.unseed() }
         let now = Date().timeIntervalSince1970, dt: Float = 1.0 / 60
         var total: [Bool: Float] = [false: 0, true: 0], worst: [Bool: Float] = [false: 0, true: 0], late: [Bool: Int] = [false: 0, true: 0], n = 0, hit = 0
+        var hop: Float = 0, far: Float = 0        // 켰을 때 내려앉는 동안 한 화면(1/60초)에 가장 많이 옆으로 간 거리 · 놓은 자리에서 가장 멀리 앉은 거리
         for on in [false, true] {
             Dog.dropClearOn = on
             for age in [40.0, 700.0] { for item in ["steps", "toybox", "cattower", "litterbox", "catwheel"] {
@@ -1311,10 +1313,14 @@ final class FamSimTests: XCTestCase {
                         d.simDrop(at: SIMD3<Float>(q.x, 0.30, q.y))
                     }
                     var over = [Float](repeating: 0, count: 6)
+                    var prev = at, down = [Bool](repeating: false, count: 6)
                     for k in 0..<180 {
                         s.simStep(dt)
                         for (i, d) in s.dogs.enumerated() where !inside {
+                            let c = SIMD2<Float>(d.pos.x, d.pos.z)
+                            if on, !down[i] { hop = max(hop, simd_distance(c, prev[i])); prev[i] = c }
                             guard d.act != .fall else { continue }
+                            if on, !down[i] { down[i] = true; far = max(far, simd_distance(c, at[i])) }
                             let pen = Fit.overlap(d.petBody, Fit.Pose(at: SIMD2<Float>(d.pos.x, d.pos.z), yaw: d.yaw, footY: d.pos.y), [ps[i].placed!]).pen
                             if pen > 0.02 { over[i] += dt; deep = max(deep, pen) }
                         }
@@ -1332,6 +1338,50 @@ final class FamSimTests: XCTestCase {
             } }
         }
         print(String(format: "SIMSPOT == 내려놓기 (%ld번): 겹친 시간 %.1f → %.1f초 · 가장 깊이 %.0f → %.0fcm · 1초 넘게 %ld → %ld · 고치기 전 겹친 것 %ld", n, total[false]!, total[true]!, worst[false]! * 100, worst[true]! * 100, late[false]!, late[true]!, hit))
+        print(String(format: "SIMSPOT == 내려놓기 부드러움: 한 화면에 가장 많이 %.1fcm · 가장 멀리 %.0fcm 곁", hop * 100, far * 100))
+        XCTAssertLessThan(hop, 0.03, "튀어 보임")
+        XCTAssertLessThan(far, 0.45, "너무 멀리 비킴")
+        // 비키면 안 되는 것: 침대에 걸치게 · 계단 곁 다른 팸 위에 · 계단이 붙은 소파 위에 · 가까이 빈자리가 없을 때
+        let reach = Dog.dropReach
+        defer { Dog.dropReach = reach }
+        for kind in ["침대", "다른 팸 위", "소파 위", "빈자리 없음"] {
+            Rng.seed(92)
+            let s = PlaySession()
+            guard s.simBegin(Self.family(now: now, ages: [700]), t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+            try await host(s.root)
+            try await Task.sleep(nanoseconds: 200_000_000)
+            Dog.dropReach = kind == "빈자리 없음" ? 0 : reach
+            if kind == "소파 위" {
+                let size = SIMD3<Float>(10, 0.43, 1.2), e = Entity()
+                e.position = SIMD3<Float>(0, 0.215, -2.4)
+                e.components.set(CollisionComponent(shapes: [.generateBox(size: size)], isStatic: true))
+                e.components.set(PhysicsBodyComponent(mode: .static))
+                s.room.root.addChild(e)
+                s.room.setShelves([Perch(center: SIMD3<Float>(0, 0.43, -2.4), ax: SIMD3<Float>(1, 0, 0), az: SIMD3<Float>(0, 0, 1), half: SIMD2<Float>(5, 0.6))])
+                for _ in 0..<30 { s.simStep(dt) }
+            }
+            var ok = 0, seen = 0, highs: [Float] = []
+            for (i, d) in s.dogs.enumerated() {
+                let o = SIMD3<Float>((Float(i) - 2.5) * 1.6, 0, kind == "소파 위" ? -1.55 : -2.4)
+                let p = s.simAdd(kind == "침대" ? "bed" : "steps", at: o, yaw: 0), pl = p.placed!
+                let h = pl.spec.blocks.reduce(SIMD2<Float>(0, 0)) { simd_max($0, simd_abs($1.c) + $1.h) }
+                let q = kind == "소파 위" ? SIMD2<Float>(o.x, -2.2) : SIMD2<Float>(o.x + h.x + 0.04, o.z)
+                if kind == "다른 팸 위" {
+                    if i % 2 == 1 { continue }
+                    let under = s.dogs[i + 1]
+                    under.simPlace(SIMD3<Float>(q.x + 0.06, 0, q.y), yaw: 0, act: "", goal: nil); under.simUntil(60)
+                }
+                seen += 1
+                d.simDrop(at: SIMD3<Float>(q.x, kind == "소파 위" ? 0.65 : 0.30, q.y))
+            }
+            for k in 0..<60 { s.simStep(dt); if k % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) } }
+            if kind == "소파 위" { highs = s.dogs.map { $0.pos.y }; ok = highs.filter { $0 > 0.35 }.count } else { ok = seen }
+            let l = (s.simLog ?? []).filter { $0.contains("곁에 내려앉음") }
+            print("SIMSPOT 내려놓기 그대로 둠 \(kind): 비켜 앉음 \(l.count) · 본 팸 \(seen) · 뜻대로 \(ok)" + (l.first.map { " | " + $0 } ?? ""))
+            XCTAssertEqual(l.count, 0, "\(kind): 비키면 안 되는데 비켜 앉음")
+            XCTAssertEqual(ok, seen, "\(kind): 놓은 곳에 있지 않음")
+            s.simEnd()
+        }
         XCTAssertGreaterThan(hit, 10, "고치기 전 겹침이 재현되지 않음")
         XCTAssertLessThan(total[true]!, 0.2 * total[false]!, "덜 비킴")
     }
