@@ -1285,6 +1285,8 @@ final class FamSimTests: XCTestCase {
                 for d in s.dogs { for (w, n) in d.useCount { one.ways[w, default: 0] += n } }
                 for kd in AnomalyWatch.Kind.allCases { one.odd[kd.key, default: 0] += s.watch.counts[kd] ?? 0 }
                 print("SIMSPOT 생활 \(on ? "뒤" : "전") 씨앗 \(k): " + line(one.ways) + " | " + line(one.odd))
+                for l in s.watch.summary() { print("SIMSPOT    이상 \(on ? "뒤" : "전") \(k): \(l)") }          // 셈만 보면 까닭을 못 가림
+                for l in s.watch.openLines.prefix(20) { print("SIMSPOT    이상 \(on ? "뒤" : "전") \(k): \(l)") }
                 life[on]!.ways.merge(one.ways, uniquingKeysWith: +); life[on]!.odd.merge(one.odd, uniquingKeysWith: +)
                 s.simEnd()
             }
