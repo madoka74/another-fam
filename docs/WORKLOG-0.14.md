@@ -4945,3 +4945,7 @@ Actions **Phone pager** (`.github/workflows/pager.yml`, 손으로 돌림): 아�
 ![얼굴 (위 전, 아래 후 — 도구 그림)](img/0.14.91-face.jpg)
 ![온몸](img/0.14.91-body.jpg)
 ![나이별](img/0.14.91-ages.jpg)
+
+### 빌드 455 (`cbe64d5`, 실행 52985031132): 아이폰 1/1 00:10, 비전 00:34 KST TestFlight 올라감
+- 고양이 셋 얼굴(0.14.90 스타 · 0.14.91 타샤 · 0.14.92 은비)과 타샤 털이 함께 듦.
+- 454(`740177f`, 실행 52982911241)는 빌드 전 검사 `testBabyShapeTableMatchesMesh` 에서 멈춰 안 올라감: 머리 폭이 바뀌었는데 새끼 비율 표를 안 바꿨음 → `Sim.swift`·`dogrig.py` 두 표를 새 그물에 맞춤.
