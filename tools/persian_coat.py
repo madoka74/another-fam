@@ -48,7 +48,7 @@ def volume(seed=21, n=15000, nc=260, r=(.75, 1.25)):
     for i in range(NSH - 1): r0, c0 = divmod(i, COLS); im[r0 * SIZE:(r0 + 1) * SIZE, c0 * SIZE:(c0 + 1) * SIZE] = np.round(out[i] * 255)
     print('겹마다 덮은 비율', np.round(out.mean((1, 2)), 2))
     # 빛깔 무늬: 가운데 겹의 가닥 사이를 아주 조금만 그늘지게
-    g = out[7]; lum = .93 + .07 * g; col = np.clip(lum[..., None] * [255, 254, 251], 0, 255).astype(np.uint8)
+    g = out[7]; lum = .96 + .04 * g; col = np.clip(lum[..., None] * [255, 255, 254], 0, 255).astype(np.uint8)
     return Image.fromarray(im, 'L'), Image.fromarray(col, 'RGB')
 
 
@@ -183,8 +183,8 @@ def main(src=None):
 
 
 # 앱(DogSkin.volMat)·도구가 읽는 값. blendFrom: 이 겹부터 투명 섞기 · droop: 처짐(바탕, 긴 털 몫) · root·tip: 뿌리·끝 털빛 · silver*: 털 끝 은빛
-FV = {"tex": "cat_fur_v", "size": SIZE, "cols": COLS, "n": NSH - 1, "blendFrom": 5, "droop": [.22, .22], "keep": 1., "root": [.77, .745, .73], "tip": [.985, .98, .975], "rootP": .55,
-      "t": [.20, .90], "silver": [.66, .66, .665], "silverAt": .42, "silverAmt": [0., .20, .40, .60, 0.], "spec": .10, "rough": .62,
+FV = {"tex": "cat_fur_v", "size": SIZE, "cols": COLS, "n": NSH - 1, "blendFrom": 5, "droop": [.22, .22], "keep": 1., "root": [.88, .865, .855], "tip": [1., .998, .995], "rootP": .45,
+      "t": [.20, .90], "silver": [.74, .74, .75], "silverAt": .42, "silverAmt": [0., .20, .40, .60, 0.], "spec": .10, "rough": .62,
       "earPink": [.95, .77, .76], "earAmt": [.35, .7, 1.], "earFade": [.35, 1.15]}
 EYEK = 1.05                                                         # 눈알·홍채 크기
 ALM = (.90, .95, .93, 0., .04, .56)                                  # 눈 구멍 (eyelids.rim_y) — 거의 원
