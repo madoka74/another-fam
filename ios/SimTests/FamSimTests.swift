@@ -1072,6 +1072,122 @@ final class FamSimTests: XCTestCase {
         }
     }
 
+    /// 0.14.89 사물을 상황에 맞게 (형선님 12/31): 같은 씨앗으로 끔/켬 — ① 계단이 붙은 소파를 여섯 종 × 나이 다섯 × 다가오는 쪽 셋에서 오르내림:
+    /// 방식 비율, 오르내림 성공, 몸이 계단 속에 든 깊이·시간, 이상 동작 ② 살림이 다 있는 방에서 여섯 팸이 저절로 지냄: 쓰는 방식·이상 동작
+    func testFreeUse() async throws {
+        let was = Dog.freeUse
+        defer { Dog.freeUse = was; Rng.unseed() }
+        let now = Date().timeIntervalSince1970, dt: Float = 1.0 / 60, fz: Float = -1.82, top: Float = 0.43
+        let env = ProcessInfo.processInfo.environment
+        let seeds = Int(env["SIM_SEEDS"] ?? "") ?? 2, only = env["SIM_REPLAY"] ?? ""
+        func line(_ d: [String: Int]) -> String { d.filter { $0.value > 0 }.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: " · ") }
+        func sofa(_ s: PlaySession) -> Perch {
+            let size = SIMD3<Float>(2.31, top, 1.37)
+            let e = Entity()
+            e.position = SIMD3<Float>(0, top / 2, fz - size.z / 2)
+            e.components.set(CollisionComponent(shapes: [.generateBox(size: size)], isStatic: true))
+            e.components.set(PhysicsBodyComponent(mode: .static))
+            s.room.root.addChild(e)
+            let pc = Perch(center: SIMD3<Float>(0, top, fz - size.z / 2), ax: SIMD3<Float>(1, 0, 0), az: SIMD3<Float>(0, 0, 1), half: SIMD2<Float>(size.x / 2, size.z / 2))
+            s.room.setShelves([pc])
+            return pc
+        }
+        struct Sum { var ways: [String: Int] = [:], odd: [String: Int] = [:], n = 0, up = 0, down = 0, deep: Float = 0, sec: Float = 0 }
+        var sum: [Bool: Sum] = [false: Sum(), true: Sum()], life: [Bool: Sum] = [false: Sum(), true: Sum()]
+        let ages: [(String, Double, Double)] = [("새끼", 70, 80), ("넉 달", 120, 130), ("어린 어른", 280, 280), ("다 큼", 900, 900), ("노년", 4000, 4400)]
+        for on in [false, true] where only.isEmpty || only.contains("stairs") {
+            Dog.freeUse = on
+            let tag = on ? "뒤" : "전"
+            for (label, dogAge, catAge) in ages {
+                for b in Breeds.all {
+                    var one = Sum()
+                    for k in 1...(seeds * 3) {
+                        Rng.seed(UInt64(k) &* 7919)
+                        var f = Self.family(now: now, ages: [b.kind == .cat ? catAge : dogAge])
+                        f.pets = f.pets.filter { $0.species == b.id }
+                        f.active = f.pets[0].id
+                        let s = PlaySession()
+                        guard s.simBegin(f, t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+                        try await host(s.root)
+                        try await Task.sleep(nanoseconds: 200_000_000)
+                        guard let d = s.dogs.first else { return }
+                        let pc = sofa(s)
+                        let st = s.simAdd("steps", at: SIMD3<Float>(0, 0, fz + 0.25), yaw: 0)
+                        for _ in 0..<20 { s.simStep(dt) }
+                        let from: SIMD2<Float> = [SIMD2<Float>(0.1, fz + 1.2), SIMD2<Float>(1.0, fz + 0.7), SIMD2<Float>(-1.0, fz + 0.7)][k % 3]
+                        d.simPlace(SIMD3<Float>(from.x, 0, from.y), yaw: .pi, act: "", goal: nil)
+                        d.simClimb(pc)
+                        func run(_ sec: Int, _ stop: () -> Bool) async throws {
+                            for n in 0..<(sec * 60) {
+                                s.simStep(dt)
+                                if let pl = st.placed {
+                                    let p = Fit.overlap(d.petBody, Fit.Pose(at: SIMD2<Float>(d.pos.x, d.pos.z), yaw: d.yaw, footY: d.pos.y), [pl], step: 0.03).pen
+                                    one.deep = max(one.deep, p); if p > 0.02 { one.sec += dt }
+                                }
+                                if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                                if stop() { break }
+                            }
+                        }
+                        one.n += 1
+                        try await run(25) { d.simPerched && d.pos.y > top - 0.03 && d.simStage == 4 }
+                        if d.simPerched && d.pos.y > top - 0.03 {
+                            one.up += 1
+                            d.simDown(SIMD2<Float>(from.x, fz + 1.2))
+                            try await run(25) { !d.simPerched && d.pos.y < 0.03 && d.act != .perch }
+                            if d.pos.y < 0.05 { one.down += 1 }
+                        }
+                        try await run(1) { false }
+                        for (w, n) in d.useCount { one.ways[w, default: 0] += n }
+                        for kd in AnomalyWatch.Kind.allCases { one.odd[kd.key, default: 0] += s.watch.counts[kd] ?? 0 }
+                        s.simEnd()
+                    }
+                    print(String(format: "SIMSPOT 계단 %@ %@ %@: 오름 %ld/%ld 내림 %ld · 계단 속 %.1fcm %.1f초 · ", tag, label, b.name, one.up, one.n, one.down, one.deep * 100, one.sec) + line(one.ways) + " | " + line(one.odd))
+                    sum[on]!.n += one.n; sum[on]!.up += one.up; sum[on]!.down += one.down; sum[on]!.deep = max(sum[on]!.deep, one.deep); sum[on]!.sec += one.sec
+                    sum[on]!.ways.merge(one.ways, uniquingKeysWith: +); sum[on]!.odd.merge(one.odd, uniquingKeysWith: +)
+                }
+            }
+        }
+        for on in [false, true] where only.isEmpty || only.contains("life") {
+            Dog.freeUse = on
+            for k in 1...(seeds * 2) {
+                Rng.seed(UInt64(k) &* 104729)
+                var f = Self.family(now: now, ages: [k % 2 == 0 ? 150 : 700])
+                for i in f.pets.indices { f.pets[i].fun = 0.3; f.pets[i].energy = i % 2 == 0 ? 0.9 : 0.5 }
+                let s = PlaySession()
+                guard s.simBegin(f, t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+                try await host(s.root)
+                try await Task.sleep(nanoseconds: 300_000_000)
+                _ = sofa(s)
+                s.simAdd("steps", at: SIMD3<Float>(0, 0, fz + 0.25), yaw: 0)
+                s.simAdd("cattower", at: SIMD3<Float>(2.2, 0, -1.6), yaw: 0.3)
+                s.simAdd("tunnel", at: SIMD3<Float>(-2.2, 0, -0.6), yaw: 0.5)
+                s.simAdd("house", at: SIMD3<Float>(2.3, 0, 0.6), yaw: -1.2)
+                s.simAdd("scratcher", at: SIMD3<Float>(-1.2, 0, 0.8), yaw: 0.2)
+                s.simAdd("catnip", at: SIMD3<Float>(1.0, 0.05, 1.2), yaw: 0)
+                s.simAdd("toybox", at: SIMD3<Float>(-0.6, 0, 1.6), yaw: 0)
+                for (i, id) in ["ball", "squeak", "rope"].enumerated() { s.simAdd(id, at: SIMD3<Float>(-0.7 + Float(i) * 0.1, 0.1, 1.6), yaw: 0) }
+                for n in 0..<(240 * 60) { s.simStep(dt); if n % 20 == 0 { try await Task.sleep(nanoseconds: 1_000_000) } }
+                var one = Sum()
+                for d in s.dogs { for (w, n) in d.useCount { one.ways[w, default: 0] += n } }
+                for kd in AnomalyWatch.Kind.allCases { one.odd[kd.key, default: 0] += s.watch.counts[kd] ?? 0 }
+                print("SIMSPOT 생활 \(on ? "뒤" : "전") 씨앗 \(k): " + line(one.ways) + " | " + line(one.odd))
+                life[on]!.ways.merge(one.ways, uniquingKeysWith: +); life[on]!.odd.merge(one.odd, uniquingKeysWith: +)
+                s.simEnd()
+            }
+        }
+        for on in [false, true] {
+            let a = sum[on]!, l = life[on]!
+            print(String(format: "SIMSPOT == 계단 %@: 오름 %ld/%ld 내림 %ld · 계단 속 가장 깊이 %.1fcm, 2cm 넘게 %.1f초 · ", on ? "뒤" : "전", a.up, a.n, a.down, a.deep * 100, a.sec) + line(a.ways) + " | " + line(a.odd))
+            print("SIMSPOT == 생활 \(on ? "뒤" : "전"): " + line(l.ways) + " | " + line(l.odd))
+        }
+        if only.isEmpty || only.contains("stairs") {
+            let a = sum[false]!, b = sum[true]!
+            for w in ["step", "top", "low", "leap"] { XCTAssertGreaterThan(b.ways["계단 오르기." + w] ?? 0, 0, "계단 \(w) 를 한 번도 안 씀") }
+            XCTAssertGreaterThanOrEqual(b.up + 3, a.up, "오르는 데 실패가 늘었음")
+            XCTAssertLessThanOrEqual(b.sec, a.sec + 1, "몸이 계단 속에 드는 시간이 늘었음")
+        }
+    }
+
     /// 0.14.86 소파에 붙인 계단 (443 기록): ① 소파 면이 계단 윗칸을 덮은 때(기록처럼 윗칸 가운데 4cm 앞부터)와 꼭 붙인 때, 오르고 내릴 때 몸통이
     /// 소파 면 속에 드는지 ② 계단 머리에 누운 팸을 지나가는지 ③ 캣타워에서 돌아서는 사이 내려앉은 팸 위로 뛰는지 — 같은 씨앗으로 끔/켬
     func testSofaStairs() async throws {
