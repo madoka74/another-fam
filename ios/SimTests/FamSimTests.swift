@@ -1215,11 +1215,12 @@ final class FamSimTests: XCTestCase {
         var total: [Bool: Float] = [false: 0, true: 0], stuck: [Bool: Int] = [false: 0, true: 0], n = 0
         for on in [false, true] {
             Dog.stepAsideOn = on
-            for item in ["steps", "toybox"] { for pose in ["stand", "sleep"] { for slow in [false, true] {
+            for item in ["steps", "toybox"] { for pose in ["stand", "sleep", "bed", "baby"] { for slow in [false, true] {
+                if pose == "bed" || pose == "baby", slow { continue }
                 Rng.seed(77)
                 let s = PlaySession()
-                var f = Self.family(now: now, ages: [700])
-                if pose == "sleep" { for i in f.pets.indices { f.pets[i].energy = 0.3 } }
+                var f = Self.family(now: now, ages: [pose == "baby" ? 8 : 700])
+                if pose != "stand" { for i in f.pets.indices { f.pets[i].energy = 0.3 } }
                 guard s.simBegin(f, t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
                 try await host(s.root)
                 try await Task.sleep(nanoseconds: 200_000_000)
@@ -1227,19 +1228,20 @@ final class FamSimTests: XCTestCase {
                 for (i, d) in s.dogs.enumerated() {
                     let at = SIMD3<Float>((Float(i) - 2.5) * 1.4, 0, -2.2)
                     d.simPlace(at, yaw: Float(i) * 1.1, act: "", goal: nil)
-                    if pose == "sleep" { d.simForce(.sleep, phase: 1); d.simUntil(0) } else { d.simUntil(20) }
+                    if pose == "bed" { s.simAdd("blanket", at: at, yaw: 0) }          // 담요 위에서 자는 팸 (물건은 담요와 팸 위에)
+                    if pose == "stand" { d.simUntil(20) } else { d.simForce(.sleep, phase: 1); d.simUntil(0) }
                     let p = Prop(item); s.simPut(p, at: SIMD3<Float>(at.x + 0.06, 1.2, at.z - 0.10)); ps.append(p)
                 }
                 func steps(_ sec: Float, _ each: (Int) -> Void) async throws {
                     for k in 0..<Int(sec * 60) { s.simStep(dt); each(k); if k % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) } }
                 }
-                try await steps(pose == "sleep" ? 6 : 1) { _ in }
+                try await steps(pose == "stand" ? 1 : 6) { _ in }
                 // 놓는 자리는 지금 팸이 있는 곳
                 let spots = s.dogs.map { SIMD2<Float>($0.pos.x + 0.06, $0.pos.z - 0.10) }
                 if slow { try await steps(2) { k in for (p, q) in zip(ps, spots) { s.simCarry(p, at: SIMD3<Float>(q.x, 0.8 * (1 - Float(k) / 120), q.y)) } } }
                 for (p, q) in zip(ps, spots) { s.simSetDown(p, at: q) }
                 var sec = [Float](repeating: 0, count: 6), deep = [Float](repeating: 0, count: 6), last = [Float](repeating: 0, count: 6)
-                try await steps(10) { _ in
+                try await steps(10) { _ in          // baby: 물건이 놓인 자리는 ps[i].placed 로 봄 (새끼 곁으로 비켜 놓였으면 그 자리)
                     for (i, d) in s.dogs.enumerated() where i < ps.count {
                         guard let pl = ps[i].placed else { continue }
                         let lie = ["side", "belly", "curl", "down", "rest", "sleep"].contains(d.anim.posture)
@@ -1259,6 +1261,49 @@ final class FamSimTests: XCTestCase {
         print(String(format: "SIMSPOT == 팸 위에 놓기 (%ld번): 겹친 시간 %.1f → %.1f초 · 10초 뒤에도 겹침 %ld → %ld", n, total[false]!, total[true]!, stuck[false]!, stuck[true]!))
         XCTAssertEqual(stuck[true]!, 0, "물건 속에 그대로 남은 팸이 있음")
         XCTAssertLessThan(total[true]!, 0.5 * total[false]!, "덜 비킴")
+    }
+
+    /// 0.14.93 비켜서면 안 되는 때: 자는 팸 위로 계단을 들고 지나가기 · 간식·장난감·빗·밥그릇을 팸 위에 낮게 들고 있기 · 소파 위에서 자는 팸 밑에 물건 놓기
+    func testNoStepAside() async throws {
+        let was = Dog.stepAsideOn
+        defer { Dog.stepAsideOn = was; Rng.unseed() }
+        Dog.stepAsideOn = true
+        let now = Date().timeIntervalSince1970, dt: Float = 1.0 / 60
+        for (kind, item, pose) in [("지나가기", "steps", "sleep"), ("들고 있기", "treat", "stand"), ("들고 있기", "ball", "stand"), ("들고 있기", "brush", "stand"), ("들고 있기", "bowl_food", "stand"), ("들고 있기", "bowl_food", "sleep"), ("높은 자리", "steps", "perch")] {
+            Rng.seed(78)
+            let s = PlaySession()
+            var f = Self.family(now: now, ages: [700])
+            for i in f.pets.indices { f.pets[i].energy = 0.3 }
+            guard s.simBegin(f, t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+            try await host(s.root)
+            try await Task.sleep(nanoseconds: 200_000_000)
+            var ps: [Prop] = [], at: [SIMD3<Float>] = []
+            for (i, d) in s.dogs.enumerated() {
+                let a = SIMD3<Float>((Float(i) - 2.5) * 1.4, 0, -2.2)
+                if pose == "perch" {
+                    d.simOn(Perch(center: SIMD3<Float>(a.x, 0.43, a.z), ax: SIMD3<Float>(1, 0, 0), az: SIMD3<Float>(0, 0, 1), half: SIMD2<Float>(0.4, 0.4)), posture: "down", for: 60)
+                } else {
+                    d.simPlace(a, yaw: 0, act: "", goal: nil)
+                    if pose == "sleep" { d.simForce(.sleep, phase: 1); d.simUntil(0) } else { d.simUntil(60) }
+                }
+                let p = Prop(item); s.simPut(p, at: SIMD3<Float>(a.x, 1.2, a.z)); ps.append(p); at.append(a)
+            }
+            for n in 0..<360 { s.simStep(dt); if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) } }
+            for n in 0..<240 {
+                for (p, a) in zip(ps, at) {
+                    if kind == "지나가기" { s.simCarry(p, at: SIMD3<Float>(a.x - 0.8 + 0.4 * Float(n) / 60, 0.2, a.z)) }          // 0.4m/s
+                    else if kind == "들고 있기" { s.simCarry(p, at: SIMD3<Float>(a.x, 0.25, a.z)) }
+                    else if n == 0 { s.simSetDown(p, at: SIMD2<Float>(a.x, a.z)) }
+                }
+                s.simStep(dt)
+                if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+            }
+            let l = (s.simLog ?? []).filter { $0.contains("물건 자리에서 비켜섬") }
+            let awake = pose == "sleep" ? s.dogs.filter { !$0.asleepNow }.count : 0
+            print("SIMSPOT 안 비켜야 함 \(kind) \(item) \(pose): 비킴 \(l.count) · 깬 팸 \(awake)" + l.prefix(3).map { " | " + $0 }.joined())
+            XCTAssertEqual(l.count, 0, "\(kind) \(item): 비키면 안 되는데 비킴")
+            s.simEnd()
+        }
     }
 
     /// 0.14.89 사물을 상황에 맞게 (형선님 12/31): 같은 씨앗으로 끔/켬 — ① 계단이 붙은 소파를 여섯 종 × 나이 다섯 × 다가오는 쪽 셋에서 오르내림:

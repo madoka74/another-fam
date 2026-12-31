@@ -1842,6 +1842,23 @@ final class PlaySession {
         return c
     }
 
+    /// 0.14.93 못 걷는 갓난 새끼 위에 놓으면 물건을 새끼에 안 닿는 가장 가까운 바닥으로 (새끼는 비킬 수 없음. 걷는 팸은 스스로 비켜섬 — Dog.stepAside)
+    private func clearOfBabies(_ p: Prop) {
+        // 새끼가 들어가 자는 잠자리·깔개는 그대로 (막는 조각이 없거나 안을 쓰는 물건)
+        guard Dog.stepAsideOn, let p0 = p.placed, !p0.spec.blocks.isEmpty, !p0.spec.useInside else { return }
+        func hit(_ q: SIMD2<Float>) -> Bool { var pl = p0; pl.o = q; return dogs.contains { $0.babyUnder(pl) } }
+        guard hit(p0.o) else { return }
+        for d in stride(from: Float(0.06), through: 0.9, by: 0.06) {
+            for k in 0..<16 {
+                let a = Float(k) * .pi / 8, q = p0.o + SIMD2<Float>(cos(a), sin(a)) * d
+                if hit(q) || !(room.nav.open || !room.nav.ready || room.nav.walkable(q.x, q.y)) { continue }
+                p.entity.setPosition(SIMD3<Float>(q.x, p.pos.y, q.y), relativeTo: nil)
+                simLog?.append("갓난 새끼 곁으로 물건 비킴 \(Int(d * 100))cm")
+                return
+            }
+        }
+    }
+
     private func occupied(_ q: SIMD2<Float>, r: Float) -> Bool {
         props.contains { $0.kind == .fixed && simd_distance(SIMD2<Float>($0.pos.x, $0.pos.z), q) < r }
     }
@@ -2033,7 +2050,7 @@ final class PlaySession {
             at = SIMD3<Float>(q.x, fy, q.y)
         }
         add(kindProbe, at: at, yaw: atan2(-f.x, -f.z))
-        if kindProbe.kind == .fixed { settleFixed(); pinProp(kindProbe) }
+        if kindProbe.kind == .fixed { clearOfBabies(kindProbe); settleFixed(); pinProp(kindProbe) }
         if kindProbe.kind == .tool { kindProbe.setMode(.kinematic) }       // 손에 쥘 것은 집을 때까지 내 앞에 떠 있음
         fillFromState(kindProbe)
         itemSound(kindProbe.item, at: kindProbe.pos)
@@ -3068,6 +3085,7 @@ final class PlaySession {
                 let hx = max(0.05, min(0.35, ex.x / 2)), hz = max(0.05, min(0.35, ex.z / 2))
                 let q = lowClear(SIMD2<Float>(p.pos.x, p.pos.z), half: SIMD2<Float>(hx, hz), yaw: atan2(f.x, f.z))
                 p.entity.setPosition(SIMD3<Float>(q.x, fy, q.y), relativeTo: nil)
+                clearOfBabies(p)
                 p.droppedAt = now
                 settleFixed()
                 SoundBank.shared.play("thump", on: p.entity, gain: -22)
@@ -4647,6 +4665,7 @@ extension PlaySession {
     func simSetDown(_ p: Prop, at q: SIMD2<Float>) {
         p.heldBy = nil
         p.entity.setPosition(SIMD3<Float>(q.x, room.floorY ?? 0, q.y), relativeTo: nil)
+        clearOfBabies(p)
         p.droppedAt = now
         settleFixed()
     }

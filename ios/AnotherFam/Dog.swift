@@ -773,17 +773,23 @@ final class Dog {
     }
     /// 0.14.93 팸이 있는 자리에 바닥 물건을 놓거나 낮게 들고 있을 때 걸어서 비켜섬 (시험에서 계단을 팸 뒷발 위에 놓자 묻힘 — 앱도 같은 길).
     /// 전엔 멍하니 서 있을 때만 1초 안에 비켰고, 자거나 누워 있거나 놀던 팸은 물건 속에 그대로 있었음. 놓은 자리는 바꾸지 않음(놓는 사람 마음).
-    /// 손에 든 것은 그 자리 바닥에 놓인 것처럼 보고 0.4초 넘게 머물 때만 — 팸 위를 지나가기만 하는 것엔 안 비킴
+    /// 손에 든 것은 낮게(30cm 아래) 멈춰 있을 때만(0.6초 동안 0.2m/s 아래) 그 자리 바닥에 놓인 것처럼 봄 — 들고 지나가기만 하는 것엔 안 비키고 자던 팸도 안 깸.
+    /// 자리를 차지하는 바닥 물건만: 간식·장난감·빗·봉지는 kind 가 달라 여기 안 옴. 그릇은 밥 주려고 드는 것이라 든 동안엔 안 비키고, 몸 한가운데 놓였을 때만 비킴
     static var stepAsideOn = false          // 견줌 시험(testDropOnPet) 통과 전까지 끔
-    private var asideNext: Double = 0, asideN = 0, asideFast = false
+    private var asideNext: Double = 0, asideN = 0, asideFast = false, asideSeen: [String: SIMD3<Float>] = [:]
     private func stepAside() {
         guard Dog.stepAsideOn, s.now > asideNext, mayCheckLie, !touching, lieGoal == nil, let fy = s.room.floorY else { return }
         asideNext = s.now + 0.2
-        var near: [Placed] = [], held = false
+        var near: [Placed] = [], held = false, seen: [String: SIMD3<Float>] = [:]
         for p in s.props where p.kind == .fixed && !solidFree(p) {
+            let bowl = ["bowl_food", "bowl_water", "fountain"].contains(p.base)
+            if p.heldBy != nil {
+                seen[p.uid] = p.pos
+                guard !bowl, let was = asideSeen[p.uid], simd_distance(was, p.pos) < 0.04 else { continue }
+            } else if bowl && simd_distance(SIMD2<Float>(p.pos.x, p.pos.z), xz) > 0.10 * g { continue }
             guard p.heldBy != nil || s.now - p.droppedAt < 4, var pl = p.placed, !pl.spec.blocks.isEmpty, simd_distance(pl.o, xz) < 1.4 else { continue }
             if p.heldBy != nil {
-                if p.pos.y - fy > 0.45 { continue }
+                if p.pos.y - fy > 0.30 { continue }
                 pl.y = pos.y
             }
             let lying = ["side", "belly", "curl", "down", "rest", "sleep"].contains(anim.posture)
@@ -791,6 +797,7 @@ final class Dog {
             near.append(pl)
             if p.heldBy != nil { held = true }
         }
+        asideSeen = seen
         guard !near.isEmpty else { asideN = 0; return }
         asideN += 1
         if (held || (anim.busy && act != .sleep)) && asideN < 3 { return }
@@ -800,6 +807,11 @@ final class Dog {
         dbg("물건 자리에서 비켜섬")
         if anim.busy { anim.stop() }          // 자는 자세·털 고르기처럼 이어지는 동작을 끝내고 일어남
         begin(.wander); lieGoal = q; asideFast = !held && stage != .senior && pet.ill.isEmpty
+    }
+    /// 못 걷는 갓난 새끼의 몸이 이 자리에 놓인 물건에 닿는지 (PlaySession.clearOfBabies — 새끼는 못 비키니 물건을 곁에 놓음)
+    func babyUnder(_ pl: Placed) -> Bool {
+        guard baby, entity.isEnabled, act != .held, onPerch == nil else { return false }
+        return Fit.overlap(petBody, Fit.Pose(at: xz, yaw: yaw, footY: pos.y, lying: true), [pl]).pen > 0.005
     }
     /// 그 물건들과 다른 물건에 몸이 안 닿는 가장 가까운 자리 (걸어간 방향 그대로 섬)
     private func asideSpot(_ new: [Placed]) -> SIMD2<Float>? {
