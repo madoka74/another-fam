@@ -237,10 +237,10 @@ def paint(m, T, UV, q, b, size=2048):
     g = grain(P, d); g2 = grain(P, d, cell=.0009, n=9, step=.0009, seed=9)                                      # 가는 가닥 · 털 다발
     for young, suf in ((False, ''), (True, '_young')):
         fn = os.path.join(famload.MODEL, f'siamese_paint{suf}.png'); im = np.asarray(Image.open(fn).convert('RGB').resize((size, size), Image.BICUBIC)).astype(float) / 255; K = KY if young else KC; cur = im[row, colm]
-        dk = np.clip(mask(P, eye, g2 + .5 * g), 0, 1); c = np.stack([np.interp(dk, KD, K[:, i]) for i in range(3)], 1)
+        lid, pale = lid_edge(SP(m), P); dk = np.clip(mask(P, eye, g2 + .5 * g), 0, 1) * (1 - .22 * pale); c = np.stack([np.interp(dk, KD, K[:, i]) for i in range(3)], 1)
         under = ss(-n[:, 1], .15, .75) * ss(P[:, 2] / mm, 112, 126) * (1 - ss(P[:, 2] / mm, 150, 160)) * (1 - ss(dk, .05, .35)); under = np.maximum(under, (1 - ss(P[:, 1] / mm, 200, 214)) * (1 - ss(P[:, 2] / mm, 140, 152)) * ss(P[:, 2] / mm, 112, 126)); c = c + (np.array((.95, .905, .83)) - c) * (under * .6)[:, None]
         amp = .085 + .05 * dk; c = c * (1 + (amp * g + .06 * g2)[:, None]); c += (.10 * np.clip(g, 0, 1) ** 2 * dk)[:, None] * [1., .82, .66]           # 짙은 곳에도 가닥이 보이게 밝은 끝
-        lid = lid_edge(SP(m), P); c += (np.array([.11, .075, .065]) - c) * lid[:, None]
+        c += (np.array([.055, .038, .034]) - c) * lid[:, None]
         nr = np.nonzero(np.linalg.norm(P - q['rim'].mean(0), axis=1) < .03)[0]; ld = np.full(len(P), 9.); ld[nr] = np.concatenate([np.linalg.norm(P[i][:, None] - q['rim'][None], axis=2).min(1) for i in np.array_split(nr, 40)]) / mm; lk = (1 - ss(ld, .3, 2.2)) ** 1.3 * (1 - ss(np.abs(P[:, 0]) / mm, 6.5, 10.5)); c += (np.array([.135, .09, .08]) - c) * (lk * .85)[:, None]
         # 귀: 뒷면·테두리 짙은 갈색, 안쪽 밝은 분홍빛 갈색 + 흰 털 뭉치
         u, s, th = E.T; rim = np.array((.50, .41, .37) if young else (.200, .140, .118)); pk = np.array((.88, .72, .67) if young else (.76, .565, .505)); front = ss(th / mm, -.15, .35)
@@ -251,12 +251,12 @@ def paint(m, T, UV, q, b, size=2048):
 
 
 def lid_edge(sp, P):
-    """눈꺼풀 가장자리 부드러운 짙은 선: 구멍 꼴에서 바깥으로 좁게 (감으면 선 하나로 만나고 둘레는 털빛 그대로)"""
-    out = np.zeros(len(P))
+    """눈꺼풀 가장자리 부드러운 짙은 선: 구멍 꼴에서 바깥으로 좁게 (감으면 선 하나로 만남) 과, 그 바깥 눈꺼풀 살 (조금 옅게 — 짙은 얼굴에서도 감은 선이 보이게)"""
+    out = np.zeros(len(P)); pale = np.zeros(len(P))
     for s in (1, -1):
         Q = EL._to_eye(P, sp, s); d = np.hypot(Q[:, 0], Q[:, 1]) - EL.rim_r(sp['alm'], np.arctan2(Q[:, 1], s * Q[:, 0])); ok = (Q[:, 2] > -.6) & (Q[:, 2] < 1.2) & (np.sign(P[:, 0]) == s)
-        out = np.maximum(out, np.where(ok, .78 * (1 - ss(d, .01, .15)), 0))
-    return out
+        out = np.maximum(out, np.where(ok, .95 * (1 - ss(d, .03, .17)), 0)); pale = np.maximum(pale, np.where(ok, ss(d, .10, .22) * (1 - ss(d, .45, .95)), 0))
+    return out, pale
 
 
 def ear_hair(u, s, seed=21):
@@ -320,7 +320,10 @@ def lips():
     raw = open(PATH, 'rb').read(); jl = struct.unpack('<I', raw[4:8])[0]; m = json.loads(raw[8:8 + jl]); b = raw[8 + jl:]; nv, nt = m['nv'], m['nt']
     rec = np.frombuffer(b[:nv * 84], '<f4').reshape(nv, 21); T = np.frombuffer(b[nv * 84:nv * 84 + nt * 12], '<u4').reshape(nt, 3).astype(int); UV1 = np.frombuffer(b[nv * 84 + nt * 12:], '<f4')[:nv * 2].reshape(nv, 2); V = rec[:, :3].astype(float)
     Z = np.repeat(np.arange(len(m['zones'])), m['zones']); near = np.linalg.norm(V[T].mean(1) - [0, m['mouth'][1], m['nose'][2] - 3 * mm], axis=1) < .022; c = np.nonzero((Z == m['mouthZone']) & near)[0]
-    c = c[np.isin(c, scan(V, T, np.nonzero(near)[0], m))]; print('다문 입술로', len(c), '삼각형')
+    c0 = c; c = c[np.isin(c, scan(V, T, np.nonzero(near)[0], m))]; wj = (rec[:, 17:21] * (np.rint(rec[:, 13:17]) == RG.IDX['jaw'])).sum(1)
+    q = V[T].mean(1) / mm; fr = c[(q[c, 2] > 150) & (np.abs(q[c, 0]) < 3)]
+    if len(fr): c = np.union1d(c, c0[(wj[T[c0]].mean(1) > .5) & (np.abs(q[c0, 0]) < np.abs(q[fr, 0]).max() + .5) & (q[c0, 2] > q[fr, 2].min() - .05)])      # 그 앞(입술 쪽) 살까지 함께: 벌린 입 분홍 속에 검은 조각만 떠 보이지 않게
+    print('다문 입술로', len(c), '삼각형')
     if not len(c): return
     old = T[c].ravel(); T = T.copy(); T[c] = np.arange(nv, nv + len(old)).reshape(-1, 3); r2 = rec[old].copy(); sp = np.array(m['lipSpot']); r2[:, 6:8] = sp * (rec[:, 6].sum() / UV1[:, 0].sum()); r2[:, 11] = 0
     rec = np.r_[rec, r2]; UV1 = np.r_[UV1, np.tile(sp, (len(old), 1))]; m['nv'] = len(rec); Z[c] = 9; o = np.argsort(Z, kind='stable'); T = T[o]; m['zones'] = np.bincount(Z, minlength=len(m['zones'])).tolist()

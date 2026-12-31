@@ -77,6 +77,7 @@ struct FaceDemoView: View {
                         holder.scale = SIMD3<Float>(repeating: 1.5)
                         holder.position = SIMD3<Float>(-0.36 + Float(i) * 0.36, 0, 0.02)
                         root.addChild(holder)
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)          // 한 마리씩: 몸 셋을 한 화면에 한꺼번에 올리면 가상 맥 그래픽 명령이 실패해 시뮬레이터 배경이 꺼지곤 함
                     }
                     FaceDemoView.say("FACEDEMO 다 지음 \(nm)")
                     return

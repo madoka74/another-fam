@@ -63,15 +63,28 @@ jobs:
           xcrun simctl install "$UDID" "$APP"
           OUT="$RUNNER_TEMP/shots"; mkdir -p "$OUT"
           LIST="${SHOTS:-settings pet spaces space edit floor faces}"
+          # 시뮬레이터의 화면 프로그램(backboardd) 번호: 찍는 동안 바뀌었으면 죽었다 다시 뜬 것 — 그 뒤로는 방 배경과 빛이 없이 어둡게만 찍힘 (0.14.90)
+          bb() { xcrun simctl spawn "$UDID" launchctl list 2>/dev/null | awk '$3 ~ /backboardd/ {print $1; exit}'; }
           for n in $LIST; do
-            xcrun simctl terminate "$UDID" com.blankishworks.another-fam 2>/dev/null || true
-            sleep 2
-            xcrun simctl launch --stdout="$RUNNER_TEMP/$n.out" --stderr="$RUNNER_TEMP/$n.err" "$UDID" com.blankishworks.another-fam -afScreens "$n"
-            case "$n" in
-              # 시뮬레이터에선 몸을 지은 뒤 수십 초 안에 시뮬레이터 바탕 프로그램이 죽는 일이 있어(기기는 아님) 20 · 28 · 36 · 44초에 넉 장
-              faces|lid-*|coat-*|cats-*) for k in 1 2 3 4; do sleep $([ $k = 1 ] && echo 20 || echo 8); xcrun simctl io "$UDID" screenshot "$OUT/$n~$k.png" > /dev/null 2>&1 && echo "찍음 $n~$k $(date +%T)"; done ;;
-              *) sleep 25; xcrun simctl io "$UDID" screenshot "$OUT/$n.png" && echo "찍음 $n" ;;
-            esac
+            for t in 1 2 3; do
+              xcrun simctl terminate "$UDID" com.blankishworks.another-fam 2>/dev/null || true
+              sleep 2
+              B0=$(bb || true)
+              xcrun simctl launch --stdout="$RUNNER_TEMP/$n.out" --stderr="$RUNNER_TEMP/$n.err" "$UDID" com.blankishworks.another-fam -afScreens "$n" || true
+              case "$n" in
+                # 시뮬레이터에선 몸을 지은 뒤 수십 초 안에 시뮬레이터 바탕 프로그램이 죽는 일이 있어(기기는 아님) 20 · 28 · 36 · 44초에 넉 장
+                faces|lid-*|coat-*|cats-*) for k in 1 2 3 4; do sleep $([ $k = 1 ] && echo 20 || echo 8); xcrun simctl io "$UDID" screenshot "$OUT/$n~$k.png" > /dev/null 2>&1 && echo "찍음 $n~$k $(date +%T)"; done ;;
+                *) sleep 25; xcrun simctl io "$UDID" screenshot "$OUT/$n.png" && echo "찍음 $n" ;;
+              esac
+              B1=$(bb || true)
+              echo "--- ${n} ${t}번째: 화면 프로그램 번호 ${B0} → ${B1}"
+              if [ -z "$B0" ] || [ "$B0" = "$B1" ]; then break; fi
+              echo "--- 화면 프로그램이 다시 떴음 — 시뮬레이터를 껐다 켬"
+              xcrun simctl shutdown "$UDID" || true
+              xcrun simctl boot "$UDID" || true
+              xcrun simctl bootstatus "$UDID" -b || true
+              sleep 15
+            done
             echo "--- $n 살아 있나:"; xcrun simctl spawn "$UDID" launchctl list | grep -i another || echo "(없음 — 꺼졌음)"
             echo "--- $n 출력:"; tail -n 30 "$RUNNER_TEMP/$n.out" 2>/dev/null; tail -n 30 "$RUNNER_TEMP/$n.err" 2>/dev/null
           done
