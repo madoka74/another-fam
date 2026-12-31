@@ -228,7 +228,7 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
                 c0 = ep + [0, 0, -.0012 * g]
                 # 0.14.46 앱과 같게: 눈 뒤 검은 테 공은 뺌(눈꺼풀 가장자리 띠가 테), 동공 세로 .62
                 for off, rad, scl, col in (((0, 0, 0), R0, (1, 1, .6), eyecol),
-                                           ((0, 0, R0 * .52), 1., (R0 * .30, R0 * .62, R0 * .16), [float(os.environ.get("AF_PUPR", ".02")), .02, .02])):
+                                           ((0, 0, R0 * .52), 1., tuple(R0 * q for q in (J.get('pupil') or (.30, .62, .16))), [float(os.environ.get("AF_PUPR", ".02")), .02, .02])):
                     p0, n0, tr0 = _sphere([0, 0, 0], rad, scl)
                     Gz = EL.gaze(J.get('eyeGaze', [0, 0]), sgn) if off[2] else np.eye(3)      # 0.14.67 눈동자는 정면으로 되돌림
                     pw = c0 + (p0 + np.array(off)) @ (Mx @ Gz).T
@@ -247,7 +247,11 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
             if cat:
                 parts.append((*_sphere(ep + [0, 0, r * .52], r, (.30, .44 * op, .16)), [.02, .02, .02]))
         ns = J['noseS'] * g
-        if cat:
+        if cat and J.get('noseMeshW'):         # 0.14.90 몸 파일의 코 그물·콧구멍 (앱 DogSkin.buildFace 와 같은 자리)
+            nw_ = J['noseMeshW']; parts.append((np.array(nw_['p']) * g, np.array(nw_['n']), np.array(nw_['t'], dtype=np.int64), J.get('nosecol', [.85, .55, .58])))
+            for hc, hr, hR in nw_['holes']:
+                p0, n0, tr0 = _sphere([0, 0, 0], 1, hr); hR = np.array(hR); parts.append(((np.array(hc) + p0 @ hR.T) * g, n0 @ hR.T, tr0, [q * .45 for q in J.get('nosecol', [.85, .55, .58])]))
+        elif cat:
             parts.append((*_sphere(np.array(J['nose']) * g + [0, .0015 * ns, 0], 1, (.0068 * ns, .0032 * ns, .0034 * ns)), J.get('nosecol', [.85, .55, .58])))
         else:
             nd = J.get('noseDims') or [.0125, .0095, .0085]       # 0.14.18: 몸 파일 noseS (앱과 같은 코 크기)
