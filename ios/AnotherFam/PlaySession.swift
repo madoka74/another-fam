@@ -3450,6 +3450,7 @@ final class PlaySession {
                 b.on = supporters(p).map { (id: $0.uid, at: $0.pos) }
                 if b.on.isEmpty { b.gap = roomGap(p) }
                 p.restOn = b
+                p.rest.slept(y: p.pos.y)
             }
         }
     }
@@ -3467,9 +3468,9 @@ final class PlaySession {
                 led = o.kind != .fixed && o.rest.led && now - o.rest.causeAt < 8
             }
         } else {
-            guard look, p.restOn.roomLost(roomGap(p)) else { return }
+            guard look, p.rest.mayRoomWake, p.restOn.roomLost(roomGap(p)) else { return }
         }
-        rouse(p, .support, led: led)
+        if gone == nil { p.rest.roomWake(y: p.pos.y, t: now); p.resting = false; p.setMode(.dynamic) } else { rouse(p, .support, led: led) }
         p.entity.components.set(PhysicsMotionComponent(linearVelocity: SIMD3<Float>(0, -0.05, 0)))
     }
 

@@ -27,6 +27,9 @@ struct ToyRest: Sendable {
     private(set) var tips = 0
     private(set) var cornered = false
     private(set) var wakes = 0                 // 건드리지 않았는데 깬 수 (기록에 씀)
+    /// 방 면이 없어졌다고 깨웠는데 떨어지지 않은 수 (가구 가장자리에 걸친 것은 가운데 밑이 비어 보임) — 두 번이면 건드릴 때까지 다시 안 깨움
+    private(set) var falseLost = 0
+    private var lostY: Float?
     private(set) var peak: Float = 0           // 이번에 가장 빨랐던 수평 빠르기
     /// 이번에 한 번이라도 느려졌는지 (던진 공이 8초 넘게 튀고 구르는 것을 '저절로'로 세지 않게)
     private(set) var calm = false
@@ -48,8 +51,14 @@ struct ToyRest: Sendable {
         if c == .tip { tips += 1; fromT = -1; return }
         if c == .corner { cornered = true; fromT = -1; return }
         cause = c; causeAt = t; led = c.touched || l
-        tips = 0; cornered = false; peak = 0; fromT = -1; calm = false; slowT = -1
+        tips = 0; cornered = false; peak = 0; fromT = -1; calm = false; slowT = -1; falseLost = 0; lostY = nil
     }
+
+    /// 방 면이 없어져 깨움
+    mutating func roomWake(y: Float, t: Double) { let n = falseLost; wake(.support, t: t); falseLost = n; lostY = y }
+    /// 잠들 때: 방금 깨운 것이 헛것이었는지
+    mutating func slept(y: Float) { if let l = lostY { falseLost = l - y < 0.03 ? falseLost + 1 : 0; lostY = nil } }
+    var mayRoomWake: Bool { falseLost < 2 }
 
     /// 깨어 있는(물리가 움직이는) 장난감의 한 화면
     mutating func step(pos: SIMD3<Float>, v: SIMD3<Float>, t: Double) -> Act {
@@ -99,8 +108,10 @@ struct ToyBase: Sendable {
 
     /// 방 면 틈을 다시 잼 (1초마다). 세 번 이어서 크게 벌어졌으면 참 — 스캔이 잠깐 비거나 떨리는 것은 넘어감
     mutating func roomLost(_ g: Float?) -> Bool {
-        guard on.isEmpty, let g0 = gap else { return false }
-        if let g, g - g0 < ToyBase.drop { lostN = 0; return false }
+        guard on.isEmpty else { return false }
+        // 잠들 때 마침 그물이 비어 있었으면(새 조각으로 바뀌는 순간) 밑의 바닥까지를 틈으로 적어, 나중에 가구가 없어져도 모르고 떠 있었음 → 더 가까운 면이 보이면 그것으로
+        guard let g0 = gap else { gap = g; return false }
+        if let g, g - g0 < ToyBase.drop { gap = min(g0, g); lostN = 0; return false }
         lostN += 1
         return lostN >= 3
     }

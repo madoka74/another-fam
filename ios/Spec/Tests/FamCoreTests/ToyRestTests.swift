@@ -79,6 +79,13 @@ final class ToyRestTests: XCTestCase {
         for k in 0..<500 { XCTAssertFalse(b.roomLost(0.05 + (k % 2 == 0 ? 0.03 : -0.03))) }
         XCTAssertFalse(b.roomLost(nil)); XCTAssertFalse(b.roomLost(nil)); XCTAssertFalse(b.roomLost(0.05))
         XCTAssertFalse(b.roomLost(0.4)); XCTAssertFalse(b.roomLost(0.4)); XCTAssertTrue(b.roomLost(0.4), "소파를 치우면 떨어져야 함")
+        // 잠드는 순간 그물이 비어 바닥(45cm 밑)이 적혔어도, 곧 소파(3cm)가 보이면 그것을 기준으로
+        var h = ToyBase(); h.gap = 0.45
+        XCTAssertFalse(h.roomLost(0.03)); XCTAssertFalse(h.roomLost(0.45)); XCTAssertFalse(h.roomLost(0.45)); XCTAssertTrue(h.roomLost(0.45))
+        // 가장자리에 걸쳐 헛깨움 두 번이면 그만
+        var e = ToyRest(); e.wake(.hand, t: 0)
+        for k in 0..<2 { XCTAssertTrue(e.mayRoomWake); e.roomWake(y: 0.45, t: Double(k + 1)); e.slept(y: 0.449) }
+        XCTAssertFalse(e.mayRoomWake); e.wake(.pet, t: 9); XCTAssertTrue(e.mayRoomWake)
         var c = ToyBase(); c.on = [(id: "a", at: SIMD3<Float>(1, 0, 0))]
         XCTAssertNil(c.lost { _ in SIMD3<Float>(1.01, 0, 0) })
         XCTAssertEqual(c.lost { _ in nil }, "a")

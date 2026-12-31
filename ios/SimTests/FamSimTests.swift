@@ -1666,6 +1666,7 @@ final class FamSimTests: XCTestCase {
                     s.simPetsAway(); sofa.removeFromParent()
                     try await run(8)
                     print("SIMTOY 소파 치움: \(up.count)개 가운데 떨어진 것 \(up.filter { $0.pos.y < 0.2 }.count)")
+                    for p in up where p.pos.y >= 0.2 { print("SIMTOY   떠 있음 \(p.item) 높이 \(p.pos.y) 받침 \(p.restOn.on.count) 틈 \(String(describing: p.restOn.gap)) 헛깸 \(p.rest.falseLost) 잠 \(p.resting)") }
                     XCTAssertGreaterThan(up.count, 8); XCTAssertEqual(up.filter { $0.pos.y >= 0.2 }.count, 0, "소파가 없는데 떠 있음")
                     guard let b = s.props.first(where: { $0.item == "ball" && $0.resting }), let r = s.props.first(where: { $0.item == "squeak" && $0.resting && $0.pos.y < 0.06 && abs($0.pos.x) < 0.6 }) else { XCTFail("공·삑삑이 없음"); return }
                     let r0 = r.pos
