@@ -3235,6 +3235,34 @@ final class Dog {
         }
     }
 
+    /// 0.14.95 든 팸을 물건에 반쯤 걸치게 놓을 때 (형선님이 계단 앞에 내려놓으면 몸 뒤쪽이 계단 속): 그 바닥에 선 몸이 곁 물건에 닿으면
+    /// 보던 방향 그대로 40cm 안의 가장 가까운 빈자리. 닿지 않거나 자리가 없으면 nil (놓은 자리 그대로).
+    /// 몸 가운데가 물건 안이면 거기 넣으려는 것(화장실·잠자리·하우스·캣휠·바구니)이라 그 물건은 안 봄
+    static var dropClearOn = false          // 견줌 시험(testPutDownPet) 통과 전까지 끔
+    private var fallTo: SIMD2<Float>?
+    private func clearLanding(_ y: Float) -> SIMD2<Float>? {
+        guard s.walkWorld?.hidesReal != true else { return nil }
+        let c = xz, b = petBody, nav = s.room.nav
+        let near = s.props.filter { $0.kind == .fixed && $0.heldBy == nil && $0.entity.isEnabled && !solidFree($0) }.compactMap { $0.placed }.filter { pl in
+            guard !pl.spec.blocks.isEmpty, simd_distance(pl.o, c) < 1.8 else { return false }
+            let l = pl.local(c)
+            let hx = pl.spec.blocks.map { abs($0.c.x) + $0.h.x }.max() ?? 0, hz = pl.spec.blocks.map { abs($0.c.y) + $0.h.y }.max() ?? 0
+            return abs(l.x) > hx || abs(l.y) > hz
+        }
+        func pen(_ q: SIMD2<Float>) -> Float { Fit.overlap(b, Fit.Pose(at: q, yaw: yaw, footY: y, lying: baby), near).pen }
+        guard !near.isEmpty, pen(c) > 0.01 else { return nil }
+        for d in Swift.stride(from: Float(0.03), through: 0.40, by: 0.03) {
+            for k in 0..<16 {
+                let a = Float(k) * .pi / 8, q = c + SIMD2<Float>(sin(a), cos(a)) * d
+                if pen(q) > 0.002 || intoUser(q) || intoPack(q) { continue }
+                if nav.ready && !nav.open && !nav.walkable(q.x, q.y) { continue }
+                s.simLog?.append("\(pet.name) 내려놓은 자리가 물건에 걸쳐 \(Int(d * 100))cm 곁에 내려앉음")
+                return q
+            }
+        }
+        return nil
+    }
+
     // MARK: 매 화면
     func tick(_ dt: Float) {
         guard dt > 0 else { return }
@@ -4169,9 +4197,16 @@ final class Dog {
                 if let bt = s.bodyTop(xz), bt > landY + 0.03, bt < pos.y + 0.105 * g * anim.growth.legY + 0.08 { landY = bt; landBody = true }
                 // 0.14.9: 해먹 틀 안에 내려놓으면 천 위로 (전엔 틀 기둥 꼭대기·충돌 상자 윗면 등 그 자리의 아무 면에 내려앉았음)
                 if !landBody, let hm = hammockBelow() { landY = hm.hammockSurface(xz) }
+                // 0.14.95: 바닥에 내려앉는데 몸이 곁 물건에 걸치면 내려가며 곁 빈자리로
+                fallTo = Dog.dropClearOn && !landBody && landY < fy + 0.12 ? clearLanding(landY) : nil
             }
             vy -= 9.8 * dt
             pos.y += vy * dt
+            if let q = fallTo {
+                let v = q - xz, l = simd_length(v), m = min(l, 1.2 * dt)
+                if l > 1e-4 { pos.x += v.x / l * m; pos.z += v.y / l * m }
+                if l - m < 0.005 { fallTo = nil } else if pos.y <= landY { pos.y = landY + 0.004; vy = 0 }        // 다 비킨 뒤에 내려앉음 (0.2초 남짓)
+            }
             if (pos.y <= landY || landY > pos.y) && landBody {
                 pos.y = landY
                 fx("thump", gain: -30)

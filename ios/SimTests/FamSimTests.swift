@@ -1280,6 +1280,60 @@ final class FamSimTests: XCTestCase {
         XCTAssertLessThan(total[true]!, 0.5 * total[false]!, "덜 비킴")
     }
 
+    /// 0.14.95 팸을 들어 물건에 반쯤 걸치게 내려놓기 — 여섯 종 × 새끼·다 큼 × 계단·바구니·캣타워 × 네 쪽, 끔/켬. 물건 안에 넣는 것(화장실·캣휠)은 그 자리 그대로여야 함
+    func testPutDownPet() async throws {
+        let was = Dog.dropClearOn
+        defer { Dog.dropClearOn = was; Rng.unseed() }
+        let now = Date().timeIntervalSince1970, dt: Float = 1.0 / 60
+        var total: [Bool: Float] = [false: 0, true: 0], worst: [Bool: Float] = [false: 0, true: 0], late: [Bool: Int] = [false: 0, true: 0], n = 0, hit = 0
+        for on in [false, true] {
+            Dog.dropClearOn = on
+            for age in [40.0, 700.0] { for item in ["steps", "toybox", "cattower", "litterbox", "catwheel"] {
+                let inside = item == "litterbox" || item == "catwheel"
+                Rng.seed(91)
+                let s = PlaySession()
+                guard s.simBegin(Self.family(now: now, ages: [age]), t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+                try await host(s.root)
+                try await Task.sleep(nanoseconds: 200_000_000)
+                var ps: [Prop] = []
+                for i in s.dogs.indices { ps.append(s.simAdd(item, at: SIMD3<Float>((Float(i) - 2.5) * 1.6, 0, -2.4), yaw: 0)) }
+                var sec: Float = 0, deep: Float = 0, stayed = 0, slow = 0
+                for side in 0..<(inside ? 1 : 4) {
+                    var at: [SIMD2<Float>] = []
+                    for (i, d) in s.dogs.enumerated() {
+                        let pl = ps[i].placed!, h = pl.spec.blocks.reduce(SIMD2<Float>(0, 0)) { simd_max($0, simd_abs($1.c) + $1.h) }
+                        // 몸 가운데가 물건 가장자리 4cm 밖, 물건을 옆이나 뒤로 두고 놓음
+                        let dir = [SIMD2<Float>(0, 1), SIMD2<Float>(1, 0), SIMD2<Float>(0, -1), SIMD2<Float>(-1, 0)][side]
+                        let q = inside ? pl.o : pl.o + dir * (h + 0.04)
+                        at.append(q)
+                        d.simDrop(at: SIMD3<Float>(q.x, 0.30, q.y))
+                    }
+                    var over = [Float](repeating: 0, count: 6)
+                    for k in 0..<180 {
+                        s.simStep(dt)
+                        for (i, d) in s.dogs.enumerated() where !inside {
+                            guard d.act != .fall else { continue }
+                            let pen = Fit.overlap(d.petBody, Fit.Pose(at: SIMD2<Float>(d.pos.x, d.pos.z), yaw: d.yaw, footY: d.pos.y), [ps[i].placed!]).pen
+                            if pen > 0.02 { over[i] += dt; deep = max(deep, pen) }
+                        }
+                        if inside, k == 45 { for (i, d) in s.dogs.enumerated() where simd_distance(SIMD2<Float>(d.pos.x, d.pos.z), at[i]) < 0.12 { stayed += 1 } }
+                        if k % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                    }
+                    sec += over.reduce(0, +); slow += over.filter { $0 > 1 }.count
+                    if !inside { n += on ? 6 : 0; hit += on ? 0 : over.filter { $0 > 0 }.count }
+                }
+                total[on]! += sec; worst[on]! = max(worst[on]!, deep); late[on]! += slow
+                let l = (s.simLog ?? []).filter { $0.contains("곁에 내려앉음") }
+                print(String(format: "SIMSPOT 내려놓기 %@ %.0f일 %@: 겹친 시간 %.1f초 · 가장 깊이 %.0fcm · 1초 넘게 %ld · 비켜 앉음 %ld%@", on ? "뒤" : "전", age, item, sec, deep * 100, slow, l.count, inside ? " · 0.75초 뒤 안에 있음 \(stayed)/6" : "") + (l.first.map { " | " + $0 } ?? ""))
+                if inside && on { XCTAssertEqual(l.count, 0, "\(item): 넣으려는데 비켜 앉음") }
+                s.simEnd()
+            } }
+        }
+        print(String(format: "SIMSPOT == 내려놓기 (%ld번): 겹친 시간 %.1f → %.1f초 · 가장 깊이 %.0f → %.0fcm · 1초 넘게 %ld → %ld · 고치기 전 겹친 것 %ld", n, total[false]!, total[true]!, worst[false]! * 100, worst[true]! * 100, late[false]!, late[true]!, hit))
+        XCTAssertGreaterThan(hit, 10, "고치기 전 겹침이 재현되지 않음")
+        XCTAssertLessThan(total[true]!, 0.2 * total[false]!, "덜 비킴")
+    }
+
     /// 0.14.93 비켜서면 안 되는 때: 자는 팸 위로 계단을 들고 지나가기 · 간식·장난감·빗·밥그릇을 팸 위에 낮게 들고 있기 · 소파 위에서 자는 팸 밑에 물건 놓기
     func testNoStepAside() async throws {
         let was = Dog.stepAsideOn
