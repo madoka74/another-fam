@@ -3,7 +3,7 @@
 만드는 차례의 맨 끝(back_weights 뒤, portraits 앞)에 한 번. 점·삼각형·무게는 그대로 두고 자리·털·빛깔만 바꿈:
 1. 머리: 사진에서 잰 자리로 매끈하게 옮김 (둥근 볼·짧은 주둥이) 2. 눈 구멍: 둥근 아몬드 3. 귀: 넓은 밑·둥근 끝 4. 입꼬리 올림
 5. 털 길이·결 (볼·턱 밑·이마·귀 가장자리) 6. 빛깔 그림: 가운데만 짙은 마름모 → 크림빛, 털 가닥 결 7. 코 그물·홍채 그라데이션 (몸 파일 값)
-numpy·PIL 만 씀. 쓰기: python3 tools/star_face.py"""
+numpy·PIL 만 씀. 쓰기: python3 tools/star_face.py → mouth_corner.py siamese → star_face.py --lips → portraits.py siamese"""
 import os, sys, json, struct
 import numpy as np
 from PIL import Image
@@ -216,7 +216,7 @@ def main():
     m['noseS'] = [.0047, .0038, .0030]; m['noseRGB'] = [.20, .145, .135]; FP.nose(m, V[body], w=4.6, h=3.7, d=3.0); FP.pupil(m, .28, .48)
     FP.iris(m, [0, .28, .45, .75, .93, 1.], [(.30, .52, .74), (.34, .58, .80), (.44, .69, .89), (.59, .82, .97), (.65, .87, .99), (.30, .50, .68)],
             young=[(.28, .46, .68), (.32, .52, .74), (.40, .62, .84), (.54, .76, .94), (.60, .81, .97), (.28, .45, .62)], glow=.08)
-    m['starFace'] = 1
+    m['starFace'] = 1; m['lipSpot'] = [float(a) for a in spot]
     rec[:, :3] = V; rec[:, 3:6] = N; rec[:, 8:11] = CB; rec[:, 11] = FL; rec[:, 12] = LG
     js = json.dumps(m).encode(); js += b' ' * ((4 - len(js) % 4) % 4); open(PATH, 'wb').write(raw[:4] + struct.pack('<I', len(js)) + js + rec.astype('<f4').tobytes() + T.astype('<u4').tobytes() + UV1.astype('<f4').tobytes())
     fl = (np.einsum('ij,ij->i', np.cross(V0[T[:, 1]] - V0[T[:, 0]], V0[T[:, 2]] - V0[T[:, 0]]), np.cross(V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]])) < 0) & (PT[T[:, 0]] == 0); print('뒤집힌 삼각형', int(fl.sum()))
@@ -300,4 +300,31 @@ def visible(V, T, idx, occ):
     return out
 
 
-if __name__ == '__main__': main()
+def scan(V, T, idx, m):
+    """앞쪽 여러 방향에서 입 둘레를 .12mm 간격으로 훑어 맨 앞에 보이는 삼각형들"""
+    out = []; X, Y = np.meshgrid(np.arange(-9, 9.01, .12) * mm, np.arange(-11, -4.5, .12) * mm); o = np.array(m['nose'])
+    for a in (-.6, -.3, 0., .3, .6):
+        for e in (-.2, 0., .25):
+            D = np.array([np.sin(a) * np.cos(e), np.sin(e), np.cos(a) * np.cos(e)]); r = np.array([np.cos(a), 0, -np.sin(a)]); u = np.cross(D, r); Q = (V[T[idx]] - o - [0, 0, -.006]); px, py, pz = Q @ r, Q @ u, Q @ D; x, y = X.ravel(), Y.ravel(); bz = np.full(len(x), -9.); bi = np.full(len(x), -1)
+            ar = (px[:, 1] - px[:, 0]) * (py[:, 2] - py[:, 0]) - (px[:, 2] - px[:, 0]) * (py[:, 1] - py[:, 0])
+            for t in np.nonzero(np.abs(ar) > 1e-13)[0]:
+                k = np.nonzero((x >= px[t].min()) & (x <= px[t].max()) & (y >= py[t].min()) & (y <= py[t].max()))[0]
+                if not len(k): continue
+                w1 = ((x[k] - px[t, 0]) * (py[t, 2] - py[t, 0]) - (px[t, 2] - px[t, 0]) * (y[k] - py[t, 0])) / ar[t]; w2 = ((px[t, 1] - px[t, 0]) * (y[k] - py[t, 0]) - (x[k] - px[t, 0]) * (py[t, 1] - py[t, 0])) / ar[t]; g = (w1 >= 0) & (w2 >= 0) & (w1 + w2 <= 1); z = pz[t, 0] + w1 * (pz[t, 1] - pz[t, 0]) + w2 * (pz[t, 2] - pz[t, 0]); g &= z > bz[k]; bz[k[g]] = z[g]; bi[k[g]] = t
+            out.append(np.unique(bi[bi >= 0]))
+    return idx[np.unique(np.concatenate(out))]
+
+
+def lips():
+    """mouth_corner.py 가 입술을 옮긴 뒤 한 번 더: 다문 입술 사이로 비치는 입 안 살 → 짙은 입술빛 (--lips)"""
+    raw = open(PATH, 'rb').read(); jl = struct.unpack('<I', raw[4:8])[0]; m = json.loads(raw[8:8 + jl]); b = raw[8 + jl:]; nv, nt = m['nv'], m['nt']
+    rec = np.frombuffer(b[:nv * 84], '<f4').reshape(nv, 21); T = np.frombuffer(b[nv * 84:nv * 84 + nt * 12], '<u4').reshape(nt, 3).astype(int); UV1 = np.frombuffer(b[nv * 84 + nt * 12:], '<f4')[:nv * 2].reshape(nv, 2); V = rec[:, :3].astype(float)
+    Z = np.repeat(np.arange(len(m['zones'])), m['zones']); near = np.linalg.norm(V[T].mean(1) - [0, m['mouth'][1], m['nose'][2] - 3 * mm], axis=1) < .022; c = np.nonzero((Z == m['mouthZone']) & near)[0]
+    c = c[np.isin(c, scan(V, T, np.nonzero(near)[0], m))]; print('다문 입술로', len(c), '삼각형')
+    if not len(c): return
+    old = T[c].ravel(); T = T.copy(); T[c] = np.arange(nv, nv + len(old)).reshape(-1, 3); r2 = rec[old].copy(); sp = np.array(m['lipSpot']); r2[:, 6:8] = sp * (rec[:, 6].sum() / UV1[:, 0].sum()); r2[:, 11] = 0
+    rec = np.r_[rec, r2]; UV1 = np.r_[UV1, np.tile(sp, (len(old), 1))]; m['nv'] = len(rec); Z[c] = 9; o = np.argsort(Z, kind='stable'); T = T[o]; m['zones'] = np.bincount(Z, minlength=len(m['zones'])).tolist()
+    js = json.dumps(m).encode(); js += b' ' * ((4 - len(js) % 4) % 4); open(PATH, 'wb').write(raw[:4] + struct.pack('<I', len(js)) + js + rec.astype('<f4').tobytes() + T.astype('<u4').tobytes() + UV1.astype('<f4').tobytes())
+
+
+if __name__ == '__main__': lips() if '--lips' in sys.argv else main()
