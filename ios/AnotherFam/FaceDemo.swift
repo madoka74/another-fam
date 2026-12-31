@@ -56,6 +56,31 @@ struct FaceDemoView: View {
                     FaceDemoView.say("FACEDEMO 다 지음 \(nm)")
                     return
                 }
+                if nm.hasPrefix("cats-") {
+                    // 0.14.90 고양이 셋 얼굴을 서로 가리지 않게 나란히: cats-<돌림>_<숙임>_<나이 일>_<감음>_<턱>
+                    let f = nm.dropFirst(5).split(separator: "_").compactMap { Float($0) }
+                    guard f.count == 5 else { FaceDemoView.say("FACEDEMO 못 읽음 \(nm)"); return }
+                    for (i, look) in ["cat", "siamese", "bengal"].enumerated() {
+                        guard let b = Breeds.all.first(where: { $0.model == look }), let d = DogData.of(b), let c = d.clips["stand"], let sk = DogSkin(d) else { continue }
+                        let g = Growth.at(f[2], b.kind, look: d.look)
+                        var p = d.sample(c, 0.1)
+                        p.q[J.jaw] = p.q[J.jaw] * Q.rx(f[4]); p.lid = f[3]
+                        sk.setTone(clean: 1, thin: 0, age: Double(f[2])); sk.setEyeAge(0, age: Double(f[2]))
+                        var job = SkinJob()
+                        job.pose = p; job.growth = g; job.shells = 18
+                        sk.update(job)
+                        FaceDemoView.keep.append(sk)
+                        let holder = Entity()
+                        sk.entity.position = -sk.T[J.head] - SIMD3<Float>(0, 0.01, 0)
+                        holder.addChild(sk.entity)
+                        holder.orientation = Q.rx(f[1]) * Q.ry(f[0])
+                        holder.scale = SIMD3<Float>(repeating: 1.5)
+                        holder.position = SIMD3<Float>(-0.36 + Float(i) * 0.36, 0, 0.02)
+                        root.addChild(holder)
+                    }
+                    FaceDemoView.say("FACEDEMO 다 지음 \(nm)")
+                    return
+                }
                 let rowH: Float = 0.75 / Float(rows.count)
                 let t0 = Date()
                 FaceDemoView.say("FACEDEMO 시작 \(ScreenDemo.name ?? "") 재질 \(FurPaint.status ?? "없음")")
