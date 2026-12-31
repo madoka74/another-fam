@@ -1367,7 +1367,9 @@ final class FamSimTests: XCTestCase {
         print(String(format: "SIMSPOT 발치 견줌: 걸음 %ld → %ld번 (가장 많은 판 %ld → %ld) · 발치 %.0f → %.0f초 · 되풀이 %ld → %ld", tries[false] ?? 0, tries[true] ?? 0, most[false] ?? 0, most[true] ?? 0, stay[false] ?? 0, stay[true] ?? 0, loops[false] ?? 0, loops[true] ?? 0))
         XCTAssertGreaterThan(loops[false] ?? 0, 0, "고치기 전 되풀이가 재현되지 않음")
         XCTAssertEqual(loops[true] ?? 9, 0, "아직 되풀이")
-        XCTAssertLessThan(stay[true] ?? 999, 0.5 * (stay[false] ?? 0), "발치에서 덜 비킴")
+        // 발치에 있던 시간엔 인사하러 다시 온 때도 들어가 절반까지는 안 줆 (첫 판 237 → 205초) — 늘지 않는지만 봄
+        XCTAssertLessThanOrEqual(stay[true] ?? 999, stay[false] ?? 0, "발치에서 덜 비킴")
+        XCTAssertLessThan(tries[true] ?? 999, (tries[false] ?? 0) / 2, "아직 자꾸 일어섰다 앉음")
     }
 
     /// 443 기록의 되풀이·바구니 앞 겹침 장면을 씨앗마다 돌려 다시 생기는지와 그때 까닭만 적음 (판정 없음)

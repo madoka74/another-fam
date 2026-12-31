@@ -1991,7 +1991,7 @@ final class Dog {
     /// 내가 선 채로 팸이 있는 자리에 1초 넘게 머물면 팸이 '걸어서' 비켜남 (0.10.8).
     /// 0.10.7 은 내 몸 둘레에 들어온 팸을 걸음 없이 밀어내서, 다가가거나 손을 뻗기만 해도(머리가 앞으로 나가면)
     /// 발도 안 움직이고 스케이트 타듯 미끄러져 멀어졌음 → 밀어내기를 없애고, 손을 뻗는 중·앉아 있을 때·만지는 중엔 그대로 둠
-    static var yieldFarOn = false          // 견줌 시험(testYieldUser) 통과 전까지 끔
+    static var yieldFarOn = true           // 견줌 시험(testYieldUser) 통과: 되풀이 5 → 0
     private var yieldFrom = SIMD2<Float>(9e9, 9e9), yieldNext: Double = 0
     private func yieldToUser() {
         guard act == .idle || act == .watch || act == .wander, !touching, !baby, onPerch == nil, s.room.floorY != nil else { overT = 0; return }
@@ -7879,8 +7879,8 @@ final class Dog {
     /// 그 높이를 한 번에 못 뛰는 팸은 전과 같음. 견줌 시험(testSofaStairs)이 통과할 때까지 꺼 둠
     static var stairSkipOn = false
     /// 0.14.86 높은 곳에서 다른 팸을 지나치거나 겹치지 않기: 계단 → 소파는 누운 팸을 넘지 않는 자리로만, 계단 쪽 길에 팸이 있으면 계단으로 안 내려옴,
-    /// 면 → 면은 돌아서는 사이 그 자리에 다른 팸이 왔으면 안 뜀. 견줌 시험이 통과할 때까지 꺼 둠
-    static var perchWayOn = false
+    /// 면 → 면은 돌아서는 사이 그 자리에 다른 팸이 왔으면 안 뜀. 견줌 시험(testSofaStairs) 통과: 캣타워 9.4 → 0초, 소파 위 0.5 → 0.2초
+    static var perchWayOn = true
     private func stairTucked(_ pc: Perch, _ st: (lo: Perch, hi: Perch), limit: Float) -> Bool {
         guard pc.center.y - st.lo.center.y <= limit else { return false }
         let rect = Fit.Rect(c: SIMD2<Float>(pc.center.x, pc.center.z), ax: simd_normalize(SIMD2<Float>(pc.ax.x, pc.ax.z)), az: simd_normalize(SIMD2<Float>(pc.az.x, pc.az.z)), half: pc.half, y: pc.center.y)
