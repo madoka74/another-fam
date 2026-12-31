@@ -870,7 +870,11 @@ final class FamSimTests: XCTestCase {
         var noWay: [Bool: [Int]] = [false: [0, 0, 0, 0], true: [0, 0, 0, 0]]
         var took: [Bool: Float] = [false: 0, true: 0]
         Dog.simWhy = true
-        defer { Dog.tightOn = true; Dog.simWhy = false }
+        // 0.14.85 가름: SIM_REPLAY=aheadoff 면 미리 피하기를 끄고 같은 시험 (쿤스#1 이 443 의 13초에서 43~84초로 느려진 까닭)
+        let aheadWas = Dog.aheadOn
+        if ProcessInfo.processInfo.environment["SIM_REPLAY"] == "aheadoff" { Dog.aheadOn = false }
+        print("SIMPOTTY 미리 피하기 \(Dog.aheadOn ? "켬" : "끔")")
+        defer { Dog.tightOn = true; Dog.simWhy = false; Dog.aheadOn = aheadWas }
         // 같은 씨앗으로 고치기 전(끔)과 뒤(켬)를 견줌
         for on in [false, true] {
         Dog.tightOn = on
@@ -905,7 +909,7 @@ final class FamSimTests: XCTestCase {
                 noWay[on]![ci] += d.noWayN; took[on]! += sec
                 print("SIMPOTTY \(on ? "뒤" : "전") 좁은 틈 \(plan[ci].name)#\(ci) 씨앗 \(k): \(ok ? "갔음" : "못 감") \(Int(sec))초 · 길없음 \(d.noWayN)번 · 좁은 틈 길 \(d.tightN)번, 그 길에서 걸침 \(Int(d.tightPen * 1000))mm · 물건에 묻힘 \(sunk)")
                 for l in (s.simLog ?? []) where l.hasPrefix("돌봄 \(plan[ci].name)") || (l.contains("물건에 묻힘") && l.contains(plan[ci].name)) { print("SIMPOTTY   " + l) }
-                if !ok || d.tightPen > 0.03 {
+                if !ok || d.tightPen > 0.03 || sec > 30 {
                     for l in trail { print("SIMPOTTY   자취 " + l) }
                     for l in (s.simScenes ?? []).prefix(60) where !l.contains("@replay") { print("SIMPOTTY   장면 " + l) }
                 }
