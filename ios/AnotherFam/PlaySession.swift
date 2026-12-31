@@ -932,7 +932,7 @@ final class PlaySession {
         for p in props where p.heldBy == nil && !p.inMouth {
             if p.kind == .fixed, let id = propAnchor[p.id], anchorM[id] != nil { continue }
             if p.kind == .fixed, case .neighbor(_)? = placeSrc[p.id] { continue }      // 0.14.30: 곁 물건 기준으로 놓인 것은 그 물건을 따라감
-            // 0.14.87: 제 고정점이 있는 바닥 물건은 안 움직이는데 장난감만 집 고정점을 따라 옮겨져, 켠 뒤 25초 동안 장난감들이 한꺼번에 미끄러졌음.
+            // 0.14.88: 제 고정점이 있는 바닥 물건은 안 움직이는데 장난감만 집 고정점을 따라 옮겨져, 켠 뒤 25초 동안 장난감들이 한꺼번에 미끄러졌음.
             // 고정점을 찾은 바닥 물건이 있으면 작은 고침엔 그대로, 큰 고침(30cm)은 바구니·쿠션 위의 것은 그 물건과 함께(carryToys), 나머지는 집과 함께
             if Prop.stillOn, p.kind == .toy || p.kind == .tool, !pinned.isEmpty {
                 if !big { continue }
@@ -2643,7 +2643,7 @@ final class PlaySession {
                         // 바닥 장난감이 혼자 밀려났음(장난감이 제멋대로 움직임). 앉아 있을 때 다리 위에 놓인 것만 굴러 내려옴
                         // 내 몸(앉은 다리 등) 자리에 멈춰 있는 장난감은 다리에서 굴러 떨어지듯 바깥으로 (0.12.9: 다리 둘레에 놓인 장난감을
                         // 팸이 줍지 못하고 다가가기만 끝없이 되풀이했음 — 실제로도 다리 위에 놓인 장난감은 굴러 내려옴)
-                        // 0.14.87: 막 놓거나 굴러온 3초 동안만 — 다리 둘레는 어림이라, 곁에 놓아 둔 것이 뒤늦게 깨면 또 밀려났음
+                        // 0.14.88: 막 놓거나 굴러온 3초 동안만 — 다리 둘레는 어림이라, 곁에 놓아 둔 것이 뒤늦게 깨면 또 밀려났음
                         p.setVelocity(SIMD3<Float>(n.x * 0.35, v.y, n.y * 0.35), by: .body)
                     }
                     break
@@ -2687,7 +2687,7 @@ final class PlaySession {
         if let fy = room.floorY {
             for p in props where (p.kind == .toy || p.kind == .tool) && p.heldBy == nil && !p.inMouth {
                 let q = p.pos
-                // 0.14.87: 가만히 있는 것은 내가 멀리 갔다고 옮기지 않음 (전엔 다른 방으로 9m 넘게 가면 장난감이 내 앞에 나타났음)
+                // 0.14.88: 가만히 있는 것은 내가 멀리 갔다고 옮기지 않음 (전엔 다른 방으로 9m 넘게 가면 장난감이 내 앞에 나타났음)
                 if q.y < fy - 0.4 || (simd_distance(q, userPos) > 9 && !(Prop.stillOn && p.resting)) {
                     if Prop.stillOn { rouse(p, .place) }
                     p.setVelocity(.zero)
@@ -3261,7 +3261,7 @@ final class PlaySession {
         // 멀리 날아간 원반·공에도 '곁에 내려놓음'(2.5m 안만 봄)으로 쳐서 팸들이 거의 반응하지 않았음 → 놓은 뒤 2.5초 안에
         // 실제로 90cm 넘게 날아가거나 굴러가면 그때 던진 것으로 알림
         // 0.13.55: 멈춘 장난감 재우기 (Prop.resting) — 0.8초 넘게 거의 안 움직이면 물리를 멈추고, 손에 들거나 팸이 건드리면 깸
-        // 0.14.87: 위의 규칙(멈추면 재우고 이러저러하면 깨움)은 깨우는 셈이 조금만 틀려도 다시 움직였음 → restToys 로 바꿈 (아래는 견줌용)
+        // 0.14.88: 위의 규칙(멈추면 재우고 이러저러하면 깨움)은 깨우는 셈이 조금만 틀려도 다시 움직였음 → restToys 로 바꿈 (아래는 견줌용)
         if Prop.stillOn { restToys(dt) }
         else if let fy = room.floorY {
             for p in props where p.kind == .toy && p.item != "wand" {
@@ -3385,7 +3385,7 @@ final class PlaySession {
         return l > 0.02 ? (d / l, l) : nil
     }
 
-    // MARK: 0.14.87 장난감은 건드려야만 움직임 (FamCore ToyRest — 까닭과 예전 고침들이 놓친 것은 그 파일 머리말·WORKLOG 0.14.87)
+    // MARK: 0.14.88 장난감은 건드려야만 움직임 (FamCore ToyRest — 까닭과 예전 고침들이 놓친 것은 그 파일 머리말·WORKLOG 0.14.88)
     @ObservationIgnored let toyWatch = ToyWatch()
     @ObservationIgnored private var baseAt: Double = 0
     @ObservationIgnored private var baseN = 0
@@ -4658,6 +4658,27 @@ extension PlaySession {
     func simPetsAway() {
         simStill = true
         for (k, d) in dogs.enumerated() { d.entity.position = SIMD3<Float>(6.2, 0, -2 + Float(k) * 0.7) }
+    }
+    /// 시험: 이 장난감을 팸 입이 안 닿는 구석(트인 바닥에서 12~60cm)에 놓음. skip: 앞의 몇 자리는 건너뜀
+    func simCorner(_ p: Prop, skip: Int) -> Bool {
+        var n = 0
+        let c = room.nav
+        for j in stride(from: Float(-1.6), through: 1.6, by: 0.12) {
+            for i in stride(from: Float(-1.6), through: 1.6, by: 0.12) {
+                let at = SIMD3<Float>(homeCenter.x + i, 0.05, homeCenter.z + j)
+                guard c.index(at.x, at.z) != nil else { continue }
+                if props.contains(where: { $0 !== p && simd_distance(SIMD2<Float>($0.pos.x, $0.pos.z), SIMD2<Float>(at.x, at.z)) < 0.2 }) { continue }
+                p.entity.position = at
+                guard let d = wayOut(p), d.l > 0.12, d.l < 0.6, !reachable(p, 0) else { continue }
+                n += 1
+                if n > skip { return true }
+            }
+        }
+        return false
+    }
+    private var homeCenter: SIMD3<Float> {
+        let f = props.filter { $0.kind == .fixed }
+        return f.reduce(SIMD3<Float>(0, 0, 0)) { $0 + $1.pos } / Float(max(1, f.count))
     }
     /// 시험: 바닥 물건들이 제 고정점을 찾은 것처럼
     func simPinAll() {

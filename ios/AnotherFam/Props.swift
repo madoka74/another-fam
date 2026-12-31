@@ -433,7 +433,7 @@ final class Prop {
         if simd_length(d) < 0.05 { let a = Float.random(in: 0...(2 * .pi), using: &Rng.g); d = SIMD3<Float>(cos(a), 0, sin(a)) }
         return simd_normalize(d) * (ax[top].y >= 0 ? 1 : -1)
     }
-    /// 0.14.87 누가 언제 건드렸는지와 받치던 것 (FamCore ToyRest). 켬/끔은 시험에서 견주려고 둠
+    /// 0.14.88 누가 언제 건드렸는지와 받치던 것 (FamCore ToyRest). 켬/끔은 시험에서 견주려고 둠
     static var stillOn = false
     var rest = ToyRest()
     var restOn = ToyBase()
@@ -1902,7 +1902,7 @@ final class Prop {
         if b.mode != m { b.mode = m; entity.components.set(b) }
     }
 
-    /// by: 움직이게 한 것 (0.14.87) — 팸 코드가 가장 많이 불러 안 적으면 팸. 앱 시각은 clock
+    /// by: 움직이게 한 것 (0.14.88) — 팸 코드가 가장 많이 불러 안 적으면 팸. 앱 시각은 clock
     func setVelocity(_ v: SIMD3<Float>, spin: SIMD3<Float> = .zero, by: ToyRest.Cause = .pet, led: Bool = false) {
         if simd_length(v) >= 1e-4 || simd_length(spin) >= 1e-4 { rest.wake(by, t: Prop.clock, led: led) }
         // 0.13.58: '멈춰라'(속도 0)는 재운 장난감을 깨우지 않음 — 고정점 맞춤(followHome)이 모든 장난감에 속도 0 을 넣을 때마다

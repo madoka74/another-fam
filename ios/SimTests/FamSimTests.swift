@@ -1241,7 +1241,7 @@ final class FamSimTests: XCTestCase {
         XCTAssertEqual(loops[true] ?? 9, 0, "아직 되풀이")
     }
 
-    /// 0.14.87 아무도 안 건드린 장난감은 그대로 있는지 (형선님 12/31 4번). 팸은 멀리 치워 멈춰 두고, 장난감만 물리에 맡겨 본 뒤 고치기 전·뒤를 견줌.
+    /// 0.14.88 아무도 안 건드린 장난감은 그대로 있는지 (형선님 12/31 4번). 팸은 멀리 치워 멈춰 두고, 장난감만 물리에 맡겨 본 뒤 고치기 전·뒤를 견줌.
     /// · 기록: 기기 기록 세 자리 그대로 (물건·장난감·길찾기 칸)
     /// · 면: 2.5초마다 새로 오는 울퉁불퉁한 스캔 그물 (바닥 러그 3cm · 소파 42cm, 3° 기욺, ±4mm) 위와 맨바닥·쿠션·쿠션 가장자리에 모든 장난감 종류,
     ///   나란히 붙여 놓은 것, 벽에 기대 세운 것, 낚싯대. 도중에 바닥 높이 고침과 집 고정점 고침
@@ -1305,6 +1305,12 @@ final class FamSimTests: XCTestCase {
                     }
                     s.simAdd("wand", at: SIMD3<Float>(0.9, 0.06, 0.5), yaw: 0.3).setMode(.dynamic)
                 }
+                var corner: Set<String> = []
+                if sc == 0 {
+                    for k in 0..<4 { let p = s.simAdd(toys[k * 2], at: SIMD3<Float>(0, 0.06, 0), yaw: Float(k)); if s.simCorner(p, skip: k * 3) { corner.insert(p.uid) } else { s.removeProp(p) } }
+                    print("SIMTOY \(label): 팸 입이 안 닿는 구석에 놓은 장난감 \(corner.count)")
+                    XCTAssertGreaterThan(corner.count, 1)
+                }
                 s.simPinAll()
                 try await Task.sleep(nanoseconds: 300_000_000)
                 let clock = SimPhysClock()
@@ -1312,10 +1318,11 @@ final class FamSimTests: XCTestCase {
                 let dt: Float = 1.0 / 60
                 var t = 0.0
                 func run(_ sec: Double, _ each: () -> Void = {}) async throws {
-                    let end = t + sec
+                    // 그물을 만드는 동안에도 물리 시계는 가므로, 부를 때마다 두 시계를 맞춤 (안 맞추면 앱만 한꺼번에 돌고 물리는 거의 안 감 — 첫 판이 그랬음)
+                    let end = t + sec, lag = clock.t - t
                     while t < end {
                         let w0 = Date()
-                        while t > clock.t + 0.002 && Date().timeIntervalSince(w0) < 3 { try await Task.sleep(nanoseconds: 2_000_000) }
+                        while t > clock.t - lag + 0.002 && Date().timeIntervalSince(w0) < 3 { try await Task.sleep(nanoseconds: 2_000_000) }
                         s.simStep(dt); t += Double(dt); each()
                     }
                 }
@@ -1353,6 +1360,7 @@ final class FamSimTests: XCTestCase {
                     let y0 = a.pos.y
                     s.removeProp(c)
                     try await run(3)
+                    print("SIMTOY 쿠션 받침 적힌 수 \(a.restOn.on.count) · 깸 \(a.rest.wakes) · 까닭 \(a.rest.cause.rawValue)")
                     print(String(format: "SIMTOY 쿠션 치움: 뿔 높이 %.1f → %.1fcm · 잠 %@", y0 * 100, a.pos.y * 100, a.resting ? "예" : "아니오"))
                     XCTAssertLessThan(a.pos.y, y0 - 0.015, "받치던 쿠션을 치웠는데 떠 있음"); XCTAssertTrue(a.resting)
                     let up = loose().filter { $0.pos.y > 0.35 }

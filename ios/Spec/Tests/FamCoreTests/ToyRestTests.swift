@@ -2,7 +2,7 @@ import XCTest
 import simd
 @testable import FamCore
 
-/// 0.14.87 장난감은 건드려야만 움직임 (FamCore ToyRest — 앱 PlaySession.restToys 가 같은 셈을 씀)
+/// 0.14.88 장난감은 건드려야만 움직임 (FamCore ToyRest — 앱 PlaySession.restToys 가 같은 셈을 씀)
 final class ToyRestTests: XCTestCase {
     private let dt = 1.0 / 60
 
