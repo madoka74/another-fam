@@ -53,7 +53,8 @@ final class PlaySession {
     @ObservationIgnored var userLook = SIMD3<Float>(0, 0, -1)          // 머리가 보는 쪽 (위아래 포함)
     /// 사람이 걷는 빠르기 (0.14.85 — 팸이 걸으며 앞을 볼 때 씀). 고개만 움직인 것은 0
     @ObservationIgnored private(set) var userVel = SIMD2<Float>(0, 0)
-    @ObservationIgnored private var userVelRaw = SIMD2<Float>(0, 0), userVelAt = SIMD2<Float>(9e9, 9e9)
+    @ObservationIgnored private var userVelRaw = SIMD2<Float>(0, 0)
+    @ObservationIgnored private var userVelAt = SIMD2<Float>(9e9, 9e9)
     private func trackUser(_ dt: Float) {
         let u = SIMD2<Float>(userPos.x, userPos.z)
         defer { userVelAt = u }

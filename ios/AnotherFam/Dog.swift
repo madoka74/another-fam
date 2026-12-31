@@ -885,11 +885,13 @@ final class Dog {
     /// 그 자리·방향으로 t 초 뒤 섰을 때 사람 몸에 더 들어가는지 (사람은 걷던 대로 간다고 봄)
     private func personIn() -> (SIMD2<Float>, Float, Float) -> Bool {
         guard !s.userCaps.isEmpty else { return { _, _, _ in false } }
-        let now = userDepth(xz), uv = s.userVel, s = self.s, g = self.g
-        return { q, y, t in
-            let f = SIMD2<Float>(sin(y), cos(y)), c = q - uv * min(t, 1.5), r = 0.055 * g + 0.008
-            var d = s.userDepth(c + f * 0.16 * g, 0.04 * g + 0.006)
-            d = max(d, s.userDepth(c + f * 0.06 * g, r)); d = max(d, s.userDepth(c - f * 0.04 * g, r)); d = max(d, s.userDepth(c - f * 0.12 * g, r * 0.9))
+        let now: Float = userDepth(xz), uv: SIMD2<Float> = s.userVel, room = s, k: Float = g
+        return { (q: SIMD2<Float>, y: Float, t: Float) -> Bool in
+            let f = SIMD2<Float>(sin(y), cos(y)), c: SIMD2<Float> = q - uv * min(t, 1.5), r: Float = 0.055 * k + 0.008
+            var d = room.userDepth(c + f * (0.16 * k), 0.04 * k + 0.006)
+            d = max(d, room.userDepth(c + f * (0.06 * k), r))
+            d = max(d, room.userDepth(c - f * (0.04 * k), r))
+            d = max(d, room.userDepth(c - f * (0.12 * k), r * 0.9))
             return d > 0 && d > now + 0.002
         }
     }
