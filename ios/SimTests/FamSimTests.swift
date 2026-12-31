@@ -1405,7 +1405,13 @@ final class FamSimTests: XCTestCase {
                 let a = SIMD3<Float>((Float(i) - 2.5) * 1.4, 0, -2.2)
                 if pose == "perch" {
                     shelves.append(Perch(center: SIMD3<Float>(a.x, 0.43, a.z), ax: SIMD3<Float>(1, 0, 0), az: SIMD3<Float>(0, 0, 1), half: SIMD2<Float>(0.4, 0.4)))
-                    s.room.setShelves(shelves)          // 방에 있는 면이어야 그 위에 머묾 (없으면 6초 안에 모두 내려와 볼 팸이 없었음)
+                    s.room.setShelves(shelves)
+                    // 부딪히는 판도 있어야 머묾 — 앱은 0.3초마다 몸 밑에 실제 면이 있는지 보고 없으면 떨어뜨려(0.13.44), 면만 두면 볼 팸이 남지 않았음
+                    let slab = SIMD3<Float>(0.8, 0.03, 0.8), e = Entity()
+                    e.position = SIMD3<Float>(a.x, 0.415, a.z)
+                    e.components.set(CollisionComponent(shapes: [.generateBox(size: slab)], isStatic: true))
+                    e.components.set(PhysicsBodyComponent(mode: .static))
+                    s.room.root.addChild(e)
                     d.simOn(Perch(center: SIMD3<Float>(a.x, 0.43, a.z), ax: SIMD3<Float>(1, 0, 0), az: SIMD3<Float>(0, 0, 1), half: SIMD2<Float>(0.4, 0.4)), posture: "down", for: 60)
                 } else {
                     d.simPlace(a, yaw: 0, act: "", goal: nil)

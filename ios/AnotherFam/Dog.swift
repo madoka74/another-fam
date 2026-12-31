@@ -3238,7 +3238,7 @@ final class Dog {
     /// 0.14.95 든 팸을 물건에 반쯤 걸치게 놓을 때 (형선님이 계단 앞에 내려놓으면 몸 뒤쪽이 계단 속): 그 바닥에 선 몸이 곁 물건에 닿으면
     /// 보던 방향 그대로 40cm 안의 가장 가까운 빈자리. 닿지 않거나 자리가 없으면 nil (놓은 자리 그대로).
     /// 몸 가운데가 물건 안이면 거기 넣으려는 것(화장실·잠자리·하우스·캣휠·바구니)이라 그 물건은 안 봄
-    static var dropClearOn = false          // 견줌 시험(testPutDownPet) 통과 전까지 끔
+    static var dropClearOn = true           // 견줌 시험 testPutDownPet 통과 (실행 53042381429)
     static var dropReach: Float = 0.40      // 이 안에 빈자리가 없으면 놓은 자리 그대로
     private var fallTo: SIMD2<Float>?
     private var fallFrom = SIMD3<Float>(0, 0, 0), fallT0: Float = 0, fallDur: Float = 0.22
