@@ -2798,6 +2798,7 @@ final class Dog {
     var simOnFeet: Bool { anim.gait != nil }
     /// 0.14.85 시험용: 지금 선 자리에서 그 자리로 걸어가기 시작
     func simGo(_ q: SIMD2<Float>) { spot = q; begin(.wander); sniffy = false }
+    var simSpot: SIMD2<Float> { spot }
     var simIdle: Bool { (act == .idle || act == .watch) && !baby && onPerch == nil }
     func simForce(_ a: Act, phase p: Int = 0) { act = a; phase = p; actT = 0; until = s.now + 90 }
     func simUntil(_ sec: Double) { until = s.now + sec }

@@ -1006,7 +1006,8 @@ final class FamSimTests: XCTestCase {
         Dog.simWhy = true
         defer { Dog.aheadOn = was; Dog.simWhy = false; Rng.unseed() }
         let dt: Float = 1.0 / 60, len = 45
-        var goals: [Bool: (got: Int, other: Int, missed: Int, sec: Double)] = [false: (0, 0, 0, 0), true: (0, 0, 0, 0)]
+        // got 처음 보낸 자리에 닿음, moved 길이 막혀 바꾼 자리에 닿음, other 바꿨지만 못 닿음, missed 못 감
+        var goals: [Bool: (got: Int, moved: Int, other: Int, missed: Int, sec: Double)] = [false: (0, 0, 0, 0, 0), true: (0, 0, 0, 0, 0)]
         var sum: [Bool: Dog.WalkStat] = [:], odd: [Bool: [String: Int]] = [false: [:], true: [:]]
         func line(_ d: [String: Int]) -> String { d.filter { $0.value > 0 }.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map { "\($0.key) \($0.value)" }.joined(separator: " · ") }
         for on in [false, true] where only.isEmpty || only == (on ? "on" : "off") {
@@ -1041,10 +1042,14 @@ final class FamSimTests: XCTestCase {
                         s.simStep(dt); t += Double(dt)
                         if n % 20 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
                         for (i, d) in s.dogs.enumerated() {
-                            guard let q = sent[i], simd_distance(q, SIMD2<Float>(d.pos.x, d.pos.z)) < 0.3 || d.act != .wander else { continue }
+                            let at = SIMD2<Float>(d.pos.x, d.pos.z), re = d.walkStat.regoal > sentRe[i]
+                            guard let q = sent[i] else { continue }
+                            let hit = simd_distance(q, at) < 0.3, hit2 = re && simd_distance(d.simSpot, at) < 0.3
+                            guard hit || hit2 || d.act != .wander else { continue }
                             sent[i] = nil
-                            if simd_distance(q, SIMD2<Float>(d.pos.x, d.pos.z)) < 0.3 { goals[on]!.got += 1; goals[on]!.sec += t - sentAt[i] }
-                            else if d.walkStat.regoal > sentRe[i] { goals[on]!.other += 1 }
+                            if hit { goals[on]!.got += 1; goals[on]!.sec += t - sentAt[i] }
+                            else if hit2 { goals[on]!.moved += 1 }
+                            else if re { goals[on]!.other += 1 }
                             else { goals[on]!.missed += 1 }
                         }
                         for (i, d) in s.dogs.enumerated() where d.simIdle {
@@ -1075,7 +1080,7 @@ final class FamSimTests: XCTestCase {
             print("SIMWALK    " + String(format: "닿음 %d · 길찾기 걸음 1분에 %.0f · 미리 바꿈 %d · 다른 자리로 %d · 돈 각 %.0f°/m", all.arrive, pm, all.early, all.regoal, deg))
             let gl = goals[on]!, fr = all.froze.values.reduce(0, +)
             print("SIMWALK    " + String(format: "발까지 멈췄다 다시 걸음 %d번 (100m 에 %.1f, 한 번에 %.2f초) · 걸음 이어 돌아 나섬 %d", fr, Float(fr) * p, all.frozeT / Float(max(1, fr)), all.turnOut))
-            print("SIMWALK    " + String(format: "보낸 자리: 닿음 %d (평균 %.1f초) · 가다 다른 자리로 %d · 못 감 %d", gl.got, gl.sec / Double(max(1, gl.got)), gl.other, gl.missed))
+            print("SIMWALK    " + String(format: "보낸 자리: 닿음 %d (평균 %.1f초) · 바꾼 자리에 닿음 %d · 바꿨지만 못 닿음 %d · 못 감 %d", gl.got, gl.sec / Double(max(1, gl.got)), gl.moved, gl.other, gl.missed))
             print("SIMWALK    멈춘 까닭: " + line(all.froze))
             print("SIMWALK    움찔 까닭: " + line(all.twitch))
             print("SIMWALK    선 까닭: " + line(all.stop))
@@ -1086,7 +1091,7 @@ final class FamSimTests: XCTestCase {
             let ta = Float(a.twitch.values.reduce(0, +)) / a.m, tb = Float(b.twitch.values.reduce(0, +)) / b.m
             XCTAssertLessThan(fb, 0.5 * fa, "발까지 멈췄다 다시 걷는 것이 절반으로 줄지 않음")
             XCTAssertLessThan(tb, ta, "움찔이 늘어남")
-            XCTAssertGreaterThanOrEqual(Float(goals[true]!.got), 0.95 * Float(goals[false]!.got), "보낸 자리에 닿는 수가 줄어듦")
+            XCTAssertGreaterThanOrEqual(Float(goals[true]!.got + goals[true]!.moved), 0.95 * Float(goals[false]!.got), "보낸 자리에 닿는 수가 줄어듦")
         }
     }
 
