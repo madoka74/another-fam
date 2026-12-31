@@ -1106,7 +1106,7 @@ final class FamSimTests: XCTestCase {
         let was = Dog.aheadOn
         Dog.simWhy = true
         defer { Dog.aheadOn = was; Dog.simWhy = false; Rng.unseed() }
-        let kinds = ["밥", "부름", "물", "잠자리", "볼일"], dt: Float = 1.0 / 60, len = 60, limit = 30.0
+        let kinds = (env["SIM_SCALE"] ?? "") == "0" ? ["밥", "물", "잠자리"] : ["밥", "부름", "물", "잠자리", "볼일"], dt: Float = 1.0 / 60, len = 60, limit = 30.0
         struct Got { var n = 0, ok = 0, sec = 0.0, tries = 0 }
         var sum: [Bool: [String: Got]] = [false: [:], true: [:]], odd: [Bool: [String: Int]] = [false: [:], true: [:]], moved = [false: 0, true: 0]
         for on in [false, true] where only.isEmpty || only == (on ? "on" : "off") {
@@ -1124,6 +1124,22 @@ final class FamSimTests: XCTestCase {
                     let from = s.dogs.first.map { SIMD2<Float>($0.pos.x, $0.pos.z) } ?? .zero
                     let cells = nav.flood(from: from).sorted()
                     guard cells.count > 30 else { print("SIMWALK 볼일 장면 \(ci) 걸을 칸 \(cells.count) — 건너뜀"); s.simEnd(); break }
+                    // 기록의 그릇·잠자리는 임자 이름이 기기의 것이라 여기 팸의 것이 아님 → 같은 자리에 여기 팸 차례대로 임자를 바꿔 놓음 (첫 실행에서 밥·물·잠자리가 0번이던 까닭)
+                    for base in ["bowl_food", "bowl_water", "bed", "blanket"] {
+                        let old = s.props.filter { $0.base == base }
+                        var who: [String] = []
+                        for w in s.fam.pets {
+                            let hasBed: Bool = s.props.contains(where: { $0.id == Own.key("bed", w.key) })
+                            if base != "blanket" || !hasBed { who.append(w.key) }
+                        }
+                        for (j, p) in old.enumerated() {
+                            let q: SIMD3<Float> = p.pos, f = p.entity.convert(direction: SIMD3<Float>(0, 0, 1), to: nil)
+                            s.removeProp(p)
+                            guard j < who.count else { continue }
+                            let made = s.simAdd(Own.key(base, who[j]), at: q, yaw: atan2(f.x, f.z))
+                            made.fill = 1
+                        }
+                    }
                     // 패드·모래 화장실이 없는 장면엔 둘레가 가장 트인 자리에 놓음 (켬·끔 같은 자리)
                     func widest(_ avoid: [SIMD2<Float>]) -> SIMD2<Float> {
                         var best = nav.center(cells[0]), top: Float = -1
@@ -1182,6 +1198,7 @@ final class FamSimTests: XCTestCase {
             }
             print("SIMWALK == 볼일 \(on ? "뒤" : "전") 모두: " + String(format: "닿음 %d / %d (%.1f%%) · 평균 %.1f초 · 포기하고 다시 %d · 볼일 중에 다른 자리로 바꿈 %d", all.ok, all.n, 100 * Float(all.ok) / Float(max(1, all.n)), all.sec / Double(max(1, all.n)), all.tries, moved[on]!))
             print("SIMWALK    볼일 이상: " + odd[on]!.filter { $0.value > 0 }.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map { "\($0.key) \($0.value)" }.joined(separator: " · "))
+            for kd in kinds { XCTAssertGreaterThan(sum[on]![kd]?.n ?? 0, 20, "\(kd): 거의 안 해 봐서 시험이 아님") }
             XCTAssertEqual(moved[on]!, 0, "볼일 보러 가다 다른 자리로 바꿈")
         }
     }
