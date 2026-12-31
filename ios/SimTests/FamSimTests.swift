@@ -1294,6 +1294,9 @@ final class FamSimTests: XCTestCase {
                 try await host(s.root)
                 try await Task.sleep(nanoseconds: 300_000_000)
                 _ = sofa(s)
+                // 처음 서는 줄(z -1.2)에 계단이 겹쳐 놓임: 가운데 선 페르시안·샴 뒷발이 계단 칸 속에서 시작했음 → 40cm 앞으로 비켜 세우고 놓음.
+                // lifeon 의 앞 두 판은 전처럼 두어 그것이 까닭인지 견줌
+                if !(only.contains("lifeon") && k <= 2) { for d in s.dogs { d.simPlace(d.pos + SIMD3<Float>(0, 0, 0.4), yaw: d.yaw, act: "", goal: nil) } }
                 s.simAdd("steps", at: SIMD3<Float>(0, 0, fz + 0.25), yaw: 0)
                 s.simAdd("cattower", at: SIMD3<Float>(2.2, 0, -1.6), yaw: 0.3)
                 s.simAdd("tunnel", at: SIMD3<Float>(-2.2, 0, -0.6), yaw: 0.5)
