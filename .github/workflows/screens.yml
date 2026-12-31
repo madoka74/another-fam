@@ -65,7 +65,11 @@ jobs:
           LIST="${SHOTS:-settings pet spaces space edit floor faces}"
           # 시뮬레이터의 화면 프로그램(backboardd) 번호: 찍는 동안 바뀌었으면 죽었다 다시 뜬 것 — 그 뒤로는 방 배경과 빛이 없이 어둡게만 찍힘 (0.14.90)
           bb() { xcrun simctl spawn "$UDID" launchctl list 2>/dev/null | awk '$3 ~ /backboardd/ {print $1; exit}'; }
+          DEAD=0
           for n in $LIST; do
+            if [ $DEAD = 1 ]; then
+              DEAD=0; xcrun simctl shutdown "$UDID" || true; xcrun simctl boot "$UDID" || true; xcrun simctl bootstatus "$UDID" -b || true; sleep 15
+            fi
             for t in 1 2 3; do
               xcrun simctl terminate "$UDID" com.blankishworks.another-fam 2>/dev/null || true
               sleep 2
@@ -73,12 +77,22 @@ jobs:
               xcrun simctl launch --stdout="$RUNNER_TEMP/$n.out" --stderr="$RUNNER_TEMP/$n.err" "$UDID" com.blankishworks.another-fam -afScreens "$n" || true
               case "$n" in
                 # 시뮬레이터에선 몸을 지은 뒤 수십 초 안에 시뮬레이터 바탕 프로그램이 죽는 일이 있어(기기는 아님) 20 · 28 · 36 · 44초에 넉 장
-                faces|lid-*|coat-*|cats-*) for k in 1 2 3 4; do sleep $([ $k = 1 ] && echo 20 || echo 8); xcrun simctl io "$UDID" screenshot "$OUT/$n~$k.png" > /dev/null 2>&1 && echo "찍음 $n~$k $(date +%T)"; done ;;
+                # (0.14.91: 장마다 화면 프로그램을 보아, 죽기 전에 찍은 것은 남기고 죽은 뒤 것은 버림 — 한 장이라도 있으면 다시 켜 찍지 않음)
+                faces|lid-*|coat-*|cats-*)
+                  rm -f "$OUT/$n"~*.png; GOT=0
+                  for k in 1 2 3 4; do
+                    sleep $([ $k = 1 ] && echo 20 || echo 8)
+                    xcrun simctl io "$UDID" screenshot "$OUT/$n~$k.png" > /dev/null 2>&1 || true
+                    if [ "$B0" != "$(bb || true)" ]; then rm -f "$OUT/$n~$k.png"; break; fi
+                    if [ -s "$OUT/$n~$k.png" ]; then GOT=$((GOT + 1)); echo "찍음 $n~$k $(date +%T)"; fi
+                    if [ $GOT -ge 3 ]; then break; fi
+                  done ;;
                 *) sleep 25; xcrun simctl io "$UDID" screenshot "$OUT/$n.png" && echo "찍음 $n" ;;
               esac
               B1=$(bb || true)
               echo "--- ${n} ${t}번째: 화면 프로그램 번호 ${B0} → ${B1}"
               if [ -z "$B0" ] || [ "$B0" = "$B1" ]; then break; fi
+              case "$n" in faces|lid-*|coat-*|cats-*) if [ $GOT -gt 0 ]; then DEAD=1; break; fi ;; esac
               echo "--- 화면 프로그램이 다시 떴음 — 시뮬레이터를 껐다 켬"
               xcrun simctl shutdown "$UDID" || true
               xcrun simctl boot "$UDID" || true
