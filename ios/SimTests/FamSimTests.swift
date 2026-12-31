@@ -1095,6 +1095,97 @@ final class FamSimTests: XCTestCase {
         }
     }
 
+    /// 0.14.85 갈 곳이 있는 걸음(밥·물·볼일·부름·잠자리)이 미리 피하기로 나빠지지 않는지: 기기 장면 네 곳에서 팸 모두가 저마다 다른 볼일을 차례로 함.
+    /// 30초 안에 못 닿으면 못 간 것(30초로 셈), 그 사이 포기하면 1초 뒤 다시. 씨앗이 짝수면 사람도 걸어 다님
+    func testAheadErrands() async throws {
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("scenes/walk-20261231.txt")
+        let cases = ReplayCase.parse(try String(contentsOf: url, encoding: .utf8))
+        guard !cases.isEmpty else { XCTFail("장면이 없음"); return }
+        let env = ProcessInfo.processInfo.environment
+        let seeds = Int(env["SIM_SEEDS"] ?? "") ?? 2, only = env["SIM_REPLAY"] ?? ""
+        let was = Dog.aheadOn
+        Dog.simWhy = true
+        defer { Dog.aheadOn = was; Dog.simWhy = false; Rng.unseed() }
+        let kinds = ["밥", "부름", "물", "잠자리", "볼일"], dt: Float = 1.0 / 60, len = 60, limit = 30.0
+        struct Got { var n = 0, ok = 0, sec = 0.0, tries = 0 }
+        var sum: [Bool: [String: Got]] = [false: [:], true: [:]], odd: [Bool: [String: Int]] = [false: [:], true: [:]], moved = [false: 0, true: 0]
+        for on in [false, true] where only.isEmpty || only == (on ? "on" : "off") {
+            Dog.aheadOn = on
+            for (ci, rc) in cases.enumerated() {
+                for k in 1...max(1, seeds) {
+                    Rng.seed(UInt64(k) &* 7919)
+                    let s = PlaySession()
+                    guard s.simBeginReplay(rc) else { XCTFail("팸 몸을 만들지 못함"); return }
+                    try await host(s.root)
+                    try await Task.sleep(nanoseconds: 300_000_000)
+                    var g = SystemSeed(UInt64(ci * 100 + k))
+                    let nav = s.room.nav
+                    s.simStep(dt)
+                    let from = s.dogs.first.map { SIMD2<Float>($0.pos.x, $0.pos.z) } ?? .zero
+                    let cells = nav.flood(from: from).sorted()
+                    guard cells.count > 30 else { print("SIMWALK 볼일 장면 \(ci) 걸을 칸 \(cells.count) — 건너뜀"); s.simEnd(); break }
+                    // 패드·모래 화장실이 없는 장면엔 둘레가 가장 트인 자리에 놓음 (켬·끔 같은 자리)
+                    func widest(_ avoid: [SIMD2<Float>]) -> SIMD2<Float> {
+                        var best = nav.center(cells[0]), top: Float = -1
+                        for c in cells {
+                            let q = nav.center(c)
+                            var n: Float = 0
+                            for a in 0..<12 { let w = Float(a) * .pi / 6; for r: Float in [0.2, 0.35, 0.5] where nav.walkable(q.x + sin(w) * r, q.y + cos(w) * r) { n += 1 } }
+                            for v in avoid where simd_distance(v, q) < 0.9 { n -= 30 }
+                            if n > top { top = n; best = q }
+                        }
+                        return best
+                    }
+                    var put = s.props.filter { ["bowl_food", "bowl_water", "bed", "blanket"].contains($0.base) }.map { SIMD2<Float>($0.pos.x, $0.pos.z) }
+                    for it in ["pad", "litterbox"] where !s.props.contains(where: { $0.base == it }) {
+                        let q = widest(put); put.append(q)
+                        s.simAdd(it, at: SIMD3<Float>(q.x, 0, q.y), yaw: 0)
+                    }
+                    for i in s.fam.pets.indices { s.fam.pets[i].train = 1 }
+                    let u0 = nav.center(cells[Int(g.next() % UInt64(cells.count))])
+                    var uTo = nav.center(cells[Int(g.next() % UInt64(cells.count))]), uAt = u0, t = 0.0
+                    var turn = s.dogs.indices.map { $0 + k }, at = [Double](repeating: -1, count: s.dogs.count), rest = [Double](repeating: 0.5, count: s.dogs.count), re = [Int](repeating: 0, count: s.dogs.count)
+                    for n in 0..<(len * 60) {
+                        let dv = uTo - uAt, dl = simd_length(dv)
+                        if k % 2 == 0 { if dl < 0.1 { uTo = nav.center(cells[Int(g.next() % UInt64(cells.count))]) } else { uAt += dv / dl * min(dl, 0.45 * dt) } }
+                        s.simStand(at: uAt, facing: dl > 0.01 ? dv / dl : SIMD2<Float>(0, 1))
+                        s.simStep(dt); t += Double(dt)
+                        if n % 20 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                        for (i, d) in s.dogs.enumerated() {
+                            let kd = kinds[turn[i] % kinds.count]
+                            if at[i] >= 0 {
+                                let there = d.simThere(kd)
+                                if there || t - at[i] > limit {
+                                    sum[on]![kd, default: Got()].n += 1
+                                    if there { sum[on]![kd]!.ok += 1 }
+                                    sum[on]![kd]!.sec += min(limit, t - at[i])
+                                    moved[on]! += d.walkStat.regoal - re[i]
+                                    at[i] = -1; turn[i] += 1; rest[i] = t + 1
+                                    d.simRest(5)
+                                } else if d.simIdle, t > rest[i] { rest[i] = t + 1; sum[on]![kd, default: Got()].tries += 1; _ = d.simErrand(kd) }
+                                continue
+                            }
+                            guard t > rest[i], d.simFree else { continue }
+                            s.home.padUses = 3; s.home.litterUses = 8; s.home.padTears = 0
+                            if d.simErrand(kd) { at[i] = t; rest[i] = t + 1; re[i] = d.walkStat.regoal } else { turn[i] += 1 }
+                        }
+                    }
+                    for kd in AnomalyWatch.Kind.allCases { odd[on]![kd.key, default: 0] += s.watch.counts[kd] ?? 0 }
+                    s.simEnd()
+                }
+            }
+            var all = Got()
+            for kd in kinds {
+                let v = sum[on]![kd] ?? Got()
+                all.n += v.n; all.ok += v.ok; all.sec += v.sec; all.tries += v.tries
+                print("SIMWALK 볼일 \(on ? "뒤" : "전") \(kd): " + String(format: "닿음 %d / %d · 평균 %.1f초 · 포기하고 다시 %d", v.ok, v.n, v.sec / Double(max(1, v.n)), v.tries))
+            }
+            print("SIMWALK == 볼일 \(on ? "뒤" : "전") 모두: " + String(format: "닿음 %d / %d (%.1f%%) · 평균 %.1f초 · 포기하고 다시 %d · 볼일 중에 다른 자리로 바꿈 %d", all.ok, all.n, 100 * Float(all.ok) / Float(max(1, all.n)), all.sec / Double(max(1, all.n)), all.tries, moved[on]!))
+            print("SIMWALK    볼일 이상: " + odd[on]!.filter { $0.value > 0 }.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map { "\($0.key) \($0.value)" }.joined(separator: " · "))
+            XCTAssertEqual(moved[on]!, 0, "볼일 보러 가다 다른 자리로 바꿈")
+        }
+    }
+
     /// 0.14.89 사물을 상황에 맞게 (형선님 12/31): 같은 씨앗으로 끔/켬 — ① 계단이 붙은 소파를 여섯 종 × 나이 다섯 × 다가오는 쪽 셋에서 오르내림:
     /// 방식 비율, 오르내림 성공, 몸이 계단 속에 든 깊이·시간, 이상 동작 ② 살림이 다 있는 방에서 여섯 팸이 저절로 지냄: 쓰는 방식·이상 동작
     func testFreeUse() async throws {

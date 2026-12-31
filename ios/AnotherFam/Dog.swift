@@ -904,8 +904,10 @@ final class Dog {
         }
         return false
     }
+    /// 그냥 돌아다니려고 고른 걸음인지: 그런 걸음을 고르는 곳만 켬 (begin 이 끔) — 밥·물·볼일·부름·잠자리·비켜 서기 등 갈 곳이 있는 걸음은 바꾸지 않음
+    private var roaming = false
     /// 정한 볼일 없이 돌아다니는 중 (다른 자리로 바꿔도 되는 걸음)
-    private var strolling: Bool { act == .wander && routine == nil && lieGoal == nil && escapeGoal == nil && !mischiefPad && !mischiefBed && s.explorePid != pid && reGoalN < 3 && onPerch == nil && !baby }
+    private var strolling: Bool { act == .wander && roaming && routine == nil && lieGoal == nil && escapeGoal == nil && !mischiefPad && !mischiefBed && s.explorePid != pid && reGoalN < 3 && onPerch == nil && !baby }
     /// 걸음 고르기에 넣을 내 몸과 걸음
     private func aheadMe() -> WalkAhead.Me {
         let v = max(abs(anim.speed), 0.25 * g)
@@ -2350,7 +2352,7 @@ final class Dog {
         // 0.13.46: 팸마다 제 빠르기(tempo) — 정해진 시간(조르기 6초 등)이 모두 같아 여러 팸이 같은 때 와서 같은 때 툭툭 치고 같은 때 돌아섰음.
         // 종·나이·제 성격(아이디로 정해진 값)마다 머무는 시간이 다르고, 매번도 조금씩 다르게
         until = dur > 0 ? s.now + dur * tempo * Double.random(in: 0.75...1.3, using: &Rng.g) : 0
-        stuckN = 0; reGoalN = 0; aheadFail = 0; outYaw = nil; outN = 0; fz = nil; fzRun = 0
+        stuckN = 0; reGoalN = 0; roaming = false; aheadFail = 0; outYaw = nil; outN = 0; fz = nil; fzRun = 0
         turning = false; turnGait = false
         // 0.14.5: 오르는 중이 아닌 일로 바뀌면 남은 이어 오를 면은 버림 (그만둔 오르기의 다음 칸으로 나중에 엉뚱하게 뛰지 않게)
         if a != .perch { stairQ = [] }
@@ -2797,7 +2799,33 @@ final class Dog {
     var simStage: Int { phase }
     var simOnFeet: Bool { anim.gait != nil }
     /// 0.14.85 시험용: 지금 선 자리에서 그 자리로 걸어가기 시작
-    func simGo(_ q: SIMD2<Float>) { spot = q; begin(.wander); sniffy = false }
+    func simGo(_ q: SIMD2<Float>) { spot = q; begin(.wander); roaming = true; sniffy = false }
+    /// 0.14.85 시험용: 갈 곳이 있는 볼일을 지금 선 자리에서 시작 (스스로 정했을 때와 같은 길로). 할 수 없으면 false
+    func simErrand(_ k: String) -> Bool {
+        greeted = true
+        switch k {
+        case "밥": guard let b = s.own("bowl_food", pid) else { return false }; b.fill = 1; target = b; begin(.eat)
+        case "물": guard let b = s.own("bowl_water", pid) else { return false }; b.fill = 1; target = b; begin(.drink)
+        case "볼일": pottyHoldUntil = 0; begin(.potty)
+        case "잠자리": guard s.bed(pid) != nil else { return false }; sleepTries = 0; bedWaitUntil = 0; begin(.sleep)
+        default: begin(.come)
+        }
+        return true
+    }
+    /// 그 볼일의 자리에 닿았는지 (그릇 앞·패드나 모래·잠자리·부른 사람 앞)
+    func simThere(_ k: String) -> Bool {
+        func near(_ p: Prop?, _ r: Float) -> Bool { p.map { simd_distance(SIMD2<Float>($0.pos.x, $0.pos.z), xz) < r } ?? false }
+        switch k {
+        case "밥": return act == .eat && phase >= 1
+        case "물": return act == .drink && phase >= 1
+        case "볼일": return act == .potty && phase >= 2 && near(cat ? s.propBase("litterbox") : s.prop("pad"), 0.3)
+        case "잠자리": return act == .sleep && phase >= 1 && near(s.bed(pid), 0.35)
+        default: return act == .ask
+        }
+    }
+    var simFree: Bool { !baby && onPerch == nil && act != .held && act != .fall }
+    /// 하던 일을 멈추고 잠깐 섬
+    func simRest(_ sec: Double) { anim.stop(); pet.asleep = false; if anim.posture != standName { anim.setPosture(standName) }; begin(.idle, for: sec) }
     var simSpot: SIMD2<Float> { spot }
     var simIdle: Bool { (act == .idle || act == .watch) && !baby && onPerch == nil }
     func simForce(_ a: Act, phase p: Int = 0) { act = a; phase = p; actT = 0; until = s.now + 90 }
@@ -4384,7 +4412,7 @@ final class Dog {
             }
             // 0.13.98: 냄새 맡으며 걷기는 가까운 데서 잠깐만(2~5초) — 방 저쪽까지(2~6m) 고개를 숙인 채 걷는 일은 없음 (실제 개는 냄새 자리마다
             // 멈칫하며 맡고 고개를 들어 걸음). 0.13.93 의 먼 돌아다니기에 35% 냄새 걸음이 겹쳐, 방을 가로질러 20초 넘게 고개를 숙이고 다녔음
-            if let q = best { spot = q; begin(.wander); sniffy = !farRoam && Float.random(in: 0...1, using: &Rng.g) < by(breed.scent, 0.35, 0.2); sniffEnd = s.now + Double.random(in: 2...5, using: &Rng.g); return }
+            if let q = best { spot = q; begin(.wander); roaming = true; sniffy = !farRoam && Float.random(in: 0...1, using: &Rng.g) < by(breed.scent, 0.35, 0.2); sniffEnd = s.now + Double.random(in: 2...5, using: &Rng.g); return }
         case "watch":
             if let w = opening.randomElement(using: &Rng.g), let q = watchSpot(w) { spot = q; begin(.watch); return }
         case "perch":
@@ -4471,7 +4499,7 @@ final class Dog {
         let night = s.hour >= 22 || s.hour < 7
         if (night || pet.energy < 0.35), s.bed(pid) != nil, s.bed(pid) !== b { begin(.sleep); phase = 0; return }
         let c = SIMD2<Float>(b.pos.x, b.pos.z)
-        if let q = s.room.nav.randomSpot(near: c, rMin: 0.7, rMax: 1.6) { spot = q; begin(.wander) }
+        if let q = s.room.nav.randomSpot(near: c, rMin: 0.7, rMax: 1.6) { spot = q; begin(.wander); roaming = true }
     }
 
     // MARK: 일과 (0.13.65)
@@ -10646,7 +10674,7 @@ extension Dog {
         let settle = Float(min(6, calmStreak))
         // 0.13.93: 셋에 하나는 방 저쪽까지 (2~6m) — 전엔 늘 2.2m 안이라 매트·타워·화장실 둘레만 오갔음
         let farRoam = Float.random(in: 0...1, using: &Rng.g) < 0.35
-        if r < 0.56 + 0.16 / (1 + 0.4 * settle), let q = s.room.nav.randomSpot(near: xz, rMin: farRoam ? 2.0 : 0.5, rMax: farRoam ? 6.0 : 2.2) { calmStreak += 1; spot = q; didNow("wander"); begin(.wander); return }
+        if r < 0.56 + 0.16 / (1 + 0.4 * settle), let q = s.room.nav.randomSpot(near: xz, rMin: farRoam ? 2.0 : 0.5, rMax: farRoam ? 6.0 : 2.2) { calmStreak += 1; spot = q; didNow("wander"); begin(.wander); roaming = true; return }
         if r < 0.78 && dUser > 1.3 && p.bond > 0.3 && Float.random(in: 0...1, using: &Rng.g) < crowd("come") + 0.2 { didNow("come"); begin(.come); return }
         // 그 밖: 그 자리에서 쉬며 그루밍·식빵 (고양이는 가만히 있는 시간이 김)
         let baseC = stage == .senior ? Double.random(in: 6...14, using: &Rng.g) : Double.random(in: 4...10, using: &Rng.g)
@@ -10971,7 +10999,7 @@ extension Dog {
                 p.love = max(0, p.love - 0.01)
                 pet = p
                 begin(.idle, for: 2)
-                if let q = s.room.nav.randomSpot(near: xz, rMin: 0.6, rMax: 1.4) { spot = q; begin(.wander) }
+                if let q = s.room.nav.randomSpot(near: xz, rMin: 0.6, rMax: 1.4) { spot = q; begin(.wander); roaming = true }
                 return
             }
             if p.bond > 0.08 { purrUntil = s.now + 2.5 }
@@ -11033,7 +11061,7 @@ extension Dog {
             else if r < 0.4 { anim.setPosture("sit"); anim.play("groom_face", then: "sit"); until = s.now + 6 }
             else if r < 0.55 && was == standName { anim.play("stretch_front", then: standName) }
             else if r < 0.7 { anim.overlay("nuzzle") }
-            else if r < 0.85, let q = s.room.nav.randomSpot(near: xz, rMin: 0.6, rMax: 1.6) { spot = q; begin(.wander) }
+            else if r < 0.85, let q = s.room.nav.randomSpot(near: xz, rMin: 0.6, rMax: 1.6) { spot = q; begin(.wander); roaming = true }
             return
         }
         pet = p
