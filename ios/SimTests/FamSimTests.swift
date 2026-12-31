@@ -1202,12 +1202,12 @@ final class FamSimTests: XCTestCase {
         let seeds = Int(ProcessInfo.processInfo.environment["SIM_SEEDS"] ?? "") ?? 4
         Dog.simWhy = true
         defer { Dog.simWhy = false; Rng.unseed() }
-        let y0 = Dog.yieldFarOn
-        defer { Dog.yieldFarOn = y0 }
-        var loops: [Bool: Int] = [:]
+        let y0 = Dog.yieldFarOn, y1 = Dog.boxShiftOn
+        defer { Dog.yieldFarOn = y0; Dog.boxShiftOn = y1 }
+        var loops: [Bool: Int] = [:], box: [Bool: Int] = [:]
         let pick = ProcessInfo.processInfo.environment["SIM_REPLAY"] ?? ""
-        for (name, on) in [("01-loop", false), ("01-loop", true), ("02-overlap", true), ("03-loop", true), ("04-loop", true)] where pick.isEmpty || name.hasPrefix(pick) {
-            Dog.yieldFarOn = on
+        for (name, on) in [("01-loop", false), ("01-loop", true), ("02-overlap", false), ("02-overlap", true), ("03-loop", true), ("04-loop", true)] where pick.isEmpty || name.hasPrefix(pick) {
+            Dog.yieldFarOn = on; Dog.boxShiftOn = on
             guard let rc = ReplayCase.parse(try String(contentsOf: dir.appendingPathComponent("device-20261231-\(name).txt"), encoding: .utf8)).first else { XCTFail("장면 없음 \(name)"); continue }
             for k in 1...seeds {
                 Rng.seed(UInt64(k) &* 7919)
@@ -1227,6 +1227,7 @@ final class FamSimTests: XCTestCase {
                     }
                 }
                 let c = AnomalyWatch.Kind.allCases.compactMap { (k: AnomalyWatch.Kind) -> String? in (s.watch.counts[k] ?? 0) > 0 ? "\(k.key)=\(s.watch.counts[k] ?? 0)" : nil }.joined(separator: " ")
+                if name == "02-overlap" { box[on, default: 0] += (s.watch.counts[.object] ?? 0) + (s.watch.counts[.overlap] ?? 0) }
                 if name == "01-loop" { loops[on, default: 0] += s.watch.counts[.loop] ?? 0 }
                 print("SIMSPOT 443 \(name) \(on ? "뒤" : "전") 씨앗 \(k): \(c)")
                 if (s.watch.counts[name.hasSuffix("loop") ? .loop : .overlap] ?? 0) > 0 {
@@ -1237,6 +1238,8 @@ final class FamSimTests: XCTestCase {
             }
         }
         print("SIMSPOT 443 발치 되풀이: \(loops[false] ?? 0) → \(loops[true] ?? 0)번")
+        print("SIMSPOT 443 바구니 묻힘+겹침: \(box[false] ?? 0) → \(box[true] ?? 0)번")
+        if !pick.isEmpty && pick != "01" { return }
         XCTAssertGreaterThan(loops[false] ?? 0, 0, "고치기 전 되풀이가 재현되지 않음")
         XCTAssertEqual(loops[true] ?? 9, 0, "아직 되풀이")
     }

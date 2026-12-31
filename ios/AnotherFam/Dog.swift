@@ -9527,6 +9527,7 @@ extension Dog {
     }
 
     /// 장난감 바구니: 바구니 곁으로 가서 머리를 넣고 킁킁 고른 뒤 하나를 물고 나와(바구니에서 50cm) 내려놓고 갖고 놂
+    static var boxShiftOn = false          // 견줌 시험(testLog1231 02) 통과 전까지 끔
     private func toyboxStep(_ dt: Float, _ bx: Prop) {
         // 0.13.96 다시 씀 — 실제로 되는 만큼만: 가슴을 바구니 벽에 대고 목을 넘겨(box_reach) 입이 실제로 장난감에 닿아야 묾(Fit.boxReach 자리 +
         // 실제 입 자리로 닫힌 고리). 몸은 바구니를 뚫지 않음. 머리가 벽을 못 넘는 몸(어린 팸)이거나 장난감이 벽에서 멀어 닿지 않으면, 바구니를
@@ -9605,7 +9606,12 @@ extension Dog {
             let e = simd_dot(SIMD2<Float>(err.x, err.z), side)
             boxTries += 1
             if boxTries > 2 || abs(e) < 0.01 { boxMiss.insert(t.uid); boxTries = 0; phase = 0; actT = 0.1; return }
-            boxAt = xz + side * e
+            // 0.14.86 (443 기록 도카: 옆으로 고쳐 서며 바구니 귀퉁이 속 7cm · 옆 쿤스와 11cm): 고쳐 설 자리도 처음 고를 때와 같은 검사 — 방·물건·다른 팸
+            let to = xz + side * e
+            if Dog.boxShiftOn, !roomStandOK(to) || solidScan(at: to, yaw: boxYaw).pen > 0.004 || !spotFree(to, yaw: boxYaw) {
+                boxMiss.insert(t.uid); boxTries = 0; phase = 0; actT = 0.1; return
+            }
+            boxAt = to
             phase = 2; actT = 0
         case 4:
             // 문 채 고개를 듦 (벽 위로 들어 올린 뒤 돌아섬)
