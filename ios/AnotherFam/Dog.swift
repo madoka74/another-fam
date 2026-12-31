@@ -32,7 +32,7 @@ final class Dog {
     /// 0.14.83 시험에서만 끔 (고치기 전과 견주기): 설 자리·나가는 길에 다른 팸이 있는지 보기
     static var packSpotOn = true      // 견줌 시험(testPackSpots) 통과로 켬 (12/31, 터널 씨앗 16 · 바구니 8)
     /// 0.14.85 걸으며 앞 보기 (FamCore WalkAhead): 가는 길 앞이 막히면 닿기 전에 길을 다시 찾아 걸음을 멈추지 않고 휘어 감. 끄면 예전 그대로
-    static var aheadOn = false        // 견줌 시험(testWalkAhead) 통과 전까지 끔
+    static var aheadOn = true         // 견줌 시험(testWalkAhead · testAheadErrands) 뒤 켬 (12/31)
     private var aheadAt: Double = 0, aheadTryAt: Double = 0, aheadFail = 0, aheadSlow: Double = 0, reGoalN = 0
     private var steerAt: Double = 0, steerK: Float = 0, steerClear: Float?
     private var outYaw: Float?, outLeft = true, outAt: Double = 0, outN = 0, outTryAt: Double = 0          // 막혀서 걸음을 이어 돌아 나서는 쪽
