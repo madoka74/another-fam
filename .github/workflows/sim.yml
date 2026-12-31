@@ -83,7 +83,7 @@ jobs:
           case "$PART" in
             1) TESTS="testScenes testWaterOnlyFromTouchedBowl testLowFountain testEatAllBreeds testMessOffBeds testTightGaps testPottyAlone testCareAllBreeds testNurseAllBreeds";;
             2) TESTS="testReplays";;
-            3) TESTS="testPackSpots testWalkAhead testStretchEdge testHoldAllToys testAgeAndBodyBehaviour testBodyOnGroundAllBreeds testCatLeap testCuesAllBreeds testTricksAllBreeds testTimeLapse12h testDrawHold";;
+            3) TESTS="testPackSpots testSofaStairs testWalkAhead testStretchEdge testHoldAllToys testAgeAndBodyBehaviour testBodyOnGroundAllBreeds testCatLeap testCuesAllBreeds testTricksAllBreeds testTimeLapse12h testDrawHold";;
             *) TESTS="$ONLY";;
           esac
           grep -E "error:|BUILD FAILED" "$RUNNER_TEMP/sim.log" | head -20 || true

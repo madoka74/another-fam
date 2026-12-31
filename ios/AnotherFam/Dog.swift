@@ -7061,7 +7061,7 @@ final class Dog {
             let h = pc.center.y - fy
             // 0.13.83: 붙여 둔 계단 — 뛰기엔 높거나 노견·강아지(계단이 있으면 늘)면 계단 앞으로 가서 한 칸씩
             if pc.stair == 0, h > jumpUpMax() || !cat || stage == .senior, let st = stairUp(pc) {
-                stairQ = [st.hi, pc]
+                stairQ = Dog.stairSkipOn && stairTucked(pc, st, limit: jumpUpMax()) ? [pc] : [st.hi, pc]      // 0.14.86 윗칸이 소파 면에 덮였으면 아랫칸에서 바로
                 perchGoal = st.lo; perchAim = st.lo.center
                 phase = 0
                 return
@@ -7408,6 +7408,13 @@ final class Dog {
         case 9:
             // 선반 → 더 높은 선반 (0.13.40): 오를 쪽을 보고 뛰어오름
             if !turnTo(toP, dt, giveUp: actT > 8) { return }
+            // 0.14.86 (443 기록 타샤·은비: 캣타워에서 타샤가 돌아서는 1초 사이 은비가 그 발판에 내려앉았는데 그 위로 뛰어내려 13cm 겹침)
+            if Dog.perchWayOn, let back = hopFrom, !pc.lap, spotTaken(toP) {
+                stairQ = []
+                onPerch = back; perchGoal = back; phase = 4; actT = 0
+                until = s.now + Double.random(in: 2...4, using: &Rng.g)
+                return
+            }
             if s.walkWorld?.hidesReal == true { fromP = pos }     // 0.14.4: 돌며 곁의 높은 면에서 비켜 디딘 자리에서 뜀 (전 자리로 순간 이동하지 않게)
             playHop(toP.y - pos.y)     // 한 칸 아래 선반으로는 뛰어내리는 동작 (0.13.45), 계단 한 칸은 디뎌 오르내리기 (0.13.83)
             phase = 3; actT = 0
@@ -7728,6 +7735,46 @@ final class Dog {
         guard let p = stairPair(pc), pc.center.y - p.hi.center.y <= jumpDownMax() else { return nil }
         return p
     }
+    /// 0.14.86 (443 기록 깨몽·쿤스·은비 다섯 번: 계단을 오르내릴 때마다 몸통이 소파 면 속 8~11cm): 인식된 소파 면이 계단 윗칸을 덮고 있으면
+    /// (계단을 소파 밑으로 조금 밀어 넣었거나 인식된 면이 실제보다 넓음) 윗칸에는 설 자리가 없음 — 아랫칸 ↔ 소파를 바로 뜀.
+    /// 그 높이를 한 번에 못 뛰는 팸은 전과 같음. 견줌 시험(testSofaStairs)이 통과할 때까지 꺼 둠
+    static var stairSkipOn = false
+    /// 0.14.86 높은 곳에서 다른 팸을 지나치거나 겹치지 않기: 계단 → 소파는 누운 팸을 넘지 않는 자리로만, 계단 쪽 길에 팸이 있으면 계단으로 안 내려옴,
+    /// 면 → 면은 돌아서는 사이 그 자리에 다른 팸이 왔으면 안 뜀. 견줌 시험이 통과할 때까지 꺼 둠
+    static var perchWayOn = false
+    private func stairTucked(_ pc: Perch, _ st: (lo: Perch, hi: Perch), limit: Float) -> Bool {
+        guard pc.center.y - st.lo.center.y <= limit else { return false }
+        let rect = Fit.Rect(c: SIMD2<Float>(pc.center.x, pc.center.z), ax: simd_normalize(SIMD2<Float>(pc.ax.x, pc.ax.z)), az: simd_normalize(SIMD2<Float>(pc.az.x, pc.az.z)), half: pc.half, y: pc.center.y)
+        return Fit.underPlate(petBody, at: SIMD2<Float>(st.hi.center.x, st.hi.center.z), y: st.hi.center.y, along: SIMD2<Float>(st.hi.az.x, st.hi.az.z), plate: rect)
+    }
+    /// 같은 면 위에서 a → b 로 갈 때 몸이 다른 팸을 지나는지
+    private func wayTaken(_ a: SIMD3<Float>, _ b: SIMD3<Float>, y: Float) -> Bool {
+        let p = SIMD2<Float>(a.x, a.z), v = SIMD2<Float>(b.x - a.x, b.z - a.z)
+        let l2 = max(1e-6, simd_length_squared(v))
+        return others.contains { o in
+            guard o.entity.isEnabled, o.act != .held, abs(o.pos.y - y) < 0.15 else { return false }
+            let k = max(0, min(1, simd_dot(o.xz - p, v) / l2))
+            return simd_distance(o.xz, p + v * k) < 0.12 * o.size + 0.09 * g
+        }
+    }
+    /// 뛰어 내려앉을 자리에 다른 팸이 있거나 지금 그리로 뛰는 중인지
+    private func spotTaken(_ q: SIMD3<Float>) -> Bool {
+        others.contains { o in
+            guard o.entity.isEnabled, o.act != .held else { return false }
+            let r = 0.16 * o.size + 0.14 * g
+            return simd_distance(o.pos, q) < r || (o.act == .perch && o.phase == 3 && simd_distance(o.toP, q) < r)
+        }
+    }
+    /// 시험용 (testSofaStairs): 그 면에 오르기 시작 · 그 면 위에 놓기 · 거기서 다른 면으로 뛰기 · 내려오기
+    func simClimb(_ pc: Perch) { perchGoal = pc; perchAim = nil; begin(.perch); phase = 0; actT = 0 }
+    func simOn(_ pc: Perch, at p: SIMD3<Float>? = nil, yaw y: Float = 0, posture: String = "stand", for sec: Double = 60) {
+        begin(.perch)
+        pos = p ?? pc.center; yaw = y; perchGoal = pc; onPerch = pc; perchAim = nil; phase = 4; actT = 0; until = s.now + sec
+        anim.setPosture(posture)
+    }
+    @discardableResult func simHop(_ to: Perch) -> Bool { hopShelf(to) }
+    func simDown(_ q: SIMD2<Float>) { jumpDown(toward: q) }
+    var simPerched: Bool { onPerch != nil }
     /// 오를 수 있는 면인지 (한 번에 뛰거나 붙여 둔 계단으로). 노견은 계단으로만 (관절)
     private func canClimb(_ pc: Perch, _ fy: Float) -> Bool {
         guard pc.stair == 0 else { return false }          // 계단 칸 자체를 가려고 오르지는 않음
@@ -7768,7 +7815,9 @@ final class Dog {
         return true
     }
     /// 면 위 내려앉을 자리: 먼저 t, 안 되면 면 안쪽 점들을 t 에서 가까운 차례로 — 네 발 밑에 실제 면이 있고(wholeOn) 다른 팸이 없는 곳
-    private func landing(_ pc: Perch, near t: SIMD3<Float>) -> SIMD3<Float>? {
+    /// over: 지금 자리에서 뛰어 다른 팸을 지나지 않는 자리만 (0.14.86)
+    private func landing(_ pc: Perch, near t: SIMD3<Float>, over: Bool = false) -> SIMD3<Float>? {
+        let landFree = { (q: SIMD3<Float>) -> Bool in self.landFree(q) && !(over && self.wayTaken(self.pos, q, y: pc.center.y)) }
         let c2 = SIMD2<Float>(pc.center.x, pc.center.z)
         let long: SIMD3<Float>? = pc.shelf ? nil : (pc.half.x >= pc.half.y ? pc.ax : pc.az)
         if landFree(t), let w = wholeOn(t, toward: c2, alongAxis: long), w.y >= 0, landFree(w) { return w }
@@ -7965,13 +8014,27 @@ final class Dog {
         stairPend = nil
         if let st = stairDown(pc), !cat || stage == .senior || stage.rawValue < Stage.adolescent.rawValue || pos.y - fy > jumpDownMax() || Float.random(in: 0...1, using: &Rng.g) < 0.25 {
             let inw = -SIMD3<Float>(st.hi.az.x, 0, st.hi.az.z)
-            var e = st.hi.stairBack + inw * (0.13 * g + 0.06)
+            let skip = Dog.stairSkipOn && stairTucked(pc, st, limit: jumpDownMax())
+            var from = st.hi.stairBack
+            if skip {
+                // 소파 면이 시작하는 곳에서 (계단 뒤 끝은 소파 면 안쪽이라 거기서 아랫칸까지는 멂)
+                from = st.lo.center
+                for _ in 0..<60 {
+                    let w = from - pc.center
+                    if abs(simd_dot(w, pc.ax)) <= pc.half.x && abs(simd_dot(w, pc.az)) <= pc.half.y { break }
+                    from += inw * 0.01
+                }
+            }
+            var e = from + inw * (0.13 * g + 0.06)
             let d = e - pc.center
             let lx = max(-pc.half.x, min(pc.half.x, simd_dot(d, pc.ax))), lz = max(-pc.half.y, min(pc.half.y, simd_dot(d, pc.az)))
             e = pc.center + pc.ax * lx + pc.az * lz
             e.y = pos.y
-            edgeP = e
-            stairPend = st.hi
+            // 계단 쪽 길에 다른 팸이 있고 그냥 뛰어내릴 만하면 계단으로 안 감 (443 기록 쿤스: 계단 머리에 누운 깨몽을 밟고 지나가 14cm 겹침)
+            if !(Dog.perchWayOn && stage != .senior && pos.y - fy <= jumpDownMax() && wayTaken(pos, e, y: pos.y)) {
+                edgeP = e
+                stairPend = skip ? st.lo : st.hi
+            }
         }
     }
     /// 뛰어내려 앉을 때 앞발·뒷발이 닿을 바닥 높이 (from 에서 c 쪽을 보고 내려앉음)
@@ -10829,7 +10892,11 @@ extension Dog {
             let l = simd_distance(c2, q2)
             if l > 1e-3 { let k = min(l, 0.13 * g + 0.06); let n = q2 + (c2 - q2) / l * k; q.x = n.x; q.z = n.y }
             q.y = to.center.y
-            guard let w = landing(to, near: q) else { badPerches.append((to.center, s.now + 120)); return false }
+            let over = Dog.perchWayOn && (onPerch?.stair ?? 0) > 0
+            guard let w = landing(to, near: q, over: over) else {
+                if over, landing(to, near: q) != nil { return false }        // 자리는 있는데 누운 팸을 넘어야 함 — 되돌아 내려감
+                badPerches.append((to.center, s.now + 120)); return false
+            }
             q = w
         }
         // 0.13.90: 물건 면 → 같은 물건의 다른 면(캣타워 발판끼리): 정의서 공통 단계 '이어 뛰기'(Fit.planHop) — 지금 발판 위 뛸 자리와 더 띄울 높이를

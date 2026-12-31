@@ -39,4 +39,16 @@ final class PerchTurnTests: XCTestCase {
         XCTAssertNil(Fit.turnNudge(at: .zero, yaw: 0, g: 1, dt: 1 / 60, free: { _ in true }, inside: { _ in true }))
         XCTAssertNil(Fit.turnNudge(at: .zero, yaw: 0, g: 1, dt: 1 / 60, free: { _ in false }, inside: { _ in true }))
     }
+
+    /// 0.14.86 소파 면이 계단 윗칸을 덮으면 설 자리 없음 (443 기록: 윗칸 28cm · 소파 43cm, 면이 윗칸 가운데 4cm 앞부터). 꼭 붙인 계단은 전과 같음
+    func testTreadUnderSofa() {
+        func hit(_ cover: Float, g: Float = 0.87, y: Float = 0.43) -> Bool {
+            let plate = Fit.Rect(c: SIMD2<Float>(0, cover - 0.685), ax: SIMD2<Float>(1, 0), az: SIMD2<Float>(0, 1), half: SIMD2<Float>(1.15, 0.685), y: y)
+            return Fit.underPlate(PetBody(cat: false, g: g), at: .zero, y: 0.28, along: SIMD2<Float>(0, 1), plate: plate)
+        }
+        XCTAssertTrue(hit(0.04))
+        for g: Float in [0.5, 0.7, 0.87, 1.0] { XCTAssertFalse(hit(-0.125, g: g), "꼭 붙인 계단 (g \(g))") }
+        XCTAssertFalse(hit(0.04, y: 0.31), "배보다 낮은 면")
+        XCTAssertFalse(hit(0.04, y: 0.75), "머리 위 면")
+    }
 }

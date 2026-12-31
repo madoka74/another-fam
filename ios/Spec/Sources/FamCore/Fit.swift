@@ -266,6 +266,18 @@ enum Fit {
         return true
     }
 
+    /// 0.14.86 디딤 칸(높이 y) 한가운데 선 몸(앞뒤 어느 쪽을 보든)의 몸통이 더 높은 면(plate) 밑·속으로 드는지 — 그 칸엔 설 자리가 없음.
+    /// 몸통 끝은 가슴 ~11cm · 엉덩이 뼈(긴 몸은 더 뒤) × 크기. 면이 배보다 낮거나 키보다 높으면 걸리지 않음
+    static func underPlate(_ b: PetBody, at c: SIMD2<Float>, y: Float, along: SIMD2<Float>, plate: Rect) -> Bool {
+        guard plate.y > y + 0.05, plate.y < y + b.height, simd_length(along) > 1e-3 else { return false }
+        let d = simd_normalize(along), reach = max(0.11 * b.g, 0.7 * b.rear)
+        for k in stride(from: Float(-1), through: 1, by: 0.25) {
+            let w = c + d * (reach * k) - plate.c
+            if abs(simd_dot(w, plate.ax)) < plate.half.x && abs(simd_dot(w, plate.az)) < plate.half.y { return true }
+        }
+        return false
+    }
+
     /// 뛰는 길 (Dog 의 뛰기 phase 3 과 같은 식): u 0→1, 오를 땐 먼저 높이 오르고 면 높이보다 조금(높이 12% + 5cm + rim) 더 떴다 내려앉음,
     /// 내릴 땐 앞으로 먼저 나가 위에서 머물다 나중에 떨어짐
     static func hopUp(_ from: SIMD3<Float>, _ to: SIMD3<Float>, _ u: Float, rim: Float) -> SIMD3<Float> {
