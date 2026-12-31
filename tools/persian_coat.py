@@ -155,6 +155,9 @@ def main(src=None):
     if (ear == 0).sum() < nv * .5: raise SystemExit('귀가 몸과 이어져 있음')
     bi, bw = np.rint(rec[:, 13:17]).astype(int), rec[:, 17:21]; jaw = (bw * (bi == nm.index('jaw'))).sum(1) > .5
     V0 = V.copy(); V = head_wide(V, N, ear); n0, n1 = EL._vnormals(V0, T), EL._vnormals(V, T); mv = np.linalg.norm(V - V0, axis=1) > 1e-7; N = N.copy(); N[mv] += n1[mv] - n0[mv]; N /= np.linalg.norm(N, axis=1, keepdims=True)
+    # 이마·눈썹 자리의 빛 굴곡을 둥글게: 눈두덩 그늘이 여덟 팔 자 눈썹처럼 져 찡그려 보이던 것
+    x, y, z = V.T; k = .75 * ss(z, .105, .135) * ss(y, .218, .232) * (1 - ss(np.abs(x), .040, .055)) * (ear == 0); o = V - [0, .196, .100]; o /= np.linalg.norm(o, axis=1, keepdims=True)
+    N = N * (1 - k[:, None]) + o * k[:, None]; N /= np.linalg.norm(N, axis=1, keepdims=True)
     V, N = round_eyes(m, V, N, T, ear, ALM); rec[:, :3], rec[:, 3:6] = V, N
     L, lg, cb = fields(V, N, rec[:, 11], rec[:, 12], rec[:, 8:11], ear, jaw, m)
     z = np.repeat(np.arange(len(m['zones'])), m['zones']); lip = np.isin(z, [e[0] for e in m['zoneShade'] if len(e) < 4]); k = np.zeros(nv, bool); k[T[lip]] = True      # 입술 빛 구역 털은 짧게 (긴 털로 빛이 번지면 턱 밑에 회색 조각)
