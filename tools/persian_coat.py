@@ -112,7 +112,7 @@ def fields(V, N, FL, LG, CB, ear, jaw, m):
 
 def head_wide(V, N, ear, amt=.10):
     """볼을 옆으로 넓혀 가로가 넓은 둥근 얼굴로 (눈·코·입 둘레는 그대로)"""
-    x, y, z = V.T; k = ss(np.abs(x), .026, .046) * ss(z, .096, .118) * ss(y, .170, .186) * (1 - ss(y, .214, .238)) * (ear == 0); V = V.copy(); V[:, 0] *= 1 + amt * k; V[:, 1] -= .0015 * k
+    x, y, z = V.T; k = ss(np.abs(x), .026, .046) * ss(z, .096, .118) * ss(y, .170, .186) * (1 - ss(y, .214, .238)) * (ear == 0); V = V.copy(); V[:, 0] *= 1 + amt * k
     return V
 
 
@@ -132,7 +132,7 @@ def round_eyes(m, V, N, T, ear, alm):
 
 def lid_band(m, V, T):
     """눈꺼풀 가장자리 흐린 띠를 새 눈 구멍에 맞춰 다시 정함 (폭은 조금 좁게, 사진처럼 가늘고 짙게)"""
-    z = np.repeat(np.arange(len(m['zones'])), m['zones']); sh = [[e[0], 0 if e[1] == 4 else e[1]] + e[2:] for e in m['zoneShade']]; z = np.where(z == 4, 0, z)      # 크림 구역(4)은 흰 털과 한 구역으로 (그리는 묶음 줄이기)
+    z = np.repeat(np.arange(len(m['zones'])), m['zones']); sh = [[e[0], 0 if e[1] == 4 else e[1]] + e[2:] for e in m['zoneShade']]; z = np.where(z == 4, 0, z); c = V[T].mean(1); z = np.where((z > 0) & (z < 4) & (c[:, 2] > .03) & (c[:, 1] < .212), 0, z)      # 가슴·볼은 모두 흰 털 (긴 털에 은빛 삼각형 하나가 섞이면 회색 조각으로 보임) · 크림 구역(4)은 흰 털과 한 구역으로 (그리는 묶음 줄이기)
     old = [e for e in sh if len(e) > 3 and e[3] == 1]; keep = [e for e in sh if e not in old]
     for e in old: z = np.where(z == e[0], e[1], z)
     n = max([e[0] for e in keep] + [m['mouthZone']]) + 1; b = EL.LID_BANDS, EL.LID_AMT; EL.LID_BANDS, EL.LID_AMT = (.085, .14, .20), (.62, .30, .10); sp = m['lids']['spec']
