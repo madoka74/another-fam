@@ -1681,6 +1681,7 @@ final class FamSimTests: XCTestCase {
                     s.simThrow(b, vel: SIMD3<Float>(0.3, 0.8, 1.6)); let b0 = b.pos
                     try await run(10)
                     print(String(format: "SIMTOY 던짐: %.0fcm 굴러감 · 잠 %@", simd_distance(b0, b.pos) * 100, b.resting ? "예" : "아니오"))
+                    if b.pos.y >= 0.1 { print("SIMTOY   던진 공이 높이 있음 \(b.pos) 받침 \(b.restOn.on.count) 틈 \(String(describing: b.restOn.gap)) 둘레 \(s.props.filter { $0 !== b && simd_distance($0.pos, b.pos) < 0.6 }.map(\.item))") }
                     XCTAssertGreaterThan(simd_distance(b0, b.pos), 0.6); XCTAssertTrue(b.resting)
                     XCTAssertLessThan(b.pos.y, 0.1)
                 }

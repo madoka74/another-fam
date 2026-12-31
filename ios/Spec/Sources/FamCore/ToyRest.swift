@@ -30,6 +30,8 @@ struct ToyRest: Sendable {
     /// 방 면이 없어졌다고 깨웠는데 떨어지지 않은 수 (가구 가장자리에 걸친 것은 가운데 밑이 비어 보임) — 두 번이면 건드릴 때까지 다시 안 깨움
     private(set) var falseLost = 0
     private var lostY: Float?
+    private var last: SIMD3<Float>?            // 바로 앞 화면 자리
+    private var lastT = 0.0
     private(set) var peak: Float = 0           // 이번에 가장 빨랐던 수평 빠르기
     /// 이번에 한 번이라도 느려졌는지 (던진 공이 8초 넘게 튀고 구르는 것을 '저절로'로 세지 않게)
     private(set) var calm = false
@@ -65,6 +67,9 @@ struct ToyRest: Sendable {
         let sp = simd_length(SIMD2<Float>(v.x, v.z))
         peak = max(peak, sp)
         if sp < 0.15 && abs(v.y) < 0.15 { if slowT < 0 { slowT = t }; if t - slowT > 0.3 { calm = true } } else { slowT = -1 }
+        // 물리가 멈춰 있는 동안(빠르기는 그대로인데 자리가 한 치도 안 바뀜)은 가만히 있은 시간으로 세지 않음 — 튀어 오른 공이 공중에서 굳던 까닭
+        if let l = last, l == pos, simd_length(v) >= 0.3, fromT >= 0 { fromT += max(0, t - lastT) }
+        last = pos; lastT = t
         if fromT < 0 || simd_distance(pos, from) > ToyRest.stillMove { from = pos; fromT = t }
         // 물리가 잠깐 밀리면(화면이 버벅임) 던진 공·막 받침을 잃은 것도 자리가 그대로임 — 빠르기가 남아 있으면 멈춘 것이 아님 (4초가 지나면 떨림으로 봄)
         if t - fromT >= ToyRest.stillFor && (simd_length(v) < 0.3 || t - fromT > 4) { return .sleep }

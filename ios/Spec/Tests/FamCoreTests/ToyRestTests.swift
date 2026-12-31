@@ -42,12 +42,20 @@ final class ToyRestTests: XCTestCase {
     /// 물리가 밀려 자리가 그대로여도, 빠르기가 남았거나 공중이면 재우지 않음 (공중에 떠서 잠들던 것)
     func testStalledPhysicsDoesNotFreezeInAir() {
         var r = ToyRest(), t = 0.0; r.wake(.hand, t: 0)
-        for _ in 0..<120 { t += dt; XCTAssertNotEqual(r.step(pos: SIMD3<Float>(0, 1, 0), v: SIMD3<Float>(0.3, 0.8, 1.6), t: t), .sleep) }
+        for _ in 0..<600 { t += dt; XCTAssertNotEqual(r.step(pos: SIMD3<Float>(0, 1, 0), v: SIMD3<Float>(0.3, 0.8, 1.6), t: t), .sleep) }
         r.wake(.support, t: t); let t0 = t
         var slept = false
         for _ in 0..<150 { t += dt; if r.step(pos: SIMD3<Float>(0, 0.43, 0), v: SIMD3<Float>(0, -0.05, 0), t: t) == .sleep, r.maySleep(inAir: true, t: t) { slept = true } }
         XCTAssertLessThan(t - t0, 3); XCTAssertFalse(slept)
         XCTAssertTrue(r.maySleep(inAir: false, t: t))
+    }
+
+    /// 떨림(자리는 조금씩 바뀌는데 3cm 안)은 4초면 재움 — 물리가 도는 중이므로
+    func testJitterStillSleeps() {
+        var r = ToyRest(), t = 0.0, n = 0
+        r.wake(.hand, t: 0)
+        for k in 0..<600 { t += dt; n += 1; if r.step(pos: SIMD3<Float>(k % 2 == 0 ? 0 : 0.004, 0.03, 0), v: SIMD3<Float>(0.35, 0, 0), t: t) == .sleep { break } }
+        XCTAssertLessThan(n, 300)
     }
 
     func testTipTwiceThenLeave() {
