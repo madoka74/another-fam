@@ -39,6 +39,17 @@ final class ToyRestTests: XCTestCase {
         XCTAssertGreaterThan(run(slope: 0, shake: 0, v0: 2.5, friction: 0.8).went, 2)
     }
 
+    /// 물리가 밀려 자리가 그대로여도, 빠르기가 남았거나 공중이면 재우지 않음 (공중에 떠서 잠들던 것)
+    func testStalledPhysicsDoesNotFreezeInAir() {
+        var r = ToyRest(), t = 0.0; r.wake(.hand, t: 0)
+        for _ in 0..<120 { t += dt; XCTAssertNotEqual(r.step(pos: SIMD3<Float>(0, 1, 0), v: SIMD3<Float>(0.3, 0.8, 1.6), t: t), .sleep) }
+        r.wake(.support, t: t); let t0 = t
+        var slept = false
+        for _ in 0..<150 { t += dt; if r.step(pos: SIMD3<Float>(0, 0.43, 0), v: SIMD3<Float>(0, -0.05, 0), t: t) == .sleep, r.maySleep(inAir: true, t: t) { slept = true } }
+        XCTAssertLessThan(t - t0, 3); XCTAssertFalse(slept)
+        XCTAssertTrue(r.maySleep(inAir: false, t: t))
+    }
+
     func testTipTwiceThenLeave() {
         var r = ToyRest(), t = 10.0, n = 0
         r.wake(.hand, t: t)

@@ -3445,10 +3445,13 @@ final class PlaySession {
             case .none: break
             case .drag(let a): p.rollDrag(dt, decel: a)
             case .sleep:
+                let under = supporters(p), gap = under.isEmpty ? roomGap(p) : nil
+                let hh = p.restHalf
+                guard p.rest.maySleep(inAir: under.isEmpty && (gap ?? 9) > max(hh.x, max(hh.y, hh.z)) + 0.04, t: now) else { break }
                 p.setVelocity(.zero); p.setMode(.kinematic); p.resting = true
                 var b = ToyBase()
-                b.on = supporters(p).map { (id: $0.uid, at: $0.pos) }
-                if b.on.isEmpty { b.gap = roomGap(p) }
+                b.on = under.map { (id: $0.uid, at: $0.pos) }
+                b.gap = gap
                 p.restOn = b
                 p.rest.slept(y: p.pos.y)
             }

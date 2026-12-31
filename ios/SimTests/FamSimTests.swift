@@ -1561,9 +1561,11 @@ final class FamSimTests: XCTestCase {
             } }
             return try? await ShapeResource.generateStaticMesh(positions: v, faceIndices: f)
         }
-        for on in [false, true] {
+        // SIM_REPLAY=after 면 고친 뒤의 '면' 장면만 네 번 (받침 치우기·던지기만 빨리 볼 때)
+        let quick = ProcessInfo.processInfo.environment["SIM_REPLAY"] == "after"
+        for on in quick ? [true] : [false, true] {
             Prop.stillOn = on
-            for sc in 0..<4 {
+            for sc in quick ? [3, 3, 3, 3] : [0, 1, 2, 3] {
                 Rng.seed(UInt64(sc + 1) &* 7919)
                 let s = PlaySession()
                 let label = (on ? "뒤" : "전") + (sc < 3 ? " 기록\(sc + 1)" : " 면")
@@ -1687,6 +1689,7 @@ final class FamSimTests: XCTestCase {
             }
         }
         print("SIMTOY 견줌: 저절로 움직인 장난감 \(moved[false] ?? 0) → \(moved[true] ?? 0) · 감시가 센 것 \(seen[false] ?? 0) → \(seen[true] ?? 0)")
+        if quick { return }
         XCTAssertGreaterThan(moved[false] ?? 0, 0, "고치기 전 증상이 재현되지 않음")
         XCTAssertGreaterThan(seen[false] ?? 0, 0, "감시가 고치기 전 움직임을 못 봄")
     }

@@ -66,12 +66,16 @@ struct ToyRest: Sendable {
         peak = max(peak, sp)
         if sp < 0.15 && abs(v.y) < 0.15 { if slowT < 0 { slowT = t }; if t - slowT > 0.3 { calm = true } } else { slowT = -1 }
         if fromT < 0 || simd_distance(pos, from) > ToyRest.stillMove { from = pos; fromT = t }
-        if t - fromT >= ToyRest.stillFor { return .sleep }
+        // 물리가 잠깐 밀리면(화면이 버벅임) 던진 공·막 받침을 잃은 것도 자리가 그대로임 — 빠르기가 남아 있으면 멈춘 것이 아님 (4초가 지나면 떨림으로 봄)
+        if t - fromT >= ToyRest.stillFor && (simd_length(v) < 0.3 || t - fromT > 4) { return .sleep }
         // 힘이 다했는데 아직 기어감 (기운 그물 위에서 밀림): 점점 세게 붙잡음 — 떨어지는 중은 그대로
         let over = t - causeAt - ToyRest.coast
         if over > 0 && abs(v.y) < 0.3 { return .drag(0.8 + Float(min(over, 10)) * 0.8) }
         return .none
     }
+
+    /// 밑에 받치는 것이 안 보이면(공중) 3초까지는 재우지 않고 떨어지기를 기다림
+    func maySleep(inAir: Bool, t: Double) -> Bool { !inAir || t - fromT >= 3 }
 
     /// 선 채 멈췄을 때 넘어뜨려도 되는지 (기대어 선 것은 두 번 해 보고 그대로 둠)
     func mayTip(_ t: Double) -> Bool { tips < ToyRest.maxTips && fromT >= 0 && t - fromT > 0.3 }
