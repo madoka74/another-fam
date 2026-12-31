@@ -1202,7 +1202,12 @@ final class FamSimTests: XCTestCase {
         let seeds = Int(ProcessInfo.processInfo.environment["SIM_SEEDS"] ?? "") ?? 4
         Dog.simWhy = true
         defer { Dog.simWhy = false; Rng.unseed() }
-        for name in ["01-loop", "02-overlap", "03-loop", "04-loop"] {
+        let y0 = Dog.yieldFarOn
+        defer { Dog.yieldFarOn = y0 }
+        var loops: [Bool: Int] = [:]
+        let pick = ProcessInfo.processInfo.environment["SIM_REPLAY"] ?? ""
+        for (name, on) in [("01-loop", false), ("01-loop", true), ("02-overlap", true), ("03-loop", true), ("04-loop", true)] where pick.isEmpty || name.hasPrefix(pick) {
+            Dog.yieldFarOn = on
             guard let rc = ReplayCase.parse(try String(contentsOf: dir.appendingPathComponent("device-20261231-\(name).txt"), encoding: .utf8)).first else { XCTFail("장면 없음 \(name)"); continue }
             for k in 1...seeds {
                 Rng.seed(UInt64(k) &* 7919)
@@ -1222,7 +1227,8 @@ final class FamSimTests: XCTestCase {
                     }
                 }
                 let c = AnomalyWatch.Kind.allCases.compactMap { (k: AnomalyWatch.Kind) -> String? in (s.watch.counts[k] ?? 0) > 0 ? "\(k.key)=\(s.watch.counts[k] ?? 0)" : nil }.joined(separator: " ")
-                print("SIMSPOT 443 \(name) 씨앗 \(k): \(c)")
+                if name == "01-loop" { loops[on, default: 0] += s.watch.counts[.loop] ?? 0 }
+                print("SIMSPOT 443 \(name) \(on ? "뒤" : "전") 씨앗 \(k): \(c)")
                 if (s.watch.counts[name.hasSuffix("loop") ? .loop : .overlap] ?? 0) > 0 {
                     for l in trail.prefix(70) { print("SIMSPOT   " + l) }
                     for l in (s.simLog ?? []).prefix(60) { print("SIMSPOT   기록 " + l.prefix(220)) }
@@ -1230,6 +1236,9 @@ final class FamSimTests: XCTestCase {
                 s.simEnd()
             }
         }
+        print("SIMSPOT 443 발치 되풀이: \(loops[false] ?? 0) → \(loops[true] ?? 0)번")
+        XCTAssertGreaterThan(loops[false] ?? 0, 0, "고치기 전 되풀이가 재현되지 않음")
+        XCTAssertEqual(loops[true] ?? 9, 0, "아직 되풀이")
     }
 
     /// 0.14.87 아무도 안 건드린 장난감은 그대로 있는지 (형선님 12/31 4번). 팸은 멀리 치워 멈춰 두고, 장난감만 물리에 맡겨 본 뒤 고치기 전·뒤를 견줌.

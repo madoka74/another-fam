@@ -1936,6 +1936,8 @@ final class Dog {
     /// 내가 선 채로 팸이 있는 자리에 1초 넘게 머물면 팸이 '걸어서' 비켜남 (0.10.8).
     /// 0.10.7 은 내 몸 둘레에 들어온 팸을 걸음 없이 밀어내서, 다가가거나 손을 뻗기만 해도(머리가 앞으로 나가면)
     /// 발도 안 움직이고 스케이트 타듯 미끄러져 멀어졌음 → 밀어내기를 없애고, 손을 뻗는 중·앉아 있을 때·만지는 중엔 그대로 둠
+    static var yieldFarOn = false          // 견줌 시험(testLog1231) 통과 전까지 끔
+    private var yieldFrom = SIMD2<Float>(9e9, 9e9), yieldNext: Double = 0
     private func yieldToUser() {
         guard act == .idle || act == .watch || act == .wander, !touching, !baby, onPerch == nil, s.room.floorY != nil else { overT = 0; return }
         if s.userMode == 0 {
@@ -1952,7 +1954,18 @@ final class Dog {
         if trunkDepth(xz) > 0.03 { overT += lastDt } else { overT = 0; return }
         guard overT > (s.userMode == 0 ? 0.01 : 1.5) else { return }
         overT = 0
-        spot = s.outsideUser(xz, 0.16 * g + 0.08, side: xz)
+        var out = s.outsideUser(xz, 0.16 * g + 0.08, side: xz)
+        if Dog.yieldFarOn {
+            // 0.14.86 (443 기록 깨몽: 선 내 발치에서 1.07초마다 일어섰다 엎드리기를 56초): 비킬 자리가 11cm 앞인데 걸음은 10cm 앞이면 '닿음'으로 끝나
+            // 한 발도 안 비켰고, 1초 뒤 또 비키라 했음 → 닿음 거리만큼 더 간 자리로 (거기도 내 몸이면 전처럼). 그래도 못 비켰으면 6초 뒤에 다시
+            if s.now < yieldNext { return }
+            if simd_distance(xz, yieldFrom) < 0.03 { yieldNext = s.now + 6 }
+            yieldFrom = xz
+            let v = out - xz, l = simd_length(v), far = l > 1e-3 ? xz + v / l * (l + 0.1) : out
+            let nav = s.room.nav
+            if s.userDepth(far, 0.12 * g) <= 0, nav.open || !nav.ready || nav.walkable(far.x, far.y) { out = far }
+        }
+        spot = out
         userStillAt = s.now
         begin(.wander)
     }
