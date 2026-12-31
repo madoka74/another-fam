@@ -74,4 +74,14 @@ final class WalkAheadTests: XCTestCase {
         XCTAssertTrue(WalkAhead.arcHits(me, to: V(-0.8, -0.1), look: 0.45, movers: [near], ok: { _ in true }, person: { _, _, _ in false }))
         XCTAssertFalse(WalkAhead.arcHits(me, to: V(0, -1), look: 0.45, movers: [], ok: { _ in true }, person: { _, _, _ in false }))
     }
+
+    /// 코앞이 막히면 트인 쪽을 고르고, 사방이 막히면 nil, 도는 길목의 물건은 반대로 돌아 피함
+    func testOpenHeading() {
+        let me = WalkAhead.Me(at: .zero, yaw: 0, size: 1, v: 0.36, om: 1.8)
+        let r = WalkAhead.openHeading(me, want: 0, movers: [body(V(0, 0.36), V(1, 0))], ok: { _ in true }, person: { _, _, _ in false }, solid: { _ in false })
+        XCTAssertNotNil(r); XCTAssertGreaterThan(cos(r?.yaw ?? 9), -0.6); XCTAssertGreaterThan(abs(r?.yaw ?? 0), 0.3)
+        XCTAssertNil(WalkAhead.openHeading(me, want: 0, movers: [], ok: { simd_length($0) < 0.2 }, person: { _, _, _ in false }, solid: { _ in false }))
+        let s = WalkAhead.openHeading(me, want: 1.6, movers: [], ok: { simd_length($0) < 0.16 || $0.x > 0.1 }, person: { _, _, _ in false }, solid: { $0 > 0.4 && $0 < 0.9 })
+        XCTAssertEqual(s?.left, false)
+    }
 }

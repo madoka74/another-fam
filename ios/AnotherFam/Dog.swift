@@ -35,10 +35,13 @@ final class Dog {
     static var aheadOn = false        // 견줌 시험(testWalkAhead) 통과 전까지 끔
     private var aheadAt: Double = 0, aheadTryAt: Double = 0, aheadFail = 0, aheadSlow: Double = 0, reGoalN = 0
     private var steerAt: Double = 0, steerK: Float = 0, steerClear: Float?
+    private var outYaw: Float?, outLeft = true, outAt: Double = 0, outN = 0, outTryAt: Double = 0          // 막혀서 걸음을 이어 돌아 나서는 쪽
     /// 시험용(simWhy): 걷다 선 것 셈 — 걸은 거리, 선 까닭마다 번 수, 2초 안에 다시 걸은 것(움찔), 물건·벽을 스치며 걸은 시간, 길 찾은 번 수
-    struct WalkStat { var m: Float = 0, stop: [String: Int] = [:], twitch: [String: Int] = [:], rub: Float = 0, plans = 0, early = 0, regoal = 0, arrive = 0, turn: Float = 0, walkT: Float = 0 }
+    struct WalkStat { var m: Float = 0, stop: [String: Int] = [:], twitch: [String: Int] = [:], rub: Float = 0, plans = 0, early = 0, regoal = 0, arrive = 0, turn: Float = 0, walkT: Float = 0
+        var froze: [String: Int] = [:], frozeT: Float = 0, turnOut = 0 }        // 같은 일로 걷다 발까지 멈춰 섰다가 2초 안에 다시 걸은 것 · 그 시간 · 걸음을 이어 돌아 나선 번 수
     var walkStat = WalkStat()
     private var wsRun: Float = 0, wsStop: (at: Double, why: String)?, wsRub = false
+    private var fzRun: Float = 0, fz: (at: Double, why: String)?
     /// 시험용: '길없음'이 나온 번 수
     private(set) var noWayN = 0
     private(set) var tightN = 0, tightPen: Float = 0
@@ -779,10 +782,10 @@ final class Dog {
         let tz = xz
         defer { travMoved += simd_distance(xz, tz) }
         travWhy = "걷는중"
-        let walking0 = walkingBy, yaw00 = yaw
+        let walking0 = walkingBy, yaw00 = yaw, step0 = anim.moving
         wsRub = false
         var r = travelCore(dt, to: t0, reach: reach, fast: fast)
-        defer { if Dog.simWhy { countWalk(r, walking0, simd_distance(xz, tz), abs(Q.adiff(yaw, yaw00)), dt) } }
+        defer { if Dog.simWhy { countWalk(r, walking0, step0, simd_distance(xz, tz), abs(Q.adiff(yaw, yaw00)), dt) } }
         lastTravR = r
         if r == 0 && jammed {
             dbg("길: 몸이 끼어 못 감")
@@ -816,12 +819,17 @@ final class Dog {
         return r
     }
 
-    private func countWalk(_ r: Int, _ was: Bool, _ moved: Float, _ turned: Float, _ dt: Float) {
+    private func countWalk(_ r: Int, _ was: Bool, _ step0: Bool, _ moved: Float, _ turned: Float, _ dt: Float) {
         let now = walkingBy
         walkStat.m += moved
         if now { walkStat.walkT += dt; walkStat.turn += turned }
         if wsRub { walkStat.rub += dt }
         if was || now { wsRun += moved }
+        if r != 0 { fz = nil; fzRun = 0 }
+        else if anim.moving {
+            if !step0, let z = fz { if s.now - z.at < 2 && s.now > z.at { walkStat.froze[z.why, default: 0] += 1; walkStat.frozeT += Float(s.now - z.at) }; fz = nil }
+            fzRun += moved
+        } else if step0 { if fzRun > 0.08 { fz = (s.now, travWhy) }; fzRun = 0 }
         if r == 1 { walkStat.arrive += 1; wsRun = 0; wsStop = nil; return }
         if now, let w = wsStop, w.at == s.now { walkStat.stop[w.why, default: 1] -= 1; wsStop = nil }      // 같은 화면에서 다른 자리로 이어 걸음 — 선 것이 아님
         if now, let w = wsStop, wsRun > 0.03 { if s.now - w.at < 2 { walkStat.twitch[w.why, default: 0] += 1 }; wsStop = nil }
@@ -871,7 +879,11 @@ final class Dog {
         let nav = s.room.nav, ex = nav.extra, bd = nav.body
         nav.body = wideBody(bd)
         nav.extra = ex + aheadRings(0.05) + fixedRings(goal: t)
-        let p = nav.path(from: xz, to: t)
+        var p = nav.path(from: xz, to: t)
+        if p == nil {                                       // 넉넉히는 못 지나가면 바짝 (몸에 닿는지는 걸음 고르기가 봄)
+            nav.body = bd; nav.extra = ex + aheadRings(0.02) + fixedRings(goal: t)
+            p = nav.path(from: xz, to: t)
+        }
         nav.extra = ex; nav.body = bd
         walkStat.plans += 1
         if let p {
@@ -912,6 +924,20 @@ final class Dog {
             d = max(d, room.userDepth(c - f * (0.12 * k), r * 0.9))
             return d > 0 && d > now + 0.002
         }
+    }
+    /// 코앞이 막혔을 때: 서서 기다리지 않고 걸음을 이어 트인 쪽으로 돌아 나섬. 트인 쪽이 없거나 한 일에 네 번 넘으면 false (예전처럼 기다림)
+    private func turnOut(_ t: SIMD2<Float>) -> Bool {
+        guard Dog.aheadOn, outN < 4, s.now >= outTryAt, !baby, stage.rawValue >= Stage.social.rawValue, !retracing, onPerch == nil else { return false }
+        let nav = s.room.nav
+        var a = path.first ?? t
+        if path.count > 1 && simd_distance(a, xz) < 0.1 { a = path[1] }
+        let pen0 = solidScan(at: xz, yaw: yaw).pen
+        guard let r = WalkAhead.openHeading(aheadMe(), want: atan2(a.x - xz.x, a.y - xz.y), movers: movers(), ok: { nav.walkable($0.x, $0.y) }, person: personIn(),
+                                            solid: { self.solidScan(at: self.xz, yaw: $0).pen > max(0.002, pen0 + 0.001) }) else { outTryAt = s.now + 0.4; return false }
+        outYaw = r.yaw; outLeft = r.left; outAt = s.now; outN += 1
+        path = []; repathAt = 0
+        if Dog.simWhy { walkStat.turnOut += 1 }
+        return true
     }
     /// 돌아다니다 갈 길이 막혔을 때: 멈춰 서지 않고 가던 쪽 둘레의 다른 자리로 (길이 이어지는 곳만)
     private func otherWander() -> SIMD2<Float>? {
@@ -1006,6 +1032,19 @@ final class Dog {
         if retracing { bestAt = s.now; bestD = d }             // 온 길을 되짚는 동안은 목표와 멀어져도 포기하지 않음
         if s.now - bestAt > 4 { bestAt = s.now; bestD = d; stopMoving(); stuckN = 0; travWhy = "4초 못 다가감"; return -1 }
         let ahead = Dog.aheadOn && !baby && stage.rawValue >= Stage.social.rawValue
+        if let oy = outYaw {
+            let dy = Q.adiff(oy, yaw)
+            if !ahead || abs(dy) < 0.2 || s.now - outAt > 1.6 {
+                outYaw = nil; steerAt = 0; steerK = 0
+                anim.setGait(gaitName(0)); gaitSwitchAt = s.now; travelLevel = 0
+            } else {
+                travWhy = "돌아 나섬"
+                anim.setGait(outLeft ? "pivot_l" : "pivot_r")
+                let r = (anim.pivotRate ?? 0) * dt
+                yaw += outLeft == (dy > 0) ? max(-r, min(r, dy)) : (outLeft ? r : -r)
+                return 0
+            }
+        }
         if ahead, !path.isEmpty, !retracing, pathPad == nil, !pathOut, walkingBy, nav.ready, watchAhead(t) {
             return 0
         }
@@ -1120,6 +1159,7 @@ final class Dog {
             }
             steering = (steerClear ?? 9) > 0.1
             if let c = steerClear, c < 0.35 { aheadSlow = s.now + 0.3 }
+            if !steering && turnOut(t) { travWhy = "돌아 나섬"; return 0 }
         } else { steerK = 0; steerAt = 0 }
         let av = aim - xz
         let want = steering ? yaw + steerK * aheadMe().om * 0.3 : atan2(av.x, av.y)
@@ -1197,6 +1237,7 @@ final class Dog {
             // 조금씩 돌았음(다른 팸 곁에서 시계·반시계로 번갈아 천천히 도는 모습)
             yaw = yaw0
             travWhy = "팸에 막힘"
+            if ahead && simd_distance(xz, t) >= reach + 0.25 && turnOut(t) { return 0 }
             stopMoving(); path.removeAll()
             packWaitUntil = s.now + Double.random(in: 0.3...0.7, using: &Rng.g)
             repathAt = 0
@@ -1209,6 +1250,7 @@ final class Dog {
             // 내 몸 안으로 들어가는 걸음은 하지 않음 (바깥에서 멈춤)
             yaw = yaw0
             travWhy = "사람에 막힘"
+            if ahead && simd_distance(xz, t) >= reach + 0.35 && turnOut(t) { return 0 }
             stopMoving(); path.removeAll()
             if simd_distance(xz, t) < reach + 0.35 { return 1 }
             // 0.13.76: 위와 같음 — 길찾기의 내 몸 원(몸 + 5cm)은 팸 몸통 가운데만 막고, 이 판정은 팸 머리 끝(크기 1.5 코카면 24cm 앞)까지 봐서
@@ -1239,6 +1281,7 @@ final class Dog {
             // 발을 동동 굴렀음 → 0.35초 서서 기다렸다 다시 찾고, 네 번 막히면 그 일을 그만둠
             yaw = yaw0
             travWhy = "막힌 걸음"
+            if ahead && turnOut(t) { return 0 }
             path.removeAll()
             stopMoving()
             stuckN += 1
@@ -2307,7 +2350,7 @@ final class Dog {
         // 0.13.46: 팸마다 제 빠르기(tempo) — 정해진 시간(조르기 6초 등)이 모두 같아 여러 팸이 같은 때 와서 같은 때 툭툭 치고 같은 때 돌아섰음.
         // 종·나이·제 성격(아이디로 정해진 값)마다 머무는 시간이 다르고, 매번도 조금씩 다르게
         until = dur > 0 ? s.now + dur * tempo * Double.random(in: 0.75...1.3, using: &Rng.g) : 0
-        stuckN = 0; reGoalN = 0; aheadFail = 0
+        stuckN = 0; reGoalN = 0; aheadFail = 0; outYaw = nil; outN = 0; fz = nil; fzRun = 0
         turning = false; turnGait = false
         // 0.14.5: 오르는 중이 아닌 일로 바뀌면 남은 이어 오를 면은 버림 (그만둔 오르기의 다음 칸으로 나중에 엉뚱하게 뛰지 않게)
         if a != .perch { stairQ = [] }
