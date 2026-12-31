@@ -1904,6 +1904,7 @@ final class PlaySession {
         p.entity.orientation = Q.ry(yaw)
         root.addChild(p.entity)
         p.rest.wake(.start, t: now)
+        p.droppedAt = now
         props.append(p)
         p.started()
     }
@@ -3067,6 +3068,7 @@ final class PlaySession {
                 let hx = max(0.05, min(0.35, ex.x / 2)), hz = max(0.05, min(0.35, ex.z / 2))
                 let q = lowClear(SIMD2<Float>(p.pos.x, p.pos.z), half: SIMD2<Float>(hx, hz), yaw: atan2(f.x, f.z))
                 p.entity.setPosition(SIMD3<Float>(q.x, fy, q.y), relativeTo: nil)
+                p.droppedAt = now
                 settleFixed()
                 SoundBank.shared.play("thump", on: p.entity, gain: -22)
                 touchPlace(p.id)
@@ -4638,6 +4640,15 @@ extension PlaySession {
         let p = Prop(id)
         add(p, at: at, yaw: yaw)
         return p
+    }
+    /// 바닥 물건을 손에 들고 옮기는 것처럼 (손 추적이 없어 held 칸은 비움) · 바닥에 내려놓음 (release 와 같게)
+    func simPut(_ p: Prop, at w: SIMD3<Float>) { add(p, at: w, yaw: 0); simCarry(p, at: w) }
+    func simCarry(_ p: Prop, at w: SIMD3<Float>) { p.heldBy = 0; p.entity.setPosition(w, relativeTo: nil) }
+    func simSetDown(_ p: Prop, at q: SIMD2<Float>) {
+        p.heldBy = nil
+        p.entity.setPosition(SIMD3<Float>(q.x, room.floorY ?? 0, q.y), relativeTo: nil)
+        p.droppedAt = now
+        settleFixed()
     }
     /// 간식 하나를 매트에 숨김 (매트 위에서 손으로 놓은 것과 같게 — 팸이 곧바로 냄새를 맡음)
     func simHide(_ mat: Prop, item: String, at w: SIMD3<Float>) {

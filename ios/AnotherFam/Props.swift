@@ -51,6 +51,7 @@ final class Prop {
     let entity = Entity()
     private(set) var radius: Float = 0.06           // 잡히는 둘레
     var heldBy: Int?            // 쥔 손 (0 왼, 1 오른)
+    var droppedAt: Double = -99 // 0.14.93 바닥 물건을 바닥에 놓은 때 (그 자리에 있던 팸이 비켜서게)
     var grabRel = Transform()   // 쥔 순간 손목 기준 자리
     var inMouth = false
     var thrownAt: Double = 0

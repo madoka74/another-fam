@@ -1207,6 +1207,60 @@ final class FamSimTests: XCTestCase {
         }
     }
 
+    /// 0.14.93 서 있거나 자는 팸 바로 위에 바닥 물건을 놓기 (천천히 내리기 · 한 번에 놓기) — 놓은 뒤 몸이 물건에 겹친 시간과 발이 묻힌 깊이, 끔/켬 견줌
+    func testDropOnPet() async throws {
+        let was = Dog.stepAsideOn
+        defer { Dog.stepAsideOn = was; Rng.unseed() }
+        let now = Date().timeIntervalSince1970, dt: Float = 1.0 / 60
+        var total: [Bool: Float] = [false: 0, true: 0], stuck: [Bool: Int] = [false: 0, true: 0], n = 0
+        for on in [false, true] {
+            Dog.stepAsideOn = on
+            for item in ["steps", "toybox"] { for pose in ["stand", "sleep"] { for slow in [false, true] {
+                Rng.seed(77)
+                let s = PlaySession()
+                var f = Self.family(now: now, ages: [700])
+                if pose == "sleep" { for i in f.pets.indices { f.pets[i].energy = 0.3 } }
+                guard s.simBegin(f, t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+                try await host(s.root)
+                try await Task.sleep(nanoseconds: 200_000_000)
+                var ps: [Prop] = []
+                for (i, d) in s.dogs.enumerated() {
+                    let at = SIMD3<Float>((Float(i) - 2.5) * 1.4, 0, -2.2)
+                    d.simPlace(at, yaw: Float(i) * 1.1, act: "", goal: nil)
+                    if pose == "sleep" { d.simForce(.sleep, phase: 1); d.simUntil(0) } else { d.simUntil(20) }
+                    let p = Prop(item); s.simPut(p, at: SIMD3<Float>(at.x + 0.06, 1.2, at.z - 0.10)); ps.append(p)
+                }
+                func steps(_ sec: Float, _ each: (Int) -> Void) async throws {
+                    for k in 0..<Int(sec * 60) { s.simStep(dt); each(k); if k % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) } }
+                }
+                try await steps(pose == "sleep" ? 6 : 1) { _ in }
+                // 놓는 자리는 지금 팸이 있는 곳
+                let spots = s.dogs.map { SIMD2<Float>($0.pos.x + 0.06, $0.pos.z - 0.10) }
+                if slow { try await steps(2) { k in for (p, q) in zip(ps, spots) { s.simCarry(p, at: SIMD3<Float>(q.x, 0.8 * (1 - Float(k) / 120), q.y)) } } }
+                for (p, q) in zip(ps, spots) { s.simSetDown(p, at: q) }
+                var sec = [Float](repeating: 0, count: 6), deep = [Float](repeating: 0, count: 6), last = [Float](repeating: 0, count: 6)
+                try await steps(10) { _ in
+                    for (i, d) in s.dogs.enumerated() where i < ps.count {
+                        guard let pl = ps[i].placed else { continue }
+                        let lie = ["side", "belly", "curl", "down", "rest", "sleep"].contains(d.anim.posture)
+                        let pen = Fit.overlap(d.petBody, Fit.Pose(at: SIMD2<Float>(d.pos.x, d.pos.z), yaw: d.yaw, footY: d.pos.y, lying: lie), [pl]).pen
+                        last[i] = pen
+                        if pen > 0.02 { sec[i] += dt }
+                        deep[i] = max(deep[i], d.simPawDeep)
+                    }
+                }
+                let left = last.filter { $0 > 0.02 }.count
+                total[on]! += sec.reduce(0, +); stuck[on]! += left; if on { n += 6 }
+                print("SIMSPOT 팸 위에 놓기 \(on ? "뒤" : "전") \(item) \(pose) \(slow ? "천천히" : "한 번에"): 겹친 초 " + sec.map { String(format: "%.1f", $0) }.joined(separator: " ") + " · 발 묻힘 cm " + deep.map { String(format: "%.0f", $0 * 100) }.joined(separator: " ") + " · 10초 뒤에도 겹침 \(left) · " + AnomalyWatch.Kind.allCases.filter { (s.watch.counts[$0] ?? 0) > 0 }.map { "\($0.key) \(s.watch.counts[$0] ?? 0)" }.joined(separator: " "))
+                for l in (s.simLog ?? []).filter({ $0.contains("비켜") }).prefix(8) { print("SIMSPOT    줄 \(l)") }
+                s.simEnd()
+            } } }
+        }
+        print(String(format: "SIMSPOT == 팸 위에 놓기 (%ld번): 겹친 시간 %.1f → %.1f초 · 10초 뒤에도 겹침 %ld → %ld", n, total[false]!, total[true]!, stuck[false]!, stuck[true]!))
+        XCTAssertEqual(stuck[true]!, 0, "물건 속에 그대로 남은 팸이 있음")
+        XCTAssertLessThan(total[true]!, 0.5 * total[false]!, "덜 비킴")
+    }
+
     /// 0.14.89 사물을 상황에 맞게 (형선님 12/31): 같은 씨앗으로 끔/켬 — ① 계단이 붙은 소파를 여섯 종 × 나이 다섯 × 다가오는 쪽 셋에서 오르내림:
     /// 방식 비율, 오르내림 성공, 몸이 계단 속에 든 깊이·시간, 이상 동작 ② 살림이 다 있는 방에서 여섯 팸이 저절로 지냄: 쓰는 방식·이상 동작
     func testFreeUse() async throws {

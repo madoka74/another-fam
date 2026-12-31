@@ -771,6 +771,54 @@ final class Dog {
         dbg("물건 속에 서 있음 — 비켜 섬")
         begin(.wander); lieGoal = q
     }
+    /// 0.14.93 팸이 있는 자리에 바닥 물건을 놓거나 낮게 들고 있을 때 걸어서 비켜섬 (시험에서 계단을 팸 뒷발 위에 놓자 묻힘 — 앱도 같은 길).
+    /// 전엔 멍하니 서 있을 때만 1초 안에 비켰고, 자거나 누워 있거나 놀던 팸은 물건 속에 그대로 있었음. 놓은 자리는 바꾸지 않음(놓는 사람 마음).
+    /// 손에 든 것은 그 자리 바닥에 놓인 것처럼 보고 0.4초 넘게 머물 때만 — 팸 위를 지나가기만 하는 것엔 안 비킴
+    static var stepAsideOn = false          // 견줌 시험(testDropOnPet) 통과 전까지 끔
+    private var asideNext: Double = 0, asideN = 0, asideFast = false
+    private func stepAside() {
+        guard Dog.stepAsideOn, s.now > asideNext, mayCheckLie, !touching, lieGoal == nil, let fy = s.room.floorY else { return }
+        asideNext = s.now + 0.2
+        var near: [Placed] = [], held = false
+        for p in s.props where p.kind == .fixed && !solidFree(p) {
+            guard p.heldBy != nil || s.now - p.droppedAt < 4, var pl = p.placed, !pl.spec.blocks.isEmpty, simd_distance(pl.o, xz) < 1.4 else { continue }
+            if p.heldBy != nil {
+                if p.pos.y - fy > 0.45 { continue }
+                pl.y = pos.y
+            }
+            let lying = ["side", "belly", "curl", "down", "rest", "sleep"].contains(anim.posture)
+            guard Fit.overlap(petBody, Fit.Pose(at: xz, yaw: yaw, footY: pos.y, lying: lying), [pl]).pen > 0.01 else { continue }
+            near.append(pl)
+            if p.heldBy != nil { held = true }
+        }
+        guard !near.isEmpty else { asideN = 0; return }
+        asideN += 1
+        if (held || (anim.busy && act != .sleep)) && asideN < 3 { return }
+        guard let q = asideSpot(near) else { return }
+        asideN = 0; asideNext = s.now + 1.5
+        s.simLog?.append("\(pet.name) 물건 자리에서 비켜섬 (\(held ? "든 것" : "놓은 것")) · \(String(describing: act)) \(anim.posture)")
+        dbg("물건 자리에서 비켜섬")
+        if anim.busy { anim.stop() }          // 자는 자세·털 고르기처럼 이어지는 동작을 끝내고 일어남
+        begin(.wander); lieGoal = q; asideFast = !held && stage != .senior && pet.ill.isEmpty
+    }
+    /// 그 물건들과 다른 물건에 몸이 안 닿는 가장 가까운 자리 (걸어간 방향 그대로 섬)
+    private func asideSpot(_ new: [Placed]) -> SIMD2<Float>? {
+        let nav = s.room.nav, b = petBody
+        for d in Swift.stride(from: Float(0.10), through: 1.0, by: 0.08) {
+            for k in 0..<16 {
+                // 앞쪽부터 좌우로 번갈아 (되도록 덜 돌고 나섬)
+                let a = yaw + Float((k + 1) / 2) * (k % 2 == 0 ? 1 : -1) * .pi / 8
+                let u = SIMD2<Float>(sin(a), cos(a)), q = xz + u * d
+                if nav.ready && !nav.open && !nav.walkable(q.x, q.y) { continue }
+                if intoUser(q) || intoPack(q) { continue }
+                let all = new + solidItems(near: q)
+                // 걸음은 4cm 앞에서 '닿음' — 거기 서도 안 닿아야 함
+                if Fit.overlap(b, Fit.Pose(at: q - u * 0.05, yaw: a, footY: pos.y), all).pen > 0.002 { continue }
+                return q
+            }
+        }
+        return nil
+    }
 
     /// 시험용: 네 발바닥 자리(cm)·높이와 그 밑 면 높이
     var simPaws: String { pawNow.map { String(format: "%.0f,%.0f/%.1f-%.1f", $0.x * 100, $0.z * 100, $0.y * 100, supportY($0.x, $0.z) * 100) }.joined(separator: " ") }
@@ -2285,7 +2333,7 @@ final class Dog {
             s.simLog?.append("\(pet.name) 자리 위 perch \(phase) → \(String(describing: a))")
         }
         if act == .nurse, a != .nurse { nurseEnd("끊김 → \(String(describing: a))") }
-        apSpot = nil; bowlPush = nil; escapeGoal = nil; lieGoal = nil
+        apSpot = nil; bowlPush = nil; escapeGoal = nil; lieGoal = nil; asideFast = false
         comeStop = nil; perchCalled = false          // 0.14.7: 부르기로 정한 값은 그 일을 시작한 뒤에 다시 넣음
         hopPlan = nil; hopRetried = false; perchTapY = nil
         stairWay = nil; leapPlan = nil; stairBoard = nil; edgeWalk = 3
@@ -3197,6 +3245,7 @@ final class Dog {
                 return true
             }
         }
+        stepAside()
         standOutOfItems()
         if let q = lieEscape {
             lieEscape = nil
@@ -3934,7 +3983,7 @@ final class Dog {
             if sniffy && routine == nil && s.now > sniffEnd { sniffy = false }      // 냄새 걸음은 잠깐 (0.13.98)
             if let lg = lieGoal {
                 // 0.14.34 누울 자리로 걸어감 — 보통 걸음(동작이 끝난 뒤에야 몸이 움직임). 닿거나 8초가 지나면 그 자리에서 쉼
-                let r = travel(dt, to: lg, reach: 0.04, fast: 0)
+                let r = travel(dt, to: lg, reach: 0.04, fast: asideFast ? 1 : 0)
                 if r != 0 || actT > 8 { lieGoal = nil; stopMoving(); begin(.idle, for: Double.random(in: 2...4, using: &Rng.g)) }
                 return
             }
