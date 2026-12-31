@@ -8,7 +8,8 @@ on:
   push:
     branches: [main]
     paths: ['ios/AnotherFam/SettingsViews.swift', 'ios/AnotherFam/SpaceEditView.swift', 'ios/AnotherFam/ScreenDemo.swift']
-concurrency: { group: 'screens-${{ github.ref }}', cancel-in-progress: true }
+# 0.14.91: 새로 걸어도 돌고 있는 찍기는 끝까지 돎 (다른 작업이 걸면 찍던 그림이 사라졌음)
+concurrency: { group: 'screens-${{ github.ref }}', cancel-in-progress: false }
 jobs:
   screens:
     runs-on: macos-26
