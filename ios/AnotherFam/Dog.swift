@@ -1991,7 +1991,7 @@ final class Dog {
     /// 내가 선 채로 팸이 있는 자리에 1초 넘게 머물면 팸이 '걸어서' 비켜남 (0.10.8).
     /// 0.10.7 은 내 몸 둘레에 들어온 팸을 걸음 없이 밀어내서, 다가가거나 손을 뻗기만 해도(머리가 앞으로 나가면)
     /// 발도 안 움직이고 스케이트 타듯 미끄러져 멀어졌음 → 밀어내기를 없애고, 손을 뻗는 중·앉아 있을 때·만지는 중엔 그대로 둠
-    static var yieldFarOn = false          // 견줌 시험(testLog1231) 통과 전까지 끔
+    static var yieldFarOn = false          // 견줌 시험(testYieldUser) 통과 전까지 끔
     private var yieldFrom = SIMD2<Float>(9e9, 9e9), yieldNext: Double = 0
     private func yieldToUser() {
         guard act == .idle || act == .watch || act == .wander, !touching, !baby, onPerch == nil, s.room.floorY != nil else { overT = 0; return }
@@ -9901,7 +9901,7 @@ extension Dog {
     }
 
     /// 장난감 바구니: 바구니 곁으로 가서 머리를 넣고 킁킁 고른 뒤 하나를 물고 나와(바구니에서 50cm) 내려놓고 갖고 놂
-    static var boxShiftOn = false          // 견줌 시험(testLog1231 02) 통과 전까지 끔
+    static var boxShiftOn = false          // 443 겹침이 다시 돌리기에서 안 나와 확인 못 함 — 꺼 둠
     private func toyboxStep(_ dt: Float, _ bx: Prop) {
         // 0.13.96 다시 씀 — 실제로 되는 만큼만: 가슴을 바구니 벽에 대고 목을 넘겨(box_reach) 입이 실제로 장난감에 닿아야 묾(Fit.boxReach 자리 +
         // 실제 입 자리로 닫힌 고리). 몸은 바구니를 뚫지 않음. 머리가 벽을 못 넘는 몸(어린 팸)이거나 장난감이 벽에서 멀어 닿지 않으면, 바구니를
