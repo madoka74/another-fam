@@ -1277,10 +1277,12 @@ final class FamSimTests: XCTestCase {
             guard s.simBegin(f, t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
             try await host(s.root)
             try await Task.sleep(nanoseconds: 200_000_000)
-            var ps: [Prop] = [], at: [SIMD3<Float>] = []
+            var ps: [Prop] = [], at: [SIMD3<Float>] = [], shelves: [Perch] = []
             for (i, d) in s.dogs.enumerated() {
                 let a = SIMD3<Float>((Float(i) - 2.5) * 1.4, 0, -2.2)
                 if pose == "perch" {
+                    shelves.append(Perch(center: SIMD3<Float>(a.x, 0.43, a.z), ax: SIMD3<Float>(1, 0, 0), az: SIMD3<Float>(0, 0, 1), half: SIMD2<Float>(0.4, 0.4)))
+                    s.room.setShelves(shelves)          // 방에 있는 면이어야 그 위에 머묾 (없으면 6초 안에 모두 내려와 볼 팸이 없었음)
                     d.simOn(Perch(center: SIMD3<Float>(a.x, 0.43, a.z), ax: SIMD3<Float>(1, 0, 0), az: SIMD3<Float>(0, 0, 1), half: SIMD2<Float>(0.4, 0.4)), posture: "down", for: 60)
                 } else {
                     d.simPlace(a, yaw: 0, act: "", goal: nil)
@@ -1304,6 +1306,7 @@ final class FamSimTests: XCTestCase {
             let awake = pose == "sleep" ? s.dogs.filter { !$0.asleepNow }.count : 0
             print("SIMSPOT 안 비켜야 함 \(kind) \(item) \(pose): 비킴 \(l.count) · 깬 팸 \(awake) · 본 팸 \(stay.count)" + l.prefix(3).map { " | " + $0 }.joined())
             XCTAssertEqual(l.count, 0, "\(kind) \(item): 비키면 안 되는데 비킴")
+            XCTAssertGreaterThan(stay.count, 0, "\(kind) \(item): 볼 팸이 없어 시험이 아님")
             s.simEnd()
         }
     }
