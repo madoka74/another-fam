@@ -4,7 +4,7 @@ name: Screens
 on:
   workflow_dispatch:
     inputs:
-      shots: { description: '찍을 화면 (빈칸이면 전부): settings pet spaces space edit floor faces lid-<감은 정도>_<돌림>_<숙임>_<나이>_<늙음> coat-<자세>_<돌림>_<나이>_<감음>_<턱> cats-<돌림>_<숙임>_<나이>_<감음>_<턱>', default: '' }
+      shots: { description: '찍을 화면 (빈칸이면 전부): settings pet spaces space edit floor faces lid-<감은 정도>_<돌림>_<숙임>_<나이>_<늙음> coat-<자세>_<돌림>_<나이>_<감음>_<턱>[_1 어두운 방] cats-<돌림>_<숙임>_<나이>_<감음>_<턱>', default: '' }
   push:
     branches: [main]
     paths: ['ios/AnotherFam/SettingsViews.swift', 'ios/AnotherFam/SpaceEditView.swift', 'ios/AnotherFam/ScreenDemo.swift']

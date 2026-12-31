@@ -21,7 +21,7 @@ static inline void tri3(const Tex& t, float lod, float u, float v, float* o) {
 }
 extern "C" void layer(const double* P, const double* N, const double* UV, const int64_t* T, int nt, const float* ALB, const float* TA,
                       const float* at, int an, const float* ct, int cn, int mode, int cull, float* zb, float* cb, int W, int H,
-                      const float* L, const float* amb, const float* sun, const float* gnd, float spec, float shin, const float* V, int wz) {
+                      const float* L, const float* amb, const float* sun, const float* gnd, float spec, float shin, const float* V, int wz, float glass) {
     for (int t = 0; t < nt; t++) {
         if (TA && TA[t] <= 0) continue;
         int64_t i0 = T[t * 3], i1 = T[t * 3 + 1], i2 = T[t * 3 + 2];
@@ -48,12 +48,14 @@ extern "C" void layer(const double* P, const double* N, const double* UV, const 
                 if (ct) { Tex tx{ct, cn, 3}; tri3(tx, base + log2f((float)cn), u, v, c); }
             }
             if (TA) al *= TA[t];
-            if (al < .004f) continue;
+            if (al < .004f && glass <= 0) continue;
             float n[3]; for (int k = 0; k < 3; k++) n[k] = q0 * N[i0 * 3 + k] + q1 * N[i1 * 3 + k] + q2 * N[i2 * 3 + k];
             float nl = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]) + 1e-9f; for (int k = 0; k < 3; k++) n[k] /= nl;
             float ld = max(0.f, n[0] * L[0] + n[1] * L[1] + n[2] * L[2]), hemi = .5f + .5f * n[1];
             float h[3] = {L[0] + V[0], L[1] + V[1], L[2] + V[2]}; float hl = sqrtf(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]); float s = max(0.f, (n[0] * h[0] + n[1] * h[1] + n[2] * h[2]) / hl); s = spec * powf(s, shin);
             for (int k = 0; k < 3; k++) { float li = gnd[k] + (amb[k] - gnd[k]) * hemi + sun[k] * ld; float r = ALB[t * 3 + k] * c[k] * li + s * sun[k]; cb[o * 3 + k] += (r - cb[o * 3 + k]) * al; }
+            // 앱의 투명 재질: 반사광은 비치는 만큼 줄지 않고 겹마다 더해짐 (비낄수록 셈) — 455 에서 볼 아래가 번쩍인 것
+            if (glass > 0) { float nv = min(1.f, fabsf(n[0] * V[0] + n[1] * V[1] + n[2] * V[2])), fr = glass * (.04f + .96f * powf(1 - nv, 5.f)); for (int k = 0; k < 3; k++) cb[o * 3 + k] += fr * (gnd[k] + (amb[k] - gnd[k]) * hemi + sun[k] * .5f); }
             if (wz) zb[o] = z;
         }
     }

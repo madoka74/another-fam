@@ -8,6 +8,22 @@ import simd
 /// 0.14.46 눈꺼풀 확인 (형선님 12/24 398 '사진 올린 거 말고 모두 다 체크해봐'): -afScreens lid-<감은 정도>_<돌림 rad>_<숙임 rad>_<나이 일>_<늙음>
 /// 여섯 종 한 줄 — 감은 정도 · 앞/옆/위 비스듬히 · 갓난/어린/노년을 찍을 때마다 바꿈
 struct FaceDemoView: View {
+    #if targetEnvironment(simulator)
+    /// 0.14.91 어두운 방 빛으로 바꿈 (화면 찍기만): 굴곡 그늘이 짙게 드러나는지 봄
+    static func dim(_ root: Entity) async {
+        let w = 256, h = 128
+        guard let cg = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+        for y in 0..<h {                                    // CGContext 는 아래가 0
+            let u = Double(y) / Double(h - 1), t = max(0, min(1, (u - 0.35) / 0.5)), v = 0.03 + 0.52 * t * t * (3 - 2 * t)
+            cg.setFillColor(red: v, green: v, blue: v, alpha: 1); cg.fill(CGRect(x: 0, y: y, width: w, height: 1))
+        }
+        guard let im = cg.makeImage(), let env = try? await EnvironmentResource(equirectangular: im, withName: nil) else { say("FACEDEMO 어두운 빛 못 만듦"); return }
+        root.components.set(ImageBasedLightComponent(source: .single(env)))
+        func on(_ e: Entity) { e.components.set(ImageBasedLightReceiverComponent(imageBasedLight: root)); e.children.forEach(on) }
+        on(root); say("FACEDEMO 어두운 빛")
+    }
+    #endif
     @State private var status = "빛깔 그림 재질 읽는 중"
     static var keep: [DogSkin] = []
     /// 화면 찍기 기록에 바로 남게 (표준 출력은 파일로 보내면 모였다가 앱이 꺼질 때 사라짐)
@@ -32,7 +48,7 @@ struct FaceDemoView: View {
                     // 0.14.91 페르시안 털·얼굴: coat-<자세>_<돌림>_<나이 일>_<감음>_<턱> — 왼쪽 얼굴 가까이, 오른쪽 온몸
                     let v = nm.dropFirst(5).split(separator: "_").map(String.init)
                     let f = v.dropFirst().compactMap { Float($0) }
-                    guard v.count == 5, f.count == 4, let b = Breeds.all.first(where: { $0.model == "cat" }),
+                    guard v.count >= 5, f.count == v.count - 1, let b = Breeds.all.first(where: { $0.model == "cat" }),
                           let d = DogData.of(b), let c = d.clips[v[0]] else { FaceDemoView.say("FACEDEMO 못 읽음 \(nm)"); return }
                     let age = Double(f[1])
                     let g = Growth.at(Float(age), b.kind, look: d.look)
@@ -53,6 +69,9 @@ struct FaceDemoView: View {
                         holder.position = SIMD3<Float>(i == 0 ? -0.24 : 0.24, 0, 0.02)
                         root.addChild(holder)
                     }
+                    #if targetEnvironment(simulator)
+                    if f.count == 5, f[4] > 0 { await FaceDemoView.dim(root) }      // 끝에 _1: 어두운 방 (위만 흐리게 밝고 아래는 거의 검음)
+                    #endif
                     FaceDemoView.say("FACEDEMO 다 지음 \(nm)")
                     return
                 }

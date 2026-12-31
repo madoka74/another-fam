@@ -30,7 +30,8 @@ fp=ctypes.POINTER(ctypes.c_float); dp=ctypes.POINTER(ctypes.c_double); ip=ctypes
 F=lambda a:None if a is None else np.ascontiguousarray(a,np.float32).ctypes.data_as(fp)
 D=lambda a:a.ctypes.data_as(dp)
 LIGHT={'bright':dict(amb=[.62,.64,.68],gnd=[.34,.33,.32],sun=[.55,.53,.50],bg=(.54,.56,.59),ex=1.),
-       'room':dict(amb=[.30,.20,.10],gnd=[.10,.065,.03],sun=[.26,.17,.08],bg=(.42,.31,.13),ex=1.)}
+       'room':dict(amb=[.30,.20,.10],gnd=[.10,.065,.03],sun=[.26,.17,.08],bg=(.42,.31,.13),ex=1.),
+       'dark':dict(amb=[.42,.42,.43],gnd=[.015,.015,.015],sun=[.22,.22,.22],bg=(.10,.10,.10),ex=1.)}      # 어두운 방: 아래쪽이 거의 검어 굴곡 그늘이 짙게 드러남 (앱 화면 0.14.91)
 famload.write_cache('cat')
 import preview as PVW, dogrig as RG
 import eyelids as EL
@@ -42,6 +43,7 @@ class Model:
         import toes; RG.EXTRA[:]=[]
         s.M=famload.model('cat'); s.m=s.M['meta']; s.extra=list(RG.EXTRA); s.MD=MD
         s.fur=s.m.get('furVol')
+        s.glass=0. if 'm.specular = .init(floatLiteral: 0)' in open(root+'/ios/AnotherFam/DogSkin.swift').read() else .35      # 앱 코드가 섞는 겹의 반사를 끄지 않으면 여기서도 번쩍이게
         img=lambda n,mo:np.asarray(Image.open(MD+n).convert(mo),float)/255
         s.C=mips(lin(img(s.m['fur']+'_c.png','RGB'))); s.cn=Image.open(MD+s.m['fur']+'_c.png').size[0]
         if s.fur:
@@ -92,13 +94,13 @@ def view(mod,clip='stand',i=0,age=1000,az=0,el=8,d=1.,at=None,w=500,h=500,fov=24
         v=x-cam; z=v@fw; return np.ascontiguousarray(np.stack([W/2+ff*(v@rt)/np.maximum(z,1e-6),H/2-ff*(v@up)/np.maximum(z,1e-6),z],-1))
     zb=np.full((H,W),1e9,np.float32); cb=np.zeros((H,W,3),np.float32); cb[:]=lin(bgc or L_['bg'])
     Ld=np.array([.45,.8,.55]); Ld/=np.linalg.norm(Ld); Vv=-fw
-    def draw(P,N,T_,alb,uv=None,al=None,at_=None,an=0,ct=None,cn=0,mode=0,cull=0,spec=.0,shin=20.,wz=1):
+    def draw(P,N,T_,alb,uv=None,al=None,at_=None,an=0,ct=None,cn=0,mode=0,cull=0,spec=.0,shin=20.,wz=1,glass=0.):
         N=np.ascontiguousarray(N,float); T_=np.ascontiguousarray(T_,np.int64); alb=np.ascontiguousarray(alb,np.float32); uv=None if uv is None else np.ascontiguousarray(uv,float)
         al_=None if al is None else np.ascontiguousarray(al,np.float32)
         args=[np.ascontiguousarray(x,np.float32) for x in (Ld,L_['amb'],L_['sun'],L_['gnd'],Vv)]
         lib.layer(D(P),D(N),D(uv) if uv is not None else None,T_.ctypes.data_as(ip),len(T_),alb.ctypes.data_as(fp),al_.ctypes.data_as(fp) if al_ is not None else None,
             at_.ctypes.data_as(fp) if at_ is not None else None,an,ct.ctypes.data_as(fp) if ct is not None else None,cn,mode,cull,zb.ctypes.data_as(fp),cb.ctypes.data_as(fp),W,H,
-            args[0].ctypes.data_as(fp),args[1].ctypes.data_as(fp),args[2].ctypes.data_as(fp),args[3].ctypes.data_as(fp),ctypes.c_float(spec),ctypes.c_float(shin),args[4].ctypes.data_as(fp),wz)
+            args[0].ctypes.data_as(fp),args[1].ctypes.data_as(fp),args[2].ctypes.data_as(fp),args[3].ctypes.data_as(fp),ctypes.c_float(spec),ctypes.c_float(shin),args[4].ctypes.data_as(fp),wz,ctypes.c_float(glass))
     if floor:
         gx=np.linspace(-1.5,1.5,61); X,Z=np.meshgrid(gx,gx,indexing='ij'); fl=np.stack([X.ravel(),0*X.ravel()-.0005,Z.ravel()],1); q0=(np.arange(60)[:,None]*61+np.arange(60)).ravel(); ft=np.concatenate([np.stack([q0,q0+61,q0+1],1),np.stack([q0+1,q0+61,q0+62],1)])
         draw(proj(fl),np.tile([0,1.,0],(len(fl),1)),ft,np.tile(lin([.60,.56,.50]),(len(ft),1)))
@@ -141,7 +143,7 @@ def view(mod,clip='stand',i=0,age=1000,az=0,el=8,d=1.,at=None,w=500,h=500,fov=24
             mode=0 if k==0 else (1 if k<f['blendFrom'] else 2); at_=mod.vol[k] if k else None
             on=on.copy()
             sp=f['spec']*mod.tk(k)**2
-            draw(proj(sh[k]*g),n,M['T'],alb[tz],uv=M['UV'],al=on[tz],at_=at_,an=mod.vn,ct=mod.C if k else None,cn=mod.cn,mode=mode,cull=1,spec=sp,shin=8.,wz=mode!=2)
+            draw(proj(sh[k]*g),n,M['T'],alb[tz],uv=M['UV'],al=on[tz],at_=at_,an=mod.vn,ct=mod.C if k else None,cn=mod.cn,mode=mode,cull=1,spec=sp,shin=8.,wz=mode!=2,glass=mod.glass if mode==2 else 0.)
         else:
             draw(proj(sh[k]*g),n,M['T'],alb[tz],uv=M['UV'],al=on[tz],at_=mod.vol[k],an=0 if not k else mod.hn,ct=mod.C if k else None,cn=mod.cn,mode=1 if k else 0,cull=1)
     if alpha:                                                   # 바탕 투명: 검은 바탕·흰 바탕 두 번 그려 덮은 만큼을 냄

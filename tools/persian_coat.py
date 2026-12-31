@@ -80,10 +80,10 @@ def fields(V, N, FL, LG, CB, ear, jaw, m):
     side = ss(rr, .026, .052); back = 1 - ss(z, .112, .146)
     hl = .0045 + .0065 * ss(rr, .010, .034) + .010 * np.maximum(side, back) * ss(y, .20, .24)
     cheek = ss(ax, .026, .046) * (1 - ss(y, .208, .246)); chin = (1 - ss(y, .180, .196)) * (1 - ss(ax, .02, .05)) * ss(z, .11, .135)
-    hl = hl + (.052 * cheek * (1 - .55 * ss(z, .140, .158)) + .012 * chin)
+    hl = hl + (.052 * cheek * (1 - .55 * ss(z, .140, .158)) * (1 - .38 * ss(ax, .046, .062)) + .012 * chin)      # 가장 넓은 자리는 짧게: 볼이 날개처럼 뻗지 않고 목으로 이어지게
     L = L * (1 - head) + hl * head; lg = lg * (1 - head) + (.25 + .45 * cheek) * head
-    f2 = unit(rad); f2 = f2 * (1 - .75 * cheek[:, None]) + np.stack([np.sign(x) * .22 * cheek, -.95 * cheek, -.40 * np.maximum(side, back)], 1)
-    flow = flow * (1 - head[:, None]) + f2 * head[:, None]; amt = amt * (1 - head) + (1.9 - .88 * cheek) * head
+    f2 = unit(rad); f2 = f2 * (1 - .75 * cheek[:, None]) + np.stack([np.sign(x) * .05 * cheek, -1.05 * cheek, -.40 * np.maximum(side, back)], 1)
+    flow = flow * (1 - head[:, None]) + f2 * head[:, None]; amt = amt * (1 - head) + (1.9 - .30 * cheek) * head
     for s in (1, -1):                                                                          # 눈·코·입 둘레는 아주 짧게
         de = np.linalg.norm(V - [s * eye[0], eye[1], eye[2]], axis=1); k = ss(de, .0125, .024); L = np.minimum(L, .0007 + .05 * k + .004 * ss(de, .011, .016))
     dn = np.linalg.norm((V - nose) * [1, 1.2, 1], axis=1); L = np.where(head > .5, np.minimum(L, .0008 + .010 * ss(dn, .006, .022) + .06 * ss(dn, .022, .05)), L)
@@ -130,9 +130,12 @@ def round_eyes(m, V, N, T, ear, alm):
     f = lambda a: 'x'.join('%.1f' % (1e3 * v) for v in (2 * a[0] * sp['es'][0] * sp['R'], (a[1] + a[2]) * sp['es'][1] * sp['R'])); print('눈 구멍 mm', f(sp['alm']), '→', f(alm)); return V, N
 
 
-def lid_band(m, V, T):
+def lid_band(m, V, N, T):
     """눈꺼풀 가장자리 흐린 띠를 새 눈 구멍에 맞춰 다시 정함 (폭은 조금 좁게, 사진처럼 가늘고 짙게)"""
     z = np.repeat(np.arange(len(m['zones'])), m['zones']); sh = [[e[0], 0 if e[1] == 4 else e[1]] + e[2:] for e in m['zoneShade']]; z = np.where(z == 4, 0, z); c = V[T].mean(1); z = np.where((z > 0) & (z < 4) & (c[:, 2] > .03) & (c[:, 1] < .212), 0, z)      # 가슴·볼은 모두 흰 털 (긴 털에 은빛 삼각형 하나가 섞이면 회색 조각으로 보임) · 크림 구역(4)은 흰 털과 한 구역으로 (그리는 묶음 줄이기)
+    # 은빛(구역 1~3)을 등·꼬리 쪽으로 서서히: 구역이 뚝 바뀌면 어깨에 각진 이음 자국이 보임 → 매끈한 값에 삼각형마다 조금씩 흩은 단계
+    nm = N[T].mean(1); body = z < 4; s = 3 * ss(-c[:, 2], -.075, .055) * ss(c[:, 1] + .05 * nm[:, 1], .085, .165) * (c[:, 2] < .09)
+    s = np.maximum(s, 1.5 * ss(c[:, 1], .226, .246) * (c[:, 2] >= .09)); rnd = np.random.default_rng(3).random(len(T)); z = np.where(body, np.clip(np.floor(s + rnd), 0, 3).astype(int), z)
     old = [e for e in sh if len(e) > 3 and e[3] == 1]; keep = [e for e in sh if e not in old]
     for e in old: z = np.where(z == e[0], e[1], z)
     n = max([e[0] for e in keep] + [m['mouthZone']]) + 1; b = EL.LID_BANDS, EL.LID_AMT; EL.LID_BANDS, EL.LID_AMT = (.085, .14, .20), (.62, .30, .10); sp = m['lids']['spec']
@@ -163,6 +166,8 @@ def main(src=None):
     # 이마·눈썹 자리의 빛 굴곡을 둥글게: 눈두덩 그늘이 여덟 팔 자 눈썹처럼 져 찡그려 보이던 것
     x, y, z = V.T; k = .75 * ss(z, .105, .135) * ss(y, .218, .232) * (1 - ss(np.abs(x), .040, .055)) * (ear == 0); o = V - [0, .196, .100]; o /= np.linalg.norm(o, axis=1, keepdims=True)
     N = N * (1 - k[:, None]) + o * k[:, None]; N /= np.linalg.norm(N, axis=1, keepdims=True)
+    # 입 양옆~볼: 주둥이와 볼 사이 골의 그늘이 어두운 방에서 콧수염처럼 처져 보이던 것 → 둥근 볼의 빛으로
+    k = .9 * ss(z, .100, .125) * ss(y, .172, .184) * (1 - ss(y, .206, .222)) * ss(np.abs(x), .004, .012) * (ear == 0); o = V - [0, .186, .088]; o /= np.linalg.norm(o, axis=1, keepdims=True); o[:, 1] = np.maximum(o[:, 1], -.10); o /= np.linalg.norm(o, axis=1, keepdims=True); N = N * (1 - k[:, None]) + o * k[:, None]; N /= np.linalg.norm(N, axis=1, keepdims=True)
     # 턱 밑~가슴도: 갈기 아래 그늘이 띠처럼 층져 보이던 것
     k = .7 * ss(z, .050, .085) * ss(y, .095, .125) * (1 - ss(y, .180, .194)) * (ear == 0); o = V - [0, .168, .020]; o /= np.linalg.norm(o, axis=1, keepdims=True); N = N * (1 - k[:, None]) + o * k[:, None]; N /= np.linalg.norm(N, axis=1, keepdims=True)
     V, N = round_eyes(m, V, N, T, ear, ALM); rec[:, :3], rec[:, 3:6] = V, N
@@ -170,7 +175,7 @@ def main(src=None):
     z = np.repeat(np.arange(len(m['zones'])), m['zones']); lip = np.isin(z, [e[0] for e in m['zoneShade'] if len(e) < 4]); k = np.zeros(nv, bool); k[T[lip]] = True      # 입술 빛 구역 털은 짧게 (긴 털로 빛이 번지면 턱 밑에 회색 조각)
     L = np.where(k, np.minimum(L, np.minimum(rec[:, 11], .0035)), L)
     rec[:, 11], rec[:, 12], rec[:, 8:11] = L, lg, cb; rec[:, 6:8] *= m['uvTile'] / TILE; m['uvTile'] = TILE
-    m['furVol'] = FV; T = lid_band(m, V, T); T = ear_zones(m, V, N, T, ear, L)
+    m['furVol'] = FV; T = lid_band(m, V, N, T); T = ear_zones(m, V, N, T, ear, L)
     FP.iris(m, *IRIS); FP.pupil(m, *PUPIL); m['eyeRGB'] = IRIS[1][1]; m['eyeRGBYoung'] = [.33, .47, .66]; m['noseRGB'] = NOSE_RGB; FP.nose(m, V, **NOSE)
     rec, T, m['zones'] = align(rec, T, m)
     write(path, raw, m, rec, T); v, c = volume(); v.save(os.path.join(MODEL, 'cat_fur_v.png'), optimize=True); c.save(os.path.join(MODEL, 'cat_fur_c.png'), optimize=True)
@@ -179,7 +184,7 @@ def main(src=None):
 
 # 앱(DogSkin.volMat)·도구가 읽는 값. blendFrom: 이 겹부터 투명 섞기 · droop: 처짐(바탕, 긴 털 몫) · root·tip: 뿌리·끝 털빛 · silver*: 털 끝 은빛
 FV = {"tex": "cat_fur_v", "size": SIZE, "cols": COLS, "n": NSH - 1, "blendFrom": 5, "droop": [.22, .22], "keep": 1., "root": [.77, .745, .73], "tip": [.985, .98, .975], "rootP": .55,
-      "t": [.20, .90], "silver": [.66, .66, .665], "silverAt": .42, "silverAmt": [0., .22, .42, .70, 0.], "spec": .10, "rough": .62,
+      "t": [.20, .90], "silver": [.66, .66, .665], "silverAt": .42, "silverAmt": [0., .20, .40, .60, 0.], "spec": .10, "rough": .62,
       "earPink": [.95, .77, .76], "earAmt": [.35, .7, 1.], "earFade": [.35, 1.15]}
 EYEK = 1.05                                                         # 눈알·홍채 크기
 ALM = (.90, .95, .93, 0., .04, .56)                                  # 눈 구멍 (eyelids.rim_y) — 거의 원
