@@ -82,6 +82,7 @@ final class DogSkin {
     let entity = Entity()
     private let D: DogData
     var data: DogData { D }
+    private let sortGroup = ModelSortGroup(depthPass: nil)       // 0.14.91
     private var meshes: [LowLevelMesh] = []
     private var shells: [ModelEntity] = []
     private let headPivot = Entity(), jawPivot = Entity()
@@ -145,8 +146,38 @@ final class DogSkin {
         return tex
     }
 
-    nonisolated private static func heightBytes(_ fur: String) -> (p: [UInt8], w: Int, h: Int)? {
-        guard let url = Bundle.main.url(forResource: fur + "_h", withExtension: "png", subdirectory: "Model"),
+    /// 0.14.91 가는 털 무늬 (겹 k 한 장): 몸 파일 furVol 의 그림을 겹마다 오려 씀. loose 만큼 옅은 곳을 덜어 내면(더러움·노년) 가닥이 뭉치고 성겨짐
+    private static var volBytes: [String: (p: [UInt8], w: Int, h: Int)] = [:]
+    private static func volKey(_ v: FurVol, _ k: Int, _ loose: Float) -> String { "\(v.tex)|\(k)|\(Int((loose * 100).rounded()))" }
+    private static func volTexture(_ v: FurVol, _ k: Int, _ loose: Float) -> TextureResource? {
+        let key = volKey(v, k, loose)
+        if let t = masks[key] { return t }
+        if volBytes[v.tex] == nil { volBytes[v.tex] = grayBytes(v.tex) }
+        guard let b = volBytes[v.tex], let img = volImage(b, v, k, loose), let t = try? TextureResource.generate(from: img, options: .init(semantic: .raw)) else { return nil }
+        masks[key] = t
+        return t
+    }
+    /// 깨끗함·노년에 따라 덜어 낼 양 (cutoff 의 clean·thin 몫과 같은 뜻)
+    nonisolated private static func volLoose(_ k: Int, clean: Float, thin: Float) -> Float {
+        let t = Float(k) / Float(SkinK.N - 1)
+        let g = Q.interp(clean, [0, 0.25, 0.5, 0.75, 1], [0.86, 0.64, 0.34, 0.06, 0])
+        return min(0.6, thin * 0.20 * t + g * g * 0.50 * t)
+    }
+    nonisolated private static func volImage(_ b: (p: [UInt8], w: Int, h: Int), _ v: FurVol, _ k: Int, _ loose: Float) -> CGImage? {
+        let n = v.size, i = k - 1, x0 = (i % v.cols) * n, y0 = (i / v.cols) * n
+        guard i >= 0, i < v.n, x0 + n <= b.w, y0 + n <= b.h else { return nil }
+        var lut = [UInt8](repeating: 0, count: 256)
+        for q in 0..<256 { lut[q] = UInt8(max(0, min(255, (Float(q) / 255 - loose) / (1 - loose) * 255 + 0.5))) }
+        var out = [UInt8](repeating: 0, count: n * n)
+        for y in 0..<n { for x in 0..<n { out[y * n + x] = lut[Int(b.p[(y0 + y) * b.w + x0 + x])] } }
+        guard let prov = CGDataProvider(data: Data(out) as CFData) else { return nil }
+        return CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: n, space: CGColorSpaceCreateDeviceGray(),
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue), provider: prov, decode: nil, shouldInterpolate: true, intent: .defaultIntent)
+    }
+
+    nonisolated private static func heightBytes(_ fur: String) -> (p: [UInt8], w: Int, h: Int)? { grayBytes(fur + "_h") }
+    nonisolated private static func grayBytes(_ name: String) -> (p: [UInt8], w: Int, h: Int)? {
+        guard let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Model"),
               let src = CGImageSourceCreateWithURL(url as CFURL, nil),
               let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
         let w = cg.width, h = cg.height
@@ -185,6 +216,17 @@ final class DogSkin {
         if texH[fur] == nil { texH[fur] = await textureLater(fur + "_h", raw: true) }
         let cq = Float(PetState.cleanStep(clean)) / 20
         if let a = FurPaint.Ask(d, dark: darkOf(d, age), clean: cq), await FurPaint.bake(a) != nil { return }       // 빛깔 그림 몸은 문턱 무늬를 쓰지 않음
+        if let v = d.paint.vol {                                   // 0.14.91 가는 털: 겹 무늬를 미리
+            if volBytes[v.tex] == nil { volBytes[v.tex] = await Task.detached(priority: .userInitiated, operation: { DogSkin.grayBytes(v.tex) }).value }
+            guard let b = volBytes[v.tex] else { return }
+            for k in 1..<N {
+                let lo = volLoose(k, clean: cq, thin: thin), key = volKey(v, k, lo)
+                if masks[key] != nil { continue }
+                guard let img = await Task.detached(priority: .userInitiated, operation: { DogSkin.volImage(b, v, k, lo) }).value else { continue }
+                if let t = try? await TextureResource(image: img, options: .init(semantic: .raw)) { masks[key] = t }
+            }
+            return
+        }
         if hBytes[fur] == nil, let r = await Task.detached(priority: .userInitiated, operation: { DogSkin.heightBytes(fur) }).value {
             hBytes[fur] = r.p; hW[fur] = r.w; hH[fur] = r.h
         }
@@ -271,6 +313,7 @@ final class DogSkin {
             // 0.14.28 털 끝 빛 (닥스훈트 푸르스름한 광택 · 벵갈 금빛 글리터): 끝으로 갈수록 (t²) 곱함
             if let tt = paint.tipTint { base = base * (SIMD3<Float>(1, 1, 1) + (tt - SIMD3<Float>(1, 1, 1)) * (t * t)) }
         }
+        if let v = paint.vol { base = v.color(t, zone: zone, dark: dark) }
         // 흙먼지 빛: 흰·밝은 털은 누런 잿빛 흙색으로 어두워지고, 짙은 털(코카)은 윤기가 빠져 잿빛으로 칙칙해짐 — 털 끝일수록 조금 더
         func grimed(_ b: SIMD3<Float>, _ tt: Float) -> SIMD3<Float> {
             let lum = simd_dot(b, SIMD3<Float>(0.3, 0.59, 0.11))
@@ -282,9 +325,21 @@ final class DogSkin {
         let c: SIMD3<Float> = grimed(lipped(base), t)
         var m = PhysicallyBasedMaterial()
         // 0.14.28: 품종 털 거칠기 (짧고 매끈한 털은 윤기) — 뿌리 쪽은 그대로 거칠고 끝으로 갈수록 그 값
-        let fr: Float = paint.furRough.map { 0.92 + ($0 - 0.92) * t } ?? 0.92
+        let fr: Float = (paint.vol?.rough ?? paint.furRough).map { 0.92 + ($0 - 0.92) * t } ?? 0.92
         m.roughness = .init(floatLiteral: fr)
         m.metallic = .init(floatLiteral: 0)
+        if let v = paint.vol {
+            // 0.14.91 가는 털: 속 겹은 오려 내기(깊이도 씀), blendFrom 부터는 털이 덮은 만큼만 비치게 섞음 (깊이는 재기만, 겹 차례는 addShell 의 ModelSortGroup)
+            m.baseColor = .init(tint: color(c))
+            guard k > 0 else { return m }
+            if let tc = texC[fur] { var pc = MaterialParameters.Texture(tc); pc.sampler = repeatSampler; m.baseColor = .init(tint: color(c), texture: pc) }
+            guard let tx = volTexture(v, k, volLoose(k, clean: clean, thin: thin)) else { return m }
+            var pm = MaterialParameters.Texture(tx)
+            pm.sampler = repeatSampler
+            m.blending = .transparent(opacity: .init(scale: 1, texture: pm))
+            if k < v.blendFrom { m.opacityThreshold = 0.5 } else { m.writesDepth = false }
+            return m
+        }
         if k == 0 {
             var skin0: SIMD3<Float> = look == "cocker" ? cockerZone[max(0, min(2, zone))] * 0.82 : (kind == .cat ? SIMD3<Float>(0.80, 0.76, 0.71) : SIMD3<Float>(0.90, 0.86, 0.82))
             if let pc = painted { skin0 = pc * paint.rootK }
@@ -467,7 +522,9 @@ final class DogSkin {
         m.parts.replaceAll(parts(BoundingBox(min: SIMD3<Float>(-0.25, -0.05, -0.4), max: SIMD3<Float>(0.25, 0.45, 0.35))))
         guard let res = try? MeshResource(from: m) else { return false }
         let e = ModelEntity(mesh: res, materials: mats(k, clean: lastClean, thin: lastThin))
-        if k == 10 { e.components.set(GroundingShadowComponent(castsShadow: true)) }
+        if k == (D.paint.vol.map { $0.blendFrom - 1 } ?? 10) { e.components.set(GroundingShadowComponent(castsShadow: true)) }
+        // 0.14.91 투명하게 섞는 겹은 안에서 바깥 차례로 그려야 함 (모두 같은 자리라 거리로는 차례가 안 정해짐)
+        if let v = D.paint.vol, k >= v.blendFrom { e.components.set(ModelSortGroupComponent(group: sortGroup, order: Int32(k))) }
         meshes.append(m); shells.append(e)
         entity.addChild(e)
         return true
@@ -1066,6 +1123,7 @@ final class DogSkin {
         let cb = job.growth.coatBody, cl = job.growth.coatLong, g = max(0.2, job.growth.g)
         let fn = job.floorN, fd = job.floorD
         let fc = job.floorC, fax = job.floorAx, faz = SIMD2<Float>(-job.floorAx.y, job.floorAx.x), fh = job.floorHalf, fo = job.floorOut
+        let vol = D.paint.vol, dr = vol?.droop ?? SIMD2<Float>(0.20, 0.12), keep: Float = vol?.keep ?? 0
         let tunOn = job.tunOn, tunM = job.tunM, tunO = job.tunO, tunMinv = job.tunMinv, tcy = job.tunCY, tr = job.tunR, thl = job.tunHalfLen
         var lo = SIMD3<Float>(repeating: 9), hi = SIMD3<Float>(repeating: -9)
         // 0.14.46 눈꺼풀 = 얼굴 피부: 감은 만큼 눈 둘레 쉬는 자세 점·법선을 옮긴 뒤 뼈로 옮김 (tools/eyelids.py lid_apply 와 같은 셈)
@@ -1139,7 +1197,9 @@ final class DogSkin {
             if dl > 1e-6 { d /= dl }
             let lg = D.lng[v]
             let L: Float = D.fur[v] * (cb + (cl - cb) * lg) / g
-            let droop: SIMD3<Float> = job.gravity * (0.20 + 0.12 * lg) + job.sway * (0.25 + 0.75 * lg)
+            var droop: SIMD3<Float> = job.gravity * (dr.x + dr.y * lg)
+            if keep > 0 { droop -= nn * (min(0, simd_dot(droop, nn)) * keep) }      // 0.14.91 등 위 털이 살 속으로 파묻히지 않게
+            droop += job.sway * (0.25 + 0.75 * lg)
             let uv = painted ? (D.uv1?[v] ?? D.uv[v]) : D.uv[v]
             var onFloor = true
             if fh.x > 0 {

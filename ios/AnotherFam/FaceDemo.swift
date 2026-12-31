@@ -28,6 +28,34 @@ struct FaceDemoView: View {
                 } else {
                     rows = [(400, 0, 0, 0.35, 0, 0), (400, 0.55, 0, -0.35, 0, 0), (45, 0.55, 0, -0.35, 0, 0)]
                 }
+                if nm.hasPrefix("coat-") {
+                    // 0.14.91 페르시안 털·얼굴: coat-<자세>_<돌림>_<나이 일>_<감음>_<턱> — 왼쪽 얼굴 가까이, 오른쪽 온몸
+                    let v = nm.dropFirst(5).split(separator: "_").map(String.init)
+                    let f = v.dropFirst().compactMap { Float($0) }
+                    guard v.count == 5, f.count == 4, let b = Breeds.all.first(where: { $0.model == "cat" }),
+                          let d = DogData.of(b), let c = d.clips[v[0]] else { FaceDemoView.say("FACEDEMO 못 읽음 \(nm)"); return }
+                    let age = Double(f[1])
+                    let g = Growth.at(Float(age), b.kind, look: d.look)
+                    for (i, big) in [Float(2.1), 1.15].enumerated() {
+                        guard let sk = DogSkin(d) else { continue }
+                        var p = d.sample(c, 0.1)
+                        p.q[J.jaw] = p.q[J.jaw] * Q.rx(f[3]); p.lid = f[2]
+                        sk.setTone(clean: 1, thin: 0, age: age); sk.setEyeAge(0, age: age)
+                        var job = SkinJob()
+                        job.pose = p; job.growth = g; job.shells = 18
+                        sk.update(job)
+                        FaceDemoView.keep.append(sk)
+                        let holder = Entity()
+                        sk.entity.position = i == 0 ? -sk.T[J.head] - SIMD3<Float>(0, 0.01, 0) : SIMD3<Float>(0, -0.14, 0)
+                        holder.addChild(sk.entity)
+                        holder.orientation = Q.rx(0.12) * Q.ry(f[0])
+                        holder.scale = SIMD3<Float>(repeating: big)
+                        holder.position = SIMD3<Float>(i == 0 ? -0.24 : 0.24, 0, 0.02)
+                        root.addChild(holder)
+                    }
+                    FaceDemoView.say("FACEDEMO 다 지음 \(nm)")
+                    return
+                }
                 let rowH: Float = 0.75 / Float(rows.count)
                 let t0 = Date()
                 FaceDemoView.say("FACEDEMO 시작 \(ScreenDemo.name ?? "") 재질 \(FurPaint.status ?? "없음")")

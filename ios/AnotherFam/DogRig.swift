@@ -216,6 +216,49 @@ struct DogPaint: Sendable {
     var furRough: Float?
     /// 털 끝 빛 (0.14.28): 털 끝으로 갈수록 이 빛을 곱함 — 닥스훈트 푸르스름한 광택, 벵갈 금빛 글리터
     var tipTint: SIMD3<Float>?
+    /// 0.14.91 가는 털 (몸 파일 furVol, tools/persian_coat.py): 있는 종만 이 방식으로 그림
+    var vol: FurVol?
+}
+
+/// 0.14.91 보송한 긴 털 (형선님 12/31 타샤 '가시처럼 보여요 … 더 가늘고 많게, 끝은 가늘어지면서 살짝 투명하게'):
+/// 털 무늬를 문턱으로 자르는 대신 겹마다 그린 무늬 한 장씩(위로 갈수록 가늘고 옅어지며 휨)을 쓰고, blendFrom 겹부터는 투명 섞기로 그림
+struct FurVol: Sendable {
+    var tex = "", size = 512, cols = 4, n = 17, blendFrom = 5
+    var droop = SIMD2<Float>(0.20, 0.12), keep: Float = 0          // 처짐 (바탕, 긴 털 몫) · 살 속으로 눌리는 처짐을 덜어 내는 몫
+    var root = SIMD3<Float>(1, 1, 1), tip = SIMD3<Float>(1, 1, 1), rootP: Float = 1
+    var silver = SIMD3<Float>(1, 1, 1), silverAt: Float = 1, silverAmt: [Float] = [], rough: Float = 0.92
+    var earZones: [Int] = [], earAmt: [Float] = [], earPink = SIMD3<Float>(1, 1, 1), earFade = SIMD2<Float>(0, 1)
+
+    init?(_ m: [String: Any]?) {
+        guard let m, let t = m["tex"] as? String else { return nil }
+        func f(_ k: String, _ d: Float) -> Float { (m[k] as? NSNumber)?.floatValue ?? d }
+        func a(_ k: String) -> [Float] { ((m[k] as? [NSNumber]) ?? []).map(\.floatValue) }
+        func c(_ k: String) -> SIMD3<Float> { let v = a(k); return v.count == 3 ? SIMD3<Float>(v[0], v[1], v[2]) : SIMD3<Float>(1, 1, 1) }
+        tex = t
+        size = (m["size"] as? NSNumber)?.intValue ?? 512; cols = (m["cols"] as? NSNumber)?.intValue ?? 4
+        n = (m["n"] as? NSNumber)?.intValue ?? 17; blendFrom = (m["blendFrom"] as? NSNumber)?.intValue ?? 5
+        let d = a("droop"); if d.count == 2 { droop = SIMD2<Float>(d[0], d[1]) }
+        keep = f("keep", 0)
+        root = c("root"); tip = c("tip"); rootP = f("rootP", 1)
+        silver = c("silver"); silverAt = f("silverAt", 1); silverAmt = a("silverAmt"); rough = f("rough", 0.92)
+        earZones = a("earZones").map { Int($0) }; earAmt = a("earAmt"); earPink = c("earPink")
+        let e = a("earFade"); if e.count == 2 { earFade = SIMD2<Float>(e[0], e[1]) }
+        guard size > 0, cols > 0, n > 0 else { return nil }
+    }
+
+    private static func ss(_ x: Float, _ a: Float, _ b: Float) -> Float { let t = max(0, min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
+
+    /// 겹 높이 t(0 뿌리 ~ 1 끝)·구역의 털빛 (도구 그림 tools/shellrender.py 와 같은 식)
+    func color(_ t: Float, zone: Int, dark: Float) -> SIMD3<Float> {
+        let w: SIMD3<Float> = root + (tip - root) * powf(t, rootP)
+        if let j = earZones.firstIndex(of: zone), j < earAmt.count {
+            let k: Float = earAmt[j] * (1 - FurVol.ss(t, earFade.x, earFade.y))
+            return w + (earPink - w) * k
+        }
+        guard !silverAmt.isEmpty else { return w }
+        let a: Float = silverAmt[max(0, min(silverAmt.count - 1, zone))] * (1 + 0.4 * dark) * FurVol.ss(t, silverAt, 1)
+        return w + (silver - w) * min(1, a)
+    }
 }
 
 /// 덧뼈 (0.14.28, tools/dogrig.py EXTRA 와 같은 셈): 동작 파일이 돌리는 24 뼈는 그대로 두고 몸 그물만 더 잘게 따라 굽게 하는 뼈.
@@ -822,6 +865,7 @@ final class DogData: @unchecked Sendable {
         if let r = m["eyeGaze"] as? [NSNumber], r.count == 3 { paint.eyeGaze = SIMD3<Float>(r[0].floatValue, r[1].floatValue, r[2].floatValue) }
         if let r = m["furRough"] as? NSNumber { paint.furRough = r.floatValue }
         paint.tipTint = v3o("tipTint")
+        paint.vol = FurVol(m["furVol"] as? [String: Any])
         // 0.14.90 홍채·동공·코 그물 (tools/face_parts.py 가 씀)
         if let ir = m["iris"] as? [String: Any], let r = ir["r"] as? [NSNumber], let c = ir["c"] as? [Any], r.count >= 2, c.count == r.count {
             paint.irisR = r.map(\.floatValue); paint.irisC = c.map { v3($0) }
