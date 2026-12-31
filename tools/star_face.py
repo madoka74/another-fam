@@ -31,6 +31,7 @@ ALM = (.95, .745, .79, 0., .04, .70); BOW = .10          # 윗눈꺼풀이 홍�
 EAR_A, EAR_B, EAR_C = (7.2, 248.3, 125.0), (32.0, 221.0, 124.0), (42.5, 270.0, 120.5)
 OLD_EAR = ((.0080, .2535, .1010), (.0300, .2265, .1050), (.0490, .2830, .0955))
 LOBE_UP, PEAK_DN = 1.05, .30
+CREST = .7                                        # 아랫입술 가운데 마루 올림 mm
 MOUTH_LIFT = .6                                   # 4 입꼬리 올림 mm (고양이 셋 같은 값)
 # ── 6. 빛깔 (sRGB) ──
 KD = [0, .22, .45, .72, 1.]
@@ -136,6 +137,9 @@ def main():
     nv, nt = m['nv'], m['nt']; rec = np.frombuffer(b[:nv * 84], '<f4').reshape(nv, 21).copy(); T = np.frombuffer(b[nv * 84:nv * 84 + nt * 12], '<u4').reshape(nt, 3).astype(int); UV1 = np.frombuffer(b[nv * 84 + nt * 12:], '<f4')[:nv * 2].reshape(nv, 2).astype(float)
     V = rec[:, :3].astype(float); N = rec[:, 3:6].astype(float); V0 = V.copy(); N0 = N.copy(); BI = np.rint(rec[:, 13:17]).astype(int); BW = rec[:, 17:21].astype(float); J = RG.IDX
     wt = lambda *n: (BW * np.isin(BI, [J[q] for q in n])).sum(1)
+    # 빛깔 그림 자리가 빈 가는 삼각형(그림 귀퉁이를 집어 감은 눈꺼풀에 검은 금으로 보임): 같은 자리의 옆 살 자리로
+    bad = np.nonzero(np.abs(UV1[T]).max((1, 2)) < 1e-6)[0]; good = np.nonzero(np.abs(UV1).max(1) > 1e-6)[0]; oi = T[bad].ravel(); src = np.repeat([good[np.argmin(((V[good] - V[i]) ** 2).sum(1))] for i in T[bad][:, 0]], 3); ex = rec[oi].copy(); ex[:, 6:8] = rec[src, 6:8]
+    T = T.copy(); T[bad] = np.arange(nv, nv + len(oi)).reshape(-1, 3); rec = np.r_[rec, ex]; UV1 = np.r_[UV1, UV1[src]]; nv = len(rec); m['nv'] = nv; V, N, V0, N0, BI, BW = (np.r_[A, A[oi]] for A in (V, N, V0, N0, BI, BW)); wt = lambda *n: (BW * np.isin(BI, [J[q] for q in n])).sum(1)
     ear = wt('earL', 'earR') > 0; key = np.unique(np.round(V / 2e-6).astype(np.int64), axis=0, return_inverse=True)[1].ravel(); par = np.arange(key.max() + 1)
     def find(a):
         while par[a] != a: par[a] = par[par[a]]; a = par[a]
@@ -176,6 +180,10 @@ def main():
     n0, n1 = EL._vnormals(V0, T), EL._vnormals(V, T); mv = np.linalg.norm(V - V0, axis=1) > 1e-7; far = mv & (np.linalg.norm(V - V0, axis=1) > .0004); N[mv] += (n1 - n0)[mv]; N /= np.linalg.norm(N, axis=1, keepdims=True) + 1e-12
     kk = PT > 0; N[kk] = n1[kk]
     m['lids'] = EL.lid_morph(V, N, T, PT, new); m['eye'] = [round(float(a), 6) for a in new['eye']]; m['eyeShape'] = [round(float(a), 6) for a in es / [.92, .9, .92]]; m['eyeTilt'] = round(new['tilt'], 6); m['eyeGaze'] = [round(float(a), 6) for a in gaze_mid(new)]
+    # 눈 구멍 바닥(눈알 뒤 평평한 살)이 눈꼬리에서 눈꺼풀로 잡혀, 감을 때 검은 조각으로 앞에 튀어나오던 점 빼기
+    L_ = m['lids']; li = np.array(L_['i']); q4 = np.array(L_['q']).reshape(-1, 4); sd = np.array(L_['s']); rk = np.hypot(q4[:, 0], q4[:, 1]) / EL.rim_r(ALM, np.arctan2(q4[:, 1], sd * q4[:, 0])); fz = np.array([N[i] @ EL._eye_frame(new, s)[1][:, 2] for i, s in zip(li, sd)])
+    keep = ~((rk < 1.10) & (q4[:, 2] < .06) & (q4[:, 2] > -.16) & (fz > .6)); print('눈꺼풀에서 뺀 바닥 점', int((~keep).sum()))
+    for k_, n_ in (('i', 1), ('s', 1), ('q', 4), ('nm', 3), ('n1', 3)): L_[k_] = np.array(L_[k_]).reshape(-1, n_)[keep].ravel().tolist()
     eye = np.array(m['eye']); nose = np.array(m['nose'])
     # 5 털
     FL, LG, CB = rec[:, 11].astype(float), rec[:, 12].astype(float), rec[:, 8:11].astype(float); inn = np.zeros(nv, bool); inn[T[np.repeat(np.arange(len(m['zones'])), m['zones']) == m['mouthZone']]] = True
@@ -200,7 +208,7 @@ def main():
     # 입술: 다물었을 때 앞에서 보이는 입 안 살과, 그림의 한 점만 집던 살 → 짙은 입술 자리
     Z0 = np.repeat(np.arange(len(m['zones'])), m['zones']); mz = Z0 == m['mouthZone']; mo = np.array([0, m['mouth'][1], nose[2] - 3 * mm]); near = np.linalg.norm(V[T].mean(1) - mo, axis=1) < .022
     rimp = lip_seam(V, T[near], wt('jaw'), nose)
-    see = np.nonzero(mz & near)[0]; vc = visible(V, T, see, np.nonzero(near)[0]); print('입 안 보임', [(int(n), *np.round(V[T[t]].mean(0) / mm, 1).tolist(), round(float(wt('jaw')[T[t]].mean()), 1)) for t, n in zip(see, vc) if n]); see = see[(vc > 2) | ((vc > 0) & (V[T[see]].mean(1)[:, 2] > 155 * mm))]; e1, e2 = UV1[T[:, 1]] - UV1[T[:, 0]], UV1[T[:, 2]] - UV1[T[:, 0]]; ar = np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]); dot = np.nonzero(near & ~mz & (ar < 1e-9))[0]; fixt = np.r_[see, dot]
+    see = np.nonzero(mz & near)[0]; vc = visible(V, T, see, np.nonzero(near)[0]); print('입 안 보임', [(int(n), *np.round(V[T[t]].mean(0) / mm, 1).tolist(), round(float(wt('jaw')[T[t]].mean()), 1)) for t, n in zip(see, vc) if n]); see = see[(vc > 2) & (np.abs(V[T[see]].mean(1)[:, 0]) > 6.2 * mm)]; e1, e2 = UV1[T[:, 1]] - UV1[T[:, 0]], UV1[T[:, 2]] - UV1[T[:, 0]]; ar = np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]); dot = np.nonzero(near & ~mz & (ar < 1e-9))[0]; fixt = np.r_[see, dot]
     fk = near & ~mz & (ar > 1e-6) & (np.abs(V[T].mean(1)[:, 0]) < .004) & (N[T].mean(1)[:, 2] > .3); cc = V[T[fk]].mean(1); tt = np.nonzero(fk)[0][np.argmin(np.linalg.norm(cc - [0, rimp[0, 1] + .4 * mm, rimp[0, 2]], axis=1))]; spot = UV1[T[tt]].mean(0); rep = rec[:, 6].sum() / UV1[:, 0].sum()
     # 그 삼각형들만 쓰는 새 점을 만듦 (나머지는 그대로)
     old_i = T[fixt].ravel(); T = T.copy(); ni = np.arange(nv, nv + len(old_i)); T[fixt] = ni.reshape(-1, 3); print('짙은 입술로', len(see), '+', len(dot), '삼각형')
@@ -215,7 +223,7 @@ def main():
     # 7 코·홍채
     m['noseS'] = [.0047, .0038, .0030]; m['noseRGB'] = [.20, .145, .135]; FP.nose(m, V[body], w=4.6, h=3.7, d=3.0); FP.pupil(m, .28, .48)
     FP.iris(m, [0, .28, .45, .75, .93, 1.], [(.30, .52, .74), (.34, .58, .80), (.44, .69, .89), (.59, .82, .97), (.65, .87, .99), (.30, .50, .68)],
-            young=[(.28, .46, .68), (.32, .52, .74), (.40, .62, .84), (.54, .76, .94), (.60, .81, .97), (.28, .45, .62)], glow=.08)
+            young=[(.28, .46, .68), (.32, .52, .74), (.40, .62, .84), (.54, .76, .94), (.60, .81, .97), (.28, .45, .62)], glow=.02)
     m['starFace'] = 1; m['lipSpot'] = [float(a) for a in spot]
     rec[:, :3] = V; rec[:, 3:6] = N; rec[:, 8:11] = CB; rec[:, 11] = FL; rec[:, 12] = LG
     js = json.dumps(m).encode(); js += b' ' * ((4 - len(js) % 4) % 4); open(PATH, 'wb').write(raw[:4] + struct.pack('<I', len(js)) + js + rec.astype('<f4').tobytes() + T.astype('<u4').tobytes() + UV1.astype('<f4').tobytes())
@@ -320,9 +328,16 @@ def lips():
     raw = open(PATH, 'rb').read(); jl = struct.unpack('<I', raw[4:8])[0]; m = json.loads(raw[8:8 + jl]); b = raw[8 + jl:]; nv, nt = m['nv'], m['nt']
     rec = np.frombuffer(b[:nv * 84], '<f4').reshape(nv, 21); T = np.frombuffer(b[nv * 84:nv * 84 + nt * 12], '<u4').reshape(nt, 3).astype(int); UV1 = np.frombuffer(b[nv * 84 + nt * 12:], '<f4')[:nv * 2].reshape(nv, 2); V = rec[:, :3].astype(float)
     Z = np.repeat(np.arange(len(m['zones'])), m['zones']); near = np.linalg.norm(V[T].mean(1) - [0, m['mouth'][1], m['nose'][2] - 3 * mm], axis=1) < .022; c = np.nonzero((Z == m['mouthZone']) & near)[0]
-    c0 = c; c = c[np.isin(c, scan(V, T, np.nonzero(near)[0], m))]; wj = (rec[:, 17:21] * (np.rint(rec[:, 13:17]) == RG.IDX['jaw'])).sum(1)
-    q = V[T].mean(1) / mm; fr = c[(q[c, 2] > 150) & (np.abs(q[c, 0]) < 3)]
-    if len(fr): c = np.union1d(c, c0[(wj[T[c0]].mean(1) > .5) & (np.abs(q[c0, 0]) < np.abs(q[fr, 0]).max() + .5) & (q[c0, 2] > q[fr, 2].min() - .05)])      # 그 앞(입술 쪽) 살까지 함께: 벌린 입 분홍 속에 검은 조각만 떠 보이지 않게
+    # 가운데 앞 (아랫입술 바로 뒤) 살이 비치면 짙게 칠하지 않고 아래로 조금 낮춤: 벌린 입에서 혀 위로 짙은 조각이 올라와 보이지 않게
+    rec = rec.copy(); wj = (rec[:, 17:21] * (np.rint(rec[:, 13:17]) == RG.IDX['jaw'])).sum(1); key = np.unique(np.round(V / 2e-6).astype(np.int64), axis=0, return_inverse=True)[1].ravel(); lip = np.zeros(key.max() + 1, bool); lip[key[T[Z != m['mouthZone']].ravel()]] = True
+    inn = np.zeros(nv, bool); inn[T[Z == m['mouthZone']].ravel()] = True; inn &= (wj > .5) & ~lip[key] & (V[:, 2] > .144); ni = np.nonzero(near)[0]
+    cy = V[(wj > .5) & lip[key] & (np.abs(V[:, 0]) < 1.5 * mm) & (V[:, 2] > .152), 1].max()                    # 아랫입술 마루 — 가운데를 조금 올려 윗입술 봉우리 밑 틈을 메움
+    V[:, 1] += CREST * mm * np.exp(-(V[:, 0] / (2.6 * mm)) ** 2) * wj * ss(V[:, 2], .148, .153) * (1 - ss(cy - V[:, 1], .0008, .006))
+    for it in range(5):
+        v = c[np.isin(c, scan(V, T, ni, m))]; f = v[np.abs(V[T[v]].mean(1)[:, 0]) < .0062]; f = f[wj[T[f]].mean(1) > .5]
+        if not len(f): break
+        q = V[np.unique(T[f])]; d = np.linalg.norm(V[inn][:, None, ::2] - q[None, :, ::2], axis=2).min(1); V[inn, 1] -= .30 * mm * np.exp(-(d / (2.2 * mm)) ** 2)
+    print('아랫입술 뒤 살 낮춤', it, '번'); print([(np.round(V[T[t]] / mm, 1).tolist(), round(float(wj[T[t]].mean()), 1)) for t in v]); rec[:, :3] = V; n = EL._vnormals(V, T); up_ = inn | ((wj > .5) & (V[:, 2] > .146)); rec[up_, 3:6] = n[up_]; c = v
     print('다문 입술로', len(c), '삼각형')
     if not len(c): return
     old = T[c].ravel(); T = T.copy(); T[c] = np.arange(nv, nv + len(old)).reshape(-1, 3); r2 = rec[old].copy(); sp = np.array(m['lipSpot']); r2[:, 6:8] = sp * (rec[:, 6].sum() / UV1[:, 0].sum()); r2[:, 11] = 0

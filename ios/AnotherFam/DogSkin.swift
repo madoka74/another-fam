@@ -571,7 +571,11 @@ final class DogSkin {
             if let tx = DogSkin.irisTexture(D.paint, baby: b, cloud: cloud, old: 0.35 * o) {
                 em.baseColor = .init(tint: .white, texture: MaterialParameters.Texture(tx))      // 0.14.90 가운데 → 바깥 그라데이션
                 if D.paint.irisGlow > 0 {
-                    em.emissiveColor = .init(color: .white, texture: MaterialParameters.Texture(tx))
+                    // 앱 화면(455, 어두운 방)에서 잰 스스로 내는 빛이 세 고양이 모두 같은 잿빛(약 .07)이라 홍채 그림이 아니라 흰빛이 더해진 것으로 봄 → 홍채 가운데 빛깔 하나로
+                    var g = SIMD3<Float>(0, 0, 0)
+                    let pc = D.paint.irisC, py = D.paint.irisY
+                    for i in pc.indices { g += pc[i] + (py[i] - pc[i]) * b }
+                    em.emissiveColor = .init(color: DogSkin.color(g / Float(max(1, pc.count))))
                     em.emissiveIntensity = D.paint.irisGlow
                 }
             } else {

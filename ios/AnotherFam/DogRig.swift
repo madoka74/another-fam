@@ -879,7 +879,7 @@ final class DogData: @unchecked Sendable {
         }
         if let p = v3o("pupil") { paint.pupil = p }
         if let g = m["mouthWall"] as? NSNumber { paint.mouthWall = max(0.2, min(1, g.floatValue)) }
-        if let g = m["irisGlow"] as? NSNumber { paint.irisGlow = max(0, min(0.3, g.floatValue)) }
+        if let g = m["irisGlow"] as? NSNumber { paint.irisGlow = max(0, min(0.02, g.floatValue)) }
         if let nm = m["noseMesh"] as? [String: Any], let p = nm["p"] as? [NSNumber], let n = nm["n"] as? [NSNumber], let t = nm["t"] as? [NSNumber],
            p.count >= 9, p.count % 3 == 0, n.count == p.count, t.count >= 3, t.count % 3 == 0, t.allSatisfy({ $0.intValue >= 0 && $0.intValue < p.count / 3 }) {
             let pf = p.map(\.floatValue), nf = n.map(\.floatValue)
