@@ -590,7 +590,11 @@ final class DogSkin {
         // 말티즈는 거의 검은 눈, 코카스패니얼은 짙은 밤색 눈 (0.12.6)
         // 0.14.18: 몸 파일에 눈 빛깔(eyeRGB)이 있으면 개도 그 빛깔 (닥스훈트: 짙은 밤색 — 검은 털 위에서 보이게)
         let young = D.paint.eyeRGB ?? (D.look == "cocker" ? SIMD3<Float>(0.10, 0.055, 0.03) : SIMD3<Float>(0.035, 0.022, 0.016)), cloud = SIMD3<Float>(0.34, 0.38, 0.44)
-        em.baseColor = .init(tint: DogSkin.color(young + (cloud - young) * (0.6 * o)))
+        if let tx = DogSkin.irisTexture(D.paint, baby: ((baby * 10).rounded() / 10), cloud: cloud, old: 0.6 * o) {
+            em.baseColor = .init(tint: .white, texture: MaterialParameters.Texture(tx))      // 0.14.97 눈동자·홍채·테 (몸 파일 iris)
+        } else {
+            em.baseColor = .init(tint: DogSkin.color(young + (cloud - young) * (0.6 * o)))
+        }
         em.roughness = .init(floatLiteral: 0.06 + 0.25 * o)
         em.clearcoat = .init(scale: 1)
         em.clearcoatRoughness = .init(scale: 0.03 + 0.2 * o)
@@ -796,7 +800,10 @@ final class DogSkin {
                 eyes.append(iris)
                 eyeInner.append([iris, pupil])
             } else {
-                let e = ModelEntity(mesh: .generateSphere(radius: D.eyeR), materials: [em])
+                // 0.14.97 몸 파일에 iris 가 있는 개: 까만 눈동자·밤색 홍채·짙은 테를 한 그림(irisTexture)으로 두른 눈알, eyeGaze 쪽을 봄 (눈꺼풀 틈 가운데). 없으면 전처럼 한 빛 공
+                let ball: MeshResource? = D.paint.irisR.isEmpty ? nil : DogSkin.irisMesh(D.eyeR)
+                let e = ModelEntity(mesh: ball ?? .generateSphere(radius: D.eyeR), materials: [em])
+                if ball != nil { e.orientation = Q.ry(s * D.paint.eyeGaze.x) * Q.rx(-D.paint.eyeGaze.y) * Q.rz(s * D.paint.eyeGaze.z) }
                 holder.addChild(e)
                 eyeS = SIMD3<Float>(repeating: D.look == "cocker" ? 0.74 : 0.86)      // 말티즈 눈은 코보다 작게 (사진 비율: 눈 지름 ≈ 코 너비의 2/3). 0.13.55: 코카도 작게 (너무 커서 만화 같았음)
                 // 0.13.26: 눈가 검은 테(말티즈·코카의 눈 둘레 검은 피부) — 눈이 털 위에 붙은 구슬처럼 보이지 않고 눈두덩에 박혀 보이게
