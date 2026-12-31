@@ -1230,7 +1230,9 @@ final class Dog {
         }
         // 0.14.85: 걷는 동안은 0.1초마다 걸어갈 둥근 길들을 미리 그려 보고 닿지 않는 쪽으로 휨 (WalkAhead.steer). 바로 앞(10cm)이 막혔으면 아래 예전 걸음으로
         var steering = false
-        if ahead && !retracing && !pathOut && walkingBy && !pivoting {
+        // 갈 길이 몸 옆·뒤(80° 넘게)면 휘어 돌지 않고 아래 규칙대로 돌고 나섬 — 휘어 돌면 그 반경만큼 엉뚱한 쪽으로 걸어, 좁은 데선 곁의 것에 막혔음 (쿤스 장면)
+        let behind = Dog.aheadSolid && abs(Q.adiff(atan2(aim.x - xz.x, aim.y - xz.y), yaw)) > 1.4
+        if ahead && !retracing && !pathOut && walkingBy && !pivoting && !behind {
             if s.now >= steerAt {
                 steerAt = s.now + 0.1
                 let me = aheadMe()
@@ -1257,7 +1259,9 @@ final class Dog {
         // 0.13.66: 0.13.65 에서 걷는 중엔 크게 꺾여도 제자리 돌기 대신 걸음을 1/4 까지 줄이며 휘어 돌게 했더니, 다리 박자는 0.5 아래로
         // 안 내려가 몸보다 두 배 빨리 움직여 '제자리에서 발 동동'이 훨씬 잦아졌음(가구·구석·출발마다) — 되돌림.
         // 대신 꺾이는 일 자체를 줄임: 아래 '앞 길 보며 가기' (다음 길 점이 가까우면 미리 그쪽으로 휘어 듦)
-        if !crawler && (abs(dy) > 1.4 || (pivoting && abs(dy) > 0.9)) {
+        // 막힌 걸음 바로 뒤엔 갈 쪽을 거의 다 보고 나서 걸음 (비스듬히 나서다 같은 데 또 막힘)
+        let squared = Dog.aheadSolid && aheadMay && s.now < plainUntil
+        if !crawler && (abs(dy) > (squared ? 0.35 : 1.4) || (pivoting && abs(dy) > (squared ? 0.2 : 0.9))) {
             pivoting = true
             travWhy = "제자리 돎"
             let side = pivotSide(dy)
