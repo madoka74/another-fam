@@ -1224,6 +1224,10 @@ final class FamSimTests: XCTestCase {
             guard s.simBegin(f, t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return nil }
             try await host(s.root)
             try await Task.sleep(nanoseconds: 300_000_000)
+            // 시험 창의 RealityView 가 뿌리를 세계에서 20cm 앞에 둠 — 물건 자리(세계로 셈)와 팸 자리(뿌리 안)가 어긋나 계단이 소파에서 떨어져 보였음
+            let off = s.root.position(relativeTo: nil)
+            if simd_length(off) > 0.001 { s.root.setPosition(.zero, relativeTo: nil) }
+            print(String(format: "SIMSPOT   뿌리 어긋남 %.0f,%.0f,%.0fcm → %.0f", off.x * 100, off.y * 100, off.z * 100, simd_length(s.root.position(relativeTo: nil)) * 100))
             return s
         }
         var pin: () -> Void = {}
@@ -1237,7 +1241,7 @@ final class FamSimTests: XCTestCase {
             let pc = Perch(center: SIMD3<Float>(0, top, fz - size.z / 2), ax: SIMD3<Float>(1, 0, 0), az: SIMD3<Float>(0, 0, 1), half: SIMD2<Float>(size.x / 2, size.z / 2))
             s.room.setShelves([pc])
             // edge: 소파 면 끝이 윗칸 가운데보다 앞으로 나온 만큼 (꼭 붙이면 -0.125)
-            // 물리가 소파 상자에서 계단을 20cm 밀어내므로(12/31 첫 두 판에서 재현이 안 된 까닭) 그 자리에 붙들어 둠
+            // 물리가 밀어내지 않게 그 자리에 붙들어 둠
             let at = SIMD3<Float>(0, 0, fz + 0.125 - edge), st = s.simAdd("steps", at: at, yaw: 0)
             pin = { st.entity.position = at }
             return pc
