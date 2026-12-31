@@ -242,8 +242,8 @@ final class Dog {
     private var comeStop: Float?
     private var perchCalled = false
     /// 0.14.10 앉은 내 곁 자리로 뛸 계획 (seatHop — FamCore/SeatHop): 면 가운데·뛸 자리·내려앉을 자리(실제 면 높이)·두드린 곳
-    /// 0.14.89 사물을 상황에 맞게 다르게 쓰기 (형선님 12/31 — FamCore ItemUse). 견줌 시험(testFreeUse)이 통과할 때까지 꺼 둠
-    static var freeUse = false
+    /// 0.14.89 사물을 상황에 맞게 다르게 쓰기 (형선님 12/31 — FamCore ItemUse). 견줌 시험(testFreeUse) 통과
+    static var freeUse = true
     /// 이번에 고른 계단 방식 · 둘레 물건을 뚫지 않게 고른 뛸 자리 · 계단에 올라설 바닥 · 윗칸에서 바로 바닥으로 · 내려가려는 쪽 · 면 위를 걸을 시간 한도
     private(set) var stairWay: ItemUse.Stair?
     private var leapPlan: (pc: SIMD3<Float>, takeoff: SIMD2<Float>, land: SIMD3<Float>, rim: Float)?
@@ -8383,6 +8383,11 @@ final class Dog {
                 stairPend = skip ? st.lo : st.hi
                 stairTopOff = viaStairs == .top && !skip
                 if Dog.freeUse { edgeWalk = max(3, simd_distance(SIMD2<Float>(e.x, e.z), xz) / 0.12) }
+            } else if viaStairs != nil, let p = dropSpot(pc, itemsBy(pc), fy, toward: q) {
+                // 계단으로 못 가 그냥 뛰어내릴 때도 곁 물건을 안 뚫는 자리에서
+                edgeP = p.takeoff; perchSpot = p.land; plannedVy = p.vy
+                toP = SIMD3<Float>(p.land.x, fy, p.land.y)
+                edgeWalk = max(3, simd_distance(SIMD2<Float>(edgeP.x, edgeP.z), xz) / 0.12)
             }
         }
     }

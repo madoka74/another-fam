@@ -1191,8 +1191,9 @@ final class FamSimTests: XCTestCase {
     /// 0.14.86 소파에 붙인 계단 (443 기록): ① 소파 면이 계단 윗칸을 덮은 때(기록처럼 윗칸 가운데 4cm 앞부터)와 꼭 붙인 때, 오르고 내릴 때 몸통이
     /// 소파 면 속에 드는지 ② 계단 머리에 누운 팸을 지나가는지 ③ 캣타워에서 돌아서는 사이 내려앉은 팸 위로 뛰는지 — 같은 씨앗으로 끔/켬
     func testSofaStairs() async throws {
-        let w0 = Dog.stairSkipOn, w1 = Dog.perchWayOn
-        defer { Dog.stairSkipOn = w0; Dog.perchWayOn = w1; Rng.unseed() }
+        let w0 = Dog.stairSkipOn, w1 = Dog.perchWayOn, w2 = Dog.freeUse
+        defer { Dog.stairSkipOn = w0; Dog.perchWayOn = w1; Dog.freeUse = w2; Rng.unseed() }
+        Dog.freeUse = false          // 0.14.89 계단을 고르는 방식이 섞이면 이 두 스위치의 앞뒤가 안 가려짐 (고르기는 testFreeUse 가 봄)
         let now = Date().timeIntervalSince1970, dt: Float = 1.0 / 60, fz: Float = -1.82, top: Float = 0.43
         let diag = ProcessInfo.processInfo.environment["SIM_REPLAY"] == "diag"          // 까닭 볼 때: 로그와 같은 두 몸만, 지나는 자리를 다 적음
         let seeds = diag ? 1 : Int(ProcessInfo.processInfo.environment["SIM_SEEDS"] ?? "") ?? 2
