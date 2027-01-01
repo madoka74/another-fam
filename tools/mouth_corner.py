@@ -18,6 +18,8 @@ EXT = 3.                                     # 입꼬리 바깥 입술 선 끝�
 P = 1.3                                      # 오르는 꼴 (1 곧게 ~ 2 끝에서만): 입꼬리는 주둥이 옆으로 돌아가 앞에서 안 보이므로, 앞에서 보이는 데까지 이미 올라와 있어야 처져 보이지 않음
 XL = {'cat': 4.4, 'siamese': 3.5, 'bengal': 3.3}       # 처진 곳 자리 (|x| mm)
 XC = {'cat': 13., 'siamese': 10.5, 'bengal': 8.}       # 입꼬리 자리
+# 0.14.101 타샤만: 입은 선이 아니라 둥근 볼살 둘과 턱 사이의 그늘 (persian_coat.lips 가 입체로 만듦) — 여기서는 볼살 아랫면이 그리는 둥근 w 의 자리만
+OWN = {'cat': dict(D=5.4, K=.75, XL=8.5, XC=14.5, P=2.0, it=5, low=1, up=1.6)}
 
 
 def lip_line(V, T, w, m, xs, S=8.):
@@ -41,18 +43,18 @@ def fix(look, src=None, dst=None, measure=False):
     famload.setenv(look); import dogrig; importlib.reload(dogrig); J = dogrig.IDX['jaw']; nv, nt = m['nv'], m['nt']
     rec = np.frombuffer(b[:nv * 84], '<f4').reshape(nv, 21).copy(); T = np.frombuffer(b[nv * 84:nv * 84 + nt * 12], '<u4').reshape(nt, 3).astype(int); V, N = rec[:, :3].astype(float), rec[:, 3:6].astype(float)
     bi = np.rint(rec[:, 13:17]).astype(int); w = (rec[:, 17:21] * (bi == J)).sum(1).astype(float); hw = (rec[:, 17:21] * np.isin(bi, [J, dogrig.IDX['head'], dogrig.IDX['neck']])).sum(1)
-    xc, xl = XC[look] * 1e-3, XL[look] * 1e-3; xs = np.arange(0, xc + EXT * 1e-3 + .0001, .0005)
+    o = OWN.get(look, {}); D, K, P = o.get('D', globals()['D']), o.get('K', globals()['K']), o.get('P', globals()['P']); xc, xl = o.get('XC', XC[look]) * 1e-3, o.get('XL', XL[look]) * 1e-3; xs = np.arange(0, xc + EXT * 1e-3 + .0001, .0005)
 
     def meas(V):
         L = lip_line(V, T, w, m, xs); ok = ~np.isnan(L); L = np.interp(xs, xs[ok], L[ok]); y0 = L[:3].mean(); lo = L[(xs > .5 * xl) & (xs < 1.5 * xl)].min(); hc = L[np.abs(xs - xc) < .0011].mean(); return L, y0, lo, hc
     L, y0, lo, hc = meas(V); say = lambda y0, lo, hc: '봉우리에서 처진 곳 -%.1f · 입꼬리 %+.1fmm (처진 곳에서 +%.1f)' % ((y0 - lo) * 1e3, (hc - y0) * 1e3, (hc - lo) * 1e3); print(look, say(y0, lo, hc))
     if measure: return
     X = V.copy(); ax = np.abs(V[:, 0])
-    for it in range(3):                                          # 재고 옮기기를 되풀이 (그물이 성겨 한 번에 꼭 맞지 않음)
+    for it in range(o.get('it', 3)):                                          # 재고 옮기기를 되풀이 (그물이 성겨 한 번에 꼭 맞지 않음)
         L, y0_, lo, hc = meas(X); g = np.r_[L[::-1], L[1:]]; g = gaussian_filter1d(g, 1.6, mode='nearest')[len(L) - 1:]
-        tgt = y0 + np.where(xs < xl, -D * (1 - ((xs - xl) / xl) ** 2), -D + D * K * (np.clip(np.minimum(xs, xc) - xl, 0, None) / (xc - xl)) ** P) * 1e-3; dl = np.clip(tgt - g, -.0025, .0025)
+        tgt = y0 + o.get('up', 0) * 1e-3 + np.where(xs < xl, -D * (1 - ((xs - xl) / xl) ** 2), -D + D * K * (np.clip(np.minimum(xs, xc) - xl, 0, None) / (xc - xl)) ** P) * 1e-3; dl = np.clip(tgt - g, -.0025, .0025)
         k = (w > .3) & (np.abs(ax - xc) < .002) & (np.abs(X[:, 1] - hc) < .003); zc = float(X[k, 2].max()) if k.any() else m['mouth'][2] - .006
-        up = np.interp(ax, xs, dl); dn = np.where(ax < xl, np.interp(xl, xs, dl), up) if it == 0 else up * ss(ax, .3 * xl, xl)      # 아랫입술: 가운데도 처진 곳만큼
+        up = np.interp(ax, xs, dl); dn = up if o.get('low') else np.where(ax < xl, np.interp(xl, xs, dl), up) if it == 0 else up * ss(ax, .3 * xl, xl)      # 아랫입술: 가운데도 처진 곳만큼
         e = X[:, 1] - np.interp(ax, xs, g); fade = np.where(e > 0, 1 - ss(e, .0015, .010), 1 - ss(-e, .0015, .011)); d = (up + (dn - up) * ss(w, .3, .7)) * fade * ss(V[:, 2], zc - .016, zc - .003) * ss(hw, .3, .8); X[:, 1] += d
     d = X[:, 1] - V[:, 1]; n0, n1 = EL._vnormals(V, T), EL._vnormals(X, T); mv = np.linalg.norm(n1 - n0, axis=1) > 1e-6; N[mv] += n1[mv] - n0[mv]; N /= np.linalg.norm(N, axis=1, keepdims=True); rec[:, :3] = X; rec[:, 3:6] = N
     m['mouthCorner'] = 1; js = json.dumps(m).encode(); js += b' ' * ((4 - len(js) % 4) % 4); open(dst or path, 'wb').write(raw[:4] + struct.pack('<I', len(js)) + js + rec.astype('<f4').tobytes() + b[nv * 84:])

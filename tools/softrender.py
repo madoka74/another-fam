@@ -259,7 +259,7 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
             nd = J.get('noseDims') or [.0125, .0095, .0085]       # 0.14.18: 몸 파일 noseS (앱과 같은 코 크기)
             parts.append((*_sphere(np.array(J['nose']) * g, 1, (nd[0] * ns, nd[1] * ns, nd[2] * ns)), [.06, .055, .055]))
         if J.get('whisk'):                     # 0.14.42 수염 (머리 뼈를 따라 — preview 가 머리 돌림·자리를 넘김)
-            wp, wn, wt = whisker_mesh(J['whisk']['pad'], J['whisk']['len'])
+            wp, wn, wt = whisker_mesh(J['whisk']['pad'], J['whisk']['len'], J['whisk'].get('thin', 1.))
             Rh = np.array(J['whisk']['R']); Th = np.array(J['whisk']['T']); Sh = np.array(J['whisk']['S']); Hr = np.array(J['whisk']['hr'])
             # 0.14.44 앱과 같게: 어린 팸은 머리 배율의 제곱근만큼 수염을 패드 둘레로 줄임 (DogSkin whiskerEnts)
             pad = np.array(J['whisk']['pad']); side = np.where(wp[:, :1] > 0, 1., -1.)
@@ -308,7 +308,7 @@ def whisker_lines(pad, ln, s):
     return out
 
 
-def whisker_mesh(pad, ln):
+def whisker_mesh(pad, ln, thin=1.):
     P = []; N = []; T = []
     for s in (1, -1):
         for line in whisker_lines(pad, ln, s):
@@ -316,7 +316,7 @@ def whisker_mesh(pad, ln):
             for k, p in enumerate(line):
                 tg = line[min(k + 1, 6)] - line[max(k - 1, 0)]; tg /= np.linalg.norm(tg)
                 u = np.cross(tg, [0, 1, 0]); u /= np.linalg.norm(u); v = np.cross(tg, u)
-                rad = .00020 * (1 - k / 6) + .00004
+                rad = (.00020 * (1 - k / 6) + .00004) * thin
                 for a in range(3):
                     n = u * np.cos(a * 2 * np.pi / 3) + v * np.sin(a * 2 * np.pi / 3)
                     P.append(p + n * rad); N.append(n)

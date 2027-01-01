@@ -327,7 +327,7 @@ final class Dog {
     /// 좌표로 비교됐음 — 시뮬레이션 기록에서 몸 기준 입은 몸 앞 18cm 인데 '세계' 입은 몸 가운데 위로 나왔음. 기기 몰입 공간에선 뿌리가
     /// 원점이라 값이 같음 (내 팸은 늘 PlaySession.root 에 붙음 — 산책 길 강아지는 WalkDog 라 이 코드를 안 씀)
     var mouthWorld: SIMD3<Float> {
-        let l: SIMD3<Float> = skin.T[J.jaw] + skin.R[J.jaw] * (skin.S[J.jaw] * SIMD3<Float>(0, -0.004, 0.04))
+        let l: SIMD3<Float> = skin.T[J.jaw] + skin.R[J.jaw] * (skin.S[J.jaw] * anim.D.bitePoint)
         return entity.convert(position: l, to: entity.parent)
     }
     /// 0.14.56 실제 입술 앞 끝 (그 종 입 그물 자리, 몸 기준 · 방 기준). 위 입 점은 모든 종이 턱 관절 앞 4cm 한 점이라, 주둥이가 긴 개는 입술보다 1~2.5cm 위,
@@ -3587,7 +3587,7 @@ final class Dog {
                         simd_dot(b, f), simd_dot(b, sd), simd_dot(m, f), simd_dot(m, sd), simd_length(t.velocity),
                         pickStand.map { String(format: "%.2f", simd_distance($0, xz)) } ?? "-"))
                     // (25) 기록만: 그때 동작 이름과 몸 기준(크기 1) 입 자리 — 뼈 계산(물기 자세 입 앞 8~13cm)과 실제가 다른지 보려고
-                    let jl: SIMD3<Float> = skin.T[J.jaw] + skin.R[J.jaw] * (skin.S[J.jaw] * SIMD3<Float>(0, -0.004, 0.04))
+                    let jl: SIMD3<Float> = skin.T[J.jaw] + skin.R[J.jaw] * (skin.S[J.jaw] * anim.D.bitePoint)
                     s.simLog?.append(String(format: "%@ 물기 자세: 동작 %@ · 몸 기준 입 앞 %.3f 높이 %.3f · 엉덩이 앞 %.3f 가슴 앞 %.3f · 크기 %.2f · 가장 낮음 %@", pet.name, anim.current,
                         jl.z, jl.y, skin.T[J.root].z, skin.T[J.chest].z, entity.scale.x, dipLowest ? "예" : "아니오"))
                     let w0 = entity.convert(position: .zero, to: nil), wm = entity.convert(position: jl, to: nil)
@@ -3629,7 +3629,7 @@ final class Dog {
             // 0.14.56: 먹고 마시고 맡을 땐 실제 입술 높이로 (물기·당기기는 전과 같은 입 점)
             let biting = (pickTarget != nil && pickStarted) || act == .tug
             let my = biting ? mouthWorld.y : lipY
-            let jl: SIMD3<Float> = biting ? skin.T[J.jaw] + skin.R[J.jaw] * (skin.S[J.jaw] * SIMD3<Float>(0, -0.004, 0.04)) : lipLocal
+            let jl: SIMD3<Float> = biting ? skin.T[J.jaw] + skin.R[J.jaw] * (skin.S[J.jaw] * anim.D.bitePoint) : lipLocal
             let dn: SIMD3<Float> = simd_cross(skin.R[J.neck].columns.0, jl - skin.T[J.neck])
             let dhd: SIMD3<Float> = simd_cross(skin.R[J.head].columns.0, jl - skin.T[J.head])
             let dm: SIMD3<Float> = dn * 0.55 + dhd * 0.45
