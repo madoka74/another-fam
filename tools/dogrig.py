@@ -327,11 +327,11 @@ def growth_cat(age_days):
 
 
 # 0.14.33 아기 얼굴 길이·귀 크기 (Sim.swift BabyShape 와 같음): 얼굴 길이/머리 폭, 귀 높이/머리 폭 — 얼굴이 길거나 귀가 큰 품종도 아기 땐 기준 품종(말티즈·페르시안) 비율에서 시작
-BABY_ADULT = {"dog": (.9327, .4350), "cocker": (1.1042, .2912), "dachshund": (1.3468, .4937),        # 0.14.42 Sim.swift BabyShape 와 같게 (0.14.41 에 한쪽만 고쳐 어긋났었음)
+BABY_ADULT = {"dog": (.9327, .4350), "cocker": (1.1042, .2912), "dachshund": (1.2188, 0.4760),        # 0.14.42 Sim.swift BabyShape 와 같게 (0.14.41 에 한쪽만 고쳐 어긋났었음)
               "cat": (.6549, .2953), "siamese": (1.2496, .8395), "bengal": (1.2110, .6459)}  # 0.14.44 다시 잼 (귀가 밑에서부터 귀 뼈를 따라 귀 높이·머리 폭 재는 값이 바뀜)
 # 0.14.44 갓난 아기 목표 비율 (얼굴 길이/머리 폭, 귀 높이/머리 폭) — 귀 무게를 고치며 잰 값이 바뀌어도 아기 모습은 394 와 같게
 # (전엔 기준 품종 값을 그대로 썼음: 갓난 머리 앞뒤 배율 = 기준 lw / 품종 lw, 귀 = 기준 ear / 품종 ear — 그 배율을 그대로 남김)
-BABY_BORN = {"dachshund": (.8706, .3732), "siamese": (.8062, .3754), "bengal": (.9078, .5957)}
+BABY_BORN = {"dachshund": (0.5242, 0.3598), "siamese": (.8062, .3754), "bengal": (.9078, .5957)}
 
 
 def baby_shape(gr, look, cat, head0):
@@ -635,3 +635,14 @@ BODY_WARP.update({
 })
 if CAT: BODY_WARP.pop("", None)      # 페르시안 (LOOK 이 빈 이름)
 apply_warp()
+if not CAT and LOOK == "dachshund":
+    # 0.14.98 사진에 맞춘 몸 (dach_shape.py): 옮긴 턱·귀·꼬리 뼈와 눈·코·끝 자리는 몸 파일에서 읽음 (다리·등뼈는 그대로)
+    def _photo_fit():
+        import json, struct
+        global EYE, NOSE, EYE_R
+        d = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'ios', 'AnotherFam', 'Model', 'dachshund.bin'), 'rb').read(); m = json.loads(d[8:8 + struct.unpack('<I', d[4:8])[0]])
+        if not m.get('photoFit'): return
+        for j in m['joints']: REST[IDX[j['n']]] = j['r']
+        TIPS.update({k: tuple(v) for k, v in m['tips'].items()}); EYE, NOSE, EYE_R = tuple(m['eye']), tuple(m['nose']), m['eyeR']
+        for e, q in zip(EXTRA, m['extra']): e['r'] = tuple(q['r'])
+    _photo_fit()

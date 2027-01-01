@@ -161,7 +161,7 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
             if os.environ.get('AF_UV0PAINT'): uv1 = uv.copy()          # 진단: 그림을 uv0 으로 읽으면
             if os.environ.get('AF_FLIPV'): uv1 = uv1.copy(); uv1[:, 1] = 1 - uv1[:, 1]   # 진단: 세로 뒤집힘이면
             pa = np.asarray(Image.open(os.path.join(md, J['paint'] + '.png')).convert('RGB'), dtype=np.float64) / 255
-            py = np.asarray(Image.open(os.path.join(md, J['paint'] + '_young.png')).convert('RGB'), dtype=np.float64) / 255
+            yp = os.path.join(md, J['paint'] + '_young.png'); py = np.asarray(Image.open(yp).convert('RGB'), dtype=np.float64) / 255 if os.path.exists(yp) else pa      # 새끼 그림이 없는 몸(개)은 한 장
             dk = J.get('dark', 0); atl = pa * (1 - dk) + py * dk
         else:
             uv1 = np.zeros((nv, 2)); atl = _Z3
