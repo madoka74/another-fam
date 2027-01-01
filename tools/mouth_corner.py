@@ -13,10 +13,14 @@ import famload
 import eyelids as EL
 ss = EL.ss
 D = 1.2                                      # 가운데 봉우리에서 양쪽 처진 곳까지 (mm)
+UP = {'siamese': 1.0}                         # 0.15.0 (형선님 1/1 16:40 '입선 가운데 가장 높은 부분이 코에 더 가깝고, 입꼬리도 더 올라가는거'): 봉우리를 코 쪽으로 mm
+DL = {'siamese': 2.6}                        # 봉우리 ↔ 처진 곳 mm — 사진 2mm 에 털에 덮이는 몫을 더함 (다른 고양이는 D)
+PL = {'siamese': 1.0}
+KL = {'siamese': .95}                       # 0.14.98 샴·벵갈(한 몸): 굵은 목 위에서 끝이 처져 보여 살짝 더
 K = 1.1                                      # 입꼬리: 처진 곳 0 ~ 봉우리 높이 1. D 와 함께 정함 — D 만 줄이고 K 를 키우면 입꼬리가 전보다 높아짐
 EXT = 3.                                     # 입꼬리 바깥 입술 선 끝도 이만큼(mm)은 입꼬리 높이로 (전엔 그 끝이 3mm 아래로 떨어져, 입꼬리를 올려도 앞에서 처져 보였음)
 P = 1.3                                      # 오르는 꼴 (1 곧게 ~ 2 끝에서만): 입꼬리는 주둥이 옆으로 돌아가 앞에서 안 보이므로, 앞에서 보이는 데까지 이미 올라와 있어야 처져 보이지 않음
-XL = {'cat': 4.4, 'siamese': 3.5, 'bengal': 3.3}       # 처진 곳 자리 (|x| mm)
+XL = {'cat': 4.4, 'siamese': 4.2, 'bengal': 3.3}       # 처진 곳 자리 (|x| mm)
 XC = {'cat': 13., 'siamese': 10.5, 'bengal': 8.}       # 입꼬리 자리
 # 0.14.101 타샤만: 입은 선이 아니라 둥근 볼살 둘과 턱 사이의 그늘 (persian_coat.lips 가 입체로 만듦) — 여기서는 볼살 아랫면이 그리는 둥근 w 의 자리만
 OWN = {'cat': dict(D=5.4, K=.75, XL=8.5, XC=14.5, P=2.0, it=5, low=1, up=1.6)}
@@ -49,10 +53,10 @@ def fix(look, src=None, dst=None, measure=False):
         L = lip_line(V, T, w, m, xs); ok = ~np.isnan(L); L = np.interp(xs, xs[ok], L[ok]); y0 = L[:3].mean(); lo = L[(xs > .5 * xl) & (xs < 1.5 * xl)].min(); hc = L[np.abs(xs - xc) < .0011].mean(); return L, y0, lo, hc
     L, y0, lo, hc = meas(V); say = lambda y0, lo, hc: '봉우리에서 처진 곳 -%.1f · 입꼬리 %+.1fmm (처진 곳에서 +%.1f)' % ((y0 - lo) * 1e3, (hc - y0) * 1e3, (hc - lo) * 1e3); print(look, say(y0, lo, hc))
     if measure: return
-    X = V.copy(); ax = np.abs(V[:, 0])
+    X = V.copy(); ax = np.abs(V[:, 0]); y0 += UP.get(look, 0.) * 1e-3; D_, P_ = DL.get(look, D), PL.get(look, P)
     for it in range(o.get('it', 3)):                                          # 재고 옮기기를 되풀이 (그물이 성겨 한 번에 꼭 맞지 않음)
         L, y0_, lo, hc = meas(X); g = np.r_[L[::-1], L[1:]]; g = gaussian_filter1d(g, 1.6, mode='nearest')[len(L) - 1:]
-        tgt = y0 + o.get('up', 0) * 1e-3 + np.where(xs < xl, -D * (1 - ((xs - xl) / xl) ** 2), -D + D * K * (np.clip(np.minimum(xs, xc) - xl, 0, None) / (xc - xl)) ** P) * 1e-3; dl = np.clip(tgt - g, -.0025, .0025)
+        tgt = y0 + o.get('up', 0) * 1e-3 + np.where(xs < xl, -D_ * (1 - ((xs - xl) / xl) ** 2), -D_ + D_ * KL.get(look, K) * (np.clip(np.minimum(xs, xc) - xl, 0, None) / (xc - xl)) ** P_) * 1e-3; dl = np.clip(tgt - g, -.0025, .0025)
         k = (w > .3) & (np.abs(ax - xc) < .002) & (np.abs(X[:, 1] - hc) < .003); zc = float(X[k, 2].max()) if k.any() else m['mouth'][2] - .006
         up = np.interp(ax, xs, dl); dn = up if o.get('low') else np.where(ax < xl, np.interp(xl, xs, dl), up) if it == 0 else up * ss(ax, .3 * xl, xl)      # 아랫입술: 가운데도 처진 곳만큼
         e = X[:, 1] - np.interp(ax, xs, g); fade = np.where(e > 0, 1 - ss(e, .0015, .010), 1 - ss(-e, .0015, .011)); d = (up + (dn - up) * ss(w, .3, .7)) * fade * ss(V[:, 2], zc - .016, zc - .003) * ss(hw, .3, .8); X[:, 1] += d

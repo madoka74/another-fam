@@ -24,6 +24,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, 'ios', 'AnotherFam', 'Model')
 FPS = 30
 LEGS = ("FL", "FR", "HL", "HR")
+TWIN = LOOK in ("siamese", "bengal")                          # 한 몸인 두 팸
 # 몸 높이(dy)는 말티즈 다리 길이(엉덩 관절 높이 .137)로 적었음 — 다리 길이가 다른 종은 그 비율만큼 (고양이 .128 → 0.93)
 DYK = REST[IDX["HL0"]][1] / .137
 # 0.14.18 발 자리(디딤 앞뒤·드는 높이·걸음 보폭)도 다리 길이 비율만큼 — 닥스훈트만 (말티즈·코카·고양이는 1, 지금 동작 그대로)
@@ -174,8 +175,9 @@ def solve(s, pre=0., skip={}):
     for n, a in (("tail1", L), ("tail2", C * .5), ("tail3", C * .3), ("tail4", C * .2)): q[IDX[n]] = rx(a)
     # 꼬리를 옆으로 (0.10.15): 누워 잘 때 꼬리를 바닥에 몸 옆으로 내려놓게 — 전엔 위아래로만 굽어 자는 동안에도 꼬리가 공중에 서 있었음
     if s["tailY"]:
-        q[IDX["tail1"]] = qmul(ry(s["tailY"]), q[IDX["tail1"]]); q[IDX["tail2"]] = qmul(ry(s["tailY"] * .4), q[IDX["tail2"]])
-        if CAT: q[IDX["tail3"]] = qmul(ry(s["tailY"] * .3), q[IDX["tail3"]]); q[IDX["tail4"]] = qmul(ry(s["tailY"] * .2), q[IDX["tail4"]])
+        kt = (.72, .58, .36, .24) if TWIN else (1, .4, .3, .2)                                # 0.14.98 샴·벵갈: 뿌리에서 한 번에 꺾지 않고 마디마다 나눠 둥글게
+        q[IDX["tail1"]] = qmul(ry(s["tailY"] * kt[0]), q[IDX["tail1"]]); q[IDX["tail2"]] = qmul(ry(s["tailY"] * kt[1]), q[IDX["tail2"]])
+        if CAT: q[IDX["tail3"]] = qmul(ry(s["tailY"] * kt[2]), q[IDX["tail3"]]); q[IDX["tail4"]] = qmul(ry(s["tailY"] * kt[3]), q[IDX["tail4"]])
     if "tw" in s:                                                # 0.14.87 걸음 따라 꼬리가 마디마다 늦게 출렁임 (위아래, 옆) — 모든 종 같은 각
         for n, (a, b) in zip(("tail1", "tail2", "tail3", "tail4"), s["tw"]): q[IDX[n]] = qmul(qmul(ry(b), rx(a)), q[IDX[n]])
     pos = np.array([s["dx"], s["dy"] * DYK, s["dz"]])
@@ -236,6 +238,25 @@ def solve(s, pre=0., skip={}):
     return pos, q, np.array([s["lid"], s["tongue"], s["wag"], s["sq"]])
 
 
+
+
+
+def tail_floor(p, q):
+    """0.14.98 바닥에 놓인 꼬리가 반쯤 묻혀 종잇장처럼 보이던 것: 마디 끝이 살 두께 밑으로 내려가면 그 마디만 바닥에 나란하게 (마디의 세계 방향은 그대로, 높이만)"""
+    R, T, _ = fk(q, p); n = [IDX[f"tail{k}"] for k in (1, 2, 3, 4)]; E = [T[n[1]], T[n[2]], T[n[3]], T[n[3]] + R[n[3]] @ (np.array(TIPS["tail4"]) - REST[n[3]])]
+    P = T[n[0]].copy(); q0 = q; q = q.copy(); par = R[PARENT[n[0]]]; hit = False; start = T[n[0]]
+    for k in range(4):
+        d = E[k] - start; start = E[k]; L = np.linalg.norm(d); y = P[1] + d[1]; Rk = R[n[k]]
+        if y < TAIL_R[k]:
+            dy = float(np.clip(TAIL_R[k] - P[1], -L * .98, L * .98)); h = np.array([d[0], 0, d[2]]); h = h / max(np.linalg.norm(h), 1e-6); d2 = h * np.sqrt(L * L - dy * dy) + np.array([0, dy, 0])
+            ax = np.cross(d, d2); sn = np.linalg.norm(ax)
+            if sn > 1e-9: Rk = qmat(qaxis(ax / sn, float(np.arctan2(sn, d @ d2)))) @ Rk; hit = True
+            d = d2
+        q[n[k]] = mat_q(par.T @ Rk); par = Rk; P = P + d
+    return q if hit else q0
+
+
+TAIL_R = (.0105, .0100, .0085, .0060)                        # tail2·3·4·끝에서 꼬리 살 반지름 + 털 (m, 샴·벵갈)
 CLIPS = []
 # 0.14.87 --only=walk,trot: 그 동작만 다시 구워 지금 파일에 끼움 (나머지 동작은 한 바이트도 안 바뀜). 모두 굽는 데 종마다 몇 분
 ONLY = set(next((a[7:] for a in sys.argv if a.startswith('--only=')), '').split(',')) - {''}
@@ -274,7 +295,7 @@ def leg_low(p, q, leg):
     R, T, _ = fk(q, p)
     i0 = IDX[leg + "0"]; i2 = i0 + 2
     paw = (T[i2] + R[i2] @ (PAW_FRONT if leg[0] == "F" else PAW_HIND))[1]
-    return min(T[i0 + 1][1] - FLOOR_LIFT["knee"], T[i2][1] - FLOOR_LIFT["wrist"], paw - FLOOR_LIFT["paw"])
+    return min(T[i0 + 1][1] - FLOOR_LIFT["knee"] - (KNEE_MORE if leg[0] == "F" else 0.), T[i2][1] - FLOOR_LIFT["wrist"], paw - FLOOR_LIFT["paw"])
 
 
 def leg_apply(q, leg, x):
@@ -322,6 +343,10 @@ def leg_turn(p, q, leg, th, axw=None):
 
 def qconj(a):
     return np.array([a[0], -a[1], -a[2], -a[3]])
+
+
+LOW_CLIPS = ('curl>down', 'down>curl', 'down>side', 'side>down')
+KNEE_MORE = 0.                                    # 팔꿈치 살이 뼈보다 더 두꺼운 만큼 (m, 샴·벵갈의 위 동작에서만)
 
 
 def floor_fix(fr, loop, fps):
@@ -453,6 +478,12 @@ def spread_fix(fr, name, fps):
 FOLD_LIM, FOLD_MAX, FOLD_DEEP = .57, 18., 1.
 
 
+# 0.15.0 큰 입 (샴·벵갈): 턱 관절이 귀 밑으로 물러나 같은 각에서 두 배 벌어짐 → 야옹·먹기·헐떡임은 각을 줄여 알맞게. 하품·하악은 활짝 그대로,
+# 장난감을 무는 동작은 앱이 물건 크기로 각을 셈하며 아래 값을 빼므로(Dog.swift jawFor) 그대로
+JAW_K = .62 if LOOK in ("siamese", "bengal") else 1.
+JAW_FULL = ("yawn", "hiss", "carry", "pick_up", "drop_toy", "tug", "shake_toy", "squeak_bite", "bunny_kick")
+
+
 def clip(name, keys, loop=False, speed=0., mod=None, events=(), mask=None, tag="", lin=False, fps=FPS):
     """keys: [(시각, 자세)]. mod(자세, t) → 자세 (걸음처럼 식으로 만드는 움직임). mask='head' 면 머리 겹치기 동작.
     fps: 동작마다 장 수 (0.13.34 — 한 바퀴 0.3초 남짓인 빠른 걸음은 30장/초로는 장 사이 발이 반 바퀴 넘게 돌아 앱이 잇는 길이 거꾸로였음)"""
@@ -472,6 +503,7 @@ def clip(name, keys, loop=False, speed=0., mod=None, events=(), mask=None, tag="
         # 동작 식(mod: 돌기·걸음)이 더하는 옮김은 이미 다리 길이를 따르므로 그 앞에서만
         if LK != 1.: s = dict(s, dx=s["dx"] * LK, dz=s["dz"] * LK)
         if mod: s = mod(copy.deepcopy(s), t)
+        if JAW_K != 1. and name not in JAW_FULL: s = dict(s, jaw=s["jaw"] * JAW_K)
         # 다리 방식(풀기/직접)이 바뀌는 구간은 양 끝을 풀어 사원수로 섞음
         swap = [l for l in LEGS if (a[l][0] == 'a') != (b[l][0] == 'a')]
         # 0.13.34: 바닥에서 떼어 드는 다리(풀기 ↔ 직접 꺾기로 바뀌는 다리)는 아래에서 사원수로 섞으므로 '발이 땅에 닿게 몸 내리기'에서 서서히 뺌 (0.1초에 걸쳐)
@@ -516,7 +548,11 @@ def clip(name, keys, loop=False, speed=0., mod=None, events=(), mask=None, tag="
     if FOLD and tag != "loco" and name != "turn_back": fr = fold_fix(fr, loop, fps, name)
     if FOLD: fr = spread_fix(fr, name, fps)
     if name not in AIRBORNE and os.environ.get('NOFLOOR') is None:
+        global KNEE_MORE
+        KNEE_MORE = .0055 if TWIN and name in LOW_CLIPS else 0.
         fr = floor_fix(fr, loop, fps)
+        KNEE_MORE = 0.
+        if TWIN and name not in ("held",): fr = [(p, tail_floor(p, q), e) for p, q, e in fr]
     if FOLD and name in ("run", "prance", "stalk", "army", "toddle"): fr = fold_fix(fr, loop, fps)      # 걸음은 바닥 맞춤 뒤에 (어깨가 뒤로 더 돌지 않게)
     CLIPS.append(dict(name=name, n=n, fps=fps, loop=loop, speed=speed, events=[[round(float(t), 3), e] for t, e in events], mask=mask or "", tag=tag, fr=fr))
 
@@ -606,6 +642,11 @@ def _elbow_fit(d):
 
 
 DOWN = _elbow_fit(DOWN)
+
+def twin_fold(d, fx, fy, fz, hx=0., hz=0.):
+    """0.14.98 샴·벵갈: 다리를 사진만큼 굵게 한 만큼 접은 뒷발을 넓적다리에서 조금 떼어 놓음 (바깥·앞 1cm). 앞발은 그대로 — 옮기면 팔꿈치가 바닥에 묻히거나 식빵 자세에서 팔이 뒤집힘"""
+    g = lambda v, x, y, z: (v[0] + x, v[1] + y, v[2] + z, v[3]); return S(d, FL=g(d["FL"], fx, fy, fz), FR=g(d["FR"], fx, fy, fz), HL=g(d["HL"], hx, 0., hz), HR=g(d["HR"], hx, 0., hz))
+if TWIN: DOWN = twin_fold(DOWN, 0., 0., 0., 0., .012)
 REST_ = S(DOWN, nk=(.42, 0, 0), hd=(.2, 0, 0), ear=(.15, 0), lid=.25, wag=0)
 SPLOOT = S(DOWN, dy=-.104, HL=('a', 1.45, .35, -.5, .9), HR=('a', 1.45, .35, -.5, .9), tail=(-.5, -.2))
 # 옆으로 눕기 (0.13.8): 다리를 뻣뻣하게 앞뒤로 뻗어 달리는 모양으로 굳어 있던 것을, 무릎·발목을 굽혀 힘 빠진 채 겹쳐 놓고
@@ -660,6 +701,7 @@ if CAT:
     SPLOOT = S(SPLOOT, raw=1, tail=(-.1, 0))
     # 뒷다리로 서기: 몸이 서면 꼬리가 바닥을 뚫으므로 꼬리를 들어 뒤 바닥에 눕힘
     HIND = S(HIND, raw=1, tail=(1.0, .3))
+    if TWIN: BEG = S(BEG, pitch=BEG['pitch'] - .14, dz=BEG['dz'] + .02); HIND = S(HIND, dz=HIND['dz'] + .012)          # 0.14.98 목·가슴이 굵어져 새끼 무게가 앞으로 쏠린 만큼 더 곧게
     # 웅크려 자기: 꼬리를 몸 앞쪽으로 둘러 감쌈
     CURL = S(CURL, raw=1, tail=(-.2, .4), tailY=-1.9)
     # 옆으로 눕기: 꼬리를 몸 뒤 바닥에 길게 (0.13.8 — 말티즈 값이 반쯤 들어가 꼬리가 공중에 섰음)
@@ -1342,7 +1384,7 @@ if CAT:
                                FR=(0, .012 * max(0, np.sin(2 * np.pi * t / .5 + np.pi)), .06 * np.cos(2 * np.pi * t / .5 + np.pi) ** 2 - .01, -.5)),
          events=[(i * .25 + .1, "scratch") for i in range(6)], tag="act")
     # 옆으로 누워 장난감을 앞발로 끌어안고 뒷발로 차기 (토끼 차기)
-    hold("bunny_kick", S(SIDE, raw=1, nk=(.3, 0, -.1), hd=(.35, 0, 0), jaw=.2, wag=.6, tail=(-.2, .3),
+    hold("bunny_kick", S(SIDE, raw=1, nk=(.3 if LOOK not in ("siamese", "bengal") else .2, 0, -.1), hd=(.35 if LOOK not in ("siamese", "bengal") else .22, 0, 0), jaw=.2, wag=.6, tail=(-.2, .3),
                          FL=('a', -1.35, .15, 1.6, 1.0), FR=('a', -1.2, -.2, 1.7, 1.0)), 1.2,
          mod=lambda s, t: dict(s, HL=('a', -.9 + .45 * np.sin(2 * np.pi * t / .4), .15, .3 + .4 * np.sin(2 * np.pi * t / .4), .2),
                                HR=('a', -.8 + .45 * np.sin(2 * np.pi * t / .4 + 1.2), -.2, .35 + .4 * np.sin(2 * np.pi * t / .4 + 1.2), .2)), tag="act")

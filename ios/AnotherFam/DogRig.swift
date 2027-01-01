@@ -207,7 +207,10 @@ struct DogPaint: Sendable {
     /// 0.14.90 홍채 그라데이션 (몸 파일 iris = {r, c, y}): 가운데 0 ~ 가장자리 1 의 자리(r)마다 다 자란 빛(c)·새끼 빛(y). 없으면 eyeRGB 한 빛깔
     var irisR: [Float] = [], irisC: [SIMD3<Float>] = [], irisY: [SIMD3<Float>] = []
     /// 0.15.0 둥근 홍채 (몸 파일 iris.round): 눈알이 아몬드로 눌려도 홍채는 눈동자를 가운데로 한 원. 없으면 눈알과 같은 꼴
-    var irisRound: SIMD2<Float>? = nil
+    var irisRound: SIMD3<Float>? = nil
+    /// 0.15.0 눈 속 반사빛 (몸 파일 glint 가 점 목록일 때): 동공 가운데에서 mm 로 가로·세로·반지름 둘, 진하기. 두 눈 같은 쪽. 없으면 빈 배열
+    var glintDots: [[Float]] = []
+    var irisStreak: Float = 0.2          // 홍채 결 세기 (몸 파일 iris.streak, 없으면 .2)
     /// 0.14.90 홍채 스스로 밝기 (몸 파일 irisGlow, 0 = 없음): 어두운 방에서도 눈 빛깔이 잿빛으로 죽지 않을 만큼만
     var irisGlow: Float = 0
     /// 0.14.90 벌린 입 안쪽 벽의 깊이 비 (몸 파일 mouthWall, 없으면 1): 주둥이가 짧은 얼굴(샴)에서 벽이 혀 위로 둥글게 튀어나와 짙은 덩어리로 보이던 것
@@ -460,6 +463,8 @@ struct LidSet: Sendable {
     /// 0.15.0 부드러운 눈꺼풀 [가운데, 바깥으로, 양끝, 처짐] 과 구멍 꼴 윗·아랫높이 (tools/eyelids.py lid_soft — 타샤). 없으면 옛 식
     let lead: SIMD4<Float>?
     let almH: SIMD2<Float>
+    /// 0.15.0 기울기 큰 눈(샴·벵갈)이 감길 때 노려보지 않게: 만나는 선의 바깥쪽을 내리고 안쪽을 올림 (tools/eyelids.py lid_line · lid_time)
+    let lean: Float
     let vid: [Int32], side: [Float], q: [SIMD4<Float>], nm: [SIMD3<Float>], n1: [SIMD3<Float>]
     /// 0.14.67 접힌 눈꺼풀 줄 (형선님 12/27 '바로 위에 있는 접힌 꺼풀이 펴지면서 덮여지는 게 아니라 저 위에서 털이 내려와서'): 코카 —
     /// 눈 가장자리에 접힌 살 줄을 몸 그물에 따로 두고(tools/eye_patch.py), 감으면 점마다 감은 자리(p1)까지 눈알 겉을 따라 돌림. 비어 있으면 옛 식(q)
@@ -480,7 +485,7 @@ struct LidSet: Sendable {
         let qq = l["q"] as? [NSNumber] ?? [], pp = l["p1"] as? [NSNumber] ?? []
         guard n > 0, ss.count == n, qq.count == n * 4 || pp.count == n * 3, mm.count == n * 3, oo.count == n * 3 else { return nil }
         eye = e; self.es = es; R = f("R", 0.01); tilt = f("tilt", 0); kx = f("kx", 0.8); ky = f("ky", 0.8); yaw = f("yaw", 0); pitch = f("pitch", 0); zshift = f("zshift", 0)
-        flat = f("flat", 0) > 0.5; gap = f("gap", 0.10); band = f("band", 1.4); domeR = f("domeR", 1.5); ov = f("ov", 0.14); rigid = max(0.05, f("rigid", 0.3)); bow = f("bow", 0); doze = f("doze", 0) > 0.5
+        flat = f("flat", 0) > 0.5; gap = f("gap", 0.10); band = f("band", 1.4); domeR = f("domeR", 1.5); ov = f("ov", 0.14); rigid = max(0.05, f("rigid", 0.3)); bow = f("bow", 0); doze = f("doze", 0) > 0.5; lean = f("lean", 0)
         let da = (sp["dozeArc"] as? [NSNumber])?.map { $0.floatValue } ?? []
         dozeArc = da.count == 4 && da[3] > 1e-5 ? da : []
         let al = sp["alm"] as? [NSNumber] ?? []
@@ -559,23 +564,31 @@ struct LidSet: Sendable {
         }
         let Q = q[j], nx = Q.x, ny = Q.y, nz = Q.z, ye = Q.w
         let wx = 1 - LidSet.ss(abs(nx), kx * 0.95, max(kx, 1) + 0.55)
-        let bx = nx / kx
-        let yc: Float = bow > 0 ? -bow * max(0, 1 - bx * bx) : -0.15 * ky
+        let out: Float = max(-1, min(1, side[j] * nx / kx))
+        let yc: Float = bow > 0 ? -(bow + lean * out) * (1 - out * out) : -0.15 * ky
         let up = ye > yc
         let ym = ye + (up ? band : -band)
         let f = max(0, min(1, (ym - ny) / (ym - ye)))
-        let tgt = up ? yc - ov : yc + ov
+        let o4: Float = out * out * out * out
+        let ovl: Float = lean > 0 ? ov * (1 - 0.6 * o4) : ov          // 기울기 큰 눈은 눈꼬리에서 선을 넘어 덮지 않게
+        let tgt = up ? yc - ovl : yc + ov
         var y1 = ny + f * (tgt - ye)
         y1 = up ? max(y1, tgt) : min(y1, tgt)
         let wz = 1 - LidSet.ss(nz, 1.0, 1.6)
         y1 = ny + wx * wz * (y1 - ny)
         if doze {
-            let out: Float = max(-1, min(1, side[j] * nx / kx))
-            let lead: Float = -0.20 + out + 0.6 * out * out
-            t = up ? t0 + t0 * (1 - t0) * lead : t0 * t0 * t0 * t0
+            let o2: Float = min(out, 1 - lean)
+            let lead: Float = -0.20 + o2 + 0.6 * o2 * o2 - 0.44 * lean * (1 - out)
+            let late: Float = pow(max(0, min(1, t0)), 4 + 4.4 * lean * out)
+            t = up ? t0 + t0 * (1 - t0) * lead : late
         }
         let yt = ny + t * (y1 - ny)
-        let cov = dome(nx, yt) + (up ? 0.03 : 0) * t
+        var cov: Float = dome(nx, yt) + (up ? 0.03 : 0) * t
+        if lean > 0 {       // 구멍 벽 살은 눈꺼풀 살보다 뒤에 (겹치면 가장자리가 톱니로 보임)
+            let rr: Float = min((nx * nx + ny * ny).squareRoot(), 0.985)
+            let nr: Float = 0.6 * es.z * (1 - rr * rr).squareRoot()
+            cov -= 0.08 * (1 - t * t * t * t) * max(0, min(1, (nr - 0.02 - nz) / 0.08))
+        }
         var bl = max(0, min(1, abs(yt - ny) / 0.04))
         bl = max(bl, t * (1 - LidSet.ss((nx * nx + yt * yt).squareRoot(), 1.15, domeR)))
         let zt = nz + bl * max(0, cov - nz)
@@ -946,13 +959,16 @@ final class DogData: @unchecked Sendable {
         // 0.14.90 홍채·동공·코 그물 (tools/face_parts.py 가 씀)
         if let ir = m["iris"] as? [String: Any], let r = ir["r"] as? [NSNumber], let c = ir["c"] as? [Any], r.count >= 2, c.count == r.count {
             paint.irisR = r.map(\.floatValue); paint.irisC = c.map { v3($0) }
-            if let rd = ir["round"] as? [NSNumber], rd.count == 2 { paint.irisRound = SIMD2<Float>(rd[0].floatValue, rd[1].floatValue) }
+            if let k = ir["streak"] as? NSNumber { paint.irisStreak = k.floatValue }
+            if let rd = ir["round"] as? [NSNumber], rd.count == 3 { paint.irisRound = SIMD3<Float>(rd[0].floatValue, rd[1].floatValue, rd[2].floatValue) }
+            else if let rd = ir["round"] as? [NSNumber], rd.count == 2 { paint.irisRound = SIMD3<Float>(rd[0].floatValue, rd[1].floatValue, 0) }      // 앞뒤 0 = 눈알 평면에서 잼 (타샤)
             let y = (ir["y"] as? [Any]) ?? []
             paint.irisY = y.count == c.count ? y.map { v3($0) } : paint.irisC
         }
         if let p = v3o("pupil") { paint.pupil = p }
         if let g = m["glint"] as? [NSNumber], g.count == 4 { paint.glint = SIMD4<Float>(g[0].floatValue, g[1].floatValue, g[2].floatValue, g[3].floatValue) }
         if let g = m["glintSoft"] as? [[NSNumber]] { paint.glintSoft = g.filter { $0.count == 6 }.map { $0.map { $0.floatValue } } }
+        if let gl = m["glint"] as? [[NSNumber]] { paint.glintDots = gl.filter { $0.count == 5 }.map { $0.map(\.floatValue) } }
         if let g = m["mouthWall"] as? NSNumber { paint.mouthWall = max(0.2, min(1, g.floatValue)) }
         if let g = m["irisGlow"] as? NSNumber { paint.irisGlow = max(0, min(0.02, g.floatValue)) }
         if let nm = m["noseMesh"] as? [String: Any], let p = nm["p"] as? [NSNumber], let n = nm["n"] as? [NSNumber], let t = nm["t"] as? [NSNumber],

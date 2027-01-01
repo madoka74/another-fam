@@ -611,7 +611,7 @@ final class DogSkin {
             let c: SIMD3<Float> = p.irisC[i] + (p.irisY[i] - p.irisC[i]) * baby
             cs.append(c + (cloud - c) * old)
         }
-        let key = cs.map { "\(Int($0.x * 255)),\(Int($0.y * 255)),\(Int($0.z * 255))" }.joined(separator: "|")
+        let key = cs.map { "\(Int($0.x * 255)),\(Int($0.y * 255)),\(Int($0.z * 255))" }.joined(separator: "|") + "/\(p.irisStreak)"
         if let t = irisTex[key] { return t }
         let n = 128
         var px = [UInt8](repeating: 255, count: n * n * 4)
@@ -630,7 +630,7 @@ final class DogSkin {
                 let w3: Float = 0.2 * cos(61 * ang)
                 let inR: Float = max(0, min(1, (r - 0.3) / 0.2))
                 let outR: Float = max(0, min(1, (1 - r) / 0.15))
-                let streak: Float = 1 + 0.2 * (w1 + w2 + w3) * inR * outR
+                let streak: Float = 1 + p.irisStreak * (w1 + w2 + w3) * inR * outR
                 let mixed: SIMD3<Float> = (cs[k] + (cs[k + 1] - cs[k]) * u) * streak
                 let c: SIMD3<Float> = simd_clamp(mixed, SIMD3<Float>(repeating: 0), SIMD3<Float>(repeating: 1)) * Float(255)
                 let o = (y * n + x) * 4
@@ -649,7 +649,7 @@ final class DogSkin {
 
     /// 0.14.90 홍채 그물: 반지름 R 공의 앞쪽 (뒤로 조금 더) — 그림 좌표를 앞에서 본 자리로 폄 (generateSphere 의 그림 좌표는 앞에서 보면 줄이 짐)
     /// 0.15.0 round·at 이 있으면 홍채는 눈동자 자리(at)를 가운데로 한 원 (몸 파일 iris.round), 바깥은 그림 가장자리의 짙은 빛
-    private static func irisMesh(_ R: Float, round: SIMD2<Float>? = nil, at: SIMD2<Float> = .zero) -> MeshResource? {
+    private static func irisMesh(_ R: Float, round: SIMD3<Float>? = nil, at: SIMD3<Float> = .zero, turn: simd_quatf = simd_quatf(angle: 0, axis: SIMD3<Float>(0, 1, 0))) -> MeshResource? {
         let rings = round == nil ? 14 : 28, seg = 40
         var pos: [SIMD3<Float>] = [], nrm: [SIMD3<Float>] = [], uv: [SIMD2<Float>] = [], idx: [UInt32] = []
         for i in 0...rings {
@@ -660,7 +660,10 @@ final class DogSkin {
                 pos.append(n * R); nrm.append(n)
                 var q = SIMD2<Float>(n.x, n.y)
                 if let rd = round {
-                    q = (q - at) * rd
+                    // 얼굴 정면에서 본 평면에서 잼: 눈알을 비스듬히 눌러도 앞에서 본 홍채가 동그람
+                    let e: SIMD3<Float> = (SIMD3<Float>(n.x, n.y, 0.6 * n.z) - at) * rd
+                    let f: SIMD3<Float> = rd.z == 0 ? e : turn.act(e)
+                    q = SIMD2<Float>(f.x, f.y)
                     let l: Float = simd_length(q)
                     if n.z <= 0 || l > 1 { q = l > 1e-4 ? q / l : SIMD2<Float>(1, 0) }
                 }
@@ -702,6 +705,77 @@ final class DogSkin {
               let t = try? TextureResource.generate(from: img, options: .init(semantic: .raw)) else { return nil }
         glowTex = t
         return t
+    }
+
+    /// 0.15.0 눈 속 반사빛 그물: 얼굴 정면에서 본 원 (동공 가운데에서 mm) 을 눈알(앞뒤 .6)과 동공 가운데 더 앞에 있는 겉면에 얹음.
+    /// 좌표는 눈 받침(holder) 안 — 받침 크기(scale)와 돌림(turn)을 되돌려 앞에서 동그랗게 보임
+    private static func glintMesh(_ R: Float, scale: SIMD3<Float>, turn: simd_quatf, gaze: simd_quatf, pupil: SIMD3<Float>, at g: [Float]) -> MeshResource? {
+        let inv = turn.inverse, gi = gaze.inverse
+        let pc: SIMD3<Float> = gaze.act(SIMD3<Float>(0, 0, R * 0.52))
+        let mid: SIMD3<Float> = turn.act(pc * scale)
+        let dir: SIMD3<Float> = inv.act(SIMD3<Float>(0, 0, 1)) / scale
+        // 앞(+z)으로 그은 줄이 공(반지름 1 로 편 좌표)에서 나오는 자리
+        func far(_ o: SIMD3<Float>, _ d: SIMD3<Float>) -> Float? {
+            let a = simd_dot(d, d), b = simd_dot(o, d), c = simd_dot(o, o) - 1
+            let q = b * b - a * c
+            return q > 0 ? (-b + q.squareRoot()) / a : nil
+        }
+        let ball = SIMD3<Float>(R, R, R * 0.6), pup = pupil * R
+        let rings = 8, seg = 32
+        var pos: [SIMD3<Float>] = [], nrm: [SIMD3<Float>] = [], uv: [SIMD2<Float>] = [], idx: [UInt32] = []
+        let n: SIMD3<Float> = simd_normalize(inv.act(SIMD3<Float>(0, 0, 1)))
+        for i in 0...rings {
+            let r = Float(i) / Float(rings)
+            for j in 0..<seg {
+                let b: Float = 2 * .pi * Float(j) / Float(seg)
+                let x: Float = mid.x + (g[0] + g[2] * r * cos(b)) * 0.001
+                let y: Float = mid.y + (g[1] + g[3] * r * sin(b)) * 0.001
+                let o: SIMD3<Float> = inv.act(SIMD3<Float>(x, y, 0)) / scale
+                let t1 = far(o / ball, dir / ball)
+                let t2 = far(gi.act(o - pc) / pup, gi.act(dir) / pup)
+                guard t1 != nil || t2 != nil else { return nil }
+                let t: Float = max(t1 ?? -1, t2 ?? -1) + 0.00012
+                pos.append(o + dir * t); nrm.append(n)
+                uv.append(SIMD2<Float>(0.5 + 0.49 * r * cos(b), 0.5 + 0.49 * r * sin(b)))
+            }
+        }
+        for i in 0..<rings {
+            for j in 0..<seg {
+                let p = UInt32(i * seg + j), q = UInt32(i * seg + (j + 1) % seg)
+                let r = p + UInt32(seg), s = q + UInt32(seg)
+                idx += [p, r, s, p, s, q]
+            }
+        }
+        var d = MeshDescriptor(name: "glint")
+        d.positions = MeshBuffers.Positions(pos)
+        d.normals = MeshBuffers.Normals(nrm)
+        d.textureCoordinates = MeshBuffers.TextureCoordinates(uv)
+        d.primitives = .triangles(idx)
+        return try? MeshResource.generate(from: [d])
+    }
+
+    private static var glintTex: TextureResource?
+    private static func glintMat(_ alpha: Float) -> RealityKit.Material? {
+        if glintTex == nil {
+            let n = 64
+            var px = [UInt8](repeating: 0, count: n * n)
+            for y in 0..<n {
+                for x in 0..<n {
+                    let dx: Float = (Float(x) + 0.5) / Float(n) * 2 - 1, dy: Float = (Float(y) + 0.5) / Float(n) * 2 - 1
+                    let q: Float = max(0, min(1, (0.98 - (dx * dx + dy * dy).squareRoot()) / 0.6))
+                    px[y * n + x] = UInt8(255 * q * q * (3 - 2 * q))
+                }
+            }
+            guard let prov = CGDataProvider(data: Data(px) as CFData),
+                  let img = CGImage(width: n, height: n, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: n, space: CGColorSpaceCreateDeviceGray(),
+                                    bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue), provider: prov, decode: nil, shouldInterpolate: true, intent: .defaultIntent),
+                  let t = try? TextureResource.generate(from: img, options: .init(semantic: .raw)) else { return nil }
+            glintTex = t
+        }
+        guard let t = glintTex else { return nil }
+        var m = DogSkin.plain(SIMD3<Float>(0.95, 0.95, 0.95), rough: 0.9)
+        m.blending = .transparent(opacity: .init(scale: alpha, texture: MaterialParameters.Texture(t)))
+        return m
     }
 
     /// 0.15.0 혀 그림 (mouthBag 인 몸만): tools/tongue.py tint 와 같은 셈. 가로 0.02~0.48 이 윗면 왼~오른쪽, 세로가 뿌리 → 끝
@@ -892,7 +966,7 @@ final class DogSkin {
                 if let es = D.paint.eyeShape { eyeS *= es }            // 0.14.16 품종 눈 꼴 (샴: 가로로 긴 아몬드)
                 let gz = Q.ry(s * D.paint.eyeGaze.x) * Q.rx(-D.paint.eyeGaze.y) * Q.rz(s * D.paint.eyeGaze.z)
                 let look: SIMD3<Float> = gz.act(SIMD3<Float>(0, 0, 0.6))                    // 0.15.0 눈동자가 보는 자리 = 둥근 홍채의 가운데
-                let irisM: MeshResource = (D.paint.irisR.isEmpty ? nil : DogSkin.irisMesh(D.eyeR, round: D.paint.irisRound, at: SIMD2<Float>(look.x, look.y)))
+                let irisM: MeshResource = (D.paint.irisR.isEmpty ? nil : DogSkin.irisMesh(D.eyeR, round: D.paint.irisRound, at: look, turn: holder.orientation))
                     ?? .generateSphere(radius: D.eyeR)      // 0.14.90
                 let iris = ModelEntity(mesh: irisM, materials: [em])
                 iris.scale = SIMD3<Float>(1, 1, 0.6)
@@ -923,6 +997,12 @@ final class DogSkin {
                     gl.position = gz.act(SIMD3<Float>(g.x, g.y, g.z) * D.eyeR)
                     gl.scale = SIMD3<Float>(g.w, g.w * 1.2, g.w * 0.45) * D.eyeR
                     holder.addChild(gl)
+                }
+                // 0.15.0 눈 속 반사빛 (몸 파일 glint): 눈알·동공 겉면을 따라 얹은 가장자리가 흐린 흰 원 — 사진처럼 순한 눈 (눈꺼풀이 감기면 같이 가려짐)
+                for gl in D.paint.glintDots {
+                    if let gm = DogSkin.glintMesh(D.eyeR, scale: eyeS, turn: holder.orientation, gaze: gz, pupil: D.paint.pupil, at: gl), let mat = DogSkin.glintMat(gl[4]) {
+                        holder.addChild(ModelEntity(mesh: gm, materials: [mat]))
+                    }
                 }
                 // 0.14.46 눈 둘레 검은 테 공은 몸 파일에 눈꺼풀(lids)이 없을 때만 — 이제 테는 눈꺼풀 가장자리 살의 짙은 띠 (형선님 12/24 '떴을 땐 눈 테두리가 흐린 검정')
                 if D.lids == nil {
