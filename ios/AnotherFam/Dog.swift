@@ -40,6 +40,9 @@ final class Dog {
     static var aheadRoam = true        // 견줌 시험(testTightGaps) 통과로 켬
     /// 갈 곳이 있는 걸음: 걷는 법은 예전 그대로 두고, 길 앞이 막히면 닿기 전에 걸으면서 길만 다시 찾음 (제자리 돌기·휘어 가기·돌아 나서기 안 씀)
     static var aheadPlan = false       // 견줌 시험 전이라 꺼 둠
+    /// 걷는 사람과 도는 팸까지 앞 보기에 넣고, 부딪히기 전에 걸음을 늦추고, 막히면 굳지 않고 발을 디디며 돌아 나섬 (갈 곳이 있는 걸음도)
+    static var aheadEase = false       // 견줌 시험 전이라 꺼 둠
+    private var easeGoal: Float = 1, easeUntil: Double = 0, easeNow: Float = 1
     private var aheadAt: Double = 0, aheadTryAt: Double = 0, aheadFail = 0, aheadSlow: Double = 0, reGoalN = 0
     private var steerAt: Double = 0, steerK: Float = 0, steerClear: Float?
     private var outYaw: Float?, outLeft = true, outAt: Double = 0, outN = 0, outTryAt: Double = 0          // 막혀서 걸음을 이어 돌아 나서는 쪽
@@ -949,9 +952,22 @@ final class Dog {
     }
     private var walkVel: SIMD2<Float> { SIMD2<Float>(sin(yaw), cos(yaw)) * (walkingBy ? abs(anim.speed) : 0) }
     /// 길찾기에 넣을 다른 팸 둘레 (몸 모양 + 내 반폭 + 여유 margin)
+    /// 앞 보기가 보는 몸: 다른 팸 + (aheadEase) 사람 몸을 걷는 빠르기째, 제자리에서 도는 팸은 몸이 쓸고 갈 둥근 자리
+    private func aheadMovers() -> [WalkAhead.Mover] {
+        var ms = movers()
+        guard Dog.aheadEase else { return ms }
+        for o in others where o.anim.gait?.hasPrefix("pivot") == true && !(act == .social && mate === o) {
+            let c = o.capsule(), m = (c.0 + c.1) / 2
+            ms.append(WalkAhead.Mover(a: m, b: m, w: 0.17 * o.size, v: .zero))
+        }
+        if simd_length(s.userVel) > 0.05 {
+            for c in s.userCaps { ms.append(WalkAhead.Mover(a: c.a, b: c.b, w: c.r, v: s.userVel)) }
+        }
+        return ms
+    }
     private func aheadRings(_ margin: Float) -> [(c: SIMD2<Float>, r: Float)] {
         let v = walkVel
-        return movers().flatMap { WalkAhead.circles($0, me: xz, vel: v, half: 0.06 * size + margin) }
+        return aheadMovers().flatMap { WalkAhead.circles($0, me: xz, vel: v, half: 0.06 * size + margin) }
     }
     /// 사람 몸 둘레도 걸음을 막는 몸 폭(bodyPts)만큼 — 전엔 뿌리 + 5cm 라 길은 있는데 옆구리가 닿아 '사람에 막힘'으로 섰음
     private func wideBody(_ list: [(c: SIMD2<Float>, r: Float)]) -> [(c: SIMD2<Float>, r: Float)] {
@@ -961,7 +977,7 @@ final class Dog {
     /// 이 길로 가면 처음 막히는 곳
     private func aheadHit(_ p: [SIMD2<Float>]) -> (at: Float, body: Int?)? {
         let nav = s.room.nav, v = max(0.2, abs(anim.speed)), me = xz
-        return WalkAhead.blocked(from: me, path: p, look: min(1.6, 0.4 + 1.3 * v), speed: v, half: 0.06 * size + 0.02, movers: movers()) {
+        return WalkAhead.blocked(from: me, path: p, look: min(1.6, 0.4 + 1.3 * v), speed: v, half: 0.06 * size + 0.02, movers: aheadMovers()) {
             simd_distance($0, me) < 0.12 || nav.walkable($0.x, $0.y)
         }
     }
@@ -971,9 +987,10 @@ final class Dog {
         aheadAt = s.now + 0.1
         guard let hit = aheadHit(path) else { aheadFail = 0; hitSince = nil; aheadOut = "-"; return false }
         if hitSince == nil { hitSince = (s.now, hit.at); aheadOut = "안 찾음" }
-        let ms = movers()
+        let ms = aheadMovers()
         let moving = hit.body.map { simd_length(ms[$0].v) > 0.05 } ?? false
         if hit.at < 0.6 { aheadSlow = s.now + 0.4 }
+        if Dog.aheadEase && hit.at < 0.5 { easeGoal = max(0.45, hit.at / 0.5); easeUntil = s.now + 0.25 }
         guard s.now >= aheadTryAt else { return false }
         aheadTryAt = s.now + 0.35
         let nav = s.room.nav, ex = nav.extra, bd = nav.body
@@ -1057,7 +1074,7 @@ final class Dog {
         let pen0 = solidScan(at: xz, yaw: yaw).pen
         guard let r = WalkAhead.openHeading(aheadMe(), want: atan2(a.x - xz.x, a.y - xz.y), movers: movers(), ok: { nav.walkable($0.x, $0.y) }, person: personIn(),
                                             solid: { self.solidScan(at: self.xz, yaw: $0).pen > max(0.002, pen0 + 0.001) },
-                                            out: { Dog.aheadSolid && self.outIntoSolid($0, pen0, t) }) else { outTryAt = s.now + 0.4; return false }
+                                            out: { (Dog.aheadSolid || Dog.aheadEase) && self.outIntoSolid($0, pen0, t) }) else { outTryAt = s.now + 0.4; return false }
         outYaw = r.yaw; outLeft = r.left; outAt = s.now; outN += 1
         path = []; repathAt = 0
         if Dog.simWhy { walkStat.turnOut += 1 }
@@ -1171,10 +1188,11 @@ final class Dog {
         if s.now - bestAt > 4 { bestAt = s.now; bestD = d; stopMoving(); stuckN = 0; travWhy = "4초 못 다가감"; return -1 }
         let aheadMay = Dog.aheadOn && !baby && stage.rawValue >= Stage.social.rawValue && (!Dog.aheadRoam || (roaming && act == .wander))
         let ahead = aheadMay && !(Dog.aheadSolid && pathPad != nil)
-        let planOnly = Dog.aheadPlan && Dog.aheadOn && !aheadMay && !baby && stage.rawValue >= Stage.social.rawValue && onPerch == nil
+        let planOnly = (Dog.aheadPlan || Dog.aheadEase) && Dog.aheadOn && !aheadMay && !baby && stage.rawValue >= Stage.social.rawValue && onPerch == nil
+        let turnsOut = ahead || (planOnly && Dog.aheadEase && pathPad == nil)      // 막히면 발을 디디며 돌아 나설 걸음
         if let oy = outYaw {
             let dy = Q.adiff(oy, yaw)
-            if !aheadMay || abs(dy) < 0.2 || s.now - outAt > 1.6 {
+            if !(aheadMay || (planOnly && Dog.aheadEase)) || abs(dy) < 0.2 || s.now - outAt > 1.6 {
                 outYaw = nil; steerAt = 0; steerK = 0
                 anim.setGait(gaitName(0)); gaitSwitchAt = s.now; travelLevel = 0
             } else {
@@ -1384,7 +1402,7 @@ final class Dog {
             // 조금씩 돌았음(다른 팸 곁에서 시계·반시계로 번갈아 천천히 도는 모습)
             yaw = yaw0
             travWhy = "팸에 막힘"
-            if ahead && simd_distance(xz, t) >= reach + 0.25 && turnOut(t) { return 0 }
+            if turnsOut && simd_distance(xz, t) >= reach + 0.25 && turnOut(t) { return 0 }
             noteBlock("팸")
             stopMoving(); path.removeAll()
             packWaitUntil = s.now + Double.random(in: 0.3...0.7, using: &Rng.g)
@@ -1398,7 +1416,7 @@ final class Dog {
             // 내 몸 안으로 들어가는 걸음은 하지 않음 (바깥에서 멈춤)
             yaw = yaw0
             travWhy = "사람에 막힘"
-            if ahead && simd_distance(xz, t) >= reach + 0.35 && turnOut(t) { return 0 }
+            if turnsOut && simd_distance(xz, t) >= reach + 0.35 && turnOut(t) { return 0 }
             noteBlock("사람")
             stopMoving(); path.removeAll()
             if simd_distance(xz, t) < reach + 0.35 { return 1 }
@@ -1430,7 +1448,7 @@ final class Dog {
             // 발을 동동 굴렀음 → 0.35초 서서 기다렸다 다시 찾고, 네 번 막히면 그 일을 그만둠
             yaw = yaw0
             travWhy = "막힌 걸음"
-            if ahead && turnOut(t) { return 0 }
+            if turnsOut && turnOut(t) { return 0 }
             noteBlock("물건")
             path.removeAll()
             stopMoving()
@@ -3683,7 +3701,10 @@ final class Dog {
         if simd_distance(xz, SIMD2<Float>(s.userPos.x, s.userPos.z)) < 1.4 && act != .sleep { nearT += dt; awayT = max(0, awayT - dt * 2) }
         else { awayT += dt; nearT = max(0, nearT - dt * 0.6) }
         anim.breathRate = (act == .zoom || act == .fetch) ? 1.6 : 0.38
-        anim.rate = (stage == .social ? 1.1 : (stage == .juvenile ? 1.05 : 1 - 0.22 * Growth.old(Float(age), kind))) * breed.pace     // 0.14.20 품종 빠르기 (벵갈 1.12 · 페르시안 0.86)
+        // 부딪히기 전에 늦춘 걸음 (다리 박자도 함께 느려져 발이 미끄러지지 않음)
+        let easeTo: Float = Dog.aheadEase && s.now < easeUntil && walkingBy ? easeGoal : 1
+        easeNow += (easeTo - easeNow) * min(1, dt * 8)
+        anim.rate = (stage == .social ? 1.1 : (stage == .juvenile ? 1.05 : 1 - 0.22 * Growth.old(Float(age), kind))) * breed.pace * easeNow     // 0.14.20 품종 빠르기 (벵갈 1.12 · 페르시안 0.86)
         // 바라볼 곳: 손에 든 것 > 쓰다듬는 손 > 사람 얼굴 > 장난감
         var look: SIMD3<Float>?
         if let t = lookTarget() { look = entity.convert(position: t, from: nil) }
