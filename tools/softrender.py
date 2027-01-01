@@ -247,10 +247,12 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
             if cat:
                 parts.append((*_sphere(ep + [0, 0, r * .52], r, (.30, .44 * op, .16)), [.02, .02, .02]))
         ns = J['noseS'] * g
-        if cat and J.get('noseMeshW'):         # 0.14.90 몸 파일의 코 그물·콧구멍 (앱 DogSkin.buildFace 와 같은 자리)
-            nw_ = J['noseMeshW']; parts.append((np.array(nw_['p']) * g, np.array(nw_['n']), np.array(nw_['t'], dtype=np.int64), J.get('nosecol', [.85, .55, .58])))
+        if J.get('noseMeshW'):         # 0.14.90 몸 파일의 코 그물 (앱 DogSkin.buildFace 와 같은 자리). 0.14.98 개도, 콧구멍은 그물에 파인 구멍(s)
+            import nose_mesh as NM
+            nw_ = J['noseMeshW']; nc_ = J.get('nosecol', [.85, .55, .58]) if cat else NM.DOG
+            for p0, n0, tr0, c0, _, _ in NM.shade(nw_, nc_): parts.append((p0 * g, n0, tr0.astype(np.int64), c0))
             for hc, hr, hR in nw_['holes']:
-                p0, n0, tr0 = _sphere([0, 0, 0], 1, hr); hR = np.array(hR); parts.append(((np.array(hc) + p0 @ hR.T) * g, n0 @ hR.T, tr0, [q * .45 for q in J.get('nosecol', [.85, .55, .58])]))
+                p0, n0, tr0 = _sphere([0, 0, 0], 1, hr); hR = np.array(hR); parts.append(((np.array(hc) + p0 @ hR.T) * g, n0 @ hR.T, tr0, [q * .45 for q in nc_] if cat else [.004] * 3))
         elif cat:
             parts.append((*_sphere(np.array(J['nose']) * g + [0, .0015 * ns, 0], 1, (.0068 * ns, .0032 * ns, .0034 * ns)), J.get('nosecol', [.85, .55, .58])))
         else:
@@ -272,7 +274,7 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
         if J.get('tongueMesh'):                # 0.14.87 휘는 혀 (tools/tongue.py)
             tm = J['tongueMesh']; parts.append((np.array(tm['P']) * g, np.array(tm['N']), np.array(tm['T'], dtype=np.int64), tm['col']))
         for p, n, tr, col in parts:
-            _raster(proj(p), n, np.zeros((len(p), 2)), tr, np.tile(col, (len(tr), 1)), hi, ci, 0., zb, cb, cw, ch, False, L, amb, dif + .2, _Z2, _Z3, False, 1.0)
+            _raster(proj(p), n, np.zeros((len(p), 2)), tr, (np.asarray(col, float) if np.ndim(col) == 2 else np.tile(col, (len(tr), 1))), hi, ci, 0., zb, cb, cw, ch, False, L, amb, dif + .2, _Z2, _Z3, False, 1.0)
         x0 = (i % cols) * cw; y0 = (i // cols) * ch
         img[y0:y0 + ch, x0:x0 + cw, :3] = cb
         img[y0:y0 + ch, x0:x0 + cw, 3] = np.isfinite(zb)

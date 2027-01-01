@@ -212,6 +212,8 @@ struct DogPaint: Sendable {
     var pupil = SIMD3<Float>(0.30, 0.62, 0.16)
     /// 0.14.90 코 그물 (몸 파일 noseMesh = {p, n, t, holes}, 쉬는 자세 좌표): 있으면 둥근 공 둘 대신 이 그물. holes = 콧구멍 [x, y, z, 반지름 셋]
     var nosePos: [SIMD3<Float>] = [], noseNrm: [SIMD3<Float>] = [], noseIdx: [UInt32] = [], noseHoles: [[Float]] = []
+    /// 0.14.98 코 그물 점마다 밝기 (몸 파일 noseMesh.s, 1 = 코 빛 ~ 0 = 콧구멍 속): 콧구멍은 공이 아니라 그물에 파인 구멍. 이때 holes 는 비어 있음
+    var noseShade: [Float] = []
     /// 털 겉 거칠기 (0.14.28 — 없으면 0.92): 짧고 매끈한 털의 윤기 (닥스훈트·벵갈)
     var furRough: Float?
     /// 털 끝 빛 (0.14.28): 털 끝으로 갈수록 이 빛을 곱함 — 닥스훈트 푸르스름한 광택, 벵갈 금빛 글리터
@@ -446,6 +448,8 @@ struct LidSet: Sendable {
     let bow: Float
     /// 0.14.99 고양이: 반쯤 감을 때 윗눈꺼풀이 먼저(바깥쪽은 더 먼저) 내려오고 아랫눈꺼풀은 거의 다 감길 때 올라옴 (tools/eyelids.py lid_time). 없으면 옛 식
     let doze: Bool
+    /// 강아지(접힌 눈꺼풀 줄): 반쯤 감을 때 윗눈꺼풀이 먼저 둥글게 — [가운데, 양 끝에 더함, 바깥쪽에 더함, 눈 반 폭 m] (tools/eyelids.py arc_time). 비어 있으면 옛 식
+    let dozeArc: [Float]
     let vid: [Int32], side: [Float], q: [SIMD4<Float>], nm: [SIMD3<Float>], n1: [SIMD3<Float>]
     /// 0.14.67 접힌 눈꺼풀 줄 (형선님 12/27 '바로 위에 있는 접힌 꺼풀이 펴지면서 덮여지는 게 아니라 저 위에서 털이 내려와서'): 코카 —
     /// 눈 가장자리에 접힌 살 줄을 몸 그물에 따로 두고(tools/eye_patch.py), 감으면 점마다 감은 자리(p1)까지 눈알 겉을 따라 돌림. 비어 있으면 옛 식(q)
@@ -467,6 +471,8 @@ struct LidSet: Sendable {
         guard n > 0, ss.count == n, qq.count == n * 4 || pp.count == n * 3, mm.count == n * 3, oo.count == n * 3 else { return nil }
         eye = e; self.es = es; R = f("R", 0.01); tilt = f("tilt", 0); kx = f("kx", 0.8); ky = f("ky", 0.8); yaw = f("yaw", 0); pitch = f("pitch", 0); zshift = f("zshift", 0)
         flat = f("flat", 0) > 0.5; gap = f("gap", 0.10); band = f("band", 1.4); domeR = f("domeR", 1.5); ov = f("ov", 0.14); rigid = max(0.05, f("rigid", 0.3)); bow = f("bow", 0); doze = f("doze", 0) > 0.5
+        let da = (sp["dozeArc"] as? [NSNumber])?.map { $0.floatValue } ?? []
+        dozeArc = da.count == 4 && da[3] > 1e-5 ? da : []
         var of = [Int32](repeating: -1, count: nv)
         var vid: [Int32] = [], side: [Float] = [], q: [SIMD4<Float>] = [], p1: [SIMD3<Float>] = [], nm: [SIMD3<Float>] = [], n1: [SIMD3<Float>] = []
         for j in 0..<n {
@@ -497,6 +503,11 @@ struct LidSet: Sendable {
     func pos(_ j: Int, _ p0: SIMD3<Float>, _ t0: Float) -> SIMD3<Float> {
         var t = t0
         if !p1.isEmpty {
+            if !dozeArc.isEmpty {
+                let x: Float = max(-1, min(1, side[j] * (p1[j].x - side[j] * eye.x) / dozeArc[3]))
+                let lead: Float = dozeArc[0] + dozeArc[1] * x * x + dozeArc[2] * x
+                t = p0.y > p1[j].y ? t0 + t0 * (1 - t0) * lead : t0 * t0 * t0 * t0
+            }
             let c = SIMD3<Float>(side[j] * eye.x, eye.y, eye.z)
             let a = p0 - c, b = p1[j] - c
             let la = max(1e-6, simd_length(a)), lb = max(1e-6, simd_length(b))
@@ -896,6 +907,7 @@ final class DogData: @unchecked Sendable {
                 paint.noseNrm.append(SIMD3<Float>(nf[i], nf[i + 1], nf[i + 2]))
             }
             paint.noseIdx = t.map { UInt32($0.intValue) }
+            if let q = nm["s"] as? [NSNumber], q.count == p.count / 3 { paint.noseShade = q.map(\.floatValue) }
             paint.noseHoles = ((nm["holes"] as? [[NSNumber]]) ?? []).map { h in h.map(\.floatValue) }.filter { $0.count == 6 }
         }
         var ex: [ExtraJoint] = []

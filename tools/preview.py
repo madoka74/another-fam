@@ -187,10 +187,10 @@ def export(name, rot, root_pos=(0, 0, 0), age=None, extra=None):
         for k in ("eyeShape", "eyeTilt"):                       # 0.14.77 페르시안도 앱처럼 몸 파일의 눈 꼴로 (전엔 기본 꼴이라 줄인 눈알이 그림에서만 크게 남았음)
             if _meta().get(k): d[k] = _meta()[k]
         if _meta().get("pupil"): d["pupil"] = _meta()["pupil"]       # 0.14.90 동공 크기·코 그물 (앱 DogSkin.buildFace 와 같은 값)
-        if _meta().get("noseMesh"):
-            q = _meta()["noseMesh"]; P_ = np.array(q["p"]).reshape(-1, 3); N_ = np.array(q["n"]).reshape(-1, 3); wp = lambda a: (T[hd] + ((np.asarray(a) - REST[hd]) * sc) @ R[hd].T)
-            d["noseMeshW"] = {"p": wp(P_).tolist(), "n": (N_ @ R[hd].T).tolist(), "t": np.array(q["t"]).reshape(-1, 3).tolist(), "holes": [[wp(np.array(h[:3])).tolist(), (np.array(h[3:]) * sc).tolist(), np.asarray(R[hd]).tolist()] for h in q["holes"]]}
         d["age"] = age; d["dark"] = float(np.interp(age if age is not None else 400, [0, 90, 365], [1, .5, 0]))
+    if _meta().get("noseMesh"):      # 코 그물은 개·고양이 모두 (0.14.98 파인 콧구멍: s = 점마다 밝기)
+        q = _meta()["noseMesh"]; P_ = np.array(q["p"]).reshape(-1, 3); N_ = np.array(q["n"]).reshape(-1, 3); wp = lambda a: (T[hd] + ((np.asarray(a) - REST[hd]) * sc) @ R[hd].T)
+        d["noseMeshW"] = {"p": wp(P_).tolist(), "n": (N_ @ R[hd].T).tolist(), "t": np.array(q["t"]).reshape(-1, 3).tolist(), "s": q.get("s"), "holes": [[wp(np.array(h[:3])).tolist(), (np.array(h[3:]) * sc).tolist(), np.asarray(R[hd]).tolist()] for h in q["holes"]]}
     if LOOK == 'cocker':
         d["cocker"] = 1; d["zones"] = np.bincount(C['TZ'], minlength=3).tolist()
     if LOOK and LOOK != 'cocker':
