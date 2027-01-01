@@ -1029,6 +1029,19 @@ final class Dog {
         return true
     }
     /// 돌아다니다 갈 길이 막혔을 때: 멈춰 서지 않고 가던 쪽 둘레의 다른 자리로 (길이 이어지는 곳만)
+    /// 0.14.100 제자리에서 그쪽으로 돌면 내 몸(엉덩이·머리)이 곁의 팸 몸에 닿는지 — 돌기는 다른 팸을 안 봐서, 도카가 돌아다니려고 돌다 뒤에 엎드린 스타 얼굴에
+    /// 엉덩이를 4cm 들이밀었음 (12/20 기기 장면). 비켜 디디지 않고(0.14.62 에서 더 나빴음) 돌아다닐 자리를 처음부터 안 닿는 쪽으로 고르는 데만 씀
+    static var turnPackOn = false           // 견줌 시험(testTurnByPack) 통과 전까지 끔
+    private func turnHitsPack(_ want: Float) -> Bool {
+        let dy = Q.adiff(want, yaw)
+        guard Dog.turnPackOn, abs(dy) > 1.4 else { return false }
+        let end = want - (dy > 0 ? 0.9 : -0.9), ahead = xz + SIMD2<Float>(sin(want), cos(want)) * (0.08 * g)
+        return others.contains { o in
+            guard o.act != .held, abs(o.pos.y - pos.y) < 0.15, simd_distance(o.xz, xz) < 0.8 * (g + o.size) else { return false }
+            let now = min(0, gap(to: o))
+            return min(gap(to: o, yaw: end), gap(to: o, at: ahead, yaw: want)) < now - 0.01
+        }
+    }
     private func otherWander() -> SIMD2<Float>? {
         let nav = s.room.nav
         let ex = nav.extra, bd = nav.body
@@ -1040,6 +1053,7 @@ final class Dog {
             if abs(Q.adiff(atan2(q.x - xz.x, q.y - xz.y), yaw)) > 1.35 && i < 5 { continue }           // 가던 쪽 먼저, 없으면 어느 쪽이든
             tries += 1
             guard let p = nav.path(from: xz, to: q), let f = p.first else { continue }
+            if turnHitsPack(atan2(f.x - xz.x, f.y - xz.y)) { continue }
             if abs(Q.adiff(atan2(f.x - xz.x, f.y - xz.y), yaw)) < 1.35 || i >= 5 { return q }
         }
         return nil
@@ -1271,6 +1285,7 @@ final class Dog {
         // 안 내려가 몸보다 두 배 빨리 움직여 '제자리에서 발 동동'이 훨씬 잦아졌음(가구·구석·출발마다) — 되돌림.
         // 대신 꺾이는 일 자체를 줄임: 아래 '앞 길 보며 가기' (다음 길 점이 가까우면 미리 그쪽으로 휘어 듦)
         if !crawler && (abs(dy) > 1.4 || (pivoting && abs(dy) > 0.9)) {
+            if !pivoting, strolling, turnHitsPack(want) { travWhy = "돌면 팸에 닿음"; return -1 }       // .wander 가 다른 자리를 고름
             pivoting = true
             travWhy = "제자리 돎"
             let side = pivotSide(dy)

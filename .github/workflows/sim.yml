@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       max-parallel: 1
-      matrix: { part: "${{ fromJSON(github.event.inputs.only && '[0]' || '[1,2,3]') }}" }
+      matrix: { part: "${{ fromJSON(github.event.inputs.only && '[0]' || '[1,2,3,4]') }}" }
     name: sim ${{ matrix.part }}
     runs-on: ${{ github.event.inputs.runner || 'macos-26' }}
     timeout-minutes: 150
@@ -83,7 +83,8 @@ jobs:
           case "$PART" in
             1) TESTS="testScenes testWaterOnlyFromTouchedBowl testLowFountain testEatAllBreeds testMessOffBeds testTightGaps testPottyAlone testCareAllBreeds testNurseAllBreeds";;
             2) TESTS="testReplays";;
-            3) TESTS="testFreeUse testDropOnPet testNoStepAside testPutDownPet testBodySize testToyStill testPackSpots testSofaStairs testYieldUser testWalkAhead testAheadErrands testStretchEdge testHoldAllToys testAgeAndBodyBehaviour testBodyOnGroundAllBreeds testCatLeap testCuesAllBreeds testTricksAllBreeds testTimeLapse12h testDrawHold";;
+            3) TESTS="testToyStill testPackSpots testSofaStairs testYieldUser testWalkAhead testAheadErrands testStretchEdge testHoldAllToys testAgeAndBodyBehaviour testBodyOnGroundAllBreeds testCatLeap testCuesAllBreeds testTricksAllBreeds testTimeLapse12h testDrawHold";;
+            4) TESTS="testBodySize testTurnByPack testNoStepAside testPutDownPet testDropOnPet testFreeUse";;          # 사물 쓰기 (1/1: 3 에 함께 두니 느린 맥에서 150분에 걸려 뒤 시험이 두 번 다 못 돎)
             *) TESTS="$ONLY";;
           esac
           grep -E "error:|BUILD FAILED" "$RUNNER_TEMP/sim.log" | head -20 || true

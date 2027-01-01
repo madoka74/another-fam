@@ -1292,6 +1292,65 @@ final class FamSimTests: XCTestCase {
         XCTAssertLessThan(total[true]!, 0.5 * total[false]!, "덜 비킴")
     }
 
+    /// 0.14.100 돌아다니려고 제자리에서 돌다 엉덩이가 곁의 팸에 닿던 것 — ① 여섯 종이 저마다 뒤에 엎드린 팸을 두고 그 반대쪽으로 나섬 ② 기기 장면(12/20-01 · 12/21-08) 씨앗 여섯씩. 끔/켬
+    func testTurnByPack() async throws {
+        let was = Dog.turnPackOn
+        defer { Dog.turnPackOn = was; Rng.unseed() }
+        let now = Date().timeIntervalSince1970, dt: Float = 1.0 / 60
+        var sec: [Bool: Float] = [false: 0, true: 0], n: [Bool: Int] = [false: 0, true: 0], went: [Bool: Int] = [false: 0, true: 0], dev: [Bool: Int] = [false: 0, true: 0]
+        for on in [false, true] {
+            Dog.turnPackOn = on
+            for seed in 1...4 { for swap in [false, true] {
+                Rng.seed(UInt64(seed) &* 7919)
+                let s = PlaySession()
+                guard s.simBegin(Self.family(now: now, ages: [700]), t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
+                try await host(s.root)
+                try await Task.sleep(nanoseconds: 200_000_000)
+                var pairs: [(a: Dog, b: Dog, p: SIMD2<Float>)] = []
+                for k in 0..<3 {
+                    let a = s.dogs[swap ? k * 2 + 1 : k * 2], b = s.dogs[swap ? k * 2 : k * 2 + 1]
+                    let p = SIMD2<Float>(Float(k - 1) * 3.2, -2.6), go: Float = -1.0, face: Float = go + .pi + (seed % 2 == 0 ? 0.85 : -0.85)
+                    let rear = SIMD2<Float>(sin(go + .pi), cos(go + .pi))
+                    a.simPlace(SIMD3<Float>(p.x, 0, p.y), yaw: face, act: "", goal: nil)
+                    let q = p + rear * (0.21 * a.size + 0.19 * b.size - 0.01)
+                    b.simPlace(SIMD3<Float>(q.x, 0, q.y), yaw: go, act: "", goal: nil)
+                    b.simUntil(60); b.anim.setPosture("down")
+                    let t = p - rear * 1.2
+                    a.simGo(t)
+                    pairs.append((a, b, p))
+                }
+                for k in 0..<300 {
+                    s.simStep(dt)
+                    for x in pairs { if x.a.gap(to: x.b) < -0.02 { sec[on]! += dt } }
+                    if k % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                }
+                for x in pairs { n[on]! += 1; if simd_distance(SIMD2<Float>(x.a.pos.x, x.a.pos.z), x.p) > 0.3 { went[on]! += 1 } }
+                s.simEnd()
+            } }
+            let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("replays")
+            for f in ["device-20261220-01-overlap", "device-20261221-08-overlap"] {
+                let cases = ReplayCase.parse(try String(contentsOf: dir.appendingPathComponent(f + ".txt"), encoding: .utf8))
+                guard let rc = cases.first else { XCTFail("\(f) 장면 없음"); continue }
+                for seed in 1...6 {
+                    Rng.seed(UInt64(seed) &* 7919)
+                    let s = PlaySession()
+                    guard s.simBeginReplay(rc) else { XCTFail("팸 몸을 만들지 못함"); return }
+                    try await host(s.root)
+                    try await Task.sleep(nanoseconds: 300_000_000)
+                    for k in 0..<(25 * 60) { s.simStep(dt); if k % 20 == 0 { try await Task.sleep(nanoseconds: 1_000_000) } }
+                    let c = s.watch.counts[.overlap] ?? 0
+                    dev[on]! += c
+                    print("SIMSPOT 돌기 \(on ? "뒤" : "전") \(f) 씨앗 \(seed): " + AnomalyWatch.Kind.allCases.map { "\($0.key)=\(s.watch.counts[$0] ?? 0)" }.joined(separator: " ") + (s.simLog ?? []).filter { $0.contains("팸끼리 겹침 최대") }.prefix(3).map { " | " + $0 }.joined())
+                    s.simEnd()
+                }
+            }
+        }
+        print(String(format: "SIMSPOT == 돌기 (%ld번): 겹친 시간 %.1f → %.1f초 · 나선 팸 %ld → %ld · 기기 장면 겹침 %ld → %ld", n[true]!, sec[false]!, sec[true]!, went[false]!, went[true]!, dev[false]!, dev[true]!))
+        XCTAssertGreaterThan(sec[false]!, 1, "고치기 전 겹침이 재현되지 않음")
+        XCTAssertLessThan(sec[true]!, 0.5 * sec[false]!, "덜 겹치지 않음")
+        XCTAssertLessThanOrEqual(dev[true]!, dev[false]!, "기기 장면에서 겹침이 늘어남")
+    }
+
     /// 0.14.98 걸음이 쓰는 몸 크기(PetBody)가 모델을 잰 값과 맞는지: 코끝·엉덩이 끝은 모델보다 1cm 넘게 짧지 않고, 폭은 몸통 살을 덮음. 종 모양을 바꾸면 여기서 바로 보임
     func testBodySize() throws {
         for b in Breeds.all {
@@ -2378,9 +2437,12 @@ final class FamSimTests: XCTestCase {
         var fails: [String] = [], moved = 0
         Dog.simWhy = true
         defer { Dog.simWhy = false }
-        for (bi, b) in Breeds.all.enumerated() {
-            for way in 1...3 {
-                Rng.seed(UInt64(bi * 10 + way) &* 7919)
+        // 1/1: 벵갈 1-2 가 120초 동안 한 번도 마시기를 시작하지 않은 까닭 찾기 — SIM_REPLAY=water 면 고양이만 '적은 분수+제 그릇'을 씨앗 여섯씩, 하는 일을 시간과 함께 적음
+        let hunt = ProcessInfo.processInfo.environment["SIM_REPLAY"] == "water"
+        for (bi, b) in Breeds.all.enumerated() where !hunt || b.kind == .cat {
+            for pass in 1...(hunt ? 6 : 3) {
+                let way = hunt ? 1 : pass
+                Rng.seed(UInt64(bi * 10 + pass) &* 7919)
                 var f = Self.family(now: now, ages: [60])
                 f.pets = f.pets.filter { $0.species == b.id }
                 guard !f.pets.isEmpty else { continue }
@@ -2399,16 +2461,19 @@ final class FamSimTests: XCTestCase {
                 var moves: [Int] = []
                 for turn in 1...2 {
                     if let i = s.fam.pets.firstIndex(where: { $0.id == d.pid }) { s.fam.pets[i].water = 0.4; s.fam.pets[i].potty = 1; s.fam.pets[i].food = 0.95; s.fam.pets[i].energy = 1 }
-                    var from: [String] = [], n = 0, ok = false
+                    var from: [String] = [], n = 0, ok = false, did: [String] = [], lastDo = ""
                     while n < 120 * 60 {
                         if way != 3, fo.fill < 0.17 { fo.fill = 0.2 }              // 적은 채로 둠 (다 마시면 못 채움)
                         s.simStep(dt); n += 1
                         if let w = d.simEat, w.lip < 9, let t = d.drinkingFrom, from.last != t.base { from.append(t.base) }
+                        let w = "\(d.act) \(d.act == .drink ? "\(d.simStage) " + (d.targetBase ?? "") : "")"
+                        if w != lastDo { lastDo = w; did.append(String(format: "%.0f초 %@(물 %.0f%%)", Float(n) * dt, w, (s.fam.pet(d.pid)?.water ?? 0) * 100)) }
                         if n % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
                         if (s.fam.pet(d.pid)?.water ?? 0) >= 0.98 { ok = true; break }
                     }
                     line += " · \(turn)번째 \(ok ? "다 마심" : "못 채움") \(n / 60)초 [\(from.map { $0 == "fountain" ? "분수" : "그릇" }.joined(separator: "→"))]"
                     moves.append(max(0, from.count - 1))
+                    if !ok || n > 55 * 60 { print("SIMWATER   늦음 \(b.name) \(pass)-\(turn) 그릇 \(s.props.map { "\($0.id) \(Int($0.fill * 100))%" }.joined(separator: " ")) · " + did.prefix(60).joined(separator: " → ")) }
                     if !ok { fails.append("\(b.name) \(way)-\(turn): 120초 안에 물을 못 채움") }
                     if from.count > 2 { fails.append("\(b.name) \(way)-\(turn): 물그릇 사이를 오감 \(from.count - 1)번") }
                     if way == 2, from.contains(where: { $0 != "fountain" }) { fails.append("\(b.name) 없는 그릇에서 마심") }
