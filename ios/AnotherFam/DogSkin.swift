@@ -672,8 +672,44 @@ final class DogSkin {
         var d = MeshDescriptor(name: "nose")
         d.positions = MeshBuffers.Positions(p.nosePos.map { $0 - hr })
         d.normals = MeshBuffers.Normals(p.noseNrm)
+        if p.noseShade.count == p.nosePos.count {      // 점마다 밝기 → 그림(noseTexture) 가로 자리
+            d.textureCoordinates = MeshBuffers.TextureCoordinates(p.noseShade.map { SIMD2<Float>(0.01 + 0.98 * max(0, min(1, $0)), 0.5) })
+        }
         d.primitives = .triangles(p.noseIdx)
         return try? MeshResource.generate(from: [d])
+    }
+
+    /// 0.14.98 콧구멍 속 어둠 그림: 가로 0 = 구멍 속(검정) ~ 1 = 코 빛 그대로 (tools/nose_mesh.py shade 와 같은 셈). gray 면 코 빛 대신 거칠기 (구멍 속은 번들거리지 않게)
+    private static var noseTex: [String: TextureResource] = [:]
+    private static func noseTexture(_ c: SIMD3<Float>, rough: Float? = nil) -> TextureResource? {
+        let key = "\(Int(c.x * 255)),\(Int(c.y * 255)),\(Int(c.z * 255)),\(rough ?? -1)"
+        if let t = noseTex[key] { return t }
+        let n = 64, h = 4
+        var px = [UInt8](repeating: 255, count: n * h * 4)
+        for y in 0..<h {
+            for x in 0..<n {
+                let s: Float = Float(x) / Float(n - 1)
+                var v: SIMD3<Float> = c * s
+                if let r = rough { v = SIMD3<Float>(repeating: s > 0.6 ? r : 0.95) }
+                v = simd_clamp(v, SIMD3<Float>(repeating: 0), SIMD3<Float>(repeating: 1)) * Float(255)
+                let o = (y * n + x) * 4
+                px[o] = UInt8(v.x); px[o + 1] = UInt8(v.y); px[o + 2] = UInt8(v.z)
+            }
+        }
+        guard let prov = CGDataProvider(data: Data(px) as CFData),
+              let img = CGImage(width: n, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: n * 4,
+                                space: CGColorSpace(name: rough == nil ? CGColorSpace.sRGB : CGColorSpace.linearSRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                                provider: prov, decode: nil, shouldInterpolate: true, intent: .defaultIntent),
+              let t = try? TextureResource.generate(from: img, options: .init(semantic: rough == nil ? .color : .raw)) else { return nil }
+        noseTex[key] = t
+        return t
+    }
+    /// 몸 파일 코 그물이 밝기(s)를 가지면 그 그림을 입힘
+    private static func shadeNose(_ m: inout PhysicallyBasedMaterial, _ p: DogPaint, _ c: SIMD3<Float>, rough: Float) {
+        guard !p.noseShade.isEmpty, let t = noseTexture(c) else { return }
+        m.baseColor = .init(tint: .white, texture: .init(t))
+        if let r = noseTexture(c, rough: rough) { m.roughness = .init(scale: 1, texture: .init(r)) }
     }
 
     /// 털 빛깔 (깨끗함·노견 성김·아기 고양이 끝털 짙음)
@@ -830,6 +866,8 @@ final class DogSkin {
         if !cat, let shape = DogSkin.noseMesh(D.paint, hr) {
             // 0.14.96 몸 파일이 코 모양을 정한 개(말티즈·코카): 매끈한 공 대신 콧방울·콧구멍이 파인 그물 (tools/dog_photo.py nose)
             nose.model?.mesh = shape
+            DogSkin.shadeNose(&nm, D.paint, SIMD3<Float>(0.085, 0.078, 0.076), rough: 0.38)      // 0.14.98 그물에 파인 콧구멍: 검은 공은 옛 몸 파일(holes)만
+            nose.model?.materials = [nm]
             nose.position = .zero
             nose.scale = SIMD3<Float>(1, 1, 1)
             let hole = DogSkin.plain(SIMD3<Float>(0.004, 0.004, 0.004), rough: 0.95)
@@ -868,6 +906,8 @@ final class DogSkin {
             if let shape = DogSkin.noseMesh(D.paint, hr) {
                 // 0.14.90 몸 파일이 코 모양을 정한 종: 공 둘 대신 그 그물 + 콧구멍
                 nose.model?.mesh = shape
+                DogSkin.shadeNose(&nm, D.paint, noseC, rough: 0.32)      // 0.14.98
+                nose.model?.materials = [nm]
                 nose.position = .zero
                 nose.scale = SIMD3<Float>(1, 1, 1)
                 for q in D.paint.noseHoles {

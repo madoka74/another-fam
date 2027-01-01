@@ -27,7 +27,7 @@ LEGS = ("FL", "FR", "HL", "HR")
 # 몸 높이(dy)는 말티즈 다리 길이(엉덩 관절 높이 .137)로 적었음 — 다리 길이가 다른 종은 그 비율만큼 (고양이 .128 → 0.93)
 DYK = REST[IDX["HL0"]][1] / .137
 # 0.14.18 발 자리(디딤 앞뒤·드는 높이·걸음 보폭)도 다리 길이 비율만큼 — 닥스훈트만 (말티즈·코카·고양이는 1, 지금 동작 그대로)
-LK = 1. if CAT else DYK      # 0.14.96 말티즈·코카도 (다리를 사진만큼 줄임)
+LK = DYK if DACH else 1.
 # 0.14.43 몸을 앞으로 숙이는 각(pitch > 0)은 어깨 높이 / 엉덩이~가슴 거리 비로 — 몸이 길고 다리가 짧으면 같은 각에도 가슴이 더 많이 내려가
 # 앞다리가 받을 수 없을 만큼 접힘 (닥스훈트 몸을 사진대로 늘리자 뛰어내리기 착지에서 손목이 뒤로 젖혀짐). 말티즈(.843)·페르시안(.827)이 기준,
 # 그보다 몸이 긴 종은 가슴이 내려가는 깊이가 어깨 높이에 대해 같도록 각을 줄임 (sin 비) — 종마다 값 없이 몸 모양에서
@@ -368,91 +368,6 @@ def ease(t):
     return t * t * (3 - 2 * t)
 
 
-FOLD = not CAT and LOOK in ("", "cocker") and not os.environ.get("NOFOLD")
-_FM = {}
-
-
-def _fold_mesh():
-    """접힘을 잴 다리 자료 (몸 파일): 다리마다 위팔·넓적다리 굵기와 발 점, 나이마다 마디 배율 — pose_audit '발이 넓적다리 속' 과 같은 잣대"""
-    import struct
-    raw = open(os.path.join(OUT, ("cocker" if LOOK == "cocker" else "dog") + ".bin"), "rb").read(); jl = struct.unpack("<I", raw[4:8])[0]; m = json.loads(raw[8:8 + jl])
-    r = np.frombuffer(raw, "<f4", m["nv"] * 21, 8 + jl).reshape(-1, 21); V = r[:, :3].astype(float); dom = np.rint(r[np.arange(len(r)), 13 + r[:, 17:21].argmax(1)]).astype(int); nb = len(m["joints"]) + len(m.get("extra") or [])
-    for k, e in enumerate(m.get("extra") or []):
-        if e.get("k") == "toe": dom[dom == len(m["joints"]) + k] = e["p"]
-    idq = np.tile([1., 0, 0, 0], (NJ, 1)); S_ = [fk(idq, (0, 0, 0), a)[2] for a in (7, 60, None)]
-    for l in LEGS:
-        j0, j1, j2 = (IDX[l + str(k)] for k in range(3)); u = REST[j1] - REST[j0]; L = np.linalg.norm(u); u = u / L
-        P = np.unique(np.round(V[dom == j0], 6), axis=0) - REST[j0]; t = np.clip(P @ u, 0, L); rad = float(np.percentile(np.linalg.norm(P - np.outer(t, u), axis=1), 60)); F = np.unique(np.round(V[dom == j2], 5), axis=0) - REST[j2]
-        _FM[l] = dict(u=u, L=L, r=rad, F=F[::max(1, len(F) // 260)], k=[(S[j0], S[j1], S[j2]) for S in S_])
-
-
-def fold_fix(fr, loop, fps, name=""):
-    """0.14.96 다리를 짧게 한 말티즈·코카: 깊이 접은 발이 제 넓적다리·위팔 살에 파묻히면 팔꿈치·무릎을 그만큼(많아야 FOLD_MAX 도) 펴 줌. 앞뒤 0.1초에 걸쳐 이음"""
-    if not _FM: _fold_mesh()
-    n = len(fr); W = max(1, int(round(.1 * fps))); out = [(p, q.copy(), e) for p, q, e in fr]; cand = np.radians(np.arange(0, FOLD_MAX + .1, 1.5)); ix = lambda f: f % n if loop else min(n - 1, max(0, f))
-    rest_ = name.split(">")[0] in ("sit", "down", "rest", "curl") or name.startswith(("pet_", "sleep_", "doze", "down_", "wake", "curl", "roll", "tumble", "crawl"))      # 앉고 누운 자세의 뒷다리는 땅에 놓인 자리라 안 건드림
-    for l in LEGS:
-        if rest_ and l[0] == "H": continue
-        d = _FM[l]; j0, j1, j2 = (IDX[l + str(k)] for k in range(3)); sg = 1. if l[0] == "F" else -1.; a1, a2 = REST[j1] - REST[j0], REST[j2] - REST[j1]; need = np.zeros(n)
-        for f in range(n):
-            M1, M2 = qmat(fr[f][1][j1]), qmat(fr[f][1][j2])
-            for s0, s1, s2 in d["k"]:
-                for c in cand:
-                    X = a1 + (a2 * s1 + (d["F"] * s2) @ M2.T) @ (qmat(rx(c * sg)) @ M1).T / s0
-                    t = X @ d["u"]; k = (t > .1 * d["L"]) & (t < .9 * d["L"]); x = (d["r"] - np.linalg.norm(X[k] - np.outer(t[k], d["u"]), axis=1)).max() / d["r"] if k.any() else 0.
-                    if c == 0 and x > FOLD_DEEP: break          # 앉거나 엎드려 늘 깊이 접은 다리는 그대로 (발이 땅에 놓인 자리라)
-                    need[f] = max(need[f], c)
-                    if x <= FOLD_LIM: break
-        if need.max() <= 0: continue
-        env = [max(need[ix(f + k)] for k in range(-W, W + 1)) for f in range(n)]
-        for f in range(n):
-            c = float(np.mean([env[ix(f + k)] for k in range(-W, W + 1)]))
-            c = min(c, .5 * 2 * np.arccos(min(1., abs(out[f][1][j1][0]))))      # 이미 편 관절은 안 건드림 (거꾸로 꺾이지 않게)
-            if c > 1e-4: q = out[f][1]; q[j1] = qmul(rx(c * sg), q[j1])
-    return wrist_fix(out, ix, n, W)
-
-
-def wrist_fix(fr, ix, n, W):
-    """팔꿈치를 편 뒤에도 접은 앞발이 위팔 살에 닿으면 발목을 조금 돌려(많아야 24도) 발을 떼어 냄"""
-    A_ = np.radians(np.arange(3, WRIST_MAX + .1, 3)); A_ = np.r_[0., np.stack([A_, -A_], 1).ravel()]
-    for l in ("FL", "FR"):
-        d = _FM[l]; j0, j1, j2 = (IDX[l + str(k)] for k in range(3)); a1, a2 = REST[j1] - REST[j0], REST[j2] - REST[j1]; E = np.zeros((n, len(A_)))
-        for f in range(n):
-            M1, M2 = qmat(fr[f][1][j1]), qmat(fr[f][1][j2])
-            for i, a in enumerate(A_):
-                for s0, s1, s2 in d["k"]:
-                    X = a1 + (a2 * s1 + (d["F"] * s2) @ (qmat(rx(a)) @ M2).T) @ M1.T / s0; t = X @ d["u"]; k = (t > .1 * d["L"]) & (t < .9 * d["L"])
-                    if k.any(): E[f, i] = max(E[f, i], (d["r"] - np.linalg.norm(X[k] - np.outer(t[k], d["u"]), axis=1)).max() / d["r"])
-        if E[:, 0].max() <= .6: continue
-        best = []
-        for g in (1, -1):                      # 한 동작 안에서는 한 쪽으로만 돌림 (흔들리지 않게)
-            k = [0] + [i for i in range(1, len(A_)) if A_[i] * g > 0]; w = np.array([next((abs(A_[i]) for i in k if E[f, i] <= FOLD_LIM), abs(A_[k[int(np.argmin(E[f, k]))]])) if E[f, 0] > .6 else 0. for f in range(n)])
-            best.append((sum(min(E[f, i] for i in k if abs(A_[i]) <= w[f] + 1e-9) for f in range(n)) + .2 * w.sum(), g, w))
-        _, g, w = min(best, key=lambda x: x[0]); env = [max(w[ix(f + k)] for k in range(-W, W + 1)) for f in range(n)]
-        for f in range(n):
-            a = g * float(np.mean([env[ix(f + k)] for k in range(-W, W + 1)]))
-            if abs(a) > 1e-4: q = fr[f][1]; q[j2] = qmul(rx(a), q[j2])
-    return fr
-
-
-WRIST_MAX = 24.
-# 뒷다리를 통째로 조금 돌림 (옆으로 벌림, 앞뒤 — 도): 다리를 줄인 코카가 웅크리거나 길 때 살이 몸통에 파묻히던 자세. 이어지는 동작에서는 서서히
-SPREAD = {"cocker": {"curl": (0., 10.), "sleep_curl": (0., 10.), "roll_over": (-10., 0.), "crawl": (0., 10.)}}
-
-
-def spread_fix(fr, name, fps):
-    t = SPREAD.get(LOOK, {}); a, b = (name.split(">") + [""])[:2]; n = len(fr)
-    if name in t: v = t[name]; w = np.ones(n) if name != "roll_over" else np.array([ease(min(1., min(f, n - 1 - f) / (.25 * fps))) for f in range(n)])
-    elif b and (a in t) != (b in t): v = t.get(a) or t[b]; u = np.array([ease(f / max(1, n - 1)) for f in range(n)]); w = 1 - u if a in t else u
-    else: return fr
-    for (p, q, e), k in zip(fr, w):
-        for l in ("HL", "HR"): i = IDX[l + "0"]; q[i] = qmul(qmul(rz(np.radians(v[0]) * k * np.sign(REST[i][0])), rx(np.radians(v[1]) * k)), q[i])
-    return fr
-
-
-FOLD_LIM, FOLD_MAX, FOLD_DEEP = .57, 18., 1.
-
-
 def clip(name, keys, loop=False, speed=0., mod=None, events=(), mask=None, tag="", lin=False, fps=FPS):
     """keys: [(시각, 자세)]. mod(자세, t) → 자세 (걸음처럼 식으로 만드는 움직임). mask='head' 면 머리 겹치기 동작.
     fps: 동작마다 장 수 (0.13.34 — 한 바퀴 0.3초 남짓인 빠른 걸음은 30장/초로는 장 사이 발이 반 바퀴 넘게 돌아 앱이 잇는 길이 거꾸로였음)"""
@@ -513,11 +428,8 @@ def clip(name, keys, loop=False, speed=0., mod=None, events=(), mask=None, tag="
     # 그 둘레 장들에 나눠 이어 줌 (1초에 20rad 넘게 도는 관절만, 걸음은 빼고)
     if tag != "loco":
         fr = deflip(fr, loop, fps)
-    if FOLD and tag != "loco" and name != "turn_back": fr = fold_fix(fr, loop, fps, name)
-    if FOLD: fr = spread_fix(fr, name, fps)
     if name not in AIRBORNE and os.environ.get('NOFLOOR') is None:
         fr = floor_fix(fr, loop, fps)
-    if FOLD and name in ("run", "prance", "stalk", "army", "toddle"): fr = fold_fix(fr, loop, fps)      # 걸음은 바닥 맞춤 뒤에 (어깨가 뒤로 더 돌지 않게)
     CLIPS.append(dict(name=name, n=n, fps=fps, loop=loop, speed=speed, events=[[round(float(t), 3), e] for t, e in events], mask=mask or "", tag=tag, fr=fr))
 
 
@@ -640,9 +552,6 @@ HELD = S(dy=.0, pitch=-.35, sp=(.15, 0, 0), ch=(.1, 0, 0), nk=(.1, 0, 0), tail=(
 NEWBORN = S(DOWN, dy=-.10, nk=(.3, 0, 0), hd=(.25, 0, 0), lid=1, wag=0, tail=(-.3, 0),
             FL=('a', -.9, .7, .9, .2), FR=('a', -.9, .7, .9, .2), HL=('a', 1.0, .6, -.6, .5), HR=('a', 1.0, .6, -.6, .5))
 
-if LOOK == "cocker" and COCKER_TAIL:      # 0.14.96 긴 꼬리: 웅크려 잘 때 몸 앞쪽으로 둘러 감쌈 (짧은 꼬리 값이면 뒤로 뻗어 나옴)
-    CURL = S(CURL, raw=1, tail=(-.2, .4), tailY=-1.9)
-
 if CAT:
     # 고양이 앉기: 앞다리는 곧게, 꼬리는 몸 옆으로 둘러 바닥에 (앉은 채 꼬리를 뒤로 내리면 바닥을 뚫음)
     SIT = S(SIT, raw=1, nk=(.10, 0, 0), hd=(.10, 0, 0), tail=(-.7, .2), tailY=-1.6)
@@ -758,9 +667,8 @@ def leg_angles(s, leg):
     i0 = IDX[leg + "0"]
     M = qmat(q[i0]); th = np.arctan2(M[1, 0], M[0, 0])
     N = np.array([[np.cos(th), np.sin(th), 0.], [-np.sin(th), np.cos(th), 0.], [0., 0., 1.]]) @ M
-    w = lambda a: float((a + np.pi) % (2 * np.pi) - np.pi)      # 0.14.96: 돌림 부호가 뒤집혀 한 바퀴 더 센 값이 나오면(다리를 줄인 말티즈·코카) 발목이 거꾸로 돌았음
     return ('a', float(np.arctan2(N[2, 1], N[1, 1])), float(side * th),
-            w(2 * np.arctan2(q[i0 + 1][1], q[i0 + 1][0])), w(2 * np.arctan2(q[i0 + 2][1], q[i0 + 2][0])))
+            float(2 * np.arctan2(q[i0 + 1][1], q[i0 + 1][0])), float(2 * np.arctan2(q[i0 + 2][1], q[i0 + 2][0])))
 
 
 def sploot_mid(u, dleg, sleg, more):

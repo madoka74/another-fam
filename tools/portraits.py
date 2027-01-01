@@ -64,8 +64,7 @@ def one(bid):
     famload.setenv(MODEL[bid]); famload.write_cache(MODEL[bid])
     from PIL import Image
     if famload.model(MODEL[bid])['meta'].get('furVol'):          # 0.14.91 가는 털(투명 섞기)로 그리는 종
-        if MODEL[bid] in ('dog', 'cocker'): os.environ['LK'] = MODEL[bid]; import dogrender as SR          # 0.14.96 강아지 눈·코·크기
-        else: import shellrender as SR
+        import shellrender as SR
         return card(bid, SR.cut(SR.Model(os.path.join(HERE, '..')), 'stand', 0, 1000, az=52, el=11, d=1.05, w=1000, h=800, at=[0, .14, 0], ss=3, fov=24))
     import dog_anim as A
     import preview, softrender

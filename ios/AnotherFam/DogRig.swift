@@ -212,6 +212,8 @@ struct DogPaint: Sendable {
     var pupil = SIMD3<Float>(0.30, 0.62, 0.16)
     /// 0.14.90 코 그물 (몸 파일 noseMesh = {p, n, t, holes}, 쉬는 자세 좌표): 있으면 둥근 공 둘 대신 이 그물. holes = 콧구멍 [x, y, z, 반지름 셋]
     var nosePos: [SIMD3<Float>] = [], noseNrm: [SIMD3<Float>] = [], noseIdx: [UInt32] = [], noseHoles: [[Float]] = []
+    /// 0.14.98 코 그물 점마다 밝기 (몸 파일 noseMesh.s, 1 = 코 빛 ~ 0 = 콧구멍 속): 콧구멍은 공이 아니라 그물에 파인 구멍. 이때 holes 는 비어 있음
+    var noseShade: [Float] = []
     /// 털 겉 거칠기 (0.14.28 — 없으면 0.92): 짧고 매끈한 털의 윤기 (닥스훈트·벵갈)
     var furRough: Float?
     /// 털 끝 빛 (0.14.28): 털 끝으로 갈수록 이 빛을 곱함 — 닥스훈트 푸르스름한 광택, 벵갈 금빛 글리터
@@ -905,6 +907,7 @@ final class DogData: @unchecked Sendable {
                 paint.noseNrm.append(SIMD3<Float>(nf[i], nf[i + 1], nf[i + 2]))
             }
             paint.noseIdx = t.map { UInt32($0.intValue) }
+            if let q = nm["s"] as? [NSNumber], q.count == p.count / 3 { paint.noseShade = q.map(\.floatValue) }
             paint.noseHoles = ((nm["holes"] as? [[NSNumber]]) ?? []).map { h in h.map(\.floatValue) }.filter { $0.count == 6 }
         }
         var ex: [ExtraJoint] = []
