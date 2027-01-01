@@ -45,9 +45,33 @@ final class Dog {
     private var outYaw: Float?, outLeft = true, outAt: Double = 0, outN = 0, outTryAt: Double = 0          // 막혀서 걸음을 이어 돌아 나서는 쪽
     /// 시험용(simWhy): 걷다 선 것 셈 — 걸은 거리, 선 까닭마다 번 수, 2초 안에 다시 걸은 것(움찔), 물건·벽을 스치며 걸은 시간, 길 찾은 번 수
     struct WalkStat { var m: Float = 0, stop: [String: Int] = [:], twitch: [String: Int] = [:], rub: Float = 0, plans = 0, early = 0, regoal = 0, arrive = 0, turn: Float = 0, walkT: Float = 0
-        var froze: [String: Int] = [:], frozeT: Float = 0, turnOut = 0 }        // 같은 일로 걷다 발까지 멈춰 섰다가 2초 안에 다시 걸은 것 · 그 시간 · 걸음을 이어 돌아 나선 번 수
+        var froze: [String: Int] = [:], frozeT: Float = 0, turnOut = 0, block: [String] = [], turned: [String] = [] }        // 같은 일로 걷다 발까지 멈춰 섰다가 2초 안에 다시 걸은 것 · 그 시간 · 걸음을 이어 돌아 나선 번 수
     var walkStat = WalkStat()
     private var wsRun: Float = 0, wsStop: (at: Double, why: String)?, wsRub = false
+    /// 시험용: 앞 보기가 지금 막힘을 처음 본 때와 그때까지의 거리 · 마지막 화면의 뼈 자리(세계)
+    private var hitSince: (at: Double, d: Float)?
+    static var simBones = false
+    private(set) var simJoints: [SIMD3<Float>] = []
+    var simParents: [Int] { anim.D.parent.map { Int($0) } }
+    /// 막혀 선 순간 한 줄: 무엇이(움직이던 중인지), 얼마나 앞에서 알아챘는지
+    private func noteBlock(_ kind: String) {
+        guard Dog.simWhy, fzRun > 0.08 else { return }
+        var what = "", v: Float = 0
+        if kind == "팸" {
+            let o = others.filter { $0.act != .held || heldInMyWay($0) }.min { gap(to: $0) < gap(to: $1) }
+            guard let o else { return }
+            if o.walkingBy { v = abs(o.anim.speed); what = "걷는 팸" }
+            else if o.anim.moving { what = "도는 팸" }
+            else if o.anim.posture == "stand" { what = "선 팸" }
+            else { what = "앉거나 누운 팸" }
+            if v > 0 {
+                let c: Float = cos(Q.adiff(o.yaw, yaw))
+                if c < -0.5 { what += "(마주)" } else if c > 0.5 { what += "(같은 쪽)" } else { what += "(옆)" }
+            }
+        } else { v = simd_length(s.userVel); what = v > 0.05 ? "걷는 사람" : "선 사람" }
+        let seen = hitSince.map { String(format: "%.0fcm 앞 %.1f초 전", $0.d * 100, s.now - $0.at) } ?? "못 봄"
+        walkStat.block.append("\(what) · \(seen) · \(act) · 내 걸음 \(anim.gait ?? "-")")
+    }
     private var fzRun: Float = 0, fz: (at: Double, why: String)?
     /// 시험용: '길없음'이 나온 번 수
     private(set) var noWayN = 0
@@ -899,7 +923,7 @@ final class Dog {
         } else if step0 { if fzRun > 0.08 { fz = (s.now, travWhy) }; fzRun = 0 }
         if r == 1 { walkStat.arrive += 1; wsRun = 0; wsStop = nil; return }
         if now, let w = wsStop, w.at == s.now { walkStat.stop[w.why, default: 1] -= 1; wsStop = nil }      // 같은 화면에서 다른 자리로 이어 걸음 — 선 것이 아님
-        if now, let w = wsStop, wsRun > 0.03 { if s.now - w.at < 2 { walkStat.twitch[w.why, default: 0] += 1 }; wsStop = nil }
+        if now, let w = wsStop, wsRun > 0.03 { if s.now - w.at < 2 { walkStat.twitch[w.why, default: 0] += 1; if w.why == "제자리 돎" || w.why == "돌아 나섬" { walkStat.turned.append(w.why) } }; wsStop = nil }
         guard was, !now else { return }
         if wsRun > 0.08 { walkStat.stop[travWhy, default: 0] += 1; wsStop = (s.now, travWhy) }
         wsRun = 0
@@ -937,7 +961,8 @@ final class Dog {
     private func watchAhead(_ t: SIMD2<Float>) -> Bool {
         guard s.now >= aheadAt else { return false }
         aheadAt = s.now + 0.1
-        guard let hit = aheadHit(path) else { aheadFail = 0; return false }
+        guard let hit = aheadHit(path) else { aheadFail = 0; hitSince = nil; return false }
+        if hitSince == nil { hitSince = (s.now, hit.at) }
         let ms = movers()
         let moving = hit.body.map { simd_length(ms[$0].v) > 0.05 } ?? false
         if hit.at < 0.6 { aheadSlow = s.now + 0.4 }
@@ -1350,6 +1375,7 @@ final class Dog {
             yaw = yaw0
             travWhy = "팸에 막힘"
             if ahead && simd_distance(xz, t) >= reach + 0.25 && turnOut(t) { return 0 }
+            noteBlock("팸")
             stopMoving(); path.removeAll()
             packWaitUntil = s.now + Double.random(in: 0.3...0.7, using: &Rng.g)
             repathAt = 0
@@ -1363,6 +1389,7 @@ final class Dog {
             yaw = yaw0
             travWhy = "사람에 막힘"
             if ahead && simd_distance(xz, t) >= reach + 0.35 && turnOut(t) { return 0 }
+            noteBlock("사람")
             stopMoving(); path.removeAll()
             if simd_distance(xz, t) < reach + 0.35 { return 1 }
             // 0.13.76: 위와 같음 — 길찾기의 내 몸 원(몸 + 5cm)은 팸 몸통 가운데만 막고, 이 판정은 팸 머리 끝(크기 1.5 코카면 24cm 앞)까지 봐서
@@ -2462,7 +2489,7 @@ final class Dog {
         // 0.13.46: 팸마다 제 빠르기(tempo) — 정해진 시간(조르기 6초 등)이 모두 같아 여러 팸이 같은 때 와서 같은 때 툭툭 치고 같은 때 돌아섰음.
         // 종·나이·제 성격(아이디로 정해진 값)마다 머무는 시간이 다르고, 매번도 조금씩 다르게
         until = dur > 0 ? s.now + dur * tempo * Double.random(in: 0.75...1.3, using: &Rng.g) : 0
-        stuckN = 0; reGoalN = 0; roaming = false; aheadFail = 0; outYaw = nil; outN = 0; fz = nil; fzRun = 0
+        stuckN = 0; reGoalN = 0; roaming = false; aheadFail = 0; hitSince = nil; outYaw = nil; outN = 0; fz = nil; fzRun = 0
         turning = false; turnGait = false
         // 0.14.5: 오르는 중이 아닌 일로 바뀌면 남은 이어 오를 면은 버림 (그만둔 오르기의 다음 칸으로 나중에 엉뚱하게 뛰지 않게)
         if a != .perch { stairQ = [] }
@@ -3693,6 +3720,10 @@ final class Dog {
         }
         var job = anim.tick(dt)
         plantFeet(&job, dt)
+        if Dog.simBones {
+            let f = anim.D.fk(job.pose, job.growth, lift: job.lift), p = entity.position, q = entity.orientation
+            simJoints = f.1.map { p + q.act($0 * g) } + pawNow
+        }
         let lv: SIMD3<Float> = simd_quatf(angle: -yaw, axis: SIMD3<Float>(0, 1, 0)).act(velo)
         job.sway = simd_clamp(lv * (-0.22), SIMD3<Float>(repeating: -0.5), SIMD3<Float>(repeating: 0.5))
         let dist = simd_distance(pos, s.userPos)

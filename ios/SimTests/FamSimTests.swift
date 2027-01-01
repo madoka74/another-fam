@@ -1028,6 +1028,11 @@ final class FamSimTests: XCTestCase {
         var goals: [Bool: (got: Int, moved: Int, other: Int, missed: Int, sec: Double)] = [false: (0, 0, 0, 0, 0), true: (0, 0, 0, 0, 0)]
         var sum: [Bool: Dog.WalkStat] = [:], odd: [Bool: [String: Int]] = [false: [:], true: [:]]
         func line(_ d: [String: Int]) -> String { d.filter { $0.value > 0 }.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map { "\($0.key) \($0.value)" }.joined(separator: " · ") }
+        // 움찔 장면을 눈으로 보려고: 선 때 앞뒤 1.5초의 뼈 자리를 적음 (까닭마다 두 장면)
+        struct Clip { var why: String, left: Int, rows: [String] }
+        var clipN: [String: Int] = [:]
+        Dog.simBones = true
+        defer { Dog.simBones = false }
         for on in [false, true] where only.isEmpty || only == (on ? "on" : "off") {
             Dog.aheadOn = on
             var all = Dog.WalkStat()
@@ -1051,6 +1056,7 @@ final class FamSimTests: XCTestCase {
                     let u0 = nav.center(cells[Int(g.next() % UInt64(cells.count))])
                     var uTo = nav.center(cells[Int(g.next() % UInt64(cells.count))]), uAt = u0
                     let wall = Date()
+                    var ring = [[String]](repeating: [], count: s.dogs.count), seenT = [Int](repeating: 0, count: s.dogs.count), seenB = seenT, clip = [Clip?](repeating: nil, count: s.dogs.count)
                     for n in 0..<(len * 60) {
                         if k % 2 == 0 {                              // 사람: 초당 45cm 로 걸어 다님
                             let dv = uTo - uAt, dl = simd_length(dv)
@@ -1059,6 +1065,29 @@ final class FamSimTests: XCTestCase {
                         }
                         s.simStep(dt); t += Double(dt)
                         if n % 20 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
+                        for (i, d) in s.dogs.enumerated() where on {
+                            if n % 3 == 0, !d.simJoints.isEmpty {
+                                let b = d.simJoints.map { String(format: "%.3f,%.3f,%.3f", $0.x, $0.y, $0.z) }.joined(separator: ";")
+                                ring[i].append(String(format: "%.2f|", t) + "\(d.simAheadNow)|" + b)
+                                if ring[i].count > 40 { ring[i].removeFirst() }
+                                if clip[i] != nil {
+                                    clip[i]!.rows.append(ring[i].last!); clip[i]!.left -= 1
+                                    if clip[i]!.left <= 0 {
+                                        let c = clip[i]!; clip[i] = nil
+                                        print("SIMWALKCLIP == \(c.why) 장면 \(ci) 씨앗 \(k) 팸 \(i) \(d.pid) 뼈 " + d.simParents.map { "\($0)" }.joined(separator: ","))
+                                        for l in c.rows { print("SIMWALKCLIP \(l)") }
+                                    }
+                                }
+                            }
+                            var why: String?
+                            if d.walkStat.turned.count > seenT[i] { why = d.walkStat.turned.last }
+                            if d.walkStat.block.count > seenB[i] { why = "막힘" }
+                            seenT[i] = d.walkStat.turned.count; seenB[i] = d.walkStat.block.count
+                            if let w = why, clip[i] == nil, clipN[w, default: 0] < 2, ring[i].count >= 40 {
+                                clipN[w, default: 0] += 1
+                                clip[i] = Clip(why: w, left: 30, rows: ring[i])
+                            }
+                        }
                         for (i, d) in s.dogs.enumerated() {
                             let at = SIMD2<Float>(d.pos.x, d.pos.z), re = d.walkStat.regoal > sentRe[i]
                             guard let q = sent[i] else { continue }
@@ -1102,6 +1131,7 @@ final class FamSimTests: XCTestCase {
             print("SIMWALK    멈춘 까닭: " + line(all.froze))
             print("SIMWALK    움찔 까닭: " + line(all.twitch))
             print("SIMWALK    선 까닭: " + line(all.stop))
+            for l in all.block { print("SIMWALK    막힘 | " + l) }
             print("SIMWALK    이상: " + line(odd[on]!))
         }
         if let a = sum[false], let b = sum[true] {
@@ -1230,6 +1260,7 @@ final class FamSimTests: XCTestCase {
             print("SIMWALK    볼일 걸음: " + String(format: "%.0fm · 100m 마다 발까지 멈춤 %.1f · 움찔 %.1f · 섬 %.1f · 스침 %.1f초 · 미리 바꿈 %d · 길찾기 걸음 1분에 %.0f", w.m, Float(fr) * per, Float(tw) * per, Float(st) * per, w.rub * per, w.early, Float(w.plans) / max(1, w.walkT) * 60))
             print("SIMWALK    볼일 멈춘 까닭: " + line(w.froze))
             print("SIMWALK    볼일 움찔 까닭: " + line(w.twitch))
+            for l in w.block { print("SIMWALK    볼일 막힘 | " + l) }
             print("SIMWALK    볼일 이상: " + odd[on]!.filter { $0.value > 0 }.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map { "\($0.key) \($0.value)" }.joined(separator: " · "))
             for kd in kinds { XCTAssertGreaterThan(sum[on]![kd]?.n ?? 0, 20, "\(kd): 거의 안 해 봐서 시험이 아님") }
             XCTAssertEqual(moved[on]!, 0, "볼일 보러 가다 다른 자리로 바꿈")
@@ -2715,6 +2746,7 @@ struct SystemSeed {
 }
 extension Dog.WalkStat {
     mutating func add(_ o: Dog.WalkStat) {
+        block += o.block
         m += o.m; rub += o.rub; plans += o.plans; early += o.early; regoal += o.regoal; arrive += o.arrive; turn += o.turn; walkT += o.walkT
         froze.merge(o.froze, uniquingKeysWith: +); frozeT += o.frozeT; turnOut += o.turnOut
         stop.merge(o.stop, uniquingKeysWith: +); twitch.merge(o.twitch, uniquingKeysWith: +)

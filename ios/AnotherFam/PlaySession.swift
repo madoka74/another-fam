@@ -2720,7 +2720,7 @@ final class PlaySession {
                 let q = p.pos
                 // 0.14.88: 가만히 있는 것은 내가 멀리 갔다고 옮기지 않음 (전엔 다른 방으로 9m 넘게 가면 장난감이 내 앞에 나타났음)
                 if q.y < fy - 0.4 || (simd_distance(q, userPos) > 9 && !(Prop.stillOn && p.resting)) {
-                    if Prop.stillOn { rouse(p, .place) }
+                    if Prop.stillOn { rouse(p, .place); toyWatch.rebase() }      // 1/1: 되돌려 놓은 것을 '저절로 9m 움직임'으로 적던 것
                     p.setVelocity(.zero)
                     let q = outsideUser(SIMD2<Float>(userPos.x + userFwd.x * 0.6, userPos.z + userFwd.z * 0.6), 0.06, side: SIMD2<Float>(userPos.x + userFwd.x, userPos.z + userFwd.z))
                     p.entity.setPosition(SIMD3<Float>(q.x, fy + 0.2, q.y), relativeTo: nil)          // 내 다리 위가 아닌 곳 (0.12.8)
