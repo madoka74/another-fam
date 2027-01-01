@@ -127,7 +127,7 @@ def view(mod,clip='stand',i=0,age=1000,az=0,el=8,d=1.,at=None,w=500,h=500,fov=24
     bl=[(N0+[0,ns[1]*.34,0],(ns[0],ns[1]*.71,ns[2]),nc),(N0+[0,-ns[1]*.375,-ns[2]*.1],(ns[0]*.55,ns[1]*.71,ns[2]*.86),nc),(N0+[0,-ns[1]*1.21,-ns[2]*.24],(ns[0]*.08,ns[1]*.57,ns[2]*.24),nd)]
     for sx in (1,-1): bl.append((N0+[sx*ns[0]*.4,-ns[1]*.11,ns[2]*.71],(ns[0]*.2,ns[1]*.2,ns[2]*.29),nd))
     if m.get('noseMesh'):
-        q=m['noseMesh']; bl=[((h[0],h[1],h[2]),(h[3],h[4],h[5]),nd) for h in q['holes']]; parts.append((np.array(q['p']).reshape(-1,3),np.array(q['n']).reshape(-1,3),np.array(q['t']).reshape(-1,3),nc,.12,20.))
+        q=m['noseMesh']; bl=[((h[0],h[1],h[2]),(h[3],h[4],h[5]),nd) for h in q['holes']]; import nose_mesh as NM; parts+=NM.shade(q,nc,.12,20.)
     for c0,r0,co in bl:
         p0,n0,t0=_sphere(c0,1,r0); parts.append((p0,n0,t0,co,.12,20.))
     wp,wn,wt=whisker_mesh(m['whiskers']['pad'],m['whiskers']['len']); wh=(wp,wn,wt,m['whiskers']['rgb'],.2,20.)

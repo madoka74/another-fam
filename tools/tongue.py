@@ -19,7 +19,7 @@ def rim(V, BI, BW, jaw, tP, tS):
     return z0, dz, [float(x) for x in h]
 
 
-def shape(tP, tS, floor_top, lip_front, rm, tv, jaw):
+def shape(tP, tS, floor_top, lip_front, rm, tv, jaw, arch=0.):
     """혀 값 tv(0~1)·턱 벌림 jaw(라디안) → (점, 법선, 삼각형)"""
     W, H, L = map(float, tS)
     out = max(0., tv - .4) / .6
@@ -37,7 +37,7 @@ def shape(tP, tS, floor_top, lip_front, rm, tv, jaw):
     def yc(z):
         y = base
         for zz, t in tops: y = max(y, t - .45 * max(0., abs(z - zz) - dz * .5))
-        return base + (y - base) * up
+        return base + (y - base) * up + arch * max(0., min(1., (back + L * 1.3 - z) / (L * 1.3))) ** 2
     bend = out * min(.95, .35 + 1.2 * max(0., jaw))                  # 입술을 넘은 끝이 처지는 각
     n = NS * 4
     P = np.zeros((n + 1, 2)); P[0] = [back, yc(back)]                # (z, y) — 작은 걸음으로 걸어 길이가 total 이 되게
@@ -62,7 +62,7 @@ def shape(tP, tS, floor_top, lip_front, rm, tv, jaw):
         f = u * n; k = min(n - 1, int(f)); c = P[k] + (P[k + 1] - P[k]) * (f - k)
         a0, a1 = max(0, k - 2), min(n, k + 3); t = P[a1] - P[a0]; t = t / np.linalg.norm(t)
         x = 2 * u - 1
-        e = 2. if x < 0 else 2. + 1.2 * out                          # 나온 혀 끝은 뾰족하지 않고 둥글넓적하게
+        e = (5. if arch > 0 else 2.) if x < 0 else 2. + 1.2 * out                          # 나온 혀 끝은 뾰족하지 않고 둥글넓적하게
         w = max(0., 1 - abs(x) ** e) ** (1 / e)
         th = max(0., 1 - x * x) ** .5
         for j in range(NC):
@@ -87,12 +87,33 @@ def shape(tP, tS, floor_top, lip_front, rm, tv, jaw):
     return pts, N, tri
 
 
+BASE, GROOVE, ROOT = np.array([.69, .39, .41]), np.array([.46, .23, .26]), np.array([.25, .085, .09])
+
+
+def tint(u, c):
+    """0.15.0 혀 빛 (u: 뿌리 0 ~ 끝 1, c: 옆 자리 −1~1, 윗면): 은은한 분홍, 가운데 얕은 홈은 짙고 뿌리로 갈수록 어둡고, 잔돌기 결. 앱 DogSkin.tongueTexture 와 같은 셈"""
+    u, c = np.asarray(u, float), np.asarray(c, float); g = .75 * np.exp(-(c / .085) ** 2) * np.clip(u / .15, 0, 1) * np.clip((.96 - u) / .14, 0, 1); r = np.clip((.62 - u) / .55, 0, 1) ** 1.3
+    f = 1 + .045 * np.sin(u * 95 + 3 * np.sin(c * 9)) * np.cos(c * 41) + .03 * np.sin(u * 61 + c * 23); e = 1 - .12 * np.clip((np.abs(c) - .6) / .4, 0, 1)
+    q = BASE + (GROOVE - BASE) * g[..., None]; q = q + (ROOT - q) * r[..., None]; return np.clip(q * (f * e)[..., None], 0, 1)
+
+
+def fine(P, N, k=4):
+    """그림 도구용: 혀 그물을 k 배로 잘게 나누고 세모마다 빛깔 → (점, 법선, 세모, 세모 빛)"""
+    A, B = P.reshape(NS + 1, NC, 3), N.reshape(NS + 1, NC, 3); A, B = (np.concatenate([q, q[:, :1]], 1) for q in (A, B)); ui, vi = np.linspace(0, NS, NS * k + 1), np.linspace(0, NC, NC * k + 1)
+    def up(Q):
+        a = np.minimum(ui.astype(int), NS - 1); f = (ui - a)[:, None, None]; Q = Q[a] * (1 - f) + Q[a + 1] * f; b = np.minimum(vi.astype(int), NC - 1); g = (vi - b)[None, :, None]; return Q[:, b] * (1 - g) + Q[:, b + 1] * g
+    A, B = up(A), up(B); n, w = A.shape[:2]; i, j = np.meshgrid(np.arange(n - 1), np.arange(w - 1), indexing='ij'); a = (i * w + j).ravel(); T = np.concatenate([np.stack([a, a + 1, a + w], 1), np.stack([a + 1, a + w + 1, a + w], 1)]); uu = (i.ravel() + .5) / (n - 1); q = 2 * np.pi * (j.ravel() + .5) / (w - 1); u = .5 - .5 * np.cos(np.pi * uu)
+    col = tint(u, np.cos(q)); col = np.where((np.sin(q) < 0)[:, None], np.array([.30, .115, .12]), col); return A.reshape(-1, 3), B.reshape(-1, 3), T, np.r_[col, col]
+
+
 def of(look):
     import famload
     M = famload.model(look); m = M['meta']
     import dogrig as rig
     tP, tS = np.array(m['tongue']), np.array(m['tongueS'])
+    if m.get('lipDrop'): M['V'] = M['V'].copy(); M['V'][np.array(m['lipDrop']['i']), 1] -= np.array(m['lipDrop']['d'])
     rm = rim(M['V'], M['BI'], M['BW'], rig.IDX['jaw'], tP, tS)
+    global ARCH; ARCH = m.get('tongueArch', 0.)
     return M, tP, tS, m['mouthLow'][1] + m['mouthLowS'][1], m['mouth'][2] + m['mouthS'][2] + .0016, rm
 
 
@@ -103,7 +124,7 @@ def check(look):
     V = M['V']; w = (M['BW'] * (M['BI'] == rig.IDX['jaw'])).sum(1); V = V[(w > .5) & (np.abs(V[:, 0]) < tS[0] * .85)]
     res = []
     for tv, jaw in ((.25, .5), (.5, .85), (.8, .32), (.9, .1), (1., .12), (1., .3)):
-        P, N, T = shape(tP, tS, fl, lf, rm, tv, jaw)
+        P, N, T = shape(tP, tS, fl, lf, rm, tv, jaw, ARCH)
         R = P.reshape(NS + 1, NC, 3)
         top, bot = R[:, NC // 4], R[:, 3 * NC // 4]
         cover = 0.; under = 0.

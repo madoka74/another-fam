@@ -95,7 +95,9 @@ def shells(rot, root_pos=(0, 0, 0), age=None, grav=(0, -1, 0), floor=None, nsh=N
     R, T, S = extras(rot, *fk(rot, root_pos, age))      # 0.14.28 덧뼈 (닥스훈트 등뼈 7마디·귀 3마디) — 앱 DogRig.fkAll 과 같음
     A, b = skin_mats(R, T, breathe(S))
     V, N, CB, BI, BW = C['V'], C['N'], C['CB'], C['BI'], C['BW']
-    rig = None
+    rig = None; ldp = _meta().get('lipDrop')
+    if ldp:                                                       # 0.15.0 벌리면 아랫입술 가운데가 곧게 내려감 (앱 DogSkin.compute 와 같은 셈)
+        Rj = R[IDX['head']].T @ R[IDX['jaw']]; V = V.copy(); V[np.array(ldp['i']), 1] -= np.array(ldp['d']) * min(1., abs(float(np.arctan2(Rj[2, 1], Rj[1, 1]))) / ldp['a'])
     if LIDV > 0 and _meta().get('lids'):
         import eyelids as _DB
         V0 = V
@@ -136,6 +138,7 @@ def mouth_parts(m, R, T, S):
     def W(j, q, rs=None):
         return T[j] + R[j] @ ((np.asarray(q, float) - REST[j]) * S[j])
     out = []
+    if m.get('mouthBag'): return out                              # 0.15.0 입 안이 몸 그물에 다 있음 (tools/cat_mouth.py)
     mP = np.array(m.get('mouth', [0, .2165, .176])); mS = np.array(m.get('mouthS', [.0135, .0055, .017]))
     # 0.14.53 입을 다물면 입천장·목구멍 덩어리를 위로 접음 (입술 사이로 비치지 않게) — 앱 DogSkin 과 같은 셈
     Rr = R[hd].T @ R[jw]; ko = float(np.clip(abs(np.arctan2(Rr[2, 1], Rr[1, 1])) / .12, .05, 1)); up = np.array([0, mS[1] * (1 - ko), 0])
@@ -158,6 +161,12 @@ def mouth_parts(m, R, T, S):
     return [[list(map(float, c)), list(map(float, r)), np.asarray(M).tolist(), col] for c, r, M, col in out]
 
 
+def _lowered(m):
+    V = np.array(C['V']); d = m.get('lipDrop')
+    if d: V[np.array(d['i']), 1] -= np.array(d['d'])
+    return V
+
+
 def tongue_mesh(m, R, T, S):
     """0.14.87 혀 (앱 FamCore/Tongue 와 같은 셈, tools/tongue.py) — 세계 좌표 점·법선·삼각형. 혀 내민 값은 AF_TONGUE (0~1)"""
     import tongue
@@ -166,7 +175,7 @@ def tongue_mesh(m, R, T, S):
     mP, mS = np.array(m.get('mouth', [0, .2165, .176])), np.array(m.get('mouthS', [.0135, .0055, .017]))
     Rr = R[hd].T @ R[jw]; a = abs(float(np.arctan2(Rr[2, 1], Rr[1, 1])))
     ft = m['mouthLow'][1] + m['mouthLowS'][1] if 'mouthLow' in m else tP[1]
-    P, N, tri = tongue.shape(tP, tS, ft, mP[2] + mS[2] + .0016, tongue.rim(C['V'], C['BI'], C['BW'], jw, tP, tS), float(os.environ.get('AF_TONGUE', '0')), a)
+    P, N, tri = tongue.shape(tP, tS, ft, mP[2] + mS[2] + .0016, tongue.rim(_lowered(m), C['BI'], C['BW'], jw, tP, tS), float(os.environ.get('AF_TONGUE', '0')), a, m.get('tongueArch', 0.))
     return dict(P=(T[jw] + ((P - REST[jw]) * S[jw]) @ R[jw].T).tolist(), N=(N @ R[jw].T).tolist(), T=tri.tolist(), col=[.92, .50, .55])
 
 
@@ -187,10 +196,10 @@ def export(name, rot, root_pos=(0, 0, 0), age=None, extra=None):
         for k in ("eyeShape", "eyeTilt"):                       # 0.14.77 페르시안도 앱처럼 몸 파일의 눈 꼴로 (전엔 기본 꼴이라 줄인 눈알이 그림에서만 크게 남았음)
             if _meta().get(k): d[k] = _meta()[k]
         if _meta().get("pupil"): d["pupil"] = _meta()["pupil"]       # 0.14.90 동공 크기·코 그물 (앱 DogSkin.buildFace 와 같은 값)
-        if _meta().get("noseMesh"):
-            q = _meta()["noseMesh"]; P_ = np.array(q["p"]).reshape(-1, 3); N_ = np.array(q["n"]).reshape(-1, 3); wp = lambda a: (T[hd] + ((np.asarray(a) - REST[hd]) * sc) @ R[hd].T)
-            d["noseMeshW"] = {"p": wp(P_).tolist(), "n": (N_ @ R[hd].T).tolist(), "t": np.array(q["t"]).reshape(-1, 3).tolist(), "holes": [[wp(np.array(h[:3])).tolist(), (np.array(h[3:]) * sc).tolist(), np.asarray(R[hd]).tolist()] for h in q["holes"]]}
         d["age"] = age; d["dark"] = float(np.interp(age if age is not None else 400, [0, 90, 365], [1, .5, 0]))
+    if _meta().get("noseMesh"):      # 코 그물은 개·고양이 모두 (0.14.98 파인 콧구멍: s = 점마다 밝기)
+        q = _meta()["noseMesh"]; P_ = np.array(q["p"]).reshape(-1, 3); N_ = np.array(q["n"]).reshape(-1, 3); wp = lambda a: (T[hd] + ((np.asarray(a) - REST[hd]) * sc) @ R[hd].T)
+        d["noseMeshW"] = {"p": wp(P_).tolist(), "n": (N_ @ R[hd].T).tolist(), "t": np.array(q["t"]).reshape(-1, 3).tolist(), "s": q.get("s"), "holes": [[wp(np.array(h[:3])).tolist(), (np.array(h[3:]) * sc).tolist(), np.asarray(R[hd]).tolist()] for h in q["holes"]]}
     if LOOK == 'cocker':
         d["cocker"] = 1; d["zones"] = np.bincount(C['TZ'], minlength=3).tolist()
     if LOOK and LOOK != 'cocker':
@@ -213,7 +222,7 @@ def export(name, rot, root_pos=(0, 0, 0), age=None, extra=None):
         if "mouthZone" in mm: d["mouthZone"] = mm["mouthZone"]; d["zones"] = mm["zones"]
         if mm.get("zoneShade"): d["zoneShade"] = mm["zoneShade"]; d["lipRGB"] = mm.get("lipRGB", [.12, .09, .08]); d["lidRGB"] = mm.get("lidRGB", [.09, .07, .06])     # 0.14.42 입 둘레 구역 · 0.14.46 눈꺼풀 띠
         if mm.get("whiskers"):                                                       # 0.14.42 수염 (머리 뼈 돌림·자리·크기)
-            d["whisk"] = {"pad": mm["whiskers"]["pad"], "len": mm["whiskers"]["len"], "rgb": mm["whiskers"].get("rgb", [.95, .94, .90]),
+            d["whisk"] = {"pad": mm["whiskers"]["pad"], "len": mm["whiskers"]["len"], "thin": mm["whiskers"].get("thin", 1.), "rgb": mm["whiskers"].get("rgb", [.95, .94, .90]),
                           "R": R[hd].tolist(), "T": T[hd].tolist(), "S": sc.tolist(), "hr": REST[hd].tolist()}
         if mm.get("paint") and 'UV1' in C.files:
             d["paint"] = mm["paint"]; d["rootK"] = mm.get("rootK", .85)

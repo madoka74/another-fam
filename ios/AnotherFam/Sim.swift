@@ -281,21 +281,23 @@ enum BabyShape {
     /// look → (머리·주둥이 앞뒤 길이 / 머리 폭, 귀 높이 / 머리 폭) — 다 자란 품종 그물
     static let adult: [String: (lw: Float, ear: Float)] = [
         "dog": (0.960, 0.415), "cocker": (1.141, 0.478), "dachshund": (1.3468, 0.4937),      // 0.14.44 다시 잼 (귀가 밑에서부터 귀 뼈를 따름 · 닥스 귀 각도)      // 0.14.43 몸 비율 변형(고개 들기·머리 .95배)으로 다시 잼 · 0.14.42 닥스 머리 아래를 좁히고 귀 판을 앞으로 기울임 (머리 폭이 넓어 보이던 것 · 0.14.41 말티즈 귀 .535 → .415)
-        "cat": (0.6549, 0.2953), "siamese": (1.2496, 0.8395), "bengal": (1.2110, 0.6459),     // 0.14.44 다시 잼 (귀가 밑에서부터 귀 뼈를 따라 귀 높이가 커지고, 귀 밑동이 머리 폭에서 빠짐)       // 0.14.43 몸 비율 변형(고개 들기·머리 크기)으로 다시 잼 · 0.14.42 샴 귀를 크게·앞으로, 볼을 안으로 · 벵갈 얼굴을 짧게·귀를 곧게
+        "cat": (0.6549, 0.2953), "siamese": (1.2842, 0.6908), "bengal": (1.2842, 0.6908),     // 0.14.44 다시 잼 (귀가 밑에서부터 귀 뼈를 따라 귀 높이가 커지고, 귀 밑동이 머리 폭에서 빠짐)       // 0.14.43 몸 비율 변형(고개 들기·머리 크기)으로 다시 잼 · 0.14.42 샴 귀를 크게·앞으로, 볼을 안으로 · 벵갈 얼굴을 짧게·귀를 곧게
     ]
     /// 0.14.44 갓난 아기 목표 비율 — 귀 무게를 고치며 잰 값(adult)이 바뀌어도 아기 얼굴·귀는 394 와 같게 (전엔 기준 품종 값). 없는 종은 기준 품종 값
     static let born: [String: (lw: Float, ear: Float)] = [
-        "dachshund": (0.8706, 0.3732), "siamese": (0.8062, 0.3754), "bengal": (0.9078, 0.5957),
+        "dachshund": (0.8706, 0.3732), "siamese": (0.8062, 0.3754), "bengal": (0.8062, 0.3754),
     ]
+    /// 0.14.98 새끼 때 더하는 다리 굵기를 줄이는 몫 (tools/dogrig.py BABY_LEGW 와 같음): 다 큰 다리를 사진대로 굵게 한 샴·벵갈은 접은 발이 팔·넓적다리에 묻혔음
+    static let legw: [String: Float] = ["siamese": 0.46, "bengal": 0.46]
     static func ref(_ cat: Bool) -> String { cat ? "cat" : "dog" }
     /// head: 지금 머리 배율(곡선), head0: 태어날 때 머리 배율, ear: 지금 귀 곡선 값(머리 배율 곱하기 전)
     /// 반환: 머리 앞뒤 배율, 귀 배율 (머리 배율 곱한 값). 기준 품종·표에 없는 종은 그대로 (head, ear·head)
-    static func scale(look: String, cat: Bool, head h: Float, head0 h0: Float, ear e: Float) -> (headZ: Float, ear: Float) {
-        guard let b = adult[look], let r = born[look] ?? adult[ref(cat)], look != ref(cat), h0 > 1 else { return (h, e * h) }
+    static func scale(look: String, cat: Bool, head h: Float, head0 h0: Float, ear e: Float) -> (headZ: Float, ear: Float, legW: Float) {
+        guard let b = adult[look], let r = born[look] ?? adult[ref(cat)], look != ref(cat), h0 > 1 else { return (h, e * h, 1) }
         let beta = max(0, min(1, (h - 1) / (h0 - 1)))          // 아기 정도 1 → 0
         let headZ = h * (r.lw + (b.lw - r.lw) * (1 - beta)) / b.lw
         let ear = h * (r.ear * e + (b.ear - r.ear) * (1 - beta)) / b.ear
-        return (headZ, ear)
+        return (headZ, ear, 1 - (legw[look] ?? 0) * beta)
     }
 }
 

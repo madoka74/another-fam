@@ -25,7 +25,7 @@ def load(name):
 
 def spec_of(lids):
     s = lids['spec']
-    return dict(eye=np.array(s['eye']), R=s['R'], es=np.array(s['es']), tilt=s['tilt'], kx=s['kx'], ky=s['ky'], yaw=s['yaw'], pitch=s.get('pitch', 0.), arc=s.get('arc', 0), doze=s.get('doze', 0), band=s.get('band', EL.LID_BAND), alm=s.get('alm'), bow=s.get('bow', 0.), zshift=s['zshift'], flat=bool(s['flat']))
+    return dict(eye=np.array(s['eye']), R=s['R'], es=np.array(s['es']), tilt=s['tilt'], kx=s['kx'], ky=s['ky'], yaw=s['yaw'], pitch=s.get('pitch', 0.), arc=s.get('arc', 0), doze=s.get('doze', 0), lean=s.get('lean', 0.), band=s.get('band', EL.LID_BAND), alm=s.get('alm'), bow=s.get('bow', 0.), zshift=s['zshift'], flat=bool(s['flat']))
 
 
 def hits(O, D, A, B, C):

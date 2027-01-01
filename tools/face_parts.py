@@ -15,6 +15,11 @@ def iris(m, r, c, young=None, glow=0.):
     m['iris'] = dict(r=[float(x) for x in r], c=[[float(v) for v in q] for q in c], y=[[float(v) for v in q] for q in (young or c)])
 
 
+def iris_round(m, r):
+    """0.15.0 둥근 홍채 (몸 파일 iris.round = [가로, 세로, 앞뒤] 배): 눈알을 눌러 아몬드로 만들어도 홍채는 눈동자를 가운데로 한 반지름 r mm 의 원 — 그림 자리 r = |정면에서 본 (눈알 자리 − 눈동자 자리) · round|. 앱 DogSkin.irisMesh 와 같은 셈"""
+    es = np.array([.92, .9, .92]) * np.array(m['eyeShape'][:3]); m['iris']['round'] = [round(float(a), 5) for a in es * m['eyeR'] * 1e3 / r]
+
+
 def pupil(m, w, h, d=.16): m['pupil'] = [w, h, d]
 
 
