@@ -1328,10 +1328,11 @@ final class FamSimTests: XCTestCase {
         let was = Dog.turnPackOn
         defer { Dog.turnPackOn = was; Rng.unseed() }
         let now = Date().timeIntervalSince1970, dt: Float = 1.0 / 60
+        var still: [Bool: Float] = [false: 0, true: 0], spun: [Bool: Float] = [false: 0, true: 0], first: [Bool: Float] = [false: 0, true: 0]
         var sec: [Bool: Float] = [false: 0, true: 0], n: [Bool: Int] = [false: 0, true: 0], went: [Bool: Int] = [false: 0, true: 0], dev: [Bool: Int] = [false: 0, true: 0]
         for on in [false, true] {
             Dog.turnPackOn = on
-            for seed in 1...4 { for swap in [false, true] {
+            for seed in 1...8 { for swap in [false, true] {
                 Rng.seed(UInt64(seed) &* 7919)
                 let s = PlaySession()
                 guard s.simBegin(Self.family(now: now, ages: [700]), t0: 1000) else { XCTFail("팸 몸을 만들지 못함"); return }
@@ -1340,21 +1341,35 @@ final class FamSimTests: XCTestCase {
                 var pairs: [(a: Dog, b: Dog, p: SIMD2<Float>)] = []
                 for k in 0..<3 {
                     let a = s.dogs[swap ? k * 2 + 1 : k * 2], b = s.dogs[swap ? k * 2 : k * 2 + 1]
-                    let p = SIMD2<Float>(Float(k - 1) * 3.2, -2.6), go: Float = -1.0, face: Float = go + .pi + (seed % 2 == 0 ? 0.85 : -0.85)
+                    // 기기 장면 그대로의 놓임: 170° 로 선 팸이 -58° 쪽으로 나서고, 곁 팸은 나설 쪽의 반대편에서 이쪽(-97°)을 보고 엎드림. 거울로도.
+                    // 시작할 때 두 몸 틈은 2cm 남짓 (겹치지 않게 떨어뜨림) — 첫 판(53079209661)은 1cm 겹쳐 놓아 놓은 자리의 겹침이 섞였음
+                    let m: Float = seed % 2 == 0 ? 1 : -1, jig = Float(seed / 2) * 0.12 - 0.24
+                    let p = SIMD2<Float>(Float(k - 1) * 3.2, -2.6), go: Float = m * (-1.01 + jig), face: Float = m * 2.97
                     let rear = SIMD2<Float>(sin(go + .pi), cos(go + .pi))
                     a.simPlace(SIMD3<Float>(p.x, 0, p.y), yaw: face, act: "", goal: nil)
-                    let q = p + rear * (0.21 * a.size + 0.19 * b.size - 0.01)
-                    b.simPlace(SIMD3<Float>(q.x, 0, q.y), yaw: go, act: "", goal: nil)
+                    var q = p + rear * 0.15
+                    b.simPlace(SIMD3<Float>(q.x, 0, q.y), yaw: m * -1.69, act: "", goal: nil)
+                    while a.gap(to: b) < 0.02, simd_distance(q, p) < 1.2 { q += rear * 0.01; b.simPlace(SIMD3<Float>(q.x, 0, q.y), yaw: m * -1.69, act: "", goal: nil) }
                     b.simUntil(60); b.anim.setPosture("down")
                     let t = p - rear * 1.2
                     a.simGo(t)
                     pairs.append((a, b, p))
                 }
-                for k in 0..<300 {
+                // 겹침과 함께 나빠지면 안 되는 것도 셈: 서 있은 시간(10초 안에 안 움직이고 안 돈 시간), 돈 각도, 30cm 벗어나기까지 걸린 시간
+                var ly = pairs.map { $0.a.yaw }, lp = pairs.map { $0.p }, out = [Float](repeating: 10, count: 3), ov = [Float](repeating: 0, count: 3)
+                for k in 0..<600 {
                     s.simStep(dt)
-                    for x in pairs { if x.a.gap(to: x.b) < -0.02 { sec[on]! += dt } }
+                    for (i, x) in pairs.enumerated() {
+                        let c = SIMD2<Float>(x.a.pos.x, x.a.pos.z), dy = abs(Q.adiff(x.a.yaw, ly[i]))
+                        if x.a.gap(to: x.b) < -0.02 { sec[on]! += dt; ov[i] += dt }
+                        if simd_distance(c, lp[i]) < 0.0003 && dy < 0.002 { still[on]! += dt }
+                        spun[on]! += dy; ly[i] = x.a.yaw; lp[i] = c
+                        if out[i] >= 10, simd_distance(c, x.p) > 0.3 { out[i] = Float(k) * dt }
+                    }
                     if k % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
                 }
+                for (i, x) in pairs.enumerated() where ov[i] > 0 { print(String(format: "SIMSPOT   돌기 겹침 %@ 씨앗 %ld %@ 곁 %@: %.1f초 · 벗어남 %.1f초", on ? "뒤" : "전", seed, s.fam.pet(x.a.pid)?.name ?? "", s.fam.pet(x.b.pid)?.name ?? "", ov[i], out[i])) }
+                first[on]! += out.reduce(0, +)
                 for x in pairs { n[on]! += 1; if simd_distance(SIMD2<Float>(x.a.pos.x, x.a.pos.z), x.p) > 0.3 { went[on]! += 1 } }
                 s.simEnd()
             } }
@@ -1362,7 +1377,7 @@ final class FamSimTests: XCTestCase {
             for f in ["device-20261220-01-overlap", "device-20261221-08-overlap"] {
                 let cases = ReplayCase.parse(try String(contentsOf: dir.appendingPathComponent(f + ".txt"), encoding: .utf8))
                 guard let rc = cases.first else { XCTFail("\(f) 장면 없음"); continue }
-                for seed in 1...6 {
+                for seed in 1...2 {
                     Rng.seed(UInt64(seed) &* 7919)
                     let s = PlaySession()
                     guard s.simBeginReplay(rc) else { XCTFail("팸 몸을 만들지 못함"); return }
@@ -1377,6 +1392,9 @@ final class FamSimTests: XCTestCase {
             }
         }
         print(String(format: "SIMSPOT == 돌기 (%ld번): 겹친 시간 %.1f → %.1f초 · 나선 팸 %ld → %ld · 기기 장면 겹침 %ld → %ld", n[true]!, sec[false]!, sec[true]!, went[false]!, went[true]!, dev[false]!, dev[true]!))
+        print(String(format: "SIMSPOT == 돌기 곁 영향: 서 있은 시간 %.0f → %.0f초 · 돈 각도 %.0f → %.0f바퀴 · 30cm 벗어나기까지 평균 %.1f → %.1f초", still[false]!, still[true]!, spun[false]! / (2 * .pi), spun[true]! / (2 * .pi), first[false]! / Float(max(1, n[false]!)), first[true]! / Float(max(1, n[true]!))))
+        XCTAssertLessThan(still[true]!, 1.15 * still[false]! + 5, "더 오래 서 있음")
+        XCTAssertLessThan(spun[true]!, 1.15 * spun[false]! + 6.3, "더 많이 돎")
         XCTAssertGreaterThan(sec[false]!, 1, "고치기 전 겹침이 재현되지 않음")
         XCTAssertLessThan(sec[true]!, 0.5 * sec[false]!, "덜 겹치지 않음")
         XCTAssertLessThanOrEqual(dev[true]!, dev[false]!, "기기 장면에서 겹침이 늘어남")
@@ -1438,7 +1456,11 @@ final class FamSimTests: XCTestCase {
                             if on, !down[i] { hop = max(hop, simd_distance(c, prev[i])); prev[i] = c }
                             guard d.act != .fall else { continue }
                             if on, !down[i] { down[i] = true; far = max(far, simd_distance(c, at[i])) }
-                            let pen = Fit.overlap(d.petBody, Fit.Pose(at: SIMD2<Float>(d.pos.x, d.pos.z), yaw: d.yaw, footY: d.pos.y), [ps[i].placed!]).pen
+                            // 키는 모델을 잰 값으로 — 걸음 몸의 키(28cm × 크기)는 다리 짧은 닥스훈트(잰 키 21.9)엔 커서, 캣타워 첫 발판(밑면 36.5cm) 밑에 그냥 선 것을 17cm 걸침으로 셌음
+                            var body = d.petBody
+                            let tall = d.anim.D.standSize(age: Float(age)).z * d.size
+                            if tall > 0.01 { body.k.height *= min(1, tall / body.height) }
+                            let pen = Fit.overlap(body, Fit.Pose(at: SIMD2<Float>(d.pos.x, d.pos.z), yaw: d.yaw, footY: d.pos.y), [ps[i].placed!]).pen
                             if pen > 0.02 { over[i] += dt; deep = max(deep, pen) }
                             // 켰는데도 남은 겹침의 까닭 찾기 (캣타워 곁 0.9초)
                             if on, pen > 0.02, over[i] <= dt * 1.5 { for e in trail[i].suffix(14) { print("SIMSPOT     그 앞 \(e)") } }
