@@ -208,9 +208,17 @@ LID_RIGID = .30        # 감을 때 이만큼(눈 반지름 단위) 움직인 �
                        # 눈알(머리를 따름)보다 덜 커져 다 감아도 눈이 반쯤 보였음. 뜬 눈(움직임 0)은 원래 무게 그대로라 튀지 않음
 
 
-def lid_arc(P0, P1, s, eye, t):
+def arc_time(P0, P1, s, eye, t, doze):
+    """접힌 눈꺼풀 줄(강아지)을 반쯤 감을 때: 윗눈꺼풀이 먼저 둥글게 내려오고 아랫눈꺼풀은 거의 다 감길 때 올라옴 — 강아지만 켜는 값 spec['dozeArc'] =
+    [가운데가 먼저 내려오는 몫, 양 끝에 더하는 몫, 바깥쪽에 더하고 안쪽에서 빼는 몫, 눈 반 폭 m] (세 몫의 합은 1 아래). 뜬 눈(0)과 다 감은 눈(1)은 그대로, 값이 없으면 옛 식 — 앱 LidSet.pos 와 같은 식"""
+    if not doze: return t
+    s = np.asarray(s, float); x = np.clip(s * (P1[:, 0] - s * eye[0]) / doze[3], -1, 1)[:, None]; up = (P0[:, 1] > P1[:, 1])[:, None]
+    return np.where(up, t + t * (1 - t) * (doze[0] + doze[1] * x * x + doze[2] * x), t ** 4)
+
+
+def lid_arc(P0, P1, s, eye, t, doze=None):
     """0.14.67 접힌 눈꺼풀 줄 (tools/eye_patch.py): 눈 가운데에서 본 방향을 뜬 자리 P0 → 감은 자리 P1 로 고르게 돌리고 거리는 이어서 — 앱 LidSet.pos 와 같은 셈"""
-    c = np.asarray(s, float)[:, None] * [1, 0, 0] * eye[0] + np.array([0, eye[1], eye[2]])
+    t = arc_time(P0, P1, s, eye, t, doze); c = np.asarray(s, float)[:, None] * [1, 0, 0] * eye[0] + np.array([0, eye[1], eye[2]])
     a, b = P0 - c, P1 - c; la = np.linalg.norm(a, axis=1, keepdims=True); lb = np.linalg.norm(b, axis=1, keepdims=True); a = a / la; b = b / lb
     th = np.arccos(np.clip((a * b).sum(1, keepdims=True), -1, 1)); st = np.sin(th); f = st > 1e-3; sd = np.where(f, st, 1)
     d = np.where(f, (np.sin((1 - t) * th) * a + np.sin(t * th) * b) / sd, (1 - t) * a + t * b)
@@ -230,7 +238,7 @@ def lid_apply(V, N, lids, t):
     i = np.array(lids['i']); s = np.array(lids['s'])
     nm = np.array(lids['nm']).reshape(-1, 3); n1 = np.array(lids['n1']).reshape(-1, 3)
     V = V.copy(); N = N.copy()
-    if sp['arc']: V[i] = lid_arc(V[i], np.array(lids['p1']).reshape(-1, 3), s, sp['eye'], t)
+    if sp['arc']: V[i] = lid_arc(V[i], np.array(lids['p1']).reshape(-1, 3), s, sp['eye'], t, lids['spec'].get('dozeArc'))
     else:
         Q = np.array(lids['q']).reshape(-1, 4)
         for sd in (1, -1):

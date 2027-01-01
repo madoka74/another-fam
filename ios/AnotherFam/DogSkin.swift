@@ -827,7 +827,19 @@ final class DogSkin {
         nose.position = D.nose - hr
         nose.scale = D.noseS
         headPivot.addChild(nose)
-        if !cat {
+        if !cat, let shape = DogSkin.noseMesh(D.paint, hr) {
+            // 0.14.96 몸 파일이 코 모양을 정한 개(말티즈·코카): 매끈한 공 대신 콧방울·콧구멍이 파인 그물 (tools/dog_photo.py nose)
+            nose.model?.mesh = shape
+            nose.position = .zero
+            nose.scale = SIMD3<Float>(1, 1, 1)
+            let hole = DogSkin.plain(SIMD3<Float>(0.004, 0.004, 0.004), rough: 0.95)
+            for q in D.paint.noseHoles {
+                let h = ModelEntity(mesh: .generateSphere(radius: 1), materials: [hole])
+                h.position = SIMD3<Float>(q[0], q[1], q[2]) - hr
+                h.scale = SIMD3<Float>(q[3], q[4], q[5])
+                headPivot.addChild(h)
+            }
+        } else if !cat {
             // 콧구멍 둘 (앞 아래, 바깥으로 휜 쉼표 꼴) + 코 아래 가운데 홈 — 0.13.25 까지는 매끈한 검은 공 하나였음
             let ns = D.noseS
             let hole = DogSkin.plain(SIMD3<Float>(0.004, 0.004, 0.004), rough: 0.95)
