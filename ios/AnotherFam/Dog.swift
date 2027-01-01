@@ -12295,11 +12295,15 @@ extension DogData {
         let b = m(Growth.at(800, kind, look: look))
         guard b.x > 0.01, b.y > 0.005, b.z > 0.01, b.w > 0.01 else { return PetBody.Shape() }
         // 0.14.43 다 큰 몸의 엉덩이 끝이 기본 값(PetBody.rear)보다 뒤면 그만큼 (짧으면 기본 값 그대로 — 지금 종들 그대로)
-        let rear0 = max(1, min(1.3, b.w / (kind == .cat ? 0.146 : 0.157)))
-        guard age < 700 else { return PetBody.Shape(rear: rear0) }
+        // 0.14.98 코끝·폭도 같은 규칙으로 모델에서 (종 모양을 사진대로 바꾸는 중이라 정해 둔 값은 곧 틀림). 폭은 몸통 살 + 털 1cm.
+        // 지금 여섯 종은 모두 기본 값 안 (코끝 .92 ~ 1.001배, 폭 .58 ~ 1.003배)이라 걸음은 전과 같음
+        let base = PetBody(cat: kind == .cat, g: 1)
+        func over(_ v: Float, _ b0: Float) -> Float { max(1, min(1.3, v / b0)) }
+        let rear0 = over(b.w, base.rear), nose0 = over(b.x, base.nose), wide0 = over(b.y + 0.010, base.halfW)
+        guard age < 700 else { return PetBody.Shape(nose: nose0, halfW: wide0, rear: rear0) }
         let a = m(Growth.at(age, kind, look: look))
         func cl(_ v: Float) -> Float { max(0.7, min(1.4, v)) }
-        return PetBody.Shape(nose: cl(a.x / b.x), halfW: cl(a.y / b.y), height: cl(a.z / b.z), rear: cl(a.w / b.w) * rear0)
+        return PetBody.Shape(nose: cl(a.x / b.x) * nose0, halfW: cl(a.y / b.y) * wide0, height: cl(a.z / b.z), rear: cl(a.w / b.w) * rear0)
     }
     /// 0.14.95 지금 나이의 선 몸을 모델에서 잰 값 (코끝 · 반폭 · 키 · 엉덩이 끝, 크기 g 곱하기 전)
     func standSize(age: Float) -> SIMD4<Float> { standSize(Growth.at(age, kind, look: look)) }

@@ -1292,6 +1292,22 @@ final class FamSimTests: XCTestCase {
         XCTAssertLessThan(total[true]!, 0.5 * total[false]!, "덜 비킴")
     }
 
+    /// 0.14.98 걸음이 쓰는 몸 크기(PetBody)가 모델을 잰 값과 맞는지: 코끝·엉덩이 끝은 모델보다 1cm 넘게 짧지 않고, 폭은 몸통 살을 덮음. 종 모양을 바꾸면 여기서 바로 보임
+    func testBodySize() throws {
+        for b in Breeds.all {
+            guard let D = DogData.of(b) else { XCTFail("\(b.id) 모델 없음"); continue }
+            for age: Float in [60, 800] {
+                var body = PetBody(cat: b.kind == .cat, g: 1)
+                body.k = D.babyShape(age: age)
+                let m = D.standSize(age: age)
+                print(String(format: "SIMSPOT 몸 크기 %@ %.0f일: 코끝 모델 %.1f 걸음 %.1f · 반폭 %.1f %.1f · 엉덩이 %.1f %.1f cm · 배수 %.3f %.3f %.3f", b.id, age, m.x * 100, body.nose * 100, m.y * 100, body.halfW * 100, m.w * 100, body.rear * 100, body.k.nose, body.k.halfW, body.k.rear))
+                XCTAssertGreaterThan(body.nose, m.x - 0.01, "\(b.id) 코끝")
+                XCTAssertGreaterThan(body.halfW, m.y, "\(b.id) 폭")
+                XCTAssertGreaterThan(body.rear, m.w - 0.01, "\(b.id) 엉덩이")
+            }
+        }
+    }
+
     /// 0.14.95 팸을 들어 물건에 반쯤 걸치게 내려놓기 — 여섯 종 × 새끼·다 큼 × 계단·바구니·캣타워 × 네 쪽, 끔/켬. 물건 안에 넣는 것(화장실·캣휠)은 그 자리 그대로여야 함
     func testPutDownPet() async throws {
         let was = Dog.dropClearOn
@@ -1332,6 +1348,11 @@ final class FamSimTests: XCTestCase {
                             if on, !down[i] { down[i] = true; far = max(far, simd_distance(c, at[i])) }
                             let pen = Fit.overlap(d.petBody, Fit.Pose(at: SIMD2<Float>(d.pos.x, d.pos.z), yaw: d.yaw, footY: d.pos.y), [ps[i].placed!]).pen
                             if pen > 0.02 { over[i] += dt; deep = max(deep, pen) }
+                            // 켰는데도 남은 겹침의 까닭 찾기 (캣타워 곁 0.9초)
+                            if on, pen > 0.02, k % 6 == 0 {
+                                let l = ps[i].placed!.local(c)
+                                print(String(format: "SIMSPOT   남은 겹침 %.0f일 %@ 쪽%ld %@ %.2f초 깊이 %.0fcm · 일 %@ %ld · 높이 %.0fcm · 물건 기준 %.0f,%.0f · 놓은 데서 %.0fcm · 면 위 %@ · 동작 %@", age, item, side, s.fam.pet(d.pid)?.name ?? "", Float(k) * dt, pen * 100, "\(d.act)", d.simStage, d.pos.y * 100, l.x * 100, l.y * 100, simd_distance(c, at[i]) * 100, d.simPerched ? "예" : "아니오", d.simPosture))
+                            }
                         }
                         if inside, k == 45 { for (i, d) in s.dogs.enumerated() where simd_distance(SIMD2<Float>(d.pos.x, d.pos.z), at[i]) < 0.12 { stayed += 1 } }
                         if k % 30 == 0 { try await Task.sleep(nanoseconds: 1_000_000) }
