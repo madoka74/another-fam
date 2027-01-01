@@ -51,6 +51,7 @@ final class Dog {
     /// 시험용: 앞 보기가 지금 막힘을 처음 본 때와 그때까지의 거리 · 마지막 화면의 뼈 자리(세계)
     private var hitSince: (at: Double, d: Float)?
     static var simBones = false
+    private var aheadOut = "-"                 // 시험용: 앞 보기가 마지막으로 새 길을 찾은 결과
     private(set) var simJoints: [SIMD3<Float>] = []
     var simParents: [Int] { anim.D.parent.map { Int($0) } }
     /// 막혀 선 순간 한 줄: 무엇이(움직이던 중인지), 얼마나 앞에서 알아챘는지
@@ -68,9 +69,16 @@ final class Dog {
                 let c: Float = cos(Q.adiff(o.yaw, yaw))
                 if c < -0.5 { what += "(마주)" } else if c > 0.5 { what += "(같은 쪽)" } else { what += "(옆)" }
             }
+        } else if kind == "물건" {
+            let f = SIMD2<Float>(sin(yaw), cos(yaw)), at = Fit.Pose(at: xz + f * 0.03, yaw: yaw, footY: pos.y)
+            let hit = solidItems(near: xz).filter { Fit.overlap(petBody, at, [$0]).pen > 0.003 }.map { $0.spec.base }
+            what = "물건 " + (hit.isEmpty ? "칸만 막힘" : hit.joined(separator: "+"))
         } else { v = simd_length(s.userVel); what = v > 0.05 ? "걷는 사람" : "선 사람" }
         let seen = hitSince.map { String(format: "%.0fcm 앞 %.1f초 전", $0.d * 100, s.now - $0.at) } ?? "못 봄"
-        walkStat.block.append("\(what) · \(seen) · \(act) · 내 걸음 \(anim.gait ?? "-")")
+        // 몸이 보는 쪽과 갈 길의 쪽이 얼마나 다른지 (돌면서 닿은 것인지)
+        let off = path.first.map { String(format: "%.0f°", abs(Q.adiff(atan2($0.x - xz.x, $0.y - xz.y), yaw)) * 57.3) } ?? "-"
+        let left = String(format: "%.0fcm", simd_distance(xz, goalRef) * 100)
+        walkStat.block.append("\(what) · \(seen) · \(aheadOut) · 길과 \(off) · 목표까지 \(left) · \(act) · 내 걸음 \(anim.gait ?? "-")")
     }
     private var fzRun: Float = 0, fz: (at: Double, why: String)?
     /// 시험용: '길없음'이 나온 번 수
@@ -961,8 +969,8 @@ final class Dog {
     private func watchAhead(_ t: SIMD2<Float>) -> Bool {
         guard s.now >= aheadAt else { return false }
         aheadAt = s.now + 0.1
-        guard let hit = aheadHit(path) else { aheadFail = 0; hitSince = nil; return false }
-        if hitSince == nil { hitSince = (s.now, hit.at) }
+        guard let hit = aheadHit(path) else { aheadFail = 0; hitSince = nil; aheadOut = "-"; return false }
+        if hitSince == nil { hitSince = (s.now, hit.at); aheadOut = "안 찾음" }
         let ms = movers()
         let moving = hit.body.map { simd_length(ms[$0].v) > 0.05 } ?? false
         if hit.at < 0.6 { aheadSlow = s.now + 0.4 }
@@ -983,11 +991,13 @@ final class Dog {
             if h2 == nil || h2!.at > hit.at + 0.15 {
                 path = p; pathGoal = t; crumbTail = Int.max; pathOut = false; repathAt = s.now + 4
                 pathShort = simd_distance(p.last ?? t, t) > 0.15
-                aheadFail = 0; walkStat.early += 1
+                aheadFail = 0; walkStat.early += 1; aheadOut = "새 길로 바꿈"
                 return false
             }
+            aheadOut = "나은 길 없음"
             return false
         }
+        aheadOut = "길 없음"
         // 길이 정말 없음: 지나가는 팸이면 비킬 때까지 천천히, 멈춰 있는 것이고 그냥 돌아다니는 중이면 닿기 전에 다른 자리로
         aheadFail += 1
         if !moving && aheadFail >= 2 && hit.at < 0.9 {
@@ -1421,6 +1431,7 @@ final class Dog {
             yaw = yaw0
             travWhy = "막힌 걸음"
             if ahead && turnOut(t) { return 0 }
+            noteBlock("물건")
             path.removeAll()
             stopMoving()
             stuckN += 1
