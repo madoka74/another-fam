@@ -1351,7 +1351,7 @@ final class FamSimTests: XCTestCase {
                             // 켰는데도 남은 겹침의 까닭 찾기 (캣타워 곁 0.9초)
                             if on, pen > 0.02, k % 6 == 0 {
                                 let l = ps[i].placed!.local(c)
-                                print(String(format: "SIMSPOT   남은 겹침 %.0f일 %@ 쪽%ld %@ %.2f초 깊이 %.0fcm · 일 %@ %ld · 높이 %.0fcm · 물건 기준 %.0f,%.0f · 놓은 데서 %.0fcm · 면 위 %@ · 동작 %@", age, item, side, s.fam.pet(d.pid)?.name ?? "", Float(k) * dt, pen * 100, "\(d.act)", d.simStage, d.pos.y * 100, l.x * 100, l.y * 100, simd_distance(c, at[i]) * 100, d.simPerched ? "예" : "아니오", d.simPosture))
+                                print(String(format: "SIMSPOT   남은 겹침 %.0f일 %@ 쪽%ld %@ %.2f초 깊이 %.0fcm · 일 %@ %ld · 높이 %.0fcm · 물건 기준 %.0f,%.0f · 놓은 데서 %.0fcm · 면 위 %@ · 동작 %@", age, item, side, s.fam.pet(d.pid)?.name ?? "", Float(k) * dt, pen * 100, "\(d.act)", d.simStage, d.pos.y * 100, l.x * 100, l.y * 100, simd_distance(c, at[i]) * 100, d.simPerched ? "예" : "아니오", d.anim.posture))
                             }
                         }
                         if inside, k == 45 { for (i, d) in s.dogs.enumerated() where simd_distance(SIMD2<Float>(d.pos.x, d.pos.z), at[i]) < 0.12 { stayed += 1 } }
