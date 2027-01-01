@@ -1156,14 +1156,15 @@ final class Dog {
         if !retracing && (path.isEmpty || simd_distance(pathGoal, t) > 0.2 || s.now > repathAt) {
             walkStat.plans += 1
             let bodySaved = nav.body
-            if ahead { nav.body = wideBody(bodySaved) }
+            let sameBody = ahead || planOnly                     // 길을 처음 고를 때도 걸음을 막는 몸 모양으로 (다르면 걷다 찾은 길을 몇 초 뒤 예전 여유로 되돌림)
+            if sameBody { nav.body = wideBody(bodySaved) }
             defer { nav.body = bodySaved }
             // 다른 팸 몸은 길찾기에서 비켜 감 (지금 붙어 있는 팸은 빼고 — 시작 자리가 막혀 길을 못 찾지 않게)
             if pathPad != nil { nav.extra = mine(exSaved) }          // 다시 찾을 땐 보통 여유부터
             let saved = nav.extra
             // 0.13.71: 이미 그 팸 둘레 안에 들어와 있으면 둘레를 지금 거리만큼 줄여서라도 넣음 — 전엔 아예 빼서, 바로 곁의 팸을
             // 가로지르는 길이 나왔고 한 걸음 만에 그 팸 몸에 막혀 기다렸다 같은 길을 또 찾기를 되풀이했음(잠자리 곁에서 한참 못 감)
-            if ahead { nav.extra += aheadRings(0.05) }           // 0.14.85: 걸음을 막는 몸 모양 그대로, 닿을 무렵의 자리로
+            if sameBody { nav.extra += aheadRings(0.05) }           // 0.14.85: 걸음을 막는 몸 모양 그대로, 닿을 무렵의 자리로
             else {
                 for o in others where !(act == .social && mate === o) {
                     let r = min(0.17 * o.size + 0.12 * g, simd_distance(xz, o.xz) - 0.04)
