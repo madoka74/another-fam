@@ -37,7 +37,9 @@ public struct TouchZone: Sendable {
             if torso(dom[v]) {
                 let t = simd_dot(pos[v] - root, ab) / max(1e-8, simd_dot(ab, ab))
                 guard t > 0.1 && t < 0.9 else { continue }
-                body.append(simd_distance(pos[v], root + ab * t) + f)
+                let c = root + ab * t
+                let hangs = pos[v].y < c.y - 0.03          // 0.15.0 배·가슴 밑으로 늘어진 긴 털(코카 장식털)은 몸 굵기가 아님 — 넣으면 등에서 12cm 떨어진 손도 닿은 것이 됨
+                if !hangs { body.append(simd_distance(pos[v], c) + f) }
             } else if dom[v] == head {
                 hd.append(simd_distance(pos[v], hc) + f)
             }
@@ -46,8 +48,8 @@ public struct TouchZone: Sendable {
             guard !a.isEmpty else { return d }
             let s = a.sorted(); return s[min(s.count - 1, Int(Float(s.count - 1) * q))]
         }
-        // 몸통은 가장 굵은 쪽(가슴·엉덩이 둘레)까지 닿게 90 번째, 머리는 주둥이 끝 같은 튀어나온 곳 빼고 85 번째
-        return TouchZone(bodyR: pct(body, 0.9, 0.08), headR: pct(hd, 0.85, 0.06))
+        // 몸통은 가장 굵은 쪽(가슴·엉덩이 둘레)까지 닿게 97 번째 (0.15.0 등·옆구리 점만 잼, 전 90), 머리는 주둥이 끝 같은 튀어나온 곳 빼고 85 번째
+        return TouchZone(bodyR: pct(body, 0.97, 0.08), headR: pct(hd, 0.85, 0.06))
     }
 
     /// 모델 좌표 점 l 이 닿은 자리 (없으면 nil). a·b: 엉덩이·가슴 뼈 자리, hc: 머리 점, girth·headS: 지금 몸통·머리 굵기 배율(나이),

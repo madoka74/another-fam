@@ -102,6 +102,8 @@ struct Growth: Sendable {
         scale[1].z = s.headZ
         scale[2].z *= s.headZ / h
         scale[3] = SIMD3<Float>(repeating: s.ear)
+        scale[5].x *= s.legW                       // 0.14.98 다리를 굵게 한 종은 새끼 때 더하는 굵기를 줄임
+        scale[5].z *= s.legW
     }
 
     /// 코카스패니얼 (0.12.6, tools/preview.py coat 와 같음): 태어날 때 약 250g → 6달 9kg → 1살 12kg·어깨 37cm (중형견이라 말티즈보다 늦게,
@@ -204,14 +206,24 @@ struct DogPaint: Sendable {
     var eyeGaze = SIMD3<Float>(0, 0, 0)
     /// 0.14.90 홍채 그라데이션 (몸 파일 iris = {r, c, y}): 가운데 0 ~ 가장자리 1 의 자리(r)마다 다 자란 빛(c)·새끼 빛(y). 없으면 eyeRGB 한 빛깔
     var irisR: [Float] = [], irisC: [SIMD3<Float>] = [], irisY: [SIMD3<Float>] = []
+    /// 0.15.0 둥근 홍채 (몸 파일 iris.round): 눈알이 아몬드로 눌려도 홍채는 눈동자를 가운데로 한 원. 없으면 눈알과 같은 꼴
+    var irisRound: SIMD3<Float>? = nil
+    /// 0.15.0 눈 속 반사빛 (몸 파일 glint 가 점 목록일 때): 동공 가운데에서 mm 로 가로·세로·반지름 둘, 진하기. 두 눈 같은 쪽. 없으면 빈 배열
+    var glintDots: [[Float]] = []
+    var irisStreak: Float = 0.2          // 홍채 결 세기 (몸 파일 iris.streak, 없으면 .2)
     /// 0.14.90 홍채 스스로 밝기 (몸 파일 irisGlow, 0 = 없음): 어두운 방에서도 눈 빛깔이 잿빛으로 죽지 않을 만큼만
     var irisGlow: Float = 0
     /// 0.14.90 벌린 입 안쪽 벽의 깊이 비 (몸 파일 mouthWall, 없으면 1): 주둥이가 짧은 얼굴(샴)에서 벽이 혀 위로 둥글게 튀어나와 짙은 덩어리로 보이던 것
     var mouthWall: Float = 1
     /// 0.14.90 동공 반지름 (눈알 반지름 비 — 가로·세로·앞뒤)
     var pupil = SIMD3<Float>(0.30, 0.62, 0.16)
+    /// 0.15.0 가장자리가 흐린 반짝임 (몸 파일 glintSoft = [[x, y, 앞, 반너비, 반높이, 짙기], …], 눈알 반지름 몫): 있으면 glint 대신
+    var glintSoft: [[Float]] = []
+    var glint: SIMD4<Float>? = nil                              // 0.14.101 눈 반짝임 점 (x, y, 앞, 크기 — 눈알 반지름 몫)
     /// 0.14.90 코 그물 (몸 파일 noseMesh = {p, n, t, holes}, 쉬는 자세 좌표): 있으면 둥근 공 둘 대신 이 그물. holes = 콧구멍 [x, y, z, 반지름 셋]
     var nosePos: [SIMD3<Float>] = [], noseNrm: [SIMD3<Float>] = [], noseIdx: [UInt32] = [], noseHoles: [[Float]] = []
+    /// 0.14.98 코 그물 점마다 밝기 (몸 파일 noseMesh.s, 1 = 코 빛 ~ 0 = 콧구멍 속): 콧구멍은 공이 아니라 그물에 파인 구멍. 이때 holes 는 비어 있음
+    var noseShade: [Float] = []
     /// 털 겉 거칠기 (0.14.28 — 없으면 0.92): 짧고 매끈한 털의 윤기 (닥스훈트·벵갈)
     var furRough: Float?
     /// 털 끝 빛 (0.14.28): 털 끝으로 갈수록 이 빛을 곱함 — 닥스훈트 푸르스름한 광택, 벵갈 금빛 글리터
@@ -446,6 +458,13 @@ struct LidSet: Sendable {
     let bow: Float
     /// 0.14.99 고양이: 반쯤 감을 때 윗눈꺼풀이 먼저(바깥쪽은 더 먼저) 내려오고 아랫눈꺼풀은 거의 다 감길 때 올라옴 (tools/eyelids.py lid_time). 없으면 옛 식
     let doze: Bool
+    /// 강아지(접힌 눈꺼풀 줄): 반쯤 감을 때 윗눈꺼풀이 먼저 둥글게 — [가운데, 양 끝에 더함, 바깥쪽에 더함, 눈 반 폭 m] (tools/eyelids.py arc_time). 비어 있으면 옛 식
+    let dozeArc: [Float]
+    /// 0.15.0 부드러운 눈꺼풀 [가운데, 바깥으로, 양끝, 처짐] 과 구멍 꼴 윗·아랫높이 (tools/eyelids.py lid_soft — 타샤). 없으면 옛 식
+    let lead: SIMD4<Float>?
+    let almH: SIMD2<Float>
+    /// 0.15.0 기울기 큰 눈(샴·벵갈)이 감길 때 노려보지 않게: 만나는 선의 바깥쪽을 내리고 안쪽을 올림 (tools/eyelids.py lid_line · lid_time)
+    let lean: Float
     let vid: [Int32], side: [Float], q: [SIMD4<Float>], nm: [SIMD3<Float>], n1: [SIMD3<Float>]
     /// 0.14.67 접힌 눈꺼풀 줄 (형선님 12/27 '바로 위에 있는 접힌 꺼풀이 펴지면서 덮여지는 게 아니라 저 위에서 털이 내려와서'): 코카 —
     /// 눈 가장자리에 접힌 살 줄을 몸 그물에 따로 두고(tools/eye_patch.py), 감으면 점마다 감은 자리(p1)까지 눈알 겉을 따라 돌림. 비어 있으면 옛 식(q)
@@ -466,7 +485,12 @@ struct LidSet: Sendable {
         let qq = l["q"] as? [NSNumber] ?? [], pp = l["p1"] as? [NSNumber] ?? []
         guard n > 0, ss.count == n, qq.count == n * 4 || pp.count == n * 3, mm.count == n * 3, oo.count == n * 3 else { return nil }
         eye = e; self.es = es; R = f("R", 0.01); tilt = f("tilt", 0); kx = f("kx", 0.8); ky = f("ky", 0.8); yaw = f("yaw", 0); pitch = f("pitch", 0); zshift = f("zshift", 0)
-        flat = f("flat", 0) > 0.5; gap = f("gap", 0.10); band = f("band", 1.4); domeR = f("domeR", 1.5); ov = f("ov", 0.14); rigid = max(0.05, f("rigid", 0.3)); bow = f("bow", 0); doze = f("doze", 0) > 0.5
+        flat = f("flat", 0) > 0.5; gap = f("gap", 0.10); band = f("band", 1.4); domeR = f("domeR", 1.5); ov = f("ov", 0.14); rigid = max(0.05, f("rigid", 0.3)); bow = f("bow", 0); doze = f("doze", 0) > 0.5; lean = f("lean", 0)
+        let da = (sp["dozeArc"] as? [NSNumber])?.map { $0.floatValue } ?? []
+        dozeArc = da.count == 4 && da[3] > 1e-5 ? da : []
+        let al = sp["alm"] as? [NSNumber] ?? []
+        almH = al.count > 2 ? SIMD2<Float>(al[1].floatValue, al[2].floatValue) : SIMD2<Float>(ky, ky)
+        if let a = sp["lead"] as? [NSNumber], a.count == 4, al.count > 2 { lead = SIMD4<Float>(a[0].floatValue, a[1].floatValue, a[2].floatValue, a[3].floatValue) } else { lead = nil }
         var of = [Int32](repeating: -1, count: nv)
         var vid: [Int32] = [], side: [Float] = [], q: [SIMD4<Float>] = [], p1: [SIMD3<Float>] = [], nm: [SIMD3<Float>] = [], n1: [SIMD3<Float>] = []
         for j in 0..<n {
@@ -493,10 +517,43 @@ struct LidSet: Sendable {
         return zmax * max(0, 1 - (nx * nx + ny * ny) / (domeR * domeR)).squareRoot()
     }
 
+    /// 0.15.0 부드러운 눈꺼풀 (tools/eyelids.py lid_soft 와 같은 식): 정규 좌표 (ny, nz)
+    private func soft(_ Q: SIMD4<Float>, _ s: Float, _ t: Float, _ ld: SIMD4<Float>) -> SIMD2<Float> {
+        let nx = Q.x, ny = Q.y, nz = Q.z, ye = Q.w
+        let a: Float = abs(nx / kx), o: Float = max(-1, min(1, s * nx / kx)), oo: Float = 1 - o * o
+        let yc: Float = -(bow + ld.w * o) * oo
+        let up = ye > yc
+        let sg: Float = up ? 1 : -1
+        let h: Float = (ny - ye) * sg
+        let ovl: Float = ov * (up ? oo : 1 - LidSet.ss(a, 0.85, 1.05))
+        let d0: Float = ((ye - yc) * sg + ovl) * (1 - LidSet.ss(a, 1, 1.2))                       // 가장자리가 움직이는 거리
+        let wide: Float = ((up ? almH.x : almH.y) + ov + sg * bow) * (1 - LidSet.ss(a, 0.35, 1.45))      // 멀어질수록 가로로 넓게 편 움직임
+        let d: Float = d0 + (wide - d0) * LidSet.ss(h, 0, 0.25)
+        var y1: Float = ny - sg * d * (1 - LidSet.ss(h, 0.12, band)) * (1 - LidSet.ss(nz, 1, 1.6))
+        let lim: Float = min(0.15 * max(h, 0), sg * (ny - yc) + ovl)
+        y1 = yc + sg * (max(sg * (y1 - yc) + ovl, lim) - ovl)
+        let k: Float = ld.x + ld.y * o + ld.z * o * o
+        let low: Float = max(0, (t - 0.6) / 0.4)
+        let tt: Float = up ? min(1, t + t * (1 - t) * k) : low * low
+        var yt: Float = ny + tt * (y1 - ny)
+        if h < 0 { yt = ye - sg * tt * d0 + sg * h * (1 - LidSet.ss(tt, 0, 0.25)) }               // 구멍 벽 살은 곧 가장자리 줄 뒤로 모임
+        let zm: Float = 0.68 * es.z + gap
+        var cov: Float = zm * max(0, 1 - (nx * nx + yt * yt) / 1.5625).squareRoot() + (up ? 0.04 : -0.05) * tt
+        let r0: Float = min((nx * nx + ny * ny).squareRoot(), 0.985)
+        let nr: Float = 0.6 * es.z * (1 - r0 * r0).squareRoot()
+        cov -= 0.08 * (1 - t * t * t * t) * max(0, min(1, (nr - 0.02 - nz) / 0.08))
+        return SIMD2<Float>(yt, nz + max(0, min(1, abs(yt - ny) / 0.10)) * max(0, cov - nz))
+    }
+
     /// lids 안 j 번 점의 감은 정도 t 쉬는 자세 자리 (tools/eyelids.py lid_pos · _from_eye, 접힌 줄은 lid_arc). p0 = 그 점의 뜬 눈 자리
     func pos(_ j: Int, _ p0: SIMD3<Float>, _ t0: Float) -> SIMD3<Float> {
         var t = t0
         if !p1.isEmpty {
+            if !dozeArc.isEmpty {
+                let x: Float = max(-1, min(1, side[j] * (p1[j].x - side[j] * eye.x) / dozeArc[3]))
+                let lead: Float = dozeArc[0] + dozeArc[1] * x * x + dozeArc[2] * x
+                t = p0.y > p1[j].y ? t0 + t0 * (1 - t0) * lead : t0 * t0 * t0 * t0
+            }
             let c = SIMD3<Float>(side[j] * eye.x, eye.y, eye.z)
             let a = p0 - c, b = p1[j] - c
             let la = max(1e-6, simd_length(a)), lb = max(1e-6, simd_length(b))
@@ -507,29 +564,38 @@ struct LidSet: Sendable {
         }
         let Q = q[j], nx = Q.x, ny = Q.y, nz = Q.z, ye = Q.w
         let wx = 1 - LidSet.ss(abs(nx), kx * 0.95, max(kx, 1) + 0.55)
-        let bx = nx / kx
-        let yc: Float = bow > 0 ? -bow * max(0, 1 - bx * bx) : -0.15 * ky
+        let out: Float = max(-1, min(1, side[j] * nx / kx))
+        let yc: Float = bow > 0 ? -(bow + lean * out) * (1 - out * out) : -0.15 * ky
         let up = ye > yc
         let ym = ye + (up ? band : -band)
         let f = max(0, min(1, (ym - ny) / (ym - ye)))
-        let tgt = up ? yc - ov : yc + ov
+        let o4: Float = out * out * out * out
+        let ovl: Float = lean > 0 ? ov * (1 - 0.6 * o4) : ov          // 기울기 큰 눈은 눈꼬리에서 선을 넘어 덮지 않게
+        let tgt = up ? yc - ovl : yc + ov
         var y1 = ny + f * (tgt - ye)
         y1 = up ? max(y1, tgt) : min(y1, tgt)
         let wz = 1 - LidSet.ss(nz, 1.0, 1.6)
         y1 = ny + wx * wz * (y1 - ny)
         if doze {
-            let out: Float = max(-1, min(1, side[j] * nx / kx))
-            let lead: Float = 0.35 + out
-            t = up ? t0 + t0 * (1 - t0) * lead : t0 * t0 * t0 * t0
+            let o2: Float = min(out, 1 - lean)
+            let lead: Float = -0.20 + o2 + 0.6 * o2 * o2 - 0.44 * lean * (1 - out)
+            let late: Float = pow(max(0, min(1, t0)), 4 + 4.4 * lean * out)
+            t = up ? t0 + t0 * (1 - t0) * lead : late
         }
         let yt = ny + t * (y1 - ny)
-        let cov = dome(nx, yt) + (up ? 0.03 : 0) * t
+        var cov: Float = dome(nx, yt) + (up ? 0.03 : 0) * t
+        if lean > 0 {       // 구멍 벽 살은 눈꺼풀 살보다 뒤에 (겹치면 가장자리가 톱니로 보임)
+            let rr: Float = min((nx * nx + ny * ny).squareRoot(), 0.985)
+            let nr: Float = 0.6 * es.z * (1 - rr * rr).squareRoot()
+            cov -= 0.08 * (1 - t * t * t * t) * max(0, min(1, (nr - 0.02 - nz) / 0.08))
+        }
         var bl = max(0, min(1, abs(yt - ny) / 0.04))
         bl = max(bl, t * (1 - LidSet.ss((nx * nx + yt * yt).squareRoot(), 1.15, domeR)))
         let zt = nz + bl * max(0, cov - nz)
         let s = side[j]
         let c = SIMD3<Float>(s * eye.x, eye.y, eye.z - zshift)
-        let L = SIMD3<Float>(nx * es.x * R, yt * es.y * R, zt * R)
+        let yz: SIMD2<Float> = lead.map { soft(Q, s, t0, $0) } ?? SIMD2<Float>(yt, zt)
+        let L = SIMD3<Float>(nx * es.x * R, yz.x * es.y * R, yz.y * R)
         // M = Ry(s·yaw) · Rx(위로 pitch) · Rz(s·tilt)
         let a1 = s * yaw, a2 = s * tilt
         let rz = SIMD3<Float>(cos(a2) * L.x - sin(a2) * L.y, sin(a2) * L.x + cos(a2) * L.y, L.z)
@@ -566,6 +632,17 @@ final class DogData: @unchecked Sendable {
     var paintTex: String? = nil
     /// 0.14.40 입 안 살빛 구역 (구역 번호, 없으면 -1): 털 없이 분홍 살빛 — 벌린 입 안(입천장·입바닥)이 털빛(짙은 갈색·흰색)으로 보였음
     var mouthZone = -1
+    /// 0.15.0 입 안이 몸 그물에 다 있음 (몸 파일 mouthBag, tools/cat_mouth.py): 입천장·목구멍·입바닥·벽 덩어리를 붙이지 않음
+    var mouthBag = false
+    /// 0.15.0 무는 점 (턱 관절 기준): 전엔 모든 종이 관절 앞 4cm. 큰 입(mouthBag)은 관절이 귀 밑으로 물러나 그 값이면 입 안 3cm 뒤가 됨 → 입 그물의 앞 끝에서 셈 (페르시안은 전과 같은 자리)
+    var bitePoint: SIMD3<Float> {
+        guard mouthBag else { return SIMD3<Float>(0, -0.004, 0.04) }
+        return mouthP + SIMD3<Float>(0, -0.003, mouthS.z + 0.010) - rest[J.jaw]
+    }
+    var tongueArch: Float = 0
+    /// 0.15.0 입을 벌리면 아랫입술 가운데가 곧게 내려감 (몸 파일 lipDrop): 점마다 내릴 만큼 (m, 없으면 빈 배열), 턱이 lipDropA 라디안 벌어질 때 다 내려감
+    var lipDrop: [Float] = []
+    var lipDropA: Float = 0.22
     /// 0.14.42 입 둘레 짙은 빛 (형선님 12/23 '사진은 입 자체가 약간 어둡고 바깥으로 살짝 그라데이션'): 입술 선·인중에 가까운 삼각형을 따로 둔 구역.
     /// 구역 번호 → (본래 구역, lipRGB 로 섞는 양). 그 구역 빛깔을 본래 구역 재질 그대로 만든 뒤 lipRGB 쪽으로 섞음 (빛깔 그림이 있는 샴·벵갈은 그림에 그려 넣어 이 값이 없음)
     var zoneShade: [Int: (base: Int, amt: Float, lid: Bool)] = [:]
@@ -577,7 +654,7 @@ final class DogData: @unchecked Sendable {
     var lids: LidSet? = nil
     /// 0.14.42 수염 (형선님 12/23 '수염은 어딨어?'): 몸 파일 "whiskers" — 왼쪽 수염 패드 겉 한 점(쉬는 자세, 오른쪽은 x 반대)·가장 긴 수염 길이·빛깔.
     /// 없으면 수염 없음. 모양은 DogSkin.whiskerLines (tools/softrender.py whisker_lines 와 같은 식)
-    var whisker: (pad: SIMD3<Float>, len: Float, rgb: SIMD3<Float>)? = nil
+    var whisker: (pad: SIMD3<Float>, len: Float, rgb: SIMD3<Float>, thin: Float)? = nil      // thin: 굵기 배율 (0.14.98, 없으면 1)
     /// 털 무늬 그림 이름 앞부분 (fur → fur_c.png·fur_h.png)
     let furTex: String
     let nv: Int, nt: Int
@@ -882,10 +959,16 @@ final class DogData: @unchecked Sendable {
         // 0.14.90 홍채·동공·코 그물 (tools/face_parts.py 가 씀)
         if let ir = m["iris"] as? [String: Any], let r = ir["r"] as? [NSNumber], let c = ir["c"] as? [Any], r.count >= 2, c.count == r.count {
             paint.irisR = r.map(\.floatValue); paint.irisC = c.map { v3($0) }
+            if let k = ir["streak"] as? NSNumber { paint.irisStreak = k.floatValue }
+            if let rd = ir["round"] as? [NSNumber], rd.count == 3 { paint.irisRound = SIMD3<Float>(rd[0].floatValue, rd[1].floatValue, rd[2].floatValue) }
+            else if let rd = ir["round"] as? [NSNumber], rd.count == 2 { paint.irisRound = SIMD3<Float>(rd[0].floatValue, rd[1].floatValue, 0) }      // 앞뒤 0 = 눈알 평면에서 잼 (타샤)
             let y = (ir["y"] as? [Any]) ?? []
             paint.irisY = y.count == c.count ? y.map { v3($0) } : paint.irisC
         }
         if let p = v3o("pupil") { paint.pupil = p }
+        if let g = m["glint"] as? [NSNumber], g.count == 4 { paint.glint = SIMD4<Float>(g[0].floatValue, g[1].floatValue, g[2].floatValue, g[3].floatValue) }
+        if let g = m["glintSoft"] as? [[NSNumber]] { paint.glintSoft = g.filter { $0.count == 6 }.map { $0.map { $0.floatValue } } }
+        if let gl = m["glint"] as? [[NSNumber]] { paint.glintDots = gl.filter { $0.count == 5 }.map { $0.map(\.floatValue) } }
         if let g = m["mouthWall"] as? NSNumber { paint.mouthWall = max(0.2, min(1, g.floatValue)) }
         if let g = m["irisGlow"] as? NSNumber { paint.irisGlow = max(0, min(0.02, g.floatValue)) }
         if let nm = m["noseMesh"] as? [String: Any], let p = nm["p"] as? [NSNumber], let n = nm["n"] as? [NSNumber], let t = nm["t"] as? [NSNumber],
@@ -896,6 +979,7 @@ final class DogData: @unchecked Sendable {
                 paint.noseNrm.append(SIMD3<Float>(nf[i], nf[i + 1], nf[i + 2]))
             }
             paint.noseIdx = t.map { UInt32($0.intValue) }
+            if let q = nm["s"] as? [NSNumber], q.count == p.count / 3 { paint.noseShade = q.map(\.floatValue) }
             paint.noseHoles = ((nm["holes"] as? [[NSNumber]]) ?? []).map { h in h.map(\.floatValue) }.filter { $0.count == 6 }
         }
         var ex: [ExtraJoint] = []
@@ -925,6 +1009,14 @@ final class DogData: @unchecked Sendable {
                        hipY: Float((m["hipY"] as? NSNumber)?.doubleValue ?? 0.137), stride: stride, frames: frames, clips: clips, extras: ex)
         data.paint = paint
         if m["mouthLow"] != nil, m["mouthLowS"] != nil { data.mouthLow = (v3(m["mouthLow"]), v3(m["mouthLowS"])) }
+        if let d = m["lipDrop"] as? [String: Any], let i = d["i"] as? [NSNumber], let y = d["d"] as? [NSNumber], i.count == y.count, !i.isEmpty {
+            var a = [Float](repeating: 0, count: nv)
+            for (k, v) in zip(i, y) where k.intValue >= 0 && k.intValue < nv { a[k.intValue] = max(0, min(0.006, v.floatValue)) }
+            data.lipDrop = a
+            if let w = d["a"] as? NSNumber { data.lipDropA = max(0.05, w.floatValue) }
+        }
+        if let a = m["tongueArch"] as? NSNumber { data.tongueArch = max(0, min(0.02, a.floatValue)) }
+        if let b = m["mouthBag"] as? NSNumber { data.mouthBag = b.intValue == 1 }
         if let z = m["mouthZone"] as? NSNumber, z.intValue >= 0, z.intValue < zones.count, zones.count > 1 { data.mouthZone = z.intValue }
         for e in (m["zoneShade"] as? [[NSNumber]]) ?? [] where e.count == 3 || e.count == 4 {
             let z = e[0].intValue, b = e[1].intValue
@@ -934,7 +1026,8 @@ final class DogData: @unchecked Sendable {
         if m["lidRGB"] != nil { data.lidRGB = v3(m["lidRGB"]) }
         if let l = m["lids"] as? [String: Any] { data.lids = LidSet(l, nv: nv) }
         if let w = m["whiskers"] as? [String: Any], w["pad"] != nil, let l = w["len"] as? NSNumber, l.floatValue > 0.005, l.floatValue < 0.15 {
-            data.whisker = (v3(w["pad"]), l.floatValue, w["rgb"] != nil ? v3(w["rgb"]) : SIMD3<Float>(0.95, 0.94, 0.90))
+            let thin: Float = (w["thin"] as? NSNumber)?.floatValue ?? 1
+            data.whisker = (v3(w["pad"]), l.floatValue, w["rgb"] != nil ? v3(w["rgb"]) : SIMD3<Float>(0.95, 0.94, 0.90), max(0.2, min(2, thin)))
         }
         // uv1: 삼각형 뒤 nv × 2 float (0.14.40). 옛 파일엔 없음
         let o1 = nv * 84 + nt * 12

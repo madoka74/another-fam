@@ -15,6 +15,8 @@ struct TongueShape: Sendable {
     let p: SIMD3<Float>, s: SIMD3<Float>                         // 혀 가운데, 반지름 (폭·두께·길이의 반)
     let floorTop: Float, lipFront: Float
     let rim: Rim
+    /// 0.15.0 혀뿌리가 목구멍 쪽으로 솟는 높이 (몸 파일 tongueArch, 0 = 평평): 크게 벌린 입에서 혀가 짧은 덩어리로 안 보이게. 0 보다 크면 뿌리 쪽 폭도 그대로 이어짐
+    var arch: Float = 0
 
     /// jawV: 턱 뼈 무게가 반을 넘는 점들 (쉬는 자세)
     static func measure(_ jawV: [SIMD3<Float>], p: SIMD3<Float>, s: SIMD3<Float>) -> Rim {
@@ -62,7 +64,8 @@ struct TongueShape: Sendable {
         func yc(_ z: Float) -> Float {
             var y = base
             for t in tops { y = max(y, t.y - 0.45 * max(0, abs(z - t.z) - half)) }
-            return base + (y - base) * up
+            let k: Float = max(0, min(1, (back + L * 1.3 - z) / (L * 1.3)))
+            return base + (y - base) * up + arch * k * k
         }
         let bend = out * min(0.95, 0.35 + 1.2 * max(0, jaw))      // 입술을 넘은 끝이 처지는 각
         let n = TongueShape.ns * 4
@@ -95,7 +98,7 @@ struct TongueShape: Sendable {
             var t: SIMD2<Float> = c[min(n, k + 3)] - c[max(0, k - 2)]
             t /= max(1e-9, simd_length(t))
             let x = 2 * u - 1
-            let e: Float = x < 0 ? 2 : 2 + 1.2 * out              // 나온 혀 끝은 뾰족하지 않고 둥글넓적하게
+            let e: Float = x < 0 ? (arch > 0 ? 5 : 2) : 2 + 1.2 * out              // 나온 혀 끝은 뾰족하지 않고 둥글넓적하게
             let w = pow(max(0, 1 - pow(abs(x), e)), 1 / e)
             let th = max(0, 1 - x * x).squareRoot()
             for j in 0..<nc {

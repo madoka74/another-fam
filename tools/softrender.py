@@ -161,7 +161,7 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
             if os.environ.get('AF_UV0PAINT'): uv1 = uv.copy()          # 진단: 그림을 uv0 으로 읽으면
             if os.environ.get('AF_FLIPV'): uv1 = uv1.copy(); uv1[:, 1] = 1 - uv1[:, 1]   # 진단: 세로 뒤집힘이면
             pa = np.asarray(Image.open(os.path.join(md, J['paint'] + '.png')).convert('RGB'), dtype=np.float64) / 255
-            py = np.asarray(Image.open(os.path.join(md, J['paint'] + '_young.png')).convert('RGB'), dtype=np.float64) / 255
+            yp = os.path.join(md, J['paint'] + '_young.png'); py = np.asarray(Image.open(yp).convert('RGB'), dtype=np.float64) / 255 if os.path.exists(yp) else pa      # 새끼 그림이 없는 몸(개)은 한 장
             dk = J.get('dark', 0); atl = pa * (1 - dk) + py * dk
         else:
             uv1 = np.zeros((nv, 2)); atl = _Z3
@@ -247,17 +247,19 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
             if cat:
                 parts.append((*_sphere(ep + [0, 0, r * .52], r, (.30, .44 * op, .16)), [.02, .02, .02]))
         ns = J['noseS'] * g
-        if cat and J.get('noseMeshW'):         # 0.14.90 몸 파일의 코 그물·콧구멍 (앱 DogSkin.buildFace 와 같은 자리)
-            nw_ = J['noseMeshW']; parts.append((np.array(nw_['p']) * g, np.array(nw_['n']), np.array(nw_['t'], dtype=np.int64), J.get('nosecol', [.85, .55, .58])))
+        if J.get('noseMeshW'):         # 0.14.90 몸 파일의 코 그물 (앱 DogSkin.buildFace 와 같은 자리). 0.14.98 개도, 콧구멍은 그물에 파인 구멍(s)
+            import nose_mesh as NM
+            nw_ = J['noseMeshW']; nc_ = J.get('nosecol', [.85, .55, .58]) if cat else NM.DOG
+            for p0, n0, tr0, c0, _, _ in NM.shade(nw_, nc_): parts.append((p0 * g, n0, tr0.astype(np.int64), c0))
             for hc, hr, hR in nw_['holes']:
-                p0, n0, tr0 = _sphere([0, 0, 0], 1, hr); hR = np.array(hR); parts.append(((np.array(hc) + p0 @ hR.T) * g, n0 @ hR.T, tr0, [q * .45 for q in J.get('nosecol', [.85, .55, .58])]))
+                p0, n0, tr0 = _sphere([0, 0, 0], 1, hr); hR = np.array(hR); parts.append(((np.array(hc) + p0 @ hR.T) * g, n0 @ hR.T, tr0, [q * .45 for q in nc_] if cat else [.004] * 3))
         elif cat:
             parts.append((*_sphere(np.array(J['nose']) * g + [0, .0015 * ns, 0], 1, (.0068 * ns, .0032 * ns, .0034 * ns)), J.get('nosecol', [.85, .55, .58])))
         else:
             nd = J.get('noseDims') or [.0125, .0095, .0085]       # 0.14.18: 몸 파일 noseS (앱과 같은 코 크기)
             parts.append((*_sphere(np.array(J['nose']) * g, 1, (nd[0] * ns, nd[1] * ns, nd[2] * ns)), [.06, .055, .055]))
         if J.get('whisk'):                     # 0.14.42 수염 (머리 뼈를 따라 — preview 가 머리 돌림·자리를 넘김)
-            wp, wn, wt = whisker_mesh(J['whisk']['pad'], J['whisk']['len'])
+            wp, wn, wt = whisker_mesh(J['whisk']['pad'], J['whisk']['len'], J['whisk'].get('thin', 1.))
             Rh = np.array(J['whisk']['R']); Th = np.array(J['whisk']['T']); Sh = np.array(J['whisk']['S']); Hr = np.array(J['whisk']['hr'])
             # 0.14.44 앱과 같게: 어린 팸은 머리 배율의 제곱근만큼 수염을 패드 둘레로 줄임 (DogSkin whiskerEnts)
             pad = np.array(J['whisk']['pad']); side = np.where(wp[:, :1] > 0, 1., -1.)
@@ -272,7 +274,7 @@ def shot(names, out, az=35, el=12, d=0.75, cols=None, w=1400, h=700, cy=0.15, fi
         if J.get('tongueMesh'):                # 0.14.87 휘는 혀 (tools/tongue.py)
             tm = J['tongueMesh']; parts.append((np.array(tm['P']) * g, np.array(tm['N']), np.array(tm['T'], dtype=np.int64), tm['col']))
         for p, n, tr, col in parts:
-            _raster(proj(p), n, np.zeros((len(p), 2)), tr, np.tile(col, (len(tr), 1)), hi, ci, 0., zb, cb, cw, ch, False, L, amb, dif + .2, _Z2, _Z3, False, 1.0)
+            _raster(proj(p), n, np.zeros((len(p), 2)), tr, (np.asarray(col, float) if np.ndim(col) == 2 else np.tile(col, (len(tr), 1))), hi, ci, 0., zb, cb, cw, ch, False, L, amb, dif + .2, _Z2, _Z3, False, 1.0)
         x0 = (i % cols) * cw; y0 = (i // cols) * ch
         img[y0:y0 + ch, x0:x0 + cw, :3] = cb
         img[y0:y0 + ch, x0:x0 + cw, 3] = np.isfinite(zb)
@@ -306,7 +308,7 @@ def whisker_lines(pad, ln, s):
     return out
 
 
-def whisker_mesh(pad, ln):
+def whisker_mesh(pad, ln, thin=1.):
     P = []; N = []; T = []
     for s in (1, -1):
         for line in whisker_lines(pad, ln, s):
@@ -314,7 +316,7 @@ def whisker_mesh(pad, ln):
             for k, p in enumerate(line):
                 tg = line[min(k + 1, 6)] - line[max(k - 1, 0)]; tg /= np.linalg.norm(tg)
                 u = np.cross(tg, [0, 1, 0]); u /= np.linalg.norm(u); v = np.cross(tg, u)
-                rad = .00020 * (1 - k / 6) + .00004
+                rad = (.00020 * (1 - k / 6) + .00004) * thin
                 for a in range(3):
                     n = u * np.cos(a * 2 * np.pi / 3) + v * np.sin(a * 2 * np.pi / 3)
                     P.append(p + n * rad); N.append(n)

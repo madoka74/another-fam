@@ -32,7 +32,8 @@ def eye_spec(eye, R, shape=(1, 1, 1), tilt=0., k=.78, yaw=.10, base=(.92, .9, .9
 # alm = [반너비, 윗높이, 아랫높이, 윗꼭대기 자리, 아랫꼭대기 자리] (눈알 반지름 단위, 자리는 반너비 비율로 바깥 +) — 없으면 옛 타원(kx, ky)
 def rim_y(alm, x, up):
     """눈 구멍 가장자리 높이 (x: 바깥 + 정규 좌표). 위아래 모두 둥근 호 (윗호가 코 쪽으로 곧게 내려오면 노려보는 눈이 됨)"""
-    a, hu, hd, pu, pd = alm[:5]; e = alm[5] if len(alm) > 5 else .92          # 0.14.90 여섯째 = 둥글기 (.5 타원 ~ .92 아몬드, 없으면 .92)
+    a, hu, hd, pu, pd = alm[:5]; e = alm[5] if len(alm) > 5 else .92; e = np.where(up, e, alm[6]) if len(alm) > 6 else e           # 일곱째 = 아래 둥글기 (없으면 위와 같음)
+    #          # 0.14.90 여섯째 = 둥글기 (.5 타원 ~ .92 아몬드, 없으면 .92)
     u = np.clip(np.asarray(x, float) / a, -1, 1); p = np.where(up, pu, pd)
     v = np.where(u > p, (u - p) / (1 - p), (u - p) / (1 + p))
     return np.where(up, hu, -hd) * (1 - v * v) ** e
@@ -106,10 +107,11 @@ LID_GAP = .10          # 감은 살이 눈알 앞면에서 떨어진 거리 (눈
 LID_BAND = 1.4         # 눈 구멍 가장자리에서 펴지는 살의 폭 (눈알 반지름 단위) — 이 밖은 그대로
 
 
-def lid_line(sp, nx):
+def lid_line(sp, nx, s=1):
     """감은 눈꺼풀이 만나는 높이. 0.14.72 아몬드 눈은 눈꼬리(0)에서 가운데로 갈수록 살짝 내려온 부드러운 선 (bow) — 앱 LidSet.pos 와 같은 식"""
     b = sp.get('bow', 0.)
-    return -b * np.clip(1 - (nx / sp['kx']) ** 2, 0, 1) if b > 0 else np.full_like(nx, -.15 * sp['ky'])
+    if b <= 0: return np.full_like(nx, -.15 * sp['ky'])
+    u = np.clip(s * nx / sp['kx'], -1, 1); return -(b + sp.get('lean', 0.) * u) * (1 - u * u)          # 0.15.0 lean: 기울기 큰 눈이 감길 때 노려보지 않게, 만나는 선의 바깥쪽을 내리고 안쪽을 올림
 
 
 def lid_time(sp, nx, s, up, t):
@@ -117,22 +119,23 @@ def lid_time(sp, nx, s, up, t):
     뜬 눈(0)과 다 감은 눈(1)은 그대로, 값이 없으면(개) 옛 식 그대로 — 앱 LidSet.pos 와 같은 식"""
     if not sp.get('doze'): return t
     out = np.clip(s * nx / sp['kx'], -1, 1)               # 바깥 눈꼬리 1 · 안쪽 −1
-    return np.where(up, t + t * (1 - t) * (.35 + 1.0 * out), t ** 4)
+    k = sp.get('lean', 0.); o2 = np.clip(out, -1, 1 - k); return np.where(up, t + t * (1 - t) * (-.20 + 1.0 * o2 + .6 * o2 ** 2 - .44 * k * (1 - out)), np.clip(t, 0, 1) ** (4 + 4.4 * k * out))
 
 
 def lid_pos(Q, sp, t, s=1):
     """정규 좌표 점들 Q (nx, ny, nz, ye — ye: 그 점 쪽 눈꺼풀 가장자리 높이, 위 + · 아래 −)를 감은 정도 t 로 옮긴 자리 (정규 nx, ny, nz).
     가장자리에서 LID_BAND 안의 살을 만나는 선(yc)까지 늘여 펴고, 지나는 자리의 매끈한 덮개면(lid_dome)보다 늘 앞에 둠"""
+    if sp.get('lead'): return lid_soft(Q, sp, t, s)
     nx, ny, nz, ye = Q[:, 0], Q[:, 1], Q[:, 2], Q[:, 3]
     kx, ky = sp['kx'], sp['ky']
     wx = 1 - ss(np.abs(nx), kx * .95, max(kx, 1.) + .55)   # 눈꼬리 밖으로 갈수록 덜 움직임
-    yc = lid_line(sp, nx)                                 # 만나는 선: 가운데보다 조금 아래 (윗눈꺼풀이 더 많이 내려옴)
-    ov = LID_OV
+    yc = lid_line(sp, nx, s)                                 # 만나는 선: 가운데보다 조금 아래 (윗눈꺼풀이 더 많이 내려옴)
+    ov = LID_OV * (1 - .6 * np.clip(nx / kx, -1, 1) ** 4 if sp.get('lean') else 1.)          # 기울기 큰 눈은 눈꼬리에서 선을 넘어 덮지 않게 (넘으면 눈꼬리에 살 조각이 섬)
     up = ye > yc                                          # 위·아래 눈꺼풀 (lid_morph 가 가장자리를 yc 위·아래로 갈라 둠 — 눈꼬리 가까이 윗살 가장자리가 0 아래일 수 있음)
     bd = sp.get('band', LID_BAND)                         # 0.14.67 고양이는 짧게 (eye_fit.py)
     ym = ye + np.where(up, bd, -bd)
     f = np.clip((ym - ny) / (ym - ye), 0, 1)              # 가장자리 1 → 띠 끝 0 (가장자리 안쪽 벽은 1)
-    tgt = np.where(up, yc - ov, yc + ov)
+    tgt = np.where(up, yc - ov, yc + LID_OV)
     y1 = ny + f * (tgt - ye)
     y1 = np.where(up, np.maximum(y1, tgt), np.minimum(y1, tgt))   # 가장자리보다 안쪽(구멍 벽·눈꼬리) 살은 만나는 선에 모임 — 넘어가지 않음
     wz = 1 - ss(nz, 1.0, 1.6)                            # 눈알보다 한참 앞 살(주둥이 옆·볼)은 안 끌어옴
@@ -140,11 +143,31 @@ def lid_pos(Q, sp, t, s=1):
     t = lid_time(sp, nx, s, up, t)
     yt = ny + t * (y1 - ny)
     cov = lid_dome(sp, nx, yt) + np.where(up, .03, 0) * t
+    if sp.get('lean'):          # 0.15.0 구멍 벽 살(가장자리보다 깊은 점)은 눈꺼풀 살보다 뒤에: 같은 덮개면에 놓이면 겹쳐서 가장자리에 검은 조각이 섞여 톱니로 보임 (앱 LidSet.pos 와 같은 식)
+        nr = .6 * sp['es'][2] * np.sqrt(np.clip(1 - np.minimum(np.hypot(nx, ny), .985) ** 2, 0, None)); cov = cov - .08 * (1 - t ** 4) * np.clip((nr - .02 - nz) / .08, 0, 1)
     bl = np.clip(np.abs(yt - ny) / .04, 0, 1)            # 조금 움직인 점은 조금만 앞으로 (뜬 눈에서 튀지 않게)
     # 눈알 바로 둘레(눈알 테두리 반지름 1.12 안) 살은 감는 만큼 덮개면까지 — 코카처럼 눈알 옆이 얼굴 밖으로 나온 눈도 옆까지 덮이게
     bl = np.maximum(bl, t * (1 - ss(np.hypot(nx, yt), 1.15, LID_DOME_R)))
     zt = nz + bl * np.maximum(0, cov - nz)
     return np.stack([nx, yt, zt], 1)
+
+
+def lid_soft(Q, sp, t, s=1):
+    """0.15.0 부드러운 눈꺼풀 (spec lead = [가운데, 바깥으로, 양끝, 처짐] 이 있는 몸만 — 타샤): lid_pos 와 같은 좌표. 앱 LidSet.soft 와 같은 식
+    · 윗선은 양끝이 먼저 내려와 반쯤 감아도 둥근 호, 아랫눈꺼풀은 t .6 부터
+    · 눈꼬리 점은 안 움직이고, 가장자리에서 멀어질수록 가로로 넓게 편 움직임(Ds)을 써서 눈꼬리 옆 털이 뚝 끊겨 집히지 않음
+    · 짙은 테(가장자리 .12)는 늘어나지 않고 그대로 내려와 감은 선이 가늚. 눈꼬리 밖 테는 만나는 선으로 모여 끝이 가늘게 사라짐
+    · 덮개면은 눈알 바로 앞까지만, 구멍 벽 살은 눈꺼풀 살보다 뒤에 (눈꺼풀-방법 11: 겹치면 톱니)"""
+    nx, ny, nz, ye = Q[:, 0], Q[:, 1], Q[:, 2], Q[:, 3]; ld = sp['lead']; a = np.abs(nx / sp['kx']); o = np.clip(s * nx / sp['kx'], -1, 1); b = sp['bow']
+    yc = -(b + ld[3] * o) * (1 - o * o); up = ye > yc; sg = np.where(up, 1., -1.); h = (ny - ye) * sg; bd = sp.get('band', LID_BAND)
+    ov = LID_OV * np.where(up, 1 - o * o, 1 - ss(a, .85, 1.05)); near = 1 - ss(a, 1., 1.2)
+    D = ((ye - yc) * sg + ov) * near; D0 = D; Ds = (np.where(up, sp['alm'][1], sp['alm'][2]) + LID_OV + sg * b) * (1 - ss(a, .35, 1.45)); D = D + (Ds - D) * ss(h, 0., .25)
+    y1 = ny - sg * D * (1 - ss(h, .12, bd)) * (1 - ss(nz, 1.0, 1.6)); y1 = yc + sg * (np.maximum(sg * (y1 - yc) + ov, np.minimum(.15 * np.maximum(h, 0), sg * (ny - yc) + ov)) - ov)
+    tt = np.where(up, np.minimum(t + t * (1 - t) * (ld[0] + ld[1] * o + ld[2] * o * o), 1.), max(0., (t - .6) / .4) ** 2); yt = ny + tt * (y1 - ny)
+    yt = np.where(h < 0, ye - sg * tt * D0 + sg * h * (1 - ss(tt, 0., .25)), yt)      # 구멍 벽 살은 감기 시작하면 곧 가장자리 줄 뒤로 모임 (가장자리 아래로 삐져나와 톱니로 보이던 것)
+    cov = (.68 * sp['es'][2] + LID_GAP) * np.sqrt(np.clip(1 - (nx ** 2 + yt ** 2) / 1.25 ** 2, 0, None)) + np.where(up, .04, -.05) * tt
+    nr = .6 * sp['es'][2] * np.sqrt(np.clip(1 - np.minimum(np.hypot(nx, ny), .985) ** 2, 0, None)); cov = cov - .08 * (1 - t ** 4) * np.clip((nr - .02 - nz) / .08, 0, 1)
+    return np.stack([nx, yt, nz + np.clip(np.abs(yt - ny) / .10, 0, 1) * np.maximum(0, cov - nz)], 1)
 
 
 def _vnormals(V, T):
@@ -175,7 +198,7 @@ def lid_morph(V, N, T, PT, sp):
         floor = (rk < .93) & (Q[:, 2] > -.12) & (Q[:, 2] < .02)   # 눈 구멍 바닥 (눈알 뒤 — 그대로)
         cand = body & (np.sign(V[:, 0]) == s) & ~floor & (np.hypot(Q[:, 0], Q[:, 1]) < max(kx, ky) + LID_BAND + .6) & (Q[:, 2] > -3.) & (Q[:, 2] < 1.6)
         i = np.nonzero(cand)[0]; q = Q[i]
-        yc = lid_line(sp, q[:, 0]); up = q[:, 1] > yc
+        yc = lid_line(sp, q[:, 0], s); up = q[:, 1] > yc
         # 가장자리 높이 = 구멍 꼴(타원) + 가로 칸마다 그물이 그보다 안쪽(가운데 쪽)에 있는 만큼 (코카: 눈 위 살이 눈 가운데 가까이서 뒤로 물러남)
         ana = lambda x: ky * np.sqrt(np.clip(1 - (x / kx) ** 2, 0, None))
         a0 = ana(q[:, 0]); lo_ = a0
@@ -201,6 +224,8 @@ def lid_morph(V, N, T, PT, sp):
             "flat": int(sp['flat']), "gap": LID_GAP, "band": sp.get('band', LID_BAND), "domeR": LID_DOME_R, "ov": LID_OV, "rigid": LID_RIGID}
     if sp.get('alm'): spec["alm"] = [round(float(x), 5) for x in sp['alm']]; spec["bow"] = sp.get('bow', 0.)
     if sp.get('doze'): spec["doze"] = 1
+    if sp.get('lead'): spec["lead"] = [float(x) for x in sp['lead']]
+    if sp.get('lean'): spec["lean"] = sp['lean']
     return {"spec": spec, "i": [int(x) for x in idx], "s": [int(x) for x in side], "q": r(Qs, 5), "nm": r(ns[0], 4), "n1": r(ns[1], 4)}
 
 
@@ -208,9 +233,17 @@ LID_RIGID = .30        # 감을 때 이만큼(눈 반지름 단위) 움직인 �
                        # 눈알(머리를 따름)보다 덜 커져 다 감아도 눈이 반쯤 보였음. 뜬 눈(움직임 0)은 원래 무게 그대로라 튀지 않음
 
 
-def lid_arc(P0, P1, s, eye, t):
+def arc_time(P0, P1, s, eye, t, doze):
+    """접힌 눈꺼풀 줄(강아지)을 반쯤 감을 때: 윗눈꺼풀이 먼저 둥글게 내려오고 아랫눈꺼풀은 거의 다 감길 때 올라옴 — 강아지만 켜는 값 spec['dozeArc'] =
+    [가운데가 먼저 내려오는 몫, 양 끝에 더하는 몫, 바깥쪽에 더하고 안쪽에서 빼는 몫, 눈 반 폭 m] (세 몫의 합은 1 아래). 뜬 눈(0)과 다 감은 눈(1)은 그대로, 값이 없으면 옛 식 — 앱 LidSet.pos 와 같은 식"""
+    if not doze: return t
+    s = np.asarray(s, float); x = np.clip(s * (P1[:, 0] - s * eye[0]) / doze[3], -1, 1)[:, None]; up = (P0[:, 1] > P1[:, 1])[:, None]
+    return np.where(up, t + t * (1 - t) * (doze[0] + doze[1] * x * x + doze[2] * x), t ** 4)
+
+
+def lid_arc(P0, P1, s, eye, t, doze=None):
     """0.14.67 접힌 눈꺼풀 줄 (tools/eye_patch.py): 눈 가운데에서 본 방향을 뜬 자리 P0 → 감은 자리 P1 로 고르게 돌리고 거리는 이어서 — 앱 LidSet.pos 와 같은 셈"""
-    c = np.asarray(s, float)[:, None] * [1, 0, 0] * eye[0] + np.array([0, eye[1], eye[2]])
+    t = arc_time(P0, P1, s, eye, t, doze); c = np.asarray(s, float)[:, None] * [1, 0, 0] * eye[0] + np.array([0, eye[1], eye[2]])
     a, b = P0 - c, P1 - c; la = np.linalg.norm(a, axis=1, keepdims=True); lb = np.linalg.norm(b, axis=1, keepdims=True); a = a / la; b = b / lb
     th = np.arccos(np.clip((a * b).sum(1, keepdims=True), -1, 1)); st = np.sin(th); f = st > 1e-3; sd = np.where(f, st, 1)
     d = np.where(f, (np.sin((1 - t) * th) * a + np.sin(t * th) * b) / sd, (1 - t) * a + t * b)
@@ -226,11 +259,11 @@ def lid_rigid(lids, V, W):
 def lid_apply(V, N, lids, t):
     """몸 파일 "lids" 로 쉬는 자세 점·법선을 감은 정도 t 로 (그림기 — 앱 DogSkin.compute 와 같은 셈)"""
     if not lids or t <= 1e-4: return V, N
-    sp = lids['spec']; sp = dict(eye=np.array(sp['eye']), R=sp['R'], es=np.array(sp['es']), tilt=sp['tilt'], kx=sp['kx'], ky=sp['ky'], yaw=sp['yaw'], pitch=sp.get('pitch', 0.), arc=sp.get('arc', 0), doze=sp.get('doze', 0), band=sp.get('band', LID_BAND), alm=sp.get('alm'), bow=sp.get('bow', 0.), zshift=sp['zshift'], flat=bool(sp['flat']))
+    sp = lids['spec']; sp = dict(eye=np.array(sp['eye']), R=sp['R'], es=np.array(sp['es']), tilt=sp['tilt'], kx=sp['kx'], ky=sp['ky'], yaw=sp['yaw'], pitch=sp.get('pitch', 0.), arc=sp.get('arc', 0), doze=sp.get('doze', 0), lead=sp.get('lead'), lean=sp.get('lean', 0.), band=sp.get('band', LID_BAND), alm=sp.get('alm'), bow=sp.get('bow', 0.), zshift=sp['zshift'], flat=bool(sp['flat']))
     i = np.array(lids['i']); s = np.array(lids['s'])
     nm = np.array(lids['nm']).reshape(-1, 3); n1 = np.array(lids['n1']).reshape(-1, 3)
     V = V.copy(); N = N.copy()
-    if sp['arc']: V[i] = lid_arc(V[i], np.array(lids['p1']).reshape(-1, 3), s, sp['eye'], t)
+    if sp['arc']: V[i] = lid_arc(V[i], np.array(lids['p1']).reshape(-1, 3), s, sp['eye'], t, lids['spec'].get('dozeArc'))
     else:
         Q = np.array(lids['q']).reshape(-1, 4)
         for sd in (1, -1):
