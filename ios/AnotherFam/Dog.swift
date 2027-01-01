@@ -38,6 +38,8 @@ final class Dog {
     static var aheadSolid = false      // 쿤스 장면을 못 고쳐 끔 (53016628495 · 53021641247)
     /// 그냥 돌아다니는 걸음만 휘어 가고, 갈 곳이 있는 걸음(밥·물·볼일·잠자리·부름 등)은 예전 걸음 — 좁은 틈에서 쿤스가 패드에 못 가던 것 (1/1)
     static var aheadRoam = true        // 견줌 시험(testTightGaps) 통과로 켬
+    /// 갈 곳이 있는 걸음: 걷는 법은 예전 그대로 두고, 길 앞이 막히면 닿기 전에 걸으면서 길만 다시 찾음 (제자리 돌기·휘어 가기·돌아 나서기 안 씀)
+    static var aheadPlan = false       // 견줌 시험 전이라 꺼 둠
     private var aheadAt: Double = 0, aheadTryAt: Double = 0, aheadFail = 0, aheadSlow: Double = 0, reGoalN = 0
     private var steerAt: Double = 0, steerK: Float = 0, steerClear: Float?
     private var outYaw: Float?, outLeft = true, outAt: Double = 0, outN = 0, outTryAt: Double = 0          // 막혀서 걸음을 이어 돌아 나서는 쪽
@@ -1120,6 +1122,7 @@ final class Dog {
         if s.now - bestAt > 4 { bestAt = s.now; bestD = d; stopMoving(); stuckN = 0; travWhy = "4초 못 다가감"; return -1 }
         let aheadMay = Dog.aheadOn && !baby && stage.rawValue >= Stage.social.rawValue && (!Dog.aheadRoam || (roaming && act == .wander))
         let ahead = aheadMay && !(Dog.aheadSolid && pathPad != nil)
+        let planOnly = Dog.aheadPlan && Dog.aheadOn && !aheadMay && !baby && stage.rawValue >= Stage.social.rawValue && onPerch == nil
         if let oy = outYaw {
             let dy = Q.adiff(oy, yaw)
             if !aheadMay || abs(dy) < 0.2 || s.now - outAt > 1.6 {
@@ -1133,7 +1136,7 @@ final class Dog {
                 return 0
             }
         }
-        if ahead, !path.isEmpty, !retracing, pathPad == nil, !pathOut, walkingBy, nav.ready, watchAhead(t) {
+        if ahead || planOnly, !path.isEmpty, !retracing, pathPad == nil, !pathOut, walkingBy, nav.ready, watchAhead(t) {
             return 0
         }
         if !retracing && (path.isEmpty || simd_distance(pathGoal, t) > 0.2 || s.now > repathAt) {

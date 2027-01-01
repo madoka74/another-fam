@@ -879,10 +879,11 @@ final class FamSimTests: XCTestCase {
         let aheadWas = Dog.aheadOn, solidWas = Dog.aheadSolid
         if ProcessInfo.processInfo.environment["SIM_REPLAY"] == "aheadoff" { Dog.aheadOn = false }
         if ["aheadnew", "aheadroam"].contains(ProcessInfo.processInfo.environment["SIM_REPLAY"] ?? "") { Dog.aheadSolid = true }
-        let roamWas = Dog.aheadRoam
+        let roamWas = Dog.aheadRoam, planWas = Dog.aheadPlan
+        if ProcessInfo.processInfo.environment["SIM_REPLAY"] == "aheadplan" { Dog.aheadPlan = true }
         if ["aheadnew", "aheadon"].contains(ProcessInfo.processInfo.environment["SIM_REPLAY"] ?? "") { Dog.aheadRoam = false }
-        print("SIMPOTTY 미리 피하기 \(Dog.aheadOn ? "켬" : "끔") · 물건 모양 보기 \(Dog.aheadSolid ? "켬" : "끔") · 돌아다닐 때만 \(Dog.aheadRoam ? "켬" : "끔")")
-        defer { Dog.tightOn = true; Dog.simWhy = false; Dog.aheadOn = aheadWas; Dog.aheadSolid = solidWas; Dog.aheadRoam = roamWas }
+        print("SIMPOTTY 미리 피하기 \(Dog.aheadOn ? "켬" : "끔") · 물건 모양 보기 \(Dog.aheadSolid ? "켬" : "끔") · 돌아다닐 때만 \(Dog.aheadRoam ? "켬" : "끔") · 길만 미리 바꾸기 \(Dog.aheadPlan ? "켬" : "끔")")
+        defer { Dog.tightOn = true; Dog.simWhy = false; Dog.aheadOn = aheadWas; Dog.aheadSolid = solidWas; Dog.aheadRoam = roamWas; Dog.aheadPlan = planWas }
         // 같은 씨앗으로 고치기 전(끔)과 뒤(켬)를 견줌
         for on in [false, true] {
         Dog.tightOn = on
@@ -1119,16 +1120,19 @@ final class FamSimTests: XCTestCase {
         let cases = ReplayCase.parse(try String(contentsOf: url, encoding: .utf8))
         guard !cases.isEmpty else { XCTFail("장면이 없음"); return }
         let env = ProcessInfo.processInfo.environment
-        let seeds = Int(env["SIM_SEEDS"] ?? "") ?? 2, only = ["new", "roam"].contains(env["SIM_REPLAY"] ?? "") ? "on" : (env["SIM_REPLAY"] ?? ""), solidWas = Dog.aheadSolid, roamWas = Dog.aheadRoam
+        let seeds = Int(env["SIM_SEEDS"] ?? "") ?? 2, only = ["new", "roam", "plan"].contains(env["SIM_REPLAY"] ?? "") ? "on" : (env["SIM_REPLAY"] ?? ""), solidWas = Dog.aheadSolid, roamWas = Dog.aheadRoam, planWas = Dog.aheadPlan
+        if env["SIM_REPLAY"] == "plan" { Dog.aheadPlan = true }
         if ["new", "roam"].contains(env["SIM_REPLAY"] ?? "") { Dog.aheadSolid = true; Dog.aheadRoam = env["SIM_REPLAY"] == "roam" }
         print("SIMWALK 물건 모양 보기 \(Dog.aheadSolid ? "켬" : "끔")")
-        defer { Dog.aheadSolid = solidWas; Dog.aheadRoam = roamWas }
+        defer { Dog.aheadSolid = solidWas; Dog.aheadRoam = roamWas; Dog.aheadPlan = planWas }
         let was = Dog.aheadOn
         Dog.simWhy = true
         defer { Dog.aheadOn = was; Dog.simWhy = false; Rng.unseed() }
         let kinds = (env["SIM_SCALE"] ?? "") == "0" ? ["밥", "물", "잠자리"] : ["밥", "부름", "물", "잠자리", "볼일"], dt: Float = 1.0 / 60, len = 60, limit = 30.0
         struct Got { var n = 0, ok = 0, sec = 0.0, tries = 0 }
         var sum: [Bool: [String: Got]] = [false: [:], true: [:]], odd: [Bool: [String: Int]] = [false: [:], true: [:]], moved = [false: 0, true: 0]
+        var walk: [Bool: Dog.WalkStat] = [false: Dog.WalkStat(), true: Dog.WalkStat()]
+        func line(_ d: [String: Int]) -> String { d.filter { $0.value > 0 }.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map { "\($0.key) \($0.value)" }.joined(separator: " · ") }
         for on in [false, true] where only.isEmpty || only == (on ? "on" : "off") {
             Dog.aheadOn = on
             for (ci, rc) in cases.enumerated() {
@@ -1210,6 +1214,7 @@ final class FamSimTests: XCTestCase {
                     for l in (s.simLog ?? []) where l.contains("저절로 움직임") { print("SIMWALK 장난감 \(on ? "뒤" : "전") 장면 \(ci) 씨앗 \(k) | " + l) }
                     let n0 = kinds.map { "\($0) \(sum[on]![$0]?.ok ?? 0)/\(sum[on]![$0]?.n ?? 0)" }.joined(separator: " · ")
                     print("SIMWALK 볼일 \(on ? "뒤" : "전") 장면 \(ci) 씨앗 \(k)까지: " + n0)
+                    for d in s.dogs { walk[on]!.add(d.walkStat) }
                     for kd in AnomalyWatch.Kind.allCases { odd[on]![kd.key, default: 0] += s.watch.counts[kd] ?? 0 }
                     s.simEnd()
                 }
@@ -1221,6 +1226,10 @@ final class FamSimTests: XCTestCase {
                 print("SIMWALK 볼일 \(on ? "뒤" : "전") \(kd): " + String(format: "닿음 %d / %d · 평균 %.1f초 · 포기하고 다시 %d", v.ok, v.n, v.sec / Double(max(1, v.n)), v.tries))
             }
             print("SIMWALK == 볼일 \(on ? "뒤" : "전") 모두: " + String(format: "닿음 %d / %d (%.1f%%) · 평균 %.1f초 · 포기하고 다시 %d · 볼일 중에 다른 자리로 바꿈 %d", all.ok, all.n, 100 * Float(all.ok) / Float(max(1, all.n)), all.sec / Double(max(1, all.n)), all.tries, moved[on]!))
+            let w = walk[on]!, per = 100 / max(1, w.m), fr = w.froze.values.reduce(0, +), tw = w.twitch.values.reduce(0, +), st = w.stop.values.reduce(0, +)
+            print("SIMWALK    볼일 걸음: " + String(format: "%.0fm · 100m 마다 발까지 멈춤 %.1f · 움찔 %.1f · 섬 %.1f · 스침 %.1f초 · 미리 바꿈 %d · 길찾기 걸음 1분에 %.0f", w.m, Float(fr) * per, Float(tw) * per, Float(st) * per, w.rub * per, w.early, Float(w.plans) / max(1, w.walkT) * 60))
+            print("SIMWALK    볼일 멈춘 까닭: " + line(w.froze))
+            print("SIMWALK    볼일 움찔 까닭: " + line(w.twitch))
             print("SIMWALK    볼일 이상: " + odd[on]!.filter { $0.value > 0 }.sorted { ($1.value, $0.key) < ($0.value, $1.key) }.map { "\($0.key) \($0.value)" }.joined(separator: " · "))
             for kd in kinds { XCTAssertGreaterThan(sum[on]![kd]?.n ?? 0, 20, "\(kd): 거의 안 해 봐서 시험이 아님") }
             XCTAssertEqual(moved[on]!, 0, "볼일 보러 가다 다른 자리로 바꿈")
