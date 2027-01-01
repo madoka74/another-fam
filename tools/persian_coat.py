@@ -376,7 +376,7 @@ def main(src=None):
     L = np.where(k, np.minimum(L, np.minimum(rec[:, 11], .0035)), L)
     rec[:, 11], rec[:, 12], rec[:, 8:11] = L, lg, cb; rec[:, 6:8] *= m['uvTile'] / TILE; m['uvTile'] = TILE
     m['furVol'] = FV; T = lid_band(m, V, N, T); T = ear_zones(m, V, N, T, ear, L)
-    FP.iris(m, *IRIS); FP.iris_round(m, IRISR); FP.pupil(m, *PUPIL); m['eyeRGB'] = IRIS[1][1]; m['glint'] = GLINT; m['glintSoft'] = GLOW; m['eyeRGBYoung'] = [.33, .47, .66]; m['noseRGB'] = NOSE_RGB; m['lipRGB'] = LIP; m['zoneShade'] = [[e[0], e[1], round(e[2] * LIPK, 3)] if len(e) < 4 else e for e in m['zoneShade']]; c_ = np.array(m['nose'], float); k = (np.abs(V[:, 0]) < .003) & (np.abs(V[:, 1] - c_[1]) < .0025) & (V[:, 2] > c_[2] - .02); c_[2] = V[k, 2].max(); NM.put(m, 'cat', c_, V=V, fur=.4, **NOSE); nostril(m, c_)      # 콧구멍은 그물에 파인 구멍 (작업지시/코-방법.md)
+    FP.iris(m, *IRIS); FP.iris_round(m, IRISR, flat=True); FP.pupil(m, *PUPIL); m['eyeRGB'] = IRIS[1][1]; m['glint'] = GLINT; m['glintSoft'] = GLOW; m['eyeRGBYoung'] = [.33, .47, .66]; m['noseRGB'] = NOSE_RGB; m['lipRGB'] = LIP; m['zoneShade'] = [[e[0], e[1], round(e[2] * LIPK, 3)] if len(e) < 4 else e for e in m['zoneShade']]; c_ = np.array(m['nose'], float); k = (np.abs(V[:, 0]) < .003) & (np.abs(V[:, 1] - c_[1]) < .0025) & (V[:, 2] > c_[2] - .02); c_[2] = V[k, 2].max(); NM.put(m, 'cat', c_, V=V, fur=.4, **NOSE); nostril(m, c_)      # 콧구멍은 그물에 파인 구멍 (작업지시/코-방법.md)
     rec, T, m['zones'] = align(rec, T, m); rec, T = hairs(m, rec, T, nm)
     write(path, raw, m, rec, T); v, c = volume(); v.save(os.path.join(MODEL, 'cat_fur_v.png'), optimize=True); c.save(os.path.join(MODEL, 'cat_fur_c.png'), optimize=True)
     print('cat_fur_v.png', os.path.getsize(os.path.join(MODEL, 'cat_fur_v.png')) // 1024, 'KB')

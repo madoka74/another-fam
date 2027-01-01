@@ -121,9 +121,9 @@ def view(mod,clip='stand',i=0,age=1000,az=0,el=8,d=1.,at=None,w=500,h=500,fov=24
         if m.get('iris'):
             b_=float(np.interp(age,[0,35,70],[1,1,0])); r=np.linalg.norm(p0[t0].mean(1)[:,:2],axis=1)/R0; dq=p0[t0].mean(1)[:,:2]/R0; ir=np.array(m['iris']['c'])*(1-b_)+np.array(m['iris']['y'])*b_; 
             if m['iris'].get('round'):                            # 0.15.0 둥근 홍채: 눈동자 자리를 가운데로 (앱 DogSkin.irisMesh 와 같은 셈) + 가는 결
-                dq=(dq-(G@np.array([0,0,.6]))[:2])*np.array(m['iris']['round']); r=np.minimum(np.linalg.norm(dq,axis=1),1.)
+                rd_=m['iris']['round']; q3=(p0[t0].mean(1)/R0-G@np.array([0,0,.6])); dq=q3[:,:2]*np.array(rd_) if len(rd_)==2 else ((q3*np.array(rd_))@(Ry@Rx@Rz).T)[:,:2]; r=np.minimum(np.linalg.norm(dq,axis=1),1.)
             col=np.stack([np.interp(r,m['iris']['r'],ir[:,j]) for j in range(3)],1); an_=np.arctan2(-dq[:,1],dq[:,0])
-            col=col*(1+.2*(.5*np.cos(23*an_+1.3)+.3*np.cos(37*an_+.7)+.2*np.cos(61*an_))*np.clip((r-.3)/.2,0,1)*np.clip((1-r)/.15,0,1))[:,None]
+            col=col*(1+m['iris'].get('streak',.2)*(.5*np.cos(23*an_+1.3)+.3*np.cos(37*an_+.7)+.2*np.cos(61*an_))*np.clip((r-.3)/.2,0,1)*np.clip((1-r)/.15,0,1))[:,None]
         parts.append((cc+p0@Mx.T,n0@np.linalg.inv(Mx),t0,col if col is not None else base,.5,60.))
         p0,n0,t0=_sphere([0,0,0],1.,(R0*pp[0],R0*pp[1],R0*pp[2]),n=24)
         parts.append((cc+(p0@G.T+G@np.array([0,0,R0*.52]))@Mx.T,n0@np.linalg.inv(Mx@G),t0,[.02,.02,.02],0. if m.get('glintSoft') else .8,200.))

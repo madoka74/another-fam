@@ -1,5 +1,5 @@
 """말티즈·코카의 가는 털 (0.14.96): 타샤(persian_coat.py)와 같은 방식 — 겹마다 무늬 한 장, 바깥 겹은 투명 섞기 (몸 파일 furVol). dog_photo.py 가 부름.
-무늬 그림은 cat_fur_v·cat_fur_c 를 같이 씀(새 그림 없음). 빛깔: 말티즈는 흰 털, 코카는 지금의 세 빛(크림·황금·짙은 황금)을 여러 단계로 매끈하게 —
+무늬 그림은 cat_fur_v 를 같이 쓰고 빛 그림은 dog_fur_c (타샤 것과 따로). 빛깔: 말티즈는 흰 털, 코카는 지금의 세 빛(크림·황금·짙은 황금)을 여러 단계로 매끈하게 —
 앱 FurVol.color 의 'earZones' (구역마다 섞는 몫) 로 하므로 앱 코드는 바뀌지 않음."""
 import numpy as np
 import eyelids as EL, persian_coat as PC, dogrig as RG, sys
@@ -177,7 +177,7 @@ def coat(LK, m, rec, T, ear, V0):
     for e_2 in m['zoneShade']:      # 눈 둘레 띠: 눈 쪽 가는 선만 짙고 바깥은 털로 번지게 (네모 조각이 보이던 것)
         if len(e_2) > 3: e_2[2] = ({.58: .58, .32: .36, .11: .13} if LK == 'dog' else {.58: .52, .32: .17, .11: .04}).get(round(e_2[2], 2), e_2[2])
     rec[:, 11], rec[:, 12], rec[:, 8:11] = L, lg, cb; rec[:, 6:8] *= m['uvTile'] / fv['tile']; m['uvTile'] = fv['tile']
-    m['furVol'] = dict(PC.FV, blendFrom=12, root=fv['root'], tip=fv['tip'], rootP=fv['rootP'], rough=fv['rough'], spec=fv['spec'], silverAmt=[]); m['fur'] = 'cat_fur'
+    m['furVol'] = dict(PC.FV, blendFrom=12, root=fv['root'], tip=fv['tip'], rootP=fv['rootP'], rough=fv['rough'], spec=fv['spec'], silverAmt=[]); m['fur'] = 'dog_fur'
     for q in ('earPink', 'earAmt', 'earFade'): m['furVol'].pop(q, None)
     # 구역: 빛 단계 + 입 안 + 입술·눈꺼풀 띠
     if LK == 'dog':
