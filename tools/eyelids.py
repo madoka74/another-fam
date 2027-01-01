@@ -112,7 +112,15 @@ def lid_line(sp, nx):
     return -b * np.clip(1 - (nx / sp['kx']) ** 2, 0, 1) if b > 0 else np.full_like(nx, -.15 * sp['ky'])
 
 
-def lid_pos(Q, sp, t):
+def lid_time(sp, nx, s, up, t):
+    """0.14.99 (반쯤 감으면 노려보던 것 — 고양이만 켜는 값 sp['doze']): 반쯤 감을 때 윗눈꺼풀이 먼저, 바깥쪽은 더 먼저 내려오고 아랫눈꺼풀은 거의 다 감길 때 올라옴.
+    뜬 눈(0)과 다 감은 눈(1)은 그대로, 값이 없으면(개) 옛 식 그대로 — 앱 LidSet.pos 와 같은 식"""
+    if not sp.get('doze'): return t
+    out = np.clip(s * nx / sp['kx'], -1, 1)               # 바깥 눈꼬리 1 · 안쪽 −1
+    return np.where(up, t + t * (1 - t) * (.35 + 1.0 * out), t ** 4)
+
+
+def lid_pos(Q, sp, t, s=1):
     """정규 좌표 점들 Q (nx, ny, nz, ye — ye: 그 점 쪽 눈꺼풀 가장자리 높이, 위 + · 아래 −)를 감은 정도 t 로 옮긴 자리 (정규 nx, ny, nz).
     가장자리에서 LID_BAND 안의 살을 만나는 선(yc)까지 늘여 펴고, 지나는 자리의 매끈한 덮개면(lid_dome)보다 늘 앞에 둠"""
     nx, ny, nz, ye = Q[:, 0], Q[:, 1], Q[:, 2], Q[:, 3]
@@ -129,6 +137,7 @@ def lid_pos(Q, sp, t):
     y1 = np.where(up, np.maximum(y1, tgt), np.minimum(y1, tgt))   # 가장자리보다 안쪽(구멍 벽·눈꼬리) 살은 만나는 선에 모임 — 넘어가지 않음
     wz = 1 - ss(nz, 1.0, 1.6)                            # 눈알보다 한참 앞 살(주둥이 옆·볼)은 안 끌어옴
     y1 = ny + wx * wz * (y1 - ny)
+    t = lid_time(sp, nx, s, up, t)
     yt = ny + t * (y1 - ny)
     cov = lid_dome(sp, nx, yt) + np.where(up, .03, 0) * t
     bl = np.clip(np.abs(yt - ny) / .04, 0, 1)            # 조금 움직인 점은 조금만 앞으로 (뜬 눈에서 튀지 않게)
@@ -174,7 +183,7 @@ def lid_morph(V, N, T, PT, sp):
         ye = np.where(up, a0, -lo_)                          # 가장자리 = 구멍 꼴(타원). 그보다 안쪽 살은 lid_pos 가 만나는 선에 모음
         ye = np.where(up, np.maximum(ye, yc + .02), np.minimum(ye, yc - .02))
         q4 = np.concatenate([q, ye[:, None]], 1)
-        q1 = lid_pos(q4, sp, 1.)
+        q1 = lid_pos(q4, sp, 1., s)
         moved = np.abs(q1 - q).max(1) > 1e-5
         idx.append(i[moved]); side.append(np.full(moved.sum(), s)); Qs.append(q4[moved])
     idx = np.concatenate(idx); side = np.concatenate(side); Qs = np.concatenate(Qs)
@@ -184,13 +193,14 @@ def lid_morph(V, N, T, PT, sp):
         W = V.copy()
         for sd in (1, -1):
             m = side == sd
-            W[idx[m]] = _from_eye(lid_pos(Qs[m], sp, t), sp, sd)
+            W[idx[m]] = _from_eye(lid_pos(Qs[m], sp, t, sd), sp, sd)
         nk = N[idx] + (_vnormals(W, T)[idx] - n0)        # 갈린 같은 자리 점은 원래 법선의 갈림을 그대로, 바뀐 만큼만 더함
         ns.append(nk / np.linalg.norm(nk, axis=1, keepdims=True))
     r = lambda a, d=6: [round(float(x), d) for x in np.asarray(a).ravel()]
     spec = {"eye": r(sp['eye']), "R": sp['R'], "es": r(sp['es']), "tilt": sp['tilt'], "kx": round(sp['kx'], 5), "ky": round(sp['ky'], 5), "yaw": sp['yaw'], "pitch": sp.get('pitch', 0.), "zshift": sp['zshift'],
             "flat": int(sp['flat']), "gap": LID_GAP, "band": sp.get('band', LID_BAND), "domeR": LID_DOME_R, "ov": LID_OV, "rigid": LID_RIGID}
     if sp.get('alm'): spec["alm"] = [round(float(x), 5) for x in sp['alm']]; spec["bow"] = sp.get('bow', 0.)
+    if sp.get('doze'): spec["doze"] = 1
     return {"spec": spec, "i": [int(x) for x in idx], "s": [int(x) for x in side], "q": r(Qs, 5), "nm": r(ns[0], 4), "n1": r(ns[1], 4)}
 
 
@@ -216,7 +226,7 @@ def lid_rigid(lids, V, W):
 def lid_apply(V, N, lids, t):
     """몸 파일 "lids" 로 쉬는 자세 점·법선을 감은 정도 t 로 (그림기 — 앱 DogSkin.compute 와 같은 셈)"""
     if not lids or t <= 1e-4: return V, N
-    sp = lids['spec']; sp = dict(eye=np.array(sp['eye']), R=sp['R'], es=np.array(sp['es']), tilt=sp['tilt'], kx=sp['kx'], ky=sp['ky'], yaw=sp['yaw'], pitch=sp.get('pitch', 0.), arc=sp.get('arc', 0), band=sp.get('band', LID_BAND), alm=sp.get('alm'), bow=sp.get('bow', 0.), zshift=sp['zshift'], flat=bool(sp['flat']))
+    sp = lids['spec']; sp = dict(eye=np.array(sp['eye']), R=sp['R'], es=np.array(sp['es']), tilt=sp['tilt'], kx=sp['kx'], ky=sp['ky'], yaw=sp['yaw'], pitch=sp.get('pitch', 0.), arc=sp.get('arc', 0), doze=sp.get('doze', 0), band=sp.get('band', LID_BAND), alm=sp.get('alm'), bow=sp.get('bow', 0.), zshift=sp['zshift'], flat=bool(sp['flat']))
     i = np.array(lids['i']); s = np.array(lids['s'])
     nm = np.array(lids['nm']).reshape(-1, 3); n1 = np.array(lids['n1']).reshape(-1, 3)
     V = V.copy(); N = N.copy()
@@ -225,7 +235,7 @@ def lid_apply(V, N, lids, t):
         Q = np.array(lids['q']).reshape(-1, 4)
         for sd in (1, -1):
             m = s == sd
-            V[i[m]] = _from_eye(lid_pos(Q[m], sp, t), sp, sd)
+            V[i[m]] = _from_eye(lid_pos(Q[m], sp, t, sd), sp, sd)
     n0 = N[i]
     n = n0 + t * (4 * nm - 3 * n0 - n1) + t * t * (2 * n1 + 2 * n0 - 4 * nm)
     N[i] = n / np.linalg.norm(n, axis=1, keepdims=True)
