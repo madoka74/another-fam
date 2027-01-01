@@ -790,6 +790,14 @@ final class DogSkin {
                 pupil.position = gz.act(SIMD3<Float>(0, 0, D.eyeR * 0.52))
                 pupil.scale = D.paint.pupil * D.eyeR                       // 0.14.90 몸 파일 pupil (기본 .30·.62·.16)      // 0.14.44 .44 → .62: 전엔 매 화면 감기 계산이 .62 로 덮어써 실제론 .62 였음 (이제 감기가 눈을 누르지 않음)      // 0.13.84: 0.13.81 의 큰 동공(.40·.50)은 테가 얇게 남아 장난감 눈처럼 보였음 → 홍채가 더 보이게      // 0.13.26: 사진처럼 작은 동공 (밝은 곳의 고양이)      // 0.13.6: 실내 사진처럼 둥근 편 (가는 세로 동공은 뱀눈처럼 보였음)
                 holder.addChild(pupil)
+                // 0.14.95 눈 반짝임 점 (형선님 1/1 사진 기준): 어두운 방에서도 보이게 스스로 밝은 작은 흰 점. 두 눈 모두 같은 쪽 위
+                if let g = D.paint.glint {
+                    let gl = ModelEntity(mesh: .generateSphere(radius: 1), materials: [UnlitMaterial(color: UIColor(white: 0.96, alpha: 1))])
+                    gl.orientation = gz
+                    gl.position = gz.act(SIMD3<Float>(g.x, g.y, g.z) * D.eyeR)
+                    gl.scale = SIMD3<Float>(g.w, g.w * 1.2, g.w * 0.45) * D.eyeR
+                    holder.addChild(gl)
+                }
                 // 0.14.46 눈 둘레 검은 테 공은 몸 파일에 눈꺼풀(lids)이 없을 때만 — 이제 테는 눈꺼풀 가장자리 살의 짙은 띠 (형선님 12/24 '떴을 땐 눈 테두리가 흐린 검정')
                 if D.lids == nil {
                     let rim = ModelEntity(mesh: .generateSphere(radius: D.eyeR * 1.13), materials: [DogSkin.plain(SIMD3<Float>(0.08, 0.075, 0.075), rough: 0.5)])

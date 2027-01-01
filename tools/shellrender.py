@@ -87,7 +87,7 @@ def view(mod,clip='stand',i=0,age=1000,az=0,el=8,d=1.,at=None,w=500,h=500,fov=24
     sh,n,(R,T,S),g=shells2(mod,q,p,age,sway)
     hd=RG.IDX['head']; sc=S[hd]; hp=lambda x:T[hd]+R[hd]@((np.array(x)-RG.REST[hd])*sc)
     W,H=w*ss,h*ss; a,e=math.radians(az),math.radians(el)
-    ce=np.array(at,float) if at is not None else (hp(RG.REST[hd]+np.array([0,.005,.01]))if head else np.array([0,.14,0]))
+    ce=np.array(at,float) if at is not None else (hp(head) if isinstance(head,(tuple,list)) else hp(RG.REST[hd]+np.array([0,.005,.01])) if head else np.array([0,.14,0]))
     ce=ce*g; dd=d*g; cam=ce+dd*np.array([math.sin(a)*math.cos(e),math.sin(e),math.cos(a)*math.cos(e)])
     fw=(ce-cam)/dd; rt=np.cross(fw,[0,1,0]); rt/=np.linalg.norm(rt); up=np.cross(rt,fw); ff=.5*H/math.tan(math.radians(fov)/2)
     def proj(x):
@@ -123,6 +123,8 @@ def view(mod,clip='stand',i=0,age=1000,az=0,el=8,d=1.,at=None,w=500,h=500,fov=24
         parts.append((cc+p0@Mx.T,n0@np.linalg.inv(Mx),t0,col if col is not None else base,.5,60.))
         p0,n0,t0=_sphere([0,0,0],1.,(R0*pp[0],R0*pp[1],R0*pp[2]),n=24)
         parts.append((cc+(p0@G.T+G@np.array([0,0,R0*.52]))@Mx.T,n0@np.linalg.inv(Mx@G),t0,[.02,.02,.02],.8,200.))
+        if m.get('glint'):
+            gx,gy,gz_,gw=m['glint']; p0,n0,t0=_sphere([0,0,0],1.,(R0*gw,R0*gw*1.2,R0*gw*.45),n=16); parts.append((cc+(p0@G.T+G@np.array([gx*R0,gy*R0,gz_*R0]))@Mx.T,n0@np.linalg.inv(Mx@G),t0,[1.6,1.6,1.6],.0,1.))
     ns=np.array(m['noseS']); nc=m.get('noseRGB',[.85,.55,.58]); nd=np.array(m['noseRGB'])*.45 if 'noseRGB' in m else [.54,.29,.32]; N0=np.array(m['nose'])
     bl=[(N0+[0,ns[1]*.34,0],(ns[0],ns[1]*.71,ns[2]),nc),(N0+[0,-ns[1]*.375,-ns[2]*.1],(ns[0]*.55,ns[1]*.71,ns[2]*.86),nc),(N0+[0,-ns[1]*1.21,-ns[2]*.24],(ns[0]*.08,ns[1]*.57,ns[2]*.24),nd)]
     for sx in (1,-1): bl.append((N0+[sx*ns[0]*.4,-ns[1]*.11,ns[2]*.71],(ns[0]*.2,ns[1]*.2,ns[2]*.29),nd))

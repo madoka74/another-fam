@@ -210,6 +210,7 @@ struct DogPaint: Sendable {
     var mouthWall: Float = 1
     /// 0.14.90 동공 반지름 (눈알 반지름 비 — 가로·세로·앞뒤)
     var pupil = SIMD3<Float>(0.30, 0.62, 0.16)
+    var glint: SIMD4<Float>? = nil                              // 0.14.95 눈 반짝임 점 (x, y, 앞, 크기 — 눈알 반지름 몫)
     /// 0.14.90 코 그물 (몸 파일 noseMesh = {p, n, t, holes}, 쉬는 자세 좌표): 있으면 둥근 공 둘 대신 이 그물. holes = 콧구멍 [x, y, z, 반지름 셋]
     var nosePos: [SIMD3<Float>] = [], noseNrm: [SIMD3<Float>] = [], noseIdx: [UInt32] = [], noseHoles: [[Float]] = []
     /// 털 겉 거칠기 (0.14.28 — 없으면 0.92): 짧고 매끈한 털의 윤기 (닥스훈트·벵갈)
@@ -886,6 +887,7 @@ final class DogData: @unchecked Sendable {
             paint.irisY = y.count == c.count ? y.map { v3($0) } : paint.irisC
         }
         if let p = v3o("pupil") { paint.pupil = p }
+        if let g = m["glint"] as? [NSNumber], g.count == 4 { paint.glint = SIMD4<Float>(g[0].floatValue, g[1].floatValue, g[2].floatValue, g[3].floatValue) }
         if let g = m["mouthWall"] as? NSNumber { paint.mouthWall = max(0.2, min(1, g.floatValue)) }
         if let g = m["irisGlow"] as? NSNumber { paint.irisGlow = max(0, min(0.02, g.floatValue)) }
         if let nm = m["noseMesh"] as? [String: Any], let p = nm["p"] as? [NSNumber], let n = nm["n"] as? [NSNumber], let t = nm["t"] as? [NSNumber],
