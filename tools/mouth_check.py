@@ -38,7 +38,7 @@ class Body:
         s.over = np.r_[s.head, s.trunk]
         s.fl = float(min(.025, np.median(s.M["FL"][[v for v in pick if dom[v] < NJ and not (I["FL0"] <= dom[v] <= I["HR2"]) and grp[dom[v]] not in (3, 4)]]) + .003))
         s.full = np.where((dom == I["head"]) | (dom == I["jaw"]))[0]
-        s.lip = np.array(m["mouth"], float) + [0, 0, m["mouthS"][2]]
+        s.lip = np.array(m["mouth"], float) + [0, 0, m["mouthS"][2]]; rj = np.array([j['r'] for j in m['joints'] if j['n'] == 'jaw'][0], float); s.bite = s.lip + [0, -.003, .010] - rj if m.get('mouthBag') else np.array([0, -.004, .04])      # 앱 DogData.bitePoint
 
     def pts(s, R, T, S, idx):
         rig = s.rig; A, b = rig.skin_mats(R, T, S); V, BI, BW = s.M["V"][idx], s.M["BI"][idx], s.M["BW"][idx]; p = np.zeros((len(idx), 3))
@@ -90,9 +90,9 @@ def feed(B, age, clip, y, secs=4., after=False, keep=None, rim=None, lag=0, bout
             if -(h + want) <= .002: break
             d = B.M["V"][v] - rig.REST[nk]; a = min(.6, -(h + want) / max(.03, np.hypot(d[1], d[2])) * 1.15); up += a
             q[nk] = qm(q[nk], rx(-a)); R, T, S = B.fk(q, p, age)
-        lip = T[jw] + R[jw] @ (S[jw] * (B.lip - rig.REST[jw])); jl = lip if after else T[jw] + R[jw] @ (S[jw] * np.array([0, -.004, .04])); my = (jl[1] + want) * g
+        lip = T[jw] + R[jw] @ (S[jw] * (B.lip - rig.REST[jw])); jl = lip if after else T[jw] + R[jw] @ (S[jw] * B.bite); my = (jl[1] + want) * g
         if rim and after:                              # Dog.mealStep 그릇 벽 비켜 먹기 (0.14.57): 몸통은 뒤로, 머리는 가운데 쪽으로 — 몸이 더 못 다가갈 때만 입 높이를 올림
-            rr, top, back, r0, rin = rim; mz = (T[jw] + R[jw] @ (S[jw] * np.array([0, -.004, .04])))[2] * g; mind = r0 + .1 * g
+            rr, top, back, r0, rin = rim; mz = (T[jw] + R[jw] @ (S[jw] * B.bite))[2] * g; mind = r0 + .1 * g
             if cz is None: cz = r0 + .01 + .1 * g; deep = 0.
             P = (B.pts(R, T, S, B.over) + [0, want, 0]) * g; h = P[:, 1]; d = np.hypot(P[:, 0], P[:, 2] - cz); isH = np.arange(len(P)) < len(B.head); low = h < top + .001
             inn = rin(h); tk = low & ~isH; hh = low & isH & (d > inn - EDGE) & (d < rr + .001)

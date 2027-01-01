@@ -117,12 +117,13 @@ def lid_time(sp, nx, s, up, t):
     뜬 눈(0)과 다 감은 눈(1)은 그대로, 값이 없으면(개) 옛 식 그대로 — 앱 LidSet.pos 와 같은 식"""
     if not sp.get('doze'): return t
     out = np.clip(s * nx / sp['kx'], -1, 1)               # 바깥 눈꼬리 1 · 안쪽 −1
-    return np.where(up, t + t * (1 - t) * (.35 + 1.0 * out), t ** 4)
+    return np.where(up, t + t * (1 - t) * (-.20 + 1.0 * out + .6 * out * out), t ** 4)
 
 
 def lid_pos(Q, sp, t, s=1):
     """정규 좌표 점들 Q (nx, ny, nz, ye — ye: 그 점 쪽 눈꺼풀 가장자리 높이, 위 + · 아래 −)를 감은 정도 t 로 옮긴 자리 (정규 nx, ny, nz).
     가장자리에서 LID_BAND 안의 살을 만나는 선(yc)까지 늘여 펴고, 지나는 자리의 매끈한 덮개면(lid_dome)보다 늘 앞에 둠"""
+    if sp.get('lead'): return lid_soft(Q, sp, t, s)
     nx, ny, nz, ye = Q[:, 0], Q[:, 1], Q[:, 2], Q[:, 3]
     kx, ky = sp['kx'], sp['ky']
     wx = 1 - ss(np.abs(nx), kx * .95, max(kx, 1.) + .55)   # 눈꼬리 밖으로 갈수록 덜 움직임
@@ -145,6 +146,24 @@ def lid_pos(Q, sp, t, s=1):
     bl = np.maximum(bl, t * (1 - ss(np.hypot(nx, yt), 1.15, LID_DOME_R)))
     zt = nz + bl * np.maximum(0, cov - nz)
     return np.stack([nx, yt, zt], 1)
+
+
+def lid_soft(Q, sp, t, s=1):
+    """0.15.0 부드러운 눈꺼풀 (spec lead = [가운데, 바깥으로, 양끝, 처짐] 이 있는 몸만 — 타샤): lid_pos 와 같은 좌표. 앱 LidSet.soft 와 같은 식
+    · 윗선은 양끝이 먼저 내려와 반쯤 감아도 둥근 호, 아랫눈꺼풀은 t .6 부터
+    · 눈꼬리 점은 안 움직이고, 가장자리에서 멀어질수록 가로로 넓게 편 움직임(Ds)을 써서 눈꼬리 옆 털이 뚝 끊겨 집히지 않음
+    · 짙은 테(가장자리 .12)는 늘어나지 않고 그대로 내려와 감은 선이 가늚. 눈꼬리 밖 테는 만나는 선으로 모여 끝이 가늘게 사라짐
+    · 덮개면은 눈알 바로 앞까지만, 구멍 벽 살은 눈꺼풀 살보다 뒤에 (눈꺼풀-방법 11: 겹치면 톱니)"""
+    nx, ny, nz, ye = Q[:, 0], Q[:, 1], Q[:, 2], Q[:, 3]; ld = sp['lead']; a = np.abs(nx / sp['kx']); o = np.clip(s * nx / sp['kx'], -1, 1); b = sp['bow']
+    yc = -(b + ld[3] * o) * (1 - o * o); up = ye > yc; sg = np.where(up, 1., -1.); h = (ny - ye) * sg; bd = sp.get('band', LID_BAND)
+    ov = LID_OV * np.where(up, 1 - o * o, 1 - ss(a, .85, 1.05)); near = 1 - ss(a, 1., 1.2)
+    D = ((ye - yc) * sg + ov) * near; D0 = D; Ds = (np.where(up, sp['alm'][1], sp['alm'][2]) + LID_OV + sg * b) * (1 - ss(a, .35, 1.45)); D = D + (Ds - D) * ss(h, 0., .25)
+    y1 = ny - sg * D * (1 - ss(h, .12, bd)) * (1 - ss(nz, 1.0, 1.6)); y1 = yc + sg * (np.maximum(sg * (y1 - yc) + ov, np.minimum(.15 * np.maximum(h, 0), sg * (ny - yc) + ov)) - ov)
+    tt = np.where(up, np.minimum(t + t * (1 - t) * (ld[0] + ld[1] * o + ld[2] * o * o), 1.), max(0., (t - .6) / .4) ** 2); yt = ny + tt * (y1 - ny)
+    yt = np.where(h < 0, ye - sg * tt * D0 + sg * h * (1 - ss(tt, 0., .25)), yt)      # 구멍 벽 살은 감기 시작하면 곧 가장자리 줄 뒤로 모임 (가장자리 아래로 삐져나와 톱니로 보이던 것)
+    cov = (.68 * sp['es'][2] + LID_GAP) * np.sqrt(np.clip(1 - (nx ** 2 + yt ** 2) / 1.25 ** 2, 0, None)) + np.where(up, .04, -.05) * tt
+    nr = .6 * sp['es'][2] * np.sqrt(np.clip(1 - np.minimum(np.hypot(nx, ny), .985) ** 2, 0, None)); cov = cov - .08 * (1 - t ** 4) * np.clip((nr - .02 - nz) / .08, 0, 1)
+    return np.stack([nx, yt, nz + np.clip(np.abs(yt - ny) / .10, 0, 1) * np.maximum(0, cov - nz)], 1)
 
 
 def _vnormals(V, T):
@@ -201,6 +220,7 @@ def lid_morph(V, N, T, PT, sp):
             "flat": int(sp['flat']), "gap": LID_GAP, "band": sp.get('band', LID_BAND), "domeR": LID_DOME_R, "ov": LID_OV, "rigid": LID_RIGID}
     if sp.get('alm'): spec["alm"] = [round(float(x), 5) for x in sp['alm']]; spec["bow"] = sp.get('bow', 0.)
     if sp.get('doze'): spec["doze"] = 1
+    if sp.get('lead'): spec["lead"] = [float(x) for x in sp['lead']]
     return {"spec": spec, "i": [int(x) for x in idx], "s": [int(x) for x in side], "q": r(Qs, 5), "nm": r(ns[0], 4), "n1": r(ns[1], 4)}
 
 
@@ -226,7 +246,7 @@ def lid_rigid(lids, V, W):
 def lid_apply(V, N, lids, t):
     """몸 파일 "lids" 로 쉬는 자세 점·법선을 감은 정도 t 로 (그림기 — 앱 DogSkin.compute 와 같은 셈)"""
     if not lids or t <= 1e-4: return V, N
-    sp = lids['spec']; sp = dict(eye=np.array(sp['eye']), R=sp['R'], es=np.array(sp['es']), tilt=sp['tilt'], kx=sp['kx'], ky=sp['ky'], yaw=sp['yaw'], pitch=sp.get('pitch', 0.), arc=sp.get('arc', 0), doze=sp.get('doze', 0), band=sp.get('band', LID_BAND), alm=sp.get('alm'), bow=sp.get('bow', 0.), zshift=sp['zshift'], flat=bool(sp['flat']))
+    sp = lids['spec']; sp = dict(eye=np.array(sp['eye']), R=sp['R'], es=np.array(sp['es']), tilt=sp['tilt'], kx=sp['kx'], ky=sp['ky'], yaw=sp['yaw'], pitch=sp.get('pitch', 0.), arc=sp.get('arc', 0), doze=sp.get('doze', 0), lead=sp.get('lead'), band=sp.get('band', LID_BAND), alm=sp.get('alm'), bow=sp.get('bow', 0.), zshift=sp['zshift'], flat=bool(sp['flat']))
     i = np.array(lids['i']); s = np.array(lids['s'])
     nm = np.array(lids['nm']).reshape(-1, 3); n1 = np.array(lids['n1']).reshape(-1, 3)
     V = V.copy(); N = N.copy()

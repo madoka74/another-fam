@@ -87,13 +87,13 @@ def view(mod,clip='stand',i=0,age=1000,az=0,el=8,d=1.,at=None,w=500,h=500,fov=24
     sh,n,(R,T,S),g=shells2(mod,q,p,age,sway)
     hd=RG.IDX['head']; sc=S[hd]; hp=lambda x:T[hd]+R[hd]@((np.array(x)-RG.REST[hd])*sc)
     W,H=w*ss,h*ss; a,e=math.radians(az),math.radians(el)
-    ce=np.array(at,float) if at is not None else (hp(RG.REST[hd]+np.array([0,.005,.01]))if head else np.array([0,.14,0]))
+    ce=np.array(at,float) if at is not None else (hp(head) if isinstance(head,(tuple,list)) else hp(RG.REST[hd]+np.array([0,.005,.01])) if head else np.array([0,.14,0]))
     ce=ce*g; dd=d*g; cam=ce+dd*np.array([math.sin(a)*math.cos(e),math.sin(e),math.cos(a)*math.cos(e)])
     fw=(ce-cam)/dd; rt=np.cross(fw,[0,1,0]); rt/=np.linalg.norm(rt); up=np.cross(rt,fw); ff=.5*H/math.tan(math.radians(fov)/2)
     def proj(x):
         v=x-cam; z=v@fw; return np.ascontiguousarray(np.stack([W/2+ff*(v@rt)/np.maximum(z,1e-6),H/2-ff*(v@up)/np.maximum(z,1e-6),z],-1))
     zb=np.full((H,W),1e9,np.float32); cb=np.zeros((H,W,3),np.float32); cb[:]=lin(bgc or L_['bg'])
-    Ld=np.array([.45,.8,.55]); Ld/=np.linalg.norm(Ld); Vv=-fw
+    Ld=np.array(L_.get('dir',[.45,.8,.55])); Ld/=np.linalg.norm(Ld); Vv=-fw
     def draw(P,N,T_,alb,uv=None,al=None,at_=None,an=0,ct=None,cn=0,mode=0,cull=0,spec=.0,shin=20.,wz=1,glass=0.):
         N=np.ascontiguousarray(N,float); T_=np.ascontiguousarray(T_,np.int64); alb=np.ascontiguousarray(alb,np.float32); uv=None if uv is None else np.ascontiguousarray(uv,float)
         al_=None if al is None else np.ascontiguousarray(al,np.float32)
@@ -108,7 +108,7 @@ def view(mod,clip='stand',i=0,age=1000,az=0,el=8,d=1.,at=None,w=500,h=500,fov=24
     M_=max(4,min(18,shells)); ks=sorted(set(int(math.floor(i*17/(M_-1)+.5)) for i in range(M_)))
     if skin: ks=[0]
     # 눈·코 등 (불투명 먼저 — 앱도 투명 겹은 나중)
-    parts=[]
+    parts=[]; glow=[]
     base=np.array(m.get('eyeRGB',[.42,.60,.74]))
     for sgn in (1,-1):
         R0=m['eyeR']; es=np.array([.92,.9,.92])*m['eyeShape']; a1,a2,a3=sgn*m['eyeYaw'],sgn*m['eyeTilt'],m['eyePitch']
@@ -116,27 +116,44 @@ def view(mod,clip='stand',i=0,age=1000,az=0,el=8,d=1.,at=None,w=500,h=500,fov=24
         Ry=np.array([[np.cos(a1),0,np.sin(a1)],[0,1,0],[-np.sin(a1),0,np.cos(a1)]]);Rz=np.array([[np.cos(a2),-np.sin(a2),0],[np.sin(a2),np.cos(a2),0],[0,0,1]]);Rx=np.array([[1,0,0],[0,np.cos(a3),np.sin(a3)],[0,-np.sin(a3),np.cos(a3)]])
         Mx=Ry@Rx@Rz@np.diag(es)
         pp=m.get('pupil',[.30,.62,.16]); G=EL.gaze(m['eyeGaze'],sgn)
-        p0,n0,t0=_sphere([0,0,0],R0,(1,1,.6),n=60)
+        p0,n0,t0=_sphere([0,0,0],R0,(1,1,.6),n=130)
         col=None
         if m.get('iris'):
-            b_=float(np.interp(age,[0,35,70],[1,1,0])); r=np.linalg.norm(p0[t0].mean(1)[:,:2],axis=1)/R0; ir=np.array(m['iris']['c'])*(1-b_)+np.array(m['iris']['y'])*b_; col=np.stack([np.interp(r,m['iris']['r'],ir[:,j]) for j in range(3)],1)
+            b_=float(np.interp(age,[0,35,70],[1,1,0])); r=np.linalg.norm(p0[t0].mean(1)[:,:2],axis=1)/R0; dq=p0[t0].mean(1)[:,:2]/R0; ir=np.array(m['iris']['c'])*(1-b_)+np.array(m['iris']['y'])*b_; 
+            if m['iris'].get('round'):                            # 0.15.0 둥근 홍채: 눈동자 자리를 가운데로 (앱 DogSkin.irisMesh 와 같은 셈) + 가는 결
+                dq=(dq-(G@np.array([0,0,.6]))[:2])*np.array(m['iris']['round']); r=np.minimum(np.linalg.norm(dq,axis=1),1.)
+            col=np.stack([np.interp(r,m['iris']['r'],ir[:,j]) for j in range(3)],1); an_=np.arctan2(-dq[:,1],dq[:,0])
+            col=col*(1+.2*(.5*np.cos(23*an_+1.3)+.3*np.cos(37*an_+.7)+.2*np.cos(61*an_))*np.clip((r-.3)/.2,0,1)*np.clip((1-r)/.15,0,1))[:,None]
         parts.append((cc+p0@Mx.T,n0@np.linalg.inv(Mx),t0,col if col is not None else base,.5,60.))
         p0,n0,t0=_sphere([0,0,0],1.,(R0*pp[0],R0*pp[1],R0*pp[2]),n=24)
-        parts.append((cc+(p0@G.T+G@np.array([0,0,R0*.52]))@Mx.T,n0@np.linalg.inv(Mx@G),t0,[.02,.02,.02],.8,200.))
+        parts.append((cc+(p0@G.T+G@np.array([0,0,R0*.52]))@Mx.T,n0@np.linalg.inv(Mx@G),t0,[.02,.02,.02],0. if m.get('glintSoft') else .8,200.))
+        if m.get('glintSoft'):                                    # 0.15.0 가장자리가 흐린 반짝임 (앱 DogSkin.glowTexture 와 같은 셈): 눈알·동공 다음에 투명하게 섞어 그림
+            for gx,gy,gz_,gw,gh,ga in m['glintSoft']: glow.append((cc,Mx@G,np.array([gx,gy,gz_])*R0,gw*R0,gh*R0,ga))
+        elif m.get('glint'):
+            gx,gy,gz_,gw=m['glint']; p0,n0,t0=_sphere([0,0,0],1.,(R0*gw,R0*gw*1.2,R0*gw*.45),n=16); parts.append((cc+(p0@G.T+G@np.array([gx*R0,gy*R0,gz_*R0]))@Mx.T,n0@np.linalg.inv(Mx@G),t0,[1.6,1.6,1.6],.0,1.))
     ns=np.array(m['noseS']); nc=m.get('noseRGB',[.85,.55,.58]); nd=np.array(m['noseRGB'])*.45 if 'noseRGB' in m else [.54,.29,.32]; N0=np.array(m['nose'])
     bl=[(N0+[0,ns[1]*.34,0],(ns[0],ns[1]*.71,ns[2]),nc),(N0+[0,-ns[1]*.375,-ns[2]*.1],(ns[0]*.55,ns[1]*.71,ns[2]*.86),nc),(N0+[0,-ns[1]*1.21,-ns[2]*.24],(ns[0]*.08,ns[1]*.57,ns[2]*.24),nd)]
     for sx in (1,-1): bl.append((N0+[sx*ns[0]*.4,-ns[1]*.11,ns[2]*.71],(ns[0]*.2,ns[1]*.2,ns[2]*.29),nd))
     if m.get('noseMesh'):
-        q=m['noseMesh']; bl=[((h[0],h[1],h[2]),(h[3],h[4],h[5]),nd) for h in q['holes']]; parts.append((np.array(q['p']).reshape(-1,3),np.array(q['n']).reshape(-1,3),np.array(q['t']).reshape(-1,3),nc,.12,20.))
+        q=m['noseMesh']; bl=[((h[0],h[1],h[2]),(h[3],h[4],h[5]),nd) for h in q['holes']]; import nose_mesh as NM; parts+=NM.shade(q,nc,.12,20.)
     for c0,r0,co in bl:
         p0,n0,t0=_sphere(c0,1,r0); parts.append((p0,n0,t0,co,.12,20.))
     wp,wn,wt=whisker_mesh(m['whiskers']['pad'],m['whiskers']['len']); wh=(wp,wn,wt,m['whiskers']['rgb'],.2,20.)
     for P0,n0,t0,co,sp,shn in parts+[wh]:
         P1=T[hd]+((P0-RG.REST[hd])*sc)@R[hd].T; n1=(n0/sc)@R[hd].T; co=np.asarray(co,float)
         draw(proj(P1*g),n1,t0,lin(co if co.ndim==2 else np.tile(co,(len(t0),1))),spec=sp,shin=shn)
+    for c0,M0,o0,gw,gh,ga in glow:
+        rr_=np.linspace(0,1,15); th=np.linspace(0,2*np.pi,33)[:-1]; pp_=np.array([[r*np.cos(t),r*np.sin(t),0] for r in rr_ for t in th]); k=np.arange(14)[:,None]*32+np.arange(32); k2=np.arange(14)[:,None]*32+(np.arange(32)+1)%32
+        t0=np.concatenate([np.stack([k.ravel(),k.ravel()+32,k2.ravel()+32],1),np.stack([k.ravel(),k2.ravel()+32,k2.ravel()],1)]); al_=ga*(1-EL.ss(np.linalg.norm(pp_[t0].mean(1),axis=1),.25,1.))
+        P0=c0+(pp_*[gw,gh,1]+o0)@M0.T; P1=T[hd]+((P0-RG.REST[hd])*sc)@R[hd].T; lt=np.array(L_['amb'])+np.array(L_['sun'])*max(0,float((M0@[0,0,1.])@Ld))
+        draw(proj(P1*g),np.tile(R[hd]@M0@[0,0,1.],(len(P1),1)),t0,np.tile(.92/np.maximum(lt,.05),(len(t0),1)),al=al_,mode=2,wz=0)
     for c0,rr,M0,co in PVW.mouth_parts(m,R,T,S):
         p0,n0,t0=_sphere([0,0,0],1,rr); M0=np.array(M0); draw(proj((np.array(c0)+p0@M0.T)*g),n0@M0.T,t0,np.tile(lin(co),(len(t0),1)))
-    tm=PVW.tongue_mesh(m,R,T,S); draw(proj(np.array(tm['P'])*g),np.array(tm['N']),np.array(tm['T']),np.tile(lin(tm['col']),(len(tm['T']),1)))
+    tm=PVW.tongue_mesh(m,R,T,S)
+    if m.get('mouthBag'):                                         # 0.15.0 혀 그림 (앱 DogSkin.tongueTexture 와 같은 셈)
+        import tongue as TG
+        tp,tn,tt,tc=TG.fine(np.array(tm['P']),np.array(tm['N'])); draw(proj(tp*g),tn,tt,lin(tc))
+    else: draw(proj(np.array(tm['P'])*g),np.array(tm['N']),np.array(tm['T']),np.tile(lin(tm['col']),(len(tm['T']),1)))
     for k in ks:
         alb,on=mod.albedo(k,dark); 
         if mod.fur:
