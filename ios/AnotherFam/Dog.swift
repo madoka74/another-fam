@@ -3263,6 +3263,14 @@ final class Dog {
     /// 보던 방향 그대로 40cm 안의 가장 가까운 빈자리. 닿지 않거나 자리가 없으면 nil (놓은 자리 그대로).
     /// 몸 가운데가 물건 안이면 거기 넣으려는 것(화장실·잠자리·하우스·캣휠·바구니)이라 그 물건은 안 봄
     static var dropClearOn = true           // 견줌 시험 testPutDownPet 통과 (실행 53042381429)
+    private var fallSeen = false
+    private func seekClear(_ fy: Float) {
+        guard Dog.dropClearOn, !fallSeen, !landBody, landY < fy + 0.02 else { return }
+        fallSeen = true
+        guard let q = clearLanding(landY) else { return }
+        fallTo = q; fallFrom = pos; fallT0 = actT
+        fallDur = max(0.22, sqrt(2 * max(0, pos.y - landY) / 9.8), simd_distance(q, xz) / 0.9)
+    }
     static var dropReach: Float = 0.40      // 이 안에 빈자리가 없으면 놓은 자리 그대로
     private var fallTo: SIMD2<Float>?
     private var fallFrom = SIMD3<Float>(0, 0, 0), fallT0: Float = 0, fallDur: Float = 0.22
@@ -4228,7 +4236,7 @@ final class Dog {
             // 내려놓은 자리 아래 처음 닿는 면(소파·탁자·바닥)에 내려앉음 — 0.5.x 까지는 늘 바닥까지 떨어져 소파 속으로 사라졌음
             let fy = s.room.floorY ?? pos.y
             let first = phase == 0
-            if first { fallTo = nil }
+            if first { fallTo = nil; fallSeen = false }
             if fallTo == nil && (first || Int(actT * 10) % 3 == 0) {
                 phase = 1
                 landY = s.surfaceBelow(pos, from: pos.y + 0.06) ?? fy
@@ -4241,11 +4249,7 @@ final class Dog {
                 if !landBody, let hm = hammockBelow() { landY = hm.hammockSurface(xz) }
                 // 0.14.95: 바닥에 내려앉는데 몸이 곁 물건에 걸치면 내려가며 곁 빈자리로
                 // (소파·침대·계단 칸·방석처럼 무엇 위에 놓는 것은 그 뜻 그대로 둠)
-                if first, Dog.dropClearOn, !landBody, landY < fy + 0.02, let q = clearLanding(landY) {
-                    let h = max(0, pos.y - landY)
-                    fallTo = q; fallFrom = pos; fallT0 = actT
-                    fallDur = max(0.22, sqrt(2 * h / 9.8), simd_distance(q, xz) / 0.9)
-                }
+                seekClear(fy)
             }
             if let q = fallTo {
                 // 튀지 않게: 놓은 높이에서 빈자리까지 한 번에 부드러운 곡선으로 (처음·끝이 느림). 거의 바닥에서 놓아도 발이 끌리지 않게 살짝 들어 옮김
@@ -4258,6 +4262,8 @@ final class Dog {
                 if u < 1 { break }
                 fallTo = nil; pos.y = landY
             } else {
+                // 떨어지는 사이 내려앉을 면이 바뀌었으면(발판에 걸렸다 바닥으로) 닿기 전에 한 번은 봄 (캣타워 곁 닥스훈트가 안 비키던 것)
+                if pos.y <= landY + 0.01 { seekClear(fy); if fallTo != nil { break } }
                 vy -= 9.8 * dt
                 pos.y += vy * dt
             }

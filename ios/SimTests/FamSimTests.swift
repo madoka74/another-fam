@@ -1398,9 +1398,11 @@ final class FamSimTests: XCTestCase {
                     }
                     var over = [Float](repeating: 0, count: 6)
                     var prev = at, down = [Bool](repeating: false, count: 6)
+                    var trail = [[String]](repeating: [], count: 6)
                     for k in 0..<180 {
                         s.simStep(dt)
                         for (i, d) in s.dogs.enumerated() where !inside {
+                            if on, k % 3 == 0 { trail[i].append(String(format: "%.2f초 %@ %ld 높이 %.0fcm 면 위 %@", Float(k) * dt, "\(d.act)", d.simStage, d.pos.y * 100, d.simPerched ? "예" : "아니오")) }
                             let c = SIMD2<Float>(d.pos.x, d.pos.z)
                             if on, !down[i] { hop = max(hop, simd_distance(c, prev[i])); prev[i] = c }
                             guard d.act != .fall else { continue }
@@ -1408,6 +1410,7 @@ final class FamSimTests: XCTestCase {
                             let pen = Fit.overlap(d.petBody, Fit.Pose(at: SIMD2<Float>(d.pos.x, d.pos.z), yaw: d.yaw, footY: d.pos.y), [ps[i].placed!]).pen
                             if pen > 0.02 { over[i] += dt; deep = max(deep, pen) }
                             // 켰는데도 남은 겹침의 까닭 찾기 (캣타워 곁 0.9초)
+                            if on, pen > 0.02, over[i] <= dt * 1.5 { for e in trail[i].suffix(14) { print("SIMSPOT     그 앞 \(e)") } }
                             if on, pen > 0.02, k % 6 == 0 {
                                 let l = ps[i].placed!.local(c)
                                 print(String(format: "SIMSPOT   남은 겹침 %.0f일 %@ 쪽%ld %@ %.2f초 깊이 %.0fcm · 일 %@ %ld · 높이 %.0fcm · 물건 기준 %.0f,%.0f · 놓은 데서 %.0fcm · 면 위 %@ · 동작 %@", age, item, side, s.fam.pet(d.pid)?.name ?? "", Float(k) * dt, pen * 100, "\(d.act)", d.simStage, d.pos.y * 100, l.x * 100, l.y * 100, simd_distance(c, at[i]) * 100, d.simPerched ? "예" : "아니오", d.anim.posture))
