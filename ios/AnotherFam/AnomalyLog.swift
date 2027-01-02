@@ -59,7 +59,9 @@ final class AnomalyLog {
     static let care = "돌봄·배변 (젖병·볼일 한 번마다, 안 켠 동안 포함)"
     static let voice = "들은 말·재주 (말 한 번마다 누가 어떻게 했는지)"
     static let place = "물건 자리 (켤 때 고정점 · 옮긴 물건)"
-    private static let order = [care, voice, place]
+    /// 0.14.102 화면 속도 (형선님 1/2 '속도가 좀 느려진것같아'): 1분마다 한 줄, 화면에는 아무것도 안 띄움
+    static let speed = "화면 속도 (눈높이마다 1분씩 · 화면 사이 시간 · 메인에서 쓴 시간 · 털)"
+    private static let order = [speed, care, voice, place]
     private var notes: [String: [String]] = [:]
     private var early: [(String, String)] = []
     /// 기록을 시작하기 전(함께하기 준비 중)에 생긴 줄 — begin 에서 넣음
@@ -70,6 +72,26 @@ final class AnomalyLog {
         if a.count > 200 { a.removeFirst(a.count - 200) }
         notes[section] = a
         dirty = true
+    }
+
+    private struct Pace { var gaps: [Float] = [], time: Float = 0, work: Double = 0, eye: Float = 0, near: Float = 0, move: Double = 0, moves = 0, skin: Double = 0, skins = 0, late = 0 }
+    private var paces: [Bool: Pace] = [:]          // 낮은 눈높이(앉음·누움)와 선 눈높이를 따로 모음 (형선님 1/2 '서서보면 조금 덜한데 앉아서 보면 팸들이 흐릿하게')
+    /// 화면 하나: gap 앞 화면부터 걸린 초 · work 이 앱이 그 화면에서 메인에 쓴 초 · near 가장 가까운 팸까지 m · eye 바닥에서 눈까지 m
+    func frame(gap: Float, work: Double, pets: Int, near: Float, eye: Float) {
+        guard watch != nil, gap > 0, gap < 1 else { FurTime.clear(); return }
+        let low = eye < 1.35
+        var p = paces.removeValue(forKey: low) ?? Pace()        // 꺼내서 고쳐야 모은 목록을 화면마다 베끼지 않음
+        p.gaps.append(gap); p.time += gap; p.work += work; p.eye += eye; p.near += near
+        p.move += FurTime.move; p.moves += FurTime.moves; p.skin += FurTime.skin; p.skins += FurTime.skins; p.late += FurTime.late
+        FurTime.clear()
+        guard p.time >= 60 else { paces[low] = p; return }
+        p.gaps.sort()
+        let n = p.gaps.count, f = Float(n)
+        func ms(_ s: Double) -> String { String(format: "%.1f", s * 1000) }
+        let heat = ["식음", "따뜻함", "뜨거움", "아주 뜨거움"][min(3, max(0, ProcessInfo.processInfo.thermalState.rawValue))]
+        note(AnomalyLog.speed, "\(low ? "낮은" : "선") 눈높이 \(String(format: "%.1f", p.eye / f))m · 팸 \(pets) · 가장 가까운 팸 \(String(format: "%.1f", p.near / f))m · 초당 \(Int((f / p.time).rounded()))장"
+             + " · 사이 보통 \(ms(Double(p.gaps[n / 2]))) 느린 5% \(ms(Double(p.gaps[n * 95 / 100]))) 가장 긴 \(ms(Double(p.gaps[n - 1])))ms · 33ms 넘음 \(p.gaps.filter { $0 > 0.033 }.count)번"
+             + " · 메인 \(ms(p.work / Double(n)))ms · 한 팸 털 셈 \(ms(p.skin / Double(max(1, p.skins))))ms 옮기기 \(ms(p.move / Double(max(1, p.moves))))ms · 털이 몸보다 늦음 \(p.late)번 · 기기 \(heat)")
     }
 
     func add(_ line: String) {

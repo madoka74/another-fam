@@ -87,7 +87,7 @@ def fields(V, N, FL, LG, CB, ear, jaw, m, legw):
     side = ss(rr, .026, .052); back = 1 - ss(z, .112, .146)
     hl = .0045 + .0065 * ss(rr, .010, .034) + .010 * np.maximum(side, back) * ss(y, .20, .24)
     cheek = ss(ax, .026, .046) * (1 - ss(y, .208, .246)); chin = (1 - ss(y, .180, .196)) * (1 - ss(ax, .02, .05)) * ss(z, .11, .135)
-    hl = hl + (.044 * cheek * (1 - .55 * ss(z, .140, .158)) * (1 - .40 * ss(ax, .046, .062)) + .012 * chin)      # 가장 넓은 자리는 짧게: 볼이 날개처럼 뻗지 않고 목으로 이어지게
+    hl = hl + ((.044 + CHEEKW[1]) * cheek * (1 - .55 * ss(z, .140, .158)) * (1 - .40 * ss(ax, .046, .062)) + .012 * chin)      # 가장 넓은 자리는 짧게: 볼이 날개처럼 뻗지 않고 목으로 이어지게
     L = L * (1 - head) + hl * head; lg = lg * (1 - head) + (.25 + .45 * cheek) * head
     f2 = unit(rad); f2 = f2 * (1 - .75 * cheek[:, None]) + np.stack([np.sign(x) * .55 * cheek, -.80 * cheek, -.30 * np.maximum(side, back)], 1)
     flow = flow * (1 - head[:, None]) + f2 * head[:, None]; amt = amt * (1 - head) + (1.9 - .30 * cheek) * head
@@ -135,9 +135,12 @@ def clump(V, seed, wl=.060):
     r = np.random.default_rng(seed); d = r.normal(size=(6, 3)); d /= np.linalg.norm(d, axis=1, keepdims=True); return np.clip(np.sin(V @ d.T * (2 * np.pi / (wl * r.uniform(.8, 1.7, 6))) + r.uniform(0, 6.28, 6)).sum(1) / 2.2, -1, 1)
 
 
-def head_wide(V, N, ear, amt=.03):
-    """볼을 옆으로 넓혀 가로가 넓은 둥근 얼굴로 (눈·코·입 둘레는 그대로)"""
-    x, y, z = V.T; k = ss(np.abs(x), .026, .046) * ss(z, .096, .118) * ss(y, .170, .186) * (1 - ss(y, .214, .238)) * (ear == 0); V = V.copy(); V[:, 0] *= 1 + amt * k
+CHEEKW = (-.17, .016)                                                # 볼 뼈를 옆으로 좁힘 · 그만큼 볼 털을 길게 (형선님 1/2 01:42 '얼굴뼈가 … 지금보다 좁아야 … 전체 볼륨이 큰건 털')
+
+
+def head_wide(V, N, ear, amt=CHEEKW[0]):
+    """볼 뼈의 폭 (눈·코·입 둘레는 그대로). 전엔 3% 넓혔다가 0.14.102 부터 좁힘"""
+    x, y, z = V.T; k = ss(np.abs(x), .016, .050) * ss(z, .070, .112) * ss(y, .148, .184) * (1 - ss(y, .204, .240)) * (ear == 0); V = V.copy(); V[:, 0] *= 1 + amt * k
     n = ss(np.abs(x), .014, .034) * ss(z, .015, .045) * (1 - ss(z, .095, .115)) * ss(y, .164, .180) * (1 - ss(y, .192, .212)) * (ear == 0) * (1 - k); V[:, 0] *= 1 + NECK * n      # 목 옆: 볼과 목 사이 틈으로 뒤가 비쳐 각진 회색 면처럼 보이던 자리를 메움
     return V
 
@@ -350,6 +353,7 @@ def main(src=None):
     rec, T, z = finer(rec, T, z, lambda c: (c[:, 2] > .13) & by_eye(c, 1.02) & ~by_eye(c, .50), .0012)      # 눈 구멍 둘레는 한 번 더: 눈알과 만나는 선이 톱니로 보이던 것
     rec, T, z = finer(rec, T, z, lambda c: (c[:, 1] > .238) & (np.abs(c[:, 0]) > .024) & (c[:, 2] > .100), .0052)      # 귀 안 분홍 선
     rec, T, z = finer(rec, T, z, lambda c: (c[:, 1] > .200) & (c[:, 1] < .246) & (np.abs(c[:, 0]) < .030) & (c[:, 2] > .125) & ~by_eye(c, 1.3), .0070)      # 이마 은빛 줄
+    rec, T, z = finer(rec, T, z, lambda c: (np.abs(c[:, 0]) > .0085) & (np.abs(c[:, 0]) < .0205) & (np.abs(c[:, 1] - .1862) < .0050) & (c[:, 2] > .146), .0021)      # 좁힌 입꼬리 둘레 (벌린 입이 각지지 않게)
     o = np.argsort(z, kind='stable'); T = T[o]; m['zones'] = np.bincount(z, minlength=len(m['zones'])).tolist(); nv, nt = len(rec), len(T); print('잘게: 삼각형', nt)
     V, N = rec[:, :3], rec[:, 3:6]; nm = [j['n'] for j in m['joints']]; b0 = np.rint(rec[:, 13]).astype(int); comp = parts(V, T)
     ear = np.where(np.isin(comp, np.unique(comp[b0 == nm.index('earL')])), 1, np.where(np.isin(comp, np.unique(comp[b0 == nm.index('earR')])), 2, 0))

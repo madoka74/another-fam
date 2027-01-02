@@ -44,7 +44,7 @@ struct FaceDemoView: View {
                 } else {
                     rows = [(400, 0, 0, 0.35, 0, 0), (400, 0.55, 0, -0.35, 0, 0), (45, 0.55, 0, -0.35, 0, 0)]
                 }
-                if nm.hasPrefix("coat-") {
+                if nm.hasPrefix("coat-"), !nm.hasPrefix("coat-cut-") {
                     // 0.14.91 페르시안 털·얼굴: coat-<자세>_<돌림>_<나이 일>_<감음>_<턱> — 왼쪽 얼굴 가까이, 오른쪽 온몸
                     let v = nm.dropFirst(5).split(separator: "_").map(String.init)
                     let f = v.dropFirst().compactMap { Float($0) }
@@ -72,6 +72,37 @@ struct FaceDemoView: View {
                     #if targetEnvironment(simulator)
                     if f.count == 5, f[4] > 0 { await FaceDemoView.dim(root) }      // 끝에 _1: 어두운 방 (위만 흐리게 밝고 아래는 거의 검음)
                     #endif
+                    FaceDemoView.say("FACEDEMO 다 지음 \(nm)")
+                    return
+                }
+                if nm.hasPrefix("coat-cut-") {
+                    // 0.14.102 털 겹 덜기 견줌: coat-cut-<종 모양>_<나이 일>_<턱>_<감음> — 왼쪽 전(모든 삼각형 18겹), 오른쪽 지금. 셈한 시간도 적음
+                    let v = nm.dropFirst(9).split(separator: "_").map(String.init)
+                    guard v.count == 4, let age = Float(v[1]), let jaw = Float(v[2]), let lid = Float(v[3]), let b = Breeds.all.first(where: { $0.model == v[0] }) else { FaceDemoView.say("FACEDEMO 못 읽음 \(nm)"); return }
+                    for (i, on) in [false, true].enumerated() {
+                        ShellCut.on = on
+                        guard let d = DogData.fresh(b), let c = d.clips["stand"], let sk = DogSkin(d) else { continue }
+                        var p = d.sample(c, 0.1)
+                        p.q[J.jaw] = p.q[J.jaw] * Q.rx(jaw); p.lid = lid
+                        sk.setTone(clean: 1, thin: 0, age: Double(age)); sk.setEyeAge(0, age: Double(age))
+                        var job = SkinJob()
+                        job.pose = p; job.growth = Growth.at(age, b.kind, look: d.look); job.shells = 18
+                        sk.update(job)
+                        FaceDemoView.keep.append(sk)
+                        let holder = Entity()
+                        sk.entity.position = -sk.T[J.head] - SIMD3<Float>(0, 0.01, 0)
+                        holder.addChild(sk.entity)
+                        holder.orientation = Q.rx(0.05) * Q.ry(0.35)
+                        holder.scale = SIMD3<Float>(repeating: 2.0)
+                        holder.position = SIMD3<Float>(i == 0 ? -0.26 : 0.26, 0, 0.02)
+                        root.addChild(holder)
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        FurTime.clear()
+                        for _ in 0..<12 { sk.update(job); try? await Task.sleep(nanoseconds: 120_000_000) }
+                        let n = Double(max(1, FurTime.moves))
+                        FaceDemoView.say("FACEDEMO 겹 \(on ? "덜어 냄" : "전부") \(v[0]) 점 \((0..<18).reduce(0) { $0 + d.cut.verts($1) }) 셈 \(String(format: "%.2f", FurTime.skin / n * 1000))ms 옮기기 \(String(format: "%.2f", FurTime.move / n * 1000))ms (\(FurTime.moves)번)")
+                    }
+                    ShellCut.on = true
                     FaceDemoView.say("FACEDEMO 다 지음 \(nm)")
                     return
                 }

@@ -2588,6 +2588,13 @@ final class PlaySession {
     func later(_ dt: Double, _ f: @escaping () -> Void) { laters.append((now + dt, f)) }
     func tick(_ dt0: Float) {
         guard !ended, begun else { return }
+        let paceT0 = CACurrentMediaTime()
+        defer {
+            if simClock == nil, spawned {
+                AnomalyLog.shared.frame(gap: dt0, work: CACurrentMediaTime() - paceT0, pets: dogs.count, near: dogs.map { simd_distance($0.pos, userPos) }.min() ?? 0,
+                                        eye: userPos.y - (room.floorY ?? 0))
+            }
+        }
         let dt = min(0.1, dt0)
         if simClock == nil { awayCatchUp(); sitterPoll() }
         now = simClock ?? CACurrentMediaTime()

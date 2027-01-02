@@ -319,6 +319,24 @@ def lifted(f0, mouth):
     return f
 
 
+THROAT = dict(down=.0085, fwd=.0125, side=.013, chin=(.0045, .0020, .20))      # 깨몽 (형선 1/2 01:42 '아래턱이 너무 작아 · 목과 아래턱이 자연스럽게 연결되지 않아서 목이 길고 가늘어보여'): 턱 밑 뒤쪽 내림 · 목 앞 내밂 · 목 옆 · 턱끝 (아래 · 앞 · 폭)
+
+
+def throat(V, T, zt, body, hn, j_, m, leg):
+    """턱 밑과 목을 한 줄로: 턱 밑면은 뒤로 갈수록 내리고 목 위쪽은 앞·옆으로 불려, 턱끝에서 가슴까지 비스듬히 이어지게 (458 은 긴 수염 털이 메우던 자리를 살로). 턱은 아래로 도톰하게. 입 선·입 안·볼 위는 그대로"""
+    from scipy.spatial import cKDTree
+    P_ = THROAT; no, mo = np.array(m['nose']), np.array(m['mouth']); ins = np.isin(np.arange(len(V)), T[zt]); k = np.nonzero((body > 0) & ~ins & (V[:, 2] > .055) & (V[:, 1] < no[1]))[0]; X = V[k]; n = EL._vnormals(V, T)[k]; t = cKDTree(X)
+    for _ in range(2): n = n[t.query(X, 40)[1]].mean(1)
+    n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-9; u, b = no[1] - X[:, 1], no[2] - X[:, 2]; ax = np.abs(X[:, 0]); d = np.zeros_like(X); jw = j_[k]; dep = mo[1] - X[:, 1]; lg = (1 - ss(leg[k], .02, .35))[:, None]      # 앞다리 살은 안 불림 (굵어지면 접은 발이 위팔에 묻힘)
+    un = ss(-n[:, 1], .05, .7) * ss(dep, .004, .014) * (1 - ss(u, .050, .070)); d[:, 1] -= P_['down'] * un * ss(b, .018, .052) * (1 - .35 * ss(ax, .020, .042))
+    lo = ss(u, .026, .042) * (1 - ss(u, .056, .096)); d[:, 2] += P_['fwd'] * lo * ss(n[:, 2], -.15, .55) * ss(b, .030, .055)
+    d[:, 0] += np.sign(X[:, 0]) * P_['side'] * ss(u, .024, .044) * (1 - ss(u, .060, .100)) * ss(np.abs(n[:, 0]), .10, .60) * ss(ax, .004, .016) * (1 - ss(jw, .3, .7))
+    c = jw * ss(dep, .0035, .0120); d[:, 1] -= P_['chin'][0] * c * (1 - ss(b, .036, .060)); d[:, 2] += P_['chin'][1] * c * ss(-b, -.030, -.008); d[:, 0] += X[:, 0] * P_['chin'][2] * c
+    q = np.linalg.norm(d, axis=1) > 0; fr = ss(dep, .0030, .0080)[:, None]
+    for _ in range(3): d = d[t.query(X, 14)[1]].mean(1) * fr * lg
+    V = V.copy(); V[k] += d; return V
+
+
 def main(src=None, dst=None, eyek=None):
     path = os.path.join(famload.MODEL, LK + '.bin'); raw = open(src or path, 'rb').read(); jl = struct.unpack('<I', raw[4:8])[0]; m = json.loads(raw[8:8 + jl]); b = raw[8 + jl:]
     if m.get('dogPhoto'): print(LK, '이미 고침'); return
@@ -420,10 +438,11 @@ def main(src=None, dst=None, eyek=None):
     # 몸 (dogrig BODY_WARP)
     W = RG.warp_p(V); q = ear > 0; W[q] = RG.warp_p(V[q], rigid_head=True); p1 = RG.warp_p(p1); V = W; nq = np.array(m['nose']); m = RG.warp_meta(m); dn = np.array(m['nose']) - nq; q = m['noseMesh']; q['p'] = [round(float(x), 6) for x in (np.array(q['p']).reshape(-1, 3) + dn).ravel()]; q['holes'] = [[round(float(x), 6) for x in np.r_[np.array(o[:3]) + dn, o[3:]]] for o in q['holes']]
     if LK == 'dog':
-        hy = RG.REST[J['head']]; q = body * (1 - hn) * ss(V[:, 2], .055, .085) * ss(V[:, 1], .125, .165) * (1 - ss(V[:, 1], hy[1] + .000, hy[1] + .025)); V[:, 0] *= 1 - .16 * q
+        hy = RG.REST[J['head']]; up = float(RG.warp_p(np.array([[0, .150, 0.]]))[0, 1]) - .1324; q = body * (1 - hn) * ss(V[:, 2], .055, .085) * ss(V[:, 1], .125 + up, .165 + up) * (1 - ss(V[:, 1], hy[1] + .000, hy[1] + .025)); V[:, 0] *= 1 - .16 * q
     if LK == 'dog':      # 꼬리·귀 아래는 살을 조금 불림 (털을 짧게 한 만큼)
         nn = EL._vnormals(V, T); q = np.maximum(ss(-V0[:, 2], .138, .150) * ss(V0[:, 1], .182, .196), ss(V0[:, 1], .228, .24) * (V0[:, 2] < -.05)); e_ = ear > 0; cr_ = body * ss(hn, .5, 1) * ss(V[:, 1], m['eye'][1] + .010, m['eye'][1] + .030) * (V[:, 2] > .09); V = V + nn * (q * .006 + e_ * .0110 * ss(V[e_, 1].max() - V[:, 1], .0, .025) + .0065 * cr_)[:, None]      # 정수리·귀: 458 의 풍성한 머리 윤곽은 살로 받치고 털은 짧게 (긴 털 겹이 줄무늬로 보이지 않게)
        
+    if LK == 'dog': V = throat(V, T, zt, body, hn, j_, m, (bw * np.isin(bi, [J[a + b] for a in ('FL', 'FR') for b in '012'])).sum(1))
     if True:      # 아래턱 입 선 바로 바깥 살의 작은 혹을 고르게 (벌린 아기 입에서 양옆에 보이던 것)
         q = np.nonzero(body & ~np.isin(np.arange(len(V)), T[zt]) & ((bw * (bi == J['jaw'])).sum(1) > .7) & (V[:, 2] > mo[2] - .034))[0]; rp = V[np.isin(g_, np.unique(rim))]
         for _ in range(4): d_ = cKDTree(rp).query(V[q])[0]; V[q] += (V[q][cKDTree(V[q]).query(V[q], 12)[1]].mean(1) - V[q]) * (.45 * ss(d_, .0002, .0015) * (1 - ss(d_, .0035, .0065)) * (1 if LK == 'cocker' else ss(V[q, 2], mo[2] - .016, mo[2] - .006)))[:, None]
@@ -457,9 +476,32 @@ def main(src=None, dst=None, eyek=None):
     q = EL._from_eye(np.stack([r * np.cos(a), r * np.sin(a), np.sqrt(np.clip(1 - r * r, 0, None))], 1), sp, 1) - sp['eye']; q = np.array([q[:, 0].max() + q[:, 0].min(), q[:, 1].max() + q[:, 1].min()]) / 2 / (sp['R'] * sp['es'][0]); m['eyeGaze'] = [round(float(np.arcsin(v)), 5) for v in q] + [0.]
     FP.iris(m, [0, .34, .40, .58, .72, .80, .92, 1.], [(.012, .010, .010), (.014, .011, .010), *P['iris'], (.04, .026, .020), (.10, .075, .065), (.26, .22, .20)])
     rec, T = ground_order(m, rec, T)
+    if HS != 1.: rec = head_fit(m, rec, ear if len(ear) == len(rec) else np.select([(rec[:, 17:21] * np.isin(np.rint(rec[:, 13:17]), [RG.IDX[x]] + [RG.NJ + i for i, q_ in enumerate(RG.EXTRA) if q_['n'].startswith(x)])).sum(1) > .5 for x in ('earL', 'earR')], [1, 2], 0))
     m['dogPhoto'] = 1; m['nv'], m['nt'] = len(rec), len(T); js = json.dumps(m).encode(); js += b' ' * ((4 - len(js) % 4) % 4)
     open(dst or path, 'wb').write(raw[:4] + struct.pack('<I', len(js)) + js + rec.astype('<f4').tobytes() + T.astype('<u4').tobytes())
     print(LK, '점', len(rec), '삼각형', len(T), '눈 %.1fmm' % (m['eyeR'] * 2e3), '눈 사이 %.1f' % (m['eye'][0] * 2e3), '코', np.round(np.array(m['nose']) / mm, 1), '눈', np.round(np.array(m['eye']) / mm, 1))
+
+
+EARIN_DOG = (.0035, .0075)      # 귀를 머리 옆에 붙임 (m): 귀 뿌리에서, 귀 끝에서 더
+HS = RG.BODY_WARP.get('', {}).get('hs', 1.) if LK == 'dog' else 1.
+if HS != 1.: RG.BODY_WARP[''].pop('hs'); RG.apply_warp()      # 얼굴을 빚는 동안은 줄이기 전 크기 (길이 값이 모두 그 크기에서 맞춰짐). head_fit 이 끝에 되돌림
+
+
+def head_fit(m, rec, ear):
+    """몸통에 견준 머리 크기 (458 과 같게): 벌어진 귀를 볼에 붙이고, 머리 뼈 자리를 가운데로 머리에 딸린 것을 모두 같은 배율로 줄임. 얼굴 생김새는 그대로"""
+    J = RG.IDX; V = rec[:, :3]; hc = np.array(RG.REST[J['head']], float); e = ear > 0
+    for c, s in ((1, 1), (2, -1)):
+        q = ear == c; y = V[q, 1]; t = np.clip((y.max() - y) / np.ptp(y), 0, 1); V[q, 0] -= s * (EARIN_DOG[0] + EARIN_DOG[1] * t)
+    u = np.array([0, .447, .894]); w = np.maximum(ss((V - hc - [0, -.021, -.023]) @ u, -.004, .010), e); k = 1 + (HS - 1) * w; V[:] = hc + (V - hc) * k[:, None]; rec[:, 11] *= k; rec[:, 12] *= k
+    RG.BODY_WARP['']['hs'] = HS; RG.apply_warp(); f = lambda X: hc + (np.asarray(X, float).reshape(-1, 3) - hc) * HS
+    for a in ('eye', 'nose', 'mouth', 'mouthLow', 'tongue'): m[a] = [float(x) for x in f(m[a])[0]]
+    for a in ('noseS', 'mouthS', 'mouthLowS', 'tongueS'): m[a] = [float(x) * HS for x in m[a]]
+    m['eyeR'] *= HS; L = m['lids']; sp = L['spec']; sp['eye'] = [round(float(x), 6) for x in m['eye']]; sp['R'] *= HS; L['p1'] = [round(float(x), 6) for x in f(L['p1']).ravel()]
+    if sp.get('dozeArc'): sp['dozeArc'][3] = round(sp['dozeArc'][3] * HS, 6)
+    q = m['noseMesh']; q['p'] = [round(float(x), 6) for x in f(q['p']).ravel()]
+    m['joints'] = [dict(j, r=[float(x) for x in RG.REST[i]]) for i, j in enumerate(m['joints'])]; m['tips'] = {k_: [float(x) for x in v] for k_, v in RG.TIPS.items()}
+    if 'extra' in m: m['extra'] = [{a: (list(map(float, b)) if isinstance(b, (tuple, list, np.ndarray)) else b) for a, b in x.items()} for x in RG.EXTRA]
+    return rec
 
 
 if __name__ == '__main__':

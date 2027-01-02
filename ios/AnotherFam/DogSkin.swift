@@ -16,6 +16,18 @@ struct DogVert {
     var uv: SIMD2<Float>
 }
 
+/// 0.14.102 털 겹 점 하나 (20바이트): 자리 + 법선(16비트). 무늬 좌표는 움직이지 않아 따로 한 번만 담음 — 전엔 좌표까지 48바이트를 화면마다 겹마다 다시 옮겼음
+struct ShellVert {
+    var x: Float, y: Float, z: Float
+    var nx: Int16, ny: Int16, nz: Int16, nw: Int16
+}
+
+/// 0.14.102 털에 든 시간 (이상 기록의 '화면 속도' 칸이 1분마다 모아 적고 비움): 메인에서 그릇에 옮긴 시간 · 뒤에서 셈한 시간 · 앞 셈이 안 끝나 밀린 번 수
+@MainActor enum FurTime {
+    static var move: Double = 0, moves = 0, skin: Double = 0, skins = 0, late = 0
+    static func clear() { move = 0; moves = 0; skin = 0; skins = 0; late = 0 }
+}
+
 struct SkinJob: Sendable {
     var pose = Pose()
     var growth = Growth.at(400)
@@ -47,18 +59,19 @@ struct SkinJob: Sendable {
 /// 0.14.30: 껍데기 점을 담는 그릇을 팸마다 하나 두고 되씀 (전엔 화면마다 점 수 × 겹(벵갈 약 30만 개, 10MB)을 새로 만들고 버려
 /// 아이폰이 금방 뜨거워졌음). 한 팸의 계산은 늘 하나씩만 돌아(busy) 그릇 하나로 충분함
 final class SkinBuf: @unchecked Sendable {
-    var v: [DogVert] = []
+    var v: [ShellVert] = []
 }
 
 private final class SkinResult: @unchecked Sendable {
     let buf: SkinBuf
-    let ks: [Int]
+    let ks: [Int], at: [Int]                       // 겹 번호 · 그릇에서 그 겹이 시작하는 자리
+    var sec: Double = 0                            // 셈한 시간 (초)
     let R: [simd_float3x3], T: [SIMD3<Float>], S: [SIMD3<Float>]
     let job: SkinJob
     let lo: SIMD3<Float>, hi: SIMD3<Float>
     let painted: Bool                              // 0.14.47 점 좌표가 빛깔 그림 좌표인지 (재질과 같은 때에 바꿈)
-    init(_ v: SkinBuf, _ ks: [Int], _ R: [simd_float3x3], _ T: [SIMD3<Float>], _ S: [SIMD3<Float>], _ j: SkinJob, _ lo: SIMD3<Float>, _ hi: SIMD3<Float>, _ painted: Bool) {
-        self.painted = painted; buf = v; self.ks = ks; self.R = R; self.T = T; self.S = S; job = j; self.lo = lo; self.hi = hi
+    init(_ v: SkinBuf, _ ks: [Int], _ at: [Int], _ R: [simd_float3x3], _ T: [SIMD3<Float>], _ S: [SIMD3<Float>], _ j: SkinJob, _ lo: SIMD3<Float>, _ hi: SIMD3<Float>, _ painted: Bool) {
+        self.painted = painted; buf = v; self.ks = ks; self.at = at; self.R = R; self.T = T; self.S = S; job = j; self.lo = lo; self.hi = hi
     }
 }
 
@@ -83,7 +96,7 @@ final class DogSkin {
     private let D: DogData
     var data: DogData { D }
     private let sortGroup = ModelSortGroup(depthPass: nil)       // 0.14.91
-    private var meshes: [LowLevelMesh] = []
+    private var meshes: [LowLevelMesh?] = []           // 안 그리는 겹(ShellCut.draws)은 nil
     private var shells: [ModelEntity] = []
     private let headPivot = Entity(), jawPivot = Entity()
     private var eyes: [ModelEntity] = [], eyeRest: [SIMD3<Float>] = []
@@ -219,7 +232,7 @@ final class DogSkin {
         if let v = d.paint.vol {                                   // 0.14.91 가는 털: 겹 무늬를 미리
             if volBytes[v.tex] == nil { volBytes[v.tex] = await Task.detached(priority: .userInitiated, operation: { DogSkin.grayBytes(v.tex) }).value }
             guard let b = volBytes[v.tex] else { return }
-            for k in 1..<N {
+            for k in 1..<N where d.cut.draws(k) {
                 let lo = volLoose(k, clean: cq, thin: thin), key = volKey(v, k, lo)
                 if masks[key] != nil { continue }
                 guard let img = await Task.detached(priority: .userInitiated, operation: { DogSkin.volImage(b, v, k, lo) }).value else { continue }
@@ -231,7 +244,7 @@ final class DogSkin {
             hBytes[fur] = r.p; hW[fur] = r.w; hH[fur] = r.h
         }
         guard let hb = hBytes[fur], let W = hW[fur], let H = hH[fur] else { return }
-        for k in 1..<N {
+        for k in 1..<N where d.cut.draws(k) {
             let key = Int((cutoff(k, clean: cq, thin: thin) * 100).rounded()), mk = "\(fur)|\(key)"
             if masks[mk] != nil { continue }
             guard let img = await Task.detached(priority: .userInitiated, operation: { DogSkin.maskImage(hb, W, H, key) }).value else { continue }
@@ -510,22 +523,23 @@ final class DogSkin {
         buildFace()
     }
 
-    /// 털 겹 하나 (k 차례로 불러야 함)
+    /// 털 겹 하나 (k 차례로 불러야 함). 0.14.102: 그 겹에 그릴 점·삼각형만 담음 (ShellCut), 무늬 좌표는 둘째 그릇에 한 번만
     private func addShell(_ k: Int) -> Bool {
-        let d = D
-        let attrs = [LowLevelMesh.Attribute(semantic: .position, format: .float3, offset: MemoryLayout<DogVert>.offset(of: \DogVert.p) ?? 0),
-                     LowLevelMesh.Attribute(semantic: .normal, format: .float3, offset: MemoryLayout<DogVert>.offset(of: \DogVert.n) ?? 16),
-                     LowLevelMesh.Attribute(semantic: .uv0, format: .float2, offset: MemoryLayout<DogVert>.offset(of: \DogVert.uv) ?? 32)]
-        let desc = LowLevelMesh.Descriptor(vertexCapacity: d.nv, vertexAttributes: attrs,
-                                           vertexLayouts: [LowLevelMesh.Layout(bufferIndex: 0, bufferStride: MemoryLayout<DogVert>.stride)],
-                                           indexCapacity: d.idx.count)
-        let ids = d.idx
-        guard let m = try? LowLevelMesh(descriptor: desc) else { return false }
-        m.withUnsafeMutableIndices { raw in
-            ids.withUnsafeBytes { src in raw.copyMemory(from: UnsafeRawBufferPointer(rebasing: src[0..<min(src.count, raw.count)])) }
+        if !D.cut.draws(k) {
+            let e = ModelEntity()
+            meshes.append(nil); shells.append(e); partsOf.append([])
+            return true
         }
-        // 털 끝 빛깔 구역마다 한 덩어리 (구역마다 재질이 다름 — 말티즈는 하나). indexOffset 은 바이트
-        m.parts.replaceAll(parts(BoundingBox(min: SIMD3<Float>(-0.25, -0.05, -0.4), max: SIMD3<Float>(0.25, 0.45, 0.35))))
+        let attrs = [LowLevelMesh.Attribute(semantic: .position, format: .float3, offset: 0),
+                     LowLevelMesh.Attribute(semantic: .normal, format: .short4Normalized, offset: MemoryLayout<ShellVert>.offset(of: \ShellVert.nx) ?? 12),
+                     LowLevelMesh.Attribute(semantic: .uv0, format: .float2, layoutIndex: 1, offset: 0)]
+        let need = D.cut.need(k), tris = D.cut.triLev.reduce(0) { $0 + (Int($1) >= need ? 1 : 0) }
+        let desc = LowLevelMesh.Descriptor(vertexCapacity: max(3, D.cut.verts(k)), vertexAttributes: attrs,
+                                           vertexLayouts: [LowLevelMesh.Layout(bufferIndex: 0, bufferStride: MemoryLayout<ShellVert>.stride),
+                                                           LowLevelMesh.Layout(bufferIndex: 1, bufferStride: MemoryLayout<SIMD2<Float>>.stride)],
+                                           indexCapacity: max(3, tris * 3))
+        guard let m = try? LowLevelMesh(descriptor: desc) else { return false }
+        lay(m, k, BoundingBox(min: SIMD3<Float>(-0.25, -0.05, -0.4), max: SIMD3<Float>(0.25, 0.45, 0.35)))
         guard let res = try? MeshResource(from: m) else { return false }
         let e = ModelEntity(mesh: res, materials: mats(k, clean: lastClean, thin: lastThin))
         if k == (D.paint.vol.map { $0.blendFrom - 1 } ?? 10) { e.components.set(GroundingShadowComponent(castsShadow: true)) }
@@ -536,18 +550,37 @@ final class DogSkin {
         return true
     }
 
-    /// 털 끝 빛깔 구역마다 한 덩어리 (구역마다 재질이 다름 — 말티즈는 하나). indexOffset 은 바이트.
+    /// 겹 k 의 삼각형과 무늬 좌표를 담음: 처음 지을 때와, 빛깔 그림이 다 구워져 좌표가 바뀔 때만.
+    /// 털 끝 빛깔 구역마다 한 덩어리 (구역마다 재질이 다름). 빛깔 그림을 입은 몸은 모든 구역이 같은 재질이라 입 안만 빼고 한 덩어리로 (0.14.102 — 전엔 겹마다 구역 수만큼 따로 그렸음)
+    private func lay(_ m: LowLevelMesh, _ k: Int, _ bb: BoundingBox) {
+        let c = D.cut, need = D.cut.need(k), whole = shownPaint && paintReady
+        var ids: [UInt32] = [], ps: [(off: Int, n: Int, mat: Int)] = [], t = 0
+        for (z, n) in D.zones.enumerated() {
+            let from = ids.count
+            for i in t..<(t + n) where Int(c.triLev[i]) >= need { ids.append(c.idx[i * 3]); ids.append(c.idx[i * 3 + 1]); ids.append(c.idx[i * 3 + 2]) }
+            t += n
+            if ids.count == from { continue }
+            if whole, z != D.mouthZone, let l = ps.last, l.mat != D.mouthZone { ps[ps.count - 1].n += ids.count - from } else { ps.append((from, ids.count - from, z)) }
+        }
+        m.replaceUnsafeMutableIndices { raw in
+            ids.withUnsafeBytes { src in raw.copyMemory(from: UnsafeRawBufferPointer(rebasing: src[0..<min(src.count, raw.count)])) }
+        }
+        let uv: [SIMD2<Float>] = (whole ? D.uv1 : nil) ?? D.uv
+        let us: [SIMD2<Float>] = (0..<c.verts(k)).map { uv[Int(c.order[$0])] }
+        m.replaceUnsafeMutableBytes(bufferIndex: 1) { raw in
+            us.withUnsafeBytes { src in raw.copyMemory(from: UnsafeRawBufferPointer(rebasing: src[0..<min(src.count, raw.count)])) }
+        }
+        while partsOf.count <= k { partsOf.append([]) }
+        partsOf[k] = ps
+        m.parts.replaceAll(parts(k, bb))
+    }
+    private var partsOf: [[(off: Int, n: Int, mat: Int)]] = []
+
+    /// 겹 k 의 덩어리들. indexOffset 은 바이트.
     /// bounds = 지금 몸(털 끝까지)을 꼭 감싸는 상자 (0.12.1). 0.12.0 까지는 사방 0.7(성견 단위)의 큰 상자라, 팸을 안아 얼굴 가까이 들거나
     /// 팸 곁에 얼굴을 가까이 대면 내 눈이 그 상자 안에 들어가 몸·털 그물이 통째로 그려지지 않고 따로 붙은 눈알·혀만 보였음
-    private func parts(_ bb: BoundingBox) -> [LowLevelMesh.Part] {
-        var out: [LowLevelMesh.Part] = []
-        var off = 0
-        for (z, n) in D.zones.enumerated() where n > 0 {
-            out.append(LowLevelMesh.Part(indexOffset: off * 3 * MemoryLayout<UInt32>.stride, indexCount: n * 3, topology: .triangle, materialIndex: z, bounds: bb))
-            off += n
-        }
-        if out.isEmpty { out = [LowLevelMesh.Part(indexCount: D.idx.count, topology: .triangle, bounds: bb)] }
-        return out
+    private func parts(_ k: Int, _ bb: BoundingBox) -> [LowLevelMesh.Part] {
+        partsOf[k].map { LowLevelMesh.Part(indexOffset: $0.off * MemoryLayout<UInt32>.stride, indexCount: $0.n, topology: .triangle, materialIndex: $0.mat, bounds: bb) }
     }
     private var bbLo = SIMD3<Float>(repeating: 9), bbHi = SIMD3<Float>(repeating: -9)
 
@@ -1235,7 +1268,7 @@ final class DogSkin {
             jawPivot.transform = DogSkin.xform(R[J.jaw], S[J.jaw], T[J.jaw])
             return
         }
-        if busy { pending = job; return }
+        if busy { if pending != nil { FurTime.late += 1 }; pending = job; return }
         busy = true
         lastJob = job
         let d = D, b = buf, pr = paintReady
@@ -1265,27 +1298,33 @@ final class DogSkin {
 
     private func apply(_ r: SkinResult) {
         T = r.T; R = r.R; S = r.S
-        // 0.14.47 빛깔 그림이 다 구워졌으면(앱을 켜고 처음 잠깐) 점 좌표가 그림 좌표로 바뀐 이 그림에서 재질도 함께 바꿈
-        if r.painted != shownPaint { shownPaint = r.painted; dress() }
-        let nv = D.nv, stride = MemoryLayout<DogVert>.stride
+        // 0.14.47 빛깔 그림이 다 구워졌으면(앱을 켜고 처음 잠깐) 무늬 좌표·덩어리·재질을 함께 그림 것으로 바꿈
+        let bb = BoundingBox(min: r.lo - 0.02, max: r.hi + 0.02)
+        if r.painted != shownPaint {
+            shownPaint = r.painted
+            for k in meshes.indices { if let m = meshes[k] { lay(m, k, bb) } }
+            dress()
+        }
+        let stride = MemoryLayout<ShellVert>.stride, t0 = CACurrentMediaTime()
         var on = [Bool](repeating: false, count: DogSkin.N)
         for (i, k) in r.ks.enumerated() where !DogSkin.noDraw {
             on[k] = true
-            let lo = i * nv * stride, hi = (i + 1) * nv * stride
-            let m = meshes[k]
-            m.withUnsafeMutableBytes(bufferIndex: 0) { raw in
+            let lo = r.at[i] * stride, hi = lo + D.cut.verts(k) * stride
+            // 0.14.102 replace: 통째로 새로 쓰므로 앞 내용을 옮겨 올 까닭이 없음
+            meshes[k]?.replaceUnsafeMutableBytes(bufferIndex: 0) { raw in
                 r.buf.v.withUnsafeBytes { src in
                     guard hi <= src.count else { return }
                     raw.copyMemory(from: UnsafeRawBufferPointer(rebasing: src[lo..<min(hi, lo + raw.count)]))
                 }
             }
         }
+        FurTime.move += CACurrentMediaTime() - t0; FurTime.moves += 1
+        FurTime.skin += r.sec; FurTime.skins += 1
         for k in 0..<DogSkin.N where shells[k].isEnabled != on[k] { shells[k].isEnabled = on[k] }
         // 몸을 감싸는 상자: 1cm 넘게 달라졌을 때만 고쳐 씀 (2cm 여유)
         if simd_reduce_max(simd_abs(r.lo - bbLo)) > 0.01 || simd_reduce_max(simd_abs(r.hi - bbHi)) > 0.01 {
             bbLo = r.lo; bbHi = r.hi
-            let ps = parts(BoundingBox(min: r.lo - 0.02, max: r.hi + 0.02))
-            for m in meshes { m.parts.replaceAll(ps) }
+            for k in meshes.indices { meshes[k]?.parts.replaceAll(parts(k, bb)) }
         }
         headPivot.transform = DogSkin.xform(r.R[J.head], r.S[J.head], r.T[J.head])
         jawPivot.transform = DogSkin.xform(r.R[J.jaw], r.S[J.jaw], r.T[J.jaw])
@@ -1346,6 +1385,7 @@ final class DogSkin {
     }
 
     private nonisolated static func compute(_ D: DogData, _ job: SkinJob, _ buf: SkinBuf, _ painted: Bool) -> SkinResult {
+        let t0 = CACurrentMediaTime()
         let (R, T, S) = D.fkAll(job.pose, job.growth, lift: job.lift)      // 0.14.28: 덧뼈(닥스훈트 등뼈 7마디·귀 3마디)까지
         let nj = R.count
         var A = [simd_float3x3](repeating: matrix_identity_float3x3, count: nj)
@@ -1375,15 +1415,20 @@ final class DogSkin {
         var ks: [Int] = []
         for i in 0..<M {
             let k = Int((Float(i) * Float(SkinK.N - 1) / Float(M - 1)).rounded())
-            if ks.last != k { ks.append(k) }
+            if ks.last != k, D.cut.draws(k) { ks.append(k) }
         }
         // 그릇 되쓰기 (겹 수가 바뀔 때만 새로) — 아래에서 모든 칸을 다시 씀
-        if buf.v.count != n * ks.count { buf.v = [DogVert](repeating: DogVert(p: .zero, n: .zero, uv: .zero), count: n * ks.count) }
+        let cut = D.cut
+        var at: [Int] = [], total = 0
+        for k in ks { at.append(total); total += cut.verts(k) }
+        if buf.v.count != total { buf.v = [ShellVert](repeating: ShellVert(x: 0, y: 0, z: 0, nx: 0, ny: 0, nz: 0, nw: 0), count: total) }
         let cb = job.growth.coatBody, cl = job.growth.coatLong, g = max(0.2, job.growth.g)
         let fn = job.floorN, fd = job.floorD
         let fc = job.floorC, fax = job.floorAx, faz = SIMD2<Float>(-job.floorAx.y, job.floorAx.x), fh = job.floorHalf, fo = job.floorOut
         let vol = D.paint.vol, dr = vol?.droop ?? SIMD2<Float>(0.20, 0.12), keep: Float = vol?.keep ?? 0
         let ts: [Float] = ks.map { k in vol?.height(k, of: SkinK.N) ?? Float(k) / Float(SkinK.N - 1) }      // 겹마다 털 높이
+        // 0.14.102 점의 단계마다 셈할 겹 (그릇 자리, 털 높이)
+        let plan: [[(at: Int, t: Float)]] = (0...3).map { s in ks.indices.filter { cut.need(ks[$0]) <= s }.map { (at[$0], ts[$0]) } }
         let tunOn = job.tunOn, tunM = job.tunM, tunO = job.tunO, tunMinv = job.tunMinv, tcy = job.tunCY, tr = job.tunR, thl = job.tunHalfLen
         var lo = SIMD3<Float>(repeating: 9), hi = SIMD3<Float>(repeating: -9)
         // 0.14.46 눈꺼풀 = 얼굴 피부: 감은 만큼 눈 둘레 쉬는 자세 점·법선을 옮긴 뒤 뼈로 옮김 (tools/eyelids.py lid_apply 와 같은 셈)
@@ -1408,7 +1453,8 @@ final class DogSkin {
         let jawRel = simd_transpose(R[J.head]) * R[J.jaw]
         let lipK: Float = D.lipDrop.isEmpty ? 0 : min(1, abs(atan2(jawRel[1][2], jawRel[1][1])) / D.lipDropA)
         buf.v.withUnsafeMutableBufferPointer { out in
-        for v in 0..<n {
+        for j in 0..<n {
+            let v = Int(cut.order[j])
             var p = SIMD3<Float>(0, 0, 0), nn = SIMD3<Float>(0, 0, 0), cc = SIMD3<Float>(0, 0, 0)
             var rp = D.pos[v], rn = D.nrm[v]
             let rc = D.comb[v]
@@ -1464,14 +1510,15 @@ final class DogSkin {
             var droop: SIMD3<Float> = job.gravity * (dr.x + dr.y * lg)
             if keep > 0 { droop -= nn * (min(0, simd_dot(droop, nn)) * keep) }      // 0.14.91 등 위 털이 살 속으로 파묻히지 않게
             droop += job.sway * (0.25 + 0.75 * lg)
-            let uv = painted ? (D.uv1?[v] ?? D.uv[v]) : D.uv[v]
+            var nq: SIMD3<Float> = simd_clamp(nn, SIMD3<Float>(repeating: -1), SIMD3<Float>(repeating: 1)) * 32767
+            if !(nq.x + nq.y + nq.z).isFinite { nq = .zero }               // 수가 아닌 값을 정수로 바꾸면 앱이 멈춤
+            let nx = Int16(nq.x), ny = Int16(nq.y), nz = Int16(nq.z)
             var onFloor = true
             if fh.x > 0 {
                 let dv = SIMD2<Float>(p.x, p.z) - fc
                 onFloor = abs(simd_dot(dv, fax)) <= fh.x && abs(simd_dot(dv, faz)) <= fh.y
             }
-            for i in 0..<ts.count {
-                let t = ts[i]
+            for (from, t) in plan[Int(cut.lev[j])] {
                 var q: SIMD3<Float> = p + (d * t + droop * (t * t)) * L
                 let h: Float = simd_dot(q, fn) - (onFloor ? fd : fo) - 0.0015 * t
                 if h < 0 { q -= fn * h }
@@ -1486,12 +1533,14 @@ final class DogSkin {
                         }
                     }
                 }
-                out[i * n + v] = DogVert(p: q, n: nn, uv: uv)
+                out[from + j] = ShellVert(x: q.x, y: q.y, z: q.z, nx: nx, ny: ny, nz: nz, nw: 0)
                 lo = simd_min(lo, q); hi = simd_max(hi, q)
             }
         }
         }
-        return SkinResult(buf, ks, R, T, S, job, lo, hi, painted)
+        let r = SkinResult(buf, ks, at, R, T, S, job, lo, hi, painted)
+        r.sec = CACurrentMediaTime() - t0
+        return r
     }
 }
 

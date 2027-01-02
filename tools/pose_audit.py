@@ -11,6 +11,8 @@
  5. 선 자세 — 서기·걷기의 뒷무릎·비절 각, 엉덩이·어깨 높이 비, 엉덩이 폭 / 가슴 폭 을 BREED 표(사진)와 견줌
  6. 무게 — 앞발 둘 다 든 자세(뒷다리로 서기·조르기)에서 무게 중심이 받치는 곳(바닥에 닿은 발·엉덩이) 위에 있는지,
     몸길이 / 뒷다리 길이 (등이 긴 몸이 두 발로 서는 무리)
+ 7. 누운 몸이 뜸 (0.15.1, 형선님 1/2 '쿤스 … 잘 때 몸이 떠'): 앱처럼 몸을 바닥에 댄 뒤 앞쪽(가슴·앞다리)이나 뒤쪽(엉덩이·뒷다리) 전체가 털 길이 너머로 바닥에서 뜬 높이.
+    전엔 4번(바닥 밑으로 든 깊이)만 재고 떠 있는 쪽은 안 봐서, 배 한 곳만 닿고 가슴·엉덩이·다리가 뜬 461 을 못 잡았음
 쓰기: python3 tools/pose_audit.py [--looks siamese,bengal] [--ages 0,60,400] [--json out.json] [--fail]
 --fail: 한도를 넘는 것이 있으면 끝 코드 1 (CI 검사 — .github/workflows/ios.yml)"""
 import os, sys, json, importlib, argparse
@@ -46,6 +48,22 @@ LEGS = ("FL", "FR", "HL", "HR")
 LIM = dict(body=.35, fold=.6, floor=1.5, hyper=15.)
 # 0.14.36 위팔이 아래에서 뒤로 돌 수 있는 한도 (도, 가슴 기준) — 개·고양이 어깨는 위팔을 뒤로 수평 조금 넘게까지만 (기지개 stretch_back 60일 -110°·7일 구르기 -112° 가 원래 동작 가운데 가장 큼 — 식빵은 -119°·식빵 → 엎드림 -154° 였음)
 SHOULDER_BACK = 112.
+
+
+LYING = ("down", "down_alert", "rest", "sploot", "side", "curl", "belly", "loaf", "dream", "nb_sleep")      # 과 sleep_* — 7번
+FLOAT = .5          # cm (다 큰 몸): 누운 몸의 앞쪽·뒤쪽이 털 너머로 떠도 되는 높이
+# 아직 고치지 않은 뜸 (458 때부터 있던 것, 고양이 모양이 확정되면 tools/lie_fit.py 로): 알리기만 하고 실패로 세지 않음. 고치면 지울 것
+DOZE = ("sleep_loaf",)      # 머리를 든 채 조는 자세 (고양이는 앞발 모은 sleep_rest 도): 머리는 안 잼
+FLOAT_TODO = set()      # 알고 있는 뜸 (look, 동작): 알리기만 함
+
+
+def float_parts(rig, M, dom):
+    """누운 몸을 앞쪽(가슴과 앞다리)·뒤쪽(엉덩이와 뒷다리) 점으로"""
+    I = rig.IDX; rest = rig.rest_all(); E = getattr(rig, "EXTRA", []); nm = [n for n in I] + [None] * len(E); z = M['V'][:, 2]; zc, zh = rest[I["FL0"]][2], rest[I["HL0"]][2]; a = .22 * (zc - zh)
+    def of(b, c): return b in [I[c + s + k] for s in "LR" for k in "012"] or (b >= rig.NJ and E[b - rig.NJ].get("g") == 5 and E[b - rig.NJ]["n"].replace("toe", "")[:1] == c)
+    tr = np.array([b in (I["root"], I["spine"], I["chest"]) or (b >= rig.NJ and E[b - rig.NJ]["k"] == "mid" and E[b - rig.NJ].get("g") != 5) for b in range(len(rest))])[dom]
+    F = np.array([of(b, "F") for b in range(len(rest))])[dom]; H = np.array([of(b, "H") for b in range(len(rest))])[dom]
+    return {"앞쪽": np.nonzero((tr & (z > zc - a)) | F)[0][::3], "뒤쪽": np.nonzero((tr & (z < zh + a)) | H)[0][::3]}
 
 
 def load(look):
@@ -166,6 +184,8 @@ def audit_look(look, ages=AGES, clip_filter=None, step=2):
         t = np.clip((P - pa) @ u, 0, np.linalg.norm(pb - pa))
         r = np.linalg.norm(P - pa - np.outer(t, u), axis=1)
         thigh[l] = float(np.percentile(r, 60))
+    hdix = np.nonzero(np.isin(dom, [I["head"], I["jaw"], I["neck"]]))[0][::3]; armix = np.nonzero(np.isin(dom, [I[a + k] for a in ("FL", "FR") for k in "12"]))[0][::2]
+    fparts = float_parts(rig, M, dom); furm = float(np.median(M['FL'][ground]))
     # 서 있는 자세의 몸 폭 (엉덩이 / 가슴) — 쉬는 자세 그물에서
     V = M['V']
     zc, zh = rest[I["FL0"]][2], rest[I["HL0"]][2]
@@ -268,6 +288,22 @@ def audit_look(look, ages=AGES, clip_filter=None, step=2):
                     if fy > LIM['floor'] * max(g, .5):
                         key = "바닥 밑"
                         if fy > worst.get(key, (0,))[0]: worst[key] = (fy, k)
+                # 7. 누운 몸이 뜸 — 앞쪽·뒤쪽 가운데 하나라도 통째로 바닥에서 떨어져 있으면
+                if (name in LYING or name.startswith("sleep_")) and k % (step * 10) == 0:
+                    Pg, _ = skin(rig, M, rot, root, age, ground)
+                    pw = [T[I[l + "2"]] + R[I[l + "2"]] @ ((rig.PAW_FRONT if l[0] == "F" else rig.PAW_HIND) * S[I[l + "2"]]) for l in LEGS]
+                    lift = -min(min(p[1] for p in pw), float(Pg[:, 1].min()) + squash)
+                    for nm, ix in fparts.items():
+                        up = (float(skin(rig, M, rot, root, age, ix)[0][:, 1].min()) + lift - furm) * 100
+                        if up > FLOAT:
+                            if (look, name) in FLOAT_TODO: res.setdefault("todo", {})[f"{name}({tag}) {nm}"] = round(up, 1); continue
+                            key = f"누운 몸 {nm}이 뜸"
+                            if up > worst.get(key, (0,))[0]: worst[key] = (up, k)
+                    if (name.startswith("sleep_") or name == "dream") and name not in DOZE and not (name == "sleep_rest" and look in ("cat", "siamese", "bengal")):      # 자는 머리: 바닥이나 그 밑의 앞발까지
+                        H_ = skin(rig, M, rot, root, age, hdix)[0]; H_ = H_[H_[:, 1] < H_[:, 1].min() + .03]; A_ = skin(rig, M, rot, root, age, armix)[0]; up = 99.
+                        for h_ in H_: n_ = A_[(np.abs(A_[:, 0] - h_[0]) < .01) & (np.abs(A_[:, 2] - h_[2]) < .012), 1]; up = min(up, h_[1] - max([-lift] + [float(y) for y in n_ if y < h_[1] + .004]))
+                        up = (up - furm) * 100
+                        if up > FLOAT and up > worst.get("자는 머리가 뜸", (0,))[0]: worst["자는 머리가 뜸"] = (up, k)
                 # 6. 앞발 둘 다 든 자세 — 무게 중심과 받침
                 pf = [T[I[l + "2"]] + R[I[l + "2"]] @ rig.PAW_FRONT for l in ("FL", "FR")]
                 if c['tag'] == 'pose' and name not in AIRBORNE and min(p[1] for p in pf) > .03 * g:
@@ -336,6 +372,7 @@ def main():
         print(f"== {famload.NAMES_KO[lk]} ({lk}) · 엉덩이/가슴 폭 {r['hipw']} · 몸길이/뒷다리 {r['lever']} · 문제 {len(r['issues'])}")
         for k, v in r["stand"].items():
             print(f"   {k}: 무릎 {v['knee']}° 비절 {v['hock']}° 엉덩/어깨 {v['rump']}")
+        for k, v in r.get("todo", {}).items(): print(f"   (남은 일) 누운 몸이 뜸: {k} {v}cm")
         by = {}
         for i in r["issues"]:
             by.setdefault(i["kind"], []).append(i)

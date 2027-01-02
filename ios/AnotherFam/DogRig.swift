@@ -615,7 +615,60 @@ struct LidSet: Sendable {
     }
 }
 
+/// 0.14.102 털 겹 덜기 (형선님 1/2 '털때문에 속도가 좀 느려진것같아'): 얼굴을 곱게 만든 잔삼각형(눈꺼풀·입술·입 안)은 털이 없거나 1.5mm 도 안 되는데
+/// 몸의 긴 털과 똑같이 18겹씩 그리고 있었음. 삼각형마다 가장 긴 털 길이로 겹 수를 정함 — 겹 사이는 긴 털보다 늘 촘촘함 (종마다 적은 값 없음).
+/// 털 없음: 맨살 겹만 · 0.4mm 미만: 5겹 · 4mm 미만(짧은 털 셋의 온몸, 긴 털 셋의 얼굴·발끝): 9겹 · 그 위: 16겹 (거의 꽉 찬 맨 안쪽 1·3겹은 가려서 안 보임). 점은 겹이 많은 것부터 늘어놓아, 겹마다 앞에서부터 몇 개만 셈하고 옮김.
+/// 재는 도구 tools/shell_cost.py 가 같은 식 (고치면 둘 다)
+struct ShellCut: Sendable {
+    /// 겹마다 그리는 데 필요한 단계 (0 맨살 ~ 3 긴 털, 4 = 안 그림). 겹 수를 줄여 그리는 먼 거리(12·9겹)에서도 단계마다 겹이 남는 번호로 고름
+    static let need: [Int] = (0..<18).map { (k: Int) -> Int in
+        if k == 0 { return 0 }
+        if k == 1 || k == 3 { return 4 }
+        if [6, 11, 15, 17].contains(k) { return 1 }
+        return [2, 4, 9, 13].contains(k) ? 2 : 3
+    }
+    static let long: Float = 0.004, short: Float = 0.0004, bare: Float = 0.000001
+    /// 끄면 전처럼 모든 삼각형을 모든 겹에 (견줌 그림·시험만)
+    nonisolated(unsafe) static var on = true
+    var order: [Int32] = []          // 놓는 차례 → 몸 그물 점
+    var lev: [UInt8] = []            // 그 점의 단계 (큰 것부터)
+    var count = [0, 0, 0, 0]         // 단계 s 이상인 점 수
+    var idx: [UInt32] = []           // 삼각형 (새 점 번호, 본래 차례)
+    var triLev: [UInt8] = []
+    private var cut = ShellCut.on
+
+    init() {}
+    init(nv: Int, idx t: [UInt32], fur: [Float], zones: [Int], mouthZone: Int) {
+        let nt = t.count / 3
+        var tl = [UInt8](repeating: 3, count: nt), vl = [UInt8](repeating: 0, count: nv)
+        var mouth = 0..<0
+        if mouthZone >= 0, mouthZone < zones.count { let a = zones[..<mouthZone].reduce(0, +); mouth = a..<(a + zones[mouthZone]) }
+        for i in 0..<nt {
+            if ShellCut.on {
+                let m: Float = max(fur[Int(t[i * 3])], fur[Int(t[i * 3 + 1])], fur[Int(t[i * 3 + 2])])
+                tl[i] = m <= ShellCut.bare ? 0 : (m < ShellCut.short ? 1 : (m < ShellCut.long ? 2 : 3))
+                if mouth.contains(i) { tl[i] = 0 }                       // 입 안은 털 겹에서 전에도 안 보이게 그렸음 (DogSkin.mouthMat)
+            }
+            for k in 0..<3 { let v = Int(t[i * 3 + k]); vl[v] = max(vl[v], tl[i]) }
+        }
+        var place = [UInt32](repeating: 0, count: nv)
+        order.reserveCapacity(nv); lev.reserveCapacity(nv)
+        for s in stride(from: 3, through: 0, by: -1) {
+            for v in 0..<nv where Int(vl[v]) == s { place[v] = UInt32(order.count); order.append(Int32(v)); lev.append(UInt8(s)) }
+            count[s] = order.count
+        }
+        idx = t.map { place[Int($0)] }
+        triLev = tl
+    }
+    /// 겹 k 를 그리는지 · 그 겹의 점 수
+    func draws(_ k: Int) -> Bool { ShellCut.need[k] <= 3 || !cut }
+    func need(_ k: Int) -> Int { cut ? ShellCut.need[k] : 0 }
+    func verts(_ k: Int) -> Int { draws(k) ? count[need(k)] : 0 }
+}
+
 final class DogData: @unchecked Sendable {
+    /// 0.14.102 겹마다 그릴 점과 삼각형 (파일을 읽을 때 한 번 셈)
+    fileprivate(set) var cut = ShellCut()
     static let fps: Float = 30
     let kind: Kind
     /// 품종 모양 (0.12.6): "dog" 말티즈 · "cocker" 코카스패니얼 · "cat" 페르시안 — 빛깔·크기·성장을 가름
@@ -686,6 +739,9 @@ final class DogData: @unchecked Sendable {
         cache[b.model] = d
         return d
     }
+
+    /// 새로 읽은 한 벌 (화면 찍기의 전후 견줌만)
+    static func fresh(_ b: Breed) -> DogData? { load(b.model, b.kind) }
 
     /// 0.14.60 (아이폰): 파일 읽기를 메인 스레드 밖에서
     @MainActor static func later(_ b: Breed) async -> DogData? {
@@ -1043,6 +1099,7 @@ final class DogData: @unchecked Sendable {
             data.uv1 = u1
             data.paintTex = m["paint"] as? String
         }
+        data.cut = ShellCut(nv: nv, idx: idx, fur: fur, zones: zones, mouthZone: data.mouthZone)
         return data
     }
 

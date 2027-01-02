@@ -3,7 +3,7 @@
 2) 앞에서 보이는 w 의 끝에서 볼 털 밑으로 입꼬리까지 그물을 가름 (변을 따라 가르므로 다문 모습은 그대로)
 3) 턱 살 무게를 새 입선 아래 전체로 다시 매김: 입꼬리에서는 반반, 앞으로 올수록 위·아래가 딱 갈림
 4) 입 안을 한 장의 주머니(입천장·목·입바닥)로 만들고 이빨을 심음"""
-import heapq, collections
+import heapq, collections, os
 import numpy as np
 ss = lambda x, a, b: (lambda t: t * t * (3 - 2 * t))(np.clip((np.asarray(x, float) - a) / (b - a), 0, 1))
 
@@ -130,7 +130,7 @@ def paint(X, T, z, m, low, use, y0, snap):
 
 
 ZTOP = .1802                                                         # 코끝보다 앞으로 안 나오게
-SIDEP = .0042
+SIDEP = .0075
 PLUMP, PFUR = .0085, .0095                                          # 입 옆을 앞으로 부풀리는 만큼 · 그 자리 털 길이
 
 
@@ -138,9 +138,9 @@ def plump(X, e, below):
     """윗입술 위 볼 (형선님 1/2 '코 옆으로 윗입술선 끝까지 통통해', 벌린 입 사진 2): 코 옆 볼살 공에서 입꼬리까지 윗입술선을 따라가는 긴 쿠션 하나. 앞으로 내미는 몫 (0~1).
     가장자리를 따라서는 옆 자리 x 만의 매끈한 값이라 둘레에 홈이 안 생김 (높이까지 섞으면 가장자리 점마다 달라 찢어진 듯함). 맞닿은 아랫입술 가장자리도 같은 몫 → 다물면 틈 없음. 얼굴 폭은 그대로"""
     o = np.argsort(e[:, 0]); ry = np.interp(X[:, 0], e[o, 0], np.convolve(np.pad(e[o, 1], 4, 'edge'), np.ones(9) / 9, 'valid')); ax = np.abs(X[:, 0]); h = X[:, 1] - ry; u = np.abs(h)
-    f = ss(ax, .0080, .0195) * (1 - ss(ax, .0205, .0275 + .0100 * ss(u, 0, .0060)))
+    f = ss(ax, .0070, .0155) * (1 - ss(ax, .0175, .0245 + .0100 * ss(u, 0, .0060)))
     v = np.where(below, .78 * (1 - ss(-h, .0005, .0150)), (.78 + .22 * ss(h, 0, .0045)) * (1 - ss(h, .0080, .0200)))
-    side = np.exp(-((ax - .0125) / .0052) ** 2 - ((h - .0080) / .0070) ** 2) * ~below                       # 코 바로 옆이 가장 도톰하게 (형선님 '코 옆이 통통해야 귀여워')
+    side = np.exp(-((ax - .0128) / .0056) ** 2 - ((h - .0066) / .0062) ** 2) * ~below * ss(ax, .0062, .0095)                       # 코 바로 옆이 가장 도톰하게 (형선님 '코 옆이 통통해야 귀여워')
     return f * np.where(below & (h > 0), .78, v) * ss(X[:, 2], .125, .150), side, h, ax
 
 
@@ -186,10 +186,11 @@ def near_side(Q, K, up, lo, ends):
 
 
 LIPD = .0008
-INS = .0013
+INS = .0030
 TUCK = (.0, .0)                                               # 아랫살이 윗살 안으로 겹치는 높이 · 깊이
-DROP = (.0032, .12)                                                 # 조금 벌릴 때 볼 털 밑 윗살이 따라 내려와 옆을 덮는 만큼 · 다 내려가는 각 (크게 벌려야 옆이 트임)
-RND = (.0070, .0020)                                                # 벌릴 때 위·아래 테두리가 휘기 시작하는 너비
+DROP = (.0010, .12)                                                 # 조금 벌릴 때 볼 털 밑 윗살이 따라 내려와 옆을 덮는 만큼 · 다 내려가는 각 (크게 벌려야 옆이 트임)
+KC = .36                                                             # 입꼬리 무게: 입 높이의 위에서 이만큼 되는 곳이 가장 넓고, 아래는 혓바닥처럼 길게 좁아짐 (형선님 1/2 01:42)
+RND = (.0050, .0010)                                                # 벌릴 때 위·아래 테두리가 휘기 시작하는 너비
 LZ, LX = .1746, 22.                                                 # 아랫입술 가장자리의 앞뒤 자리 (가운데 z, 옆으로 갈수록 뒤로)
 CHP = ([0, 2, 5, 8, 11, 13.5, 16], [0, .7, 1.1, .5, -1.3, -4.0, -8.5])     # 턱 옆모습: 입술 가장자리에서 아래로 mm → 앞으로 mm (둥근 턱, 밑이 모나지 않게)
 
@@ -200,12 +201,14 @@ def chin(Q, low, y0, rim):
     w = low * (1 - ss(ax, .0120, .0190)) * (1 - ss(t, 12.5, 17.5)) * (Q[:, 2] > .145) * (t > -1.5); w = w * np.maximum(1 - ss(ax, .0110, .0145), ss(np.sqrt(((Q[:, None] - rim[None]) ** 2).sum(2)).min(1), .0002, .0050)); z = LZ - LX * ax ** 2 + np.interp(t, g, c) * 1e-3 * (1 - .5 * ss(ax, .006, .016)); Q[:, 2] += w * (z - Q[:, 2]); return w
 
 
+TAPER = .36                                                         # 턱 밑으로 갈수록 좁아지는 만큼 (벌리면 네모난 판처럼 각지던 것)
+FLESH = (.0022, .0004, .0019, .0)                                # 입가 살: 아래쪽 앞으로 · 위쪽 앞으로 · 옆으로 · 테를 안으로
 FURK = 1.5
 DEPTH = .040                                                        # 입 안 깊이
 COLS = 29
 
 
-def make(rec, T, z, m, xs, L, y0, H, J, C=(.0235, -.0018), hinge=(0, .182, .112)):
+def make(rec, T, z, m, xs, L, y0, H, J, C=(.0180, -.0020), hinge=(0, .182, .119)):
     T, z, K, NK, nn, dup, ends, P, key, R, lc = build(rec, T, z, m, xs, L, y0, H, J, C, hinge); xc, yc = C[0], y0 + C[1]
     # 갈린 아래쪽 점을 따로 만듦
     low = NK != K; pr = {}; T = T.copy(); add = []
@@ -223,8 +226,8 @@ def make(rec, T, z, m, xs, L, y0, H, J, C=(.0235, -.0018), hinge=(0, .182, .112)
     for v, u_ in dup.items(): Q[v] = Q[u_] = (Q[v] + Q[u_]) / 2      # 볼 털 밑 갈린 선은 위아래가 꼭 같은 자리 (다물면 틈 없이)
     # 아랫입술 가장자리: 다물면 볼살 뒤에 숨는 높이까지 올려, 벌렸을 때 물결 없이 한 줄 (w 를 따라 파이면 양옆이 송곳니 밑에서 움푹 들어감)
     e = np.array(lo); a_ = np.abs(Q[e, 0]); f = 1 - ss(a_, .0095, .0136); Q[e, 1] += f * (y0 - LIPD - Q[e, 1]) * (Q[e, 1] < y0 - LIPD); Q[e, 2] += f * (LZ - LX * a_ ** 2 - Q[e, 2])
-    for _ in range(30):
-        q = Q[lo].copy(); k = (np.abs(q[1:-1, 0]) > .0080) & (np.abs(q[1:-1, 0]) < .0138); q[1:-1][k] = (.5 * q[1:-1] + .25 * (q[:-2] + q[2:]))[k]; Q[lo] = q      # 벌린 테두리의 옆 아래가 각지지 않게
+    for _ in range(60):
+        q = Q[lo].copy(); k = (np.abs(q[1:-1, 0]) > .0070) & (np.abs(q[1:-1, 0]) < .0165); q[1:-1][k] = (.5 * q[1:-1] + .25 * (q[:-2] + q[2:]))[k]; Q[lo] = q      # 벌린 테두리의 옆 아래가 각지지 않게
     a_ = np.abs(Q[lo, 0]); k = ss(a_, .0105, .0135) * (1 - ss(a_, xc - .0030, xc - .0002)); q = Q[lo].copy(); q[:, 1] += TUCK[0] * k; q[:, 0] -= np.sign(q[:, 0]) * .6 * TUCK[1] * k; q[:, 2] -= .8 * TUCK[1] * k; Q[lo] = q      # 볼 밑에서는 아랫살이 윗살 안쪽으로 조금 겹침 (새끼는 턱과 머리가 다른 배율로 자라, 맞대기만 하면 가는 검은 줄이 벌어짐)
     # 무게: 입선에서 위 0 · 아래 1, 입꼬리로 갈수록 폭을 두고 섞임 (입꼬리는 반)
     bi = np.rint(rec[:, 13:17]).astype(int); bw = rec[:, 17:21].copy(); inl = np.zeros(nn, int); inl[up] = 1; inl[lo] = -1; inl[ends] = 0
@@ -233,14 +236,22 @@ def make(rec, T, z, m, xs, L, y0, H, J, C=(.0235, -.0018), hinge=(0, .182, .112)
     k = np.isin(z, (8, 10)) & np.isin(NK, [x for x in lo if abs(Q[x, 0]) < .0135]).any(1); z = np.where(k, 0, z)      # 볼살 뒤로 올린 아랫입술은 털빛
     hh = .0004 + .0100 * ss(ax, xc - .0100, xc + .0015)
     # 위쪽 살인지 아래쪽 살인지: 그물을 따라 어느 입술 가장자리에서 더 가까운지 (높이만 보면 볼살 밑으로 접힌 자리에서 틀려, 위아래를 잇는 띠가 생겼음)
-    oldw = (bw * (bi == J)).sum(1); gd = near_side(Q, NK, up, lo, ends); cw = np.zeros(nv); cw_ = chin(Q, gd, y0, Q[[v for v in lo if abs(Q[v, 0]) > .0110]]); cw[use] = cw_[kv[use]]; X[use] = Q[kv[use]]; rec[:, :3] = np.where(use[:, None], X, rec[:, :3]); below = np.zeros(nv, bool); below[use] = gd[kv[use]]; below = np.where(ax < xc - .0005, below, s > 0); 
+    oldw = (bw * (bi == J)).sum(1); gd = near_side(Q, NK, up, lo, ends); cw = np.zeros(nv); cw_ = chin(Q, gd, y0, Q[[v for v in lo if abs(Q[v, 0]) > .0110]]); tq = (y0 - Q[:, 1]) * 1e3; aq = np.abs(Q[:, 0]); tp = gd * ss(tq, 3, 11) * (1 - .6 * ss(tq, 22, 36)) * (1 - ss(aq, .019, .034)) * (Q[:, 2] > .125); tp[lo] = 0; Q[:, 0] *= 1 - TAPER * tp; Q[:, 1] += .0055 * tp * ss(aq, .004, .014); cw[use] = cw_[kv[use]]; X[use] = Q[kv[use]]; rec[:, :3] = np.where(use[:, None], X, rec[:, :3]); below = np.zeros(nv, bool); below[use] = gd[kv[use]]; below = np.where(ax < xc - .0005, below, s > 0); 
     def rimy(e):      # 실제 입술 가장자리의 높이 (좌우 따로): 무게가 가장자리 점마다 들쭉날쭉하지 않게
         q = Q[e]; o = np.zeros(nv)
         for sg in (1, -1): p = q[sg * q[:, 0] >= 0]; p = p[np.argsort(np.abs(p[:, 0]))]; k_ = sg * X[:, 0] >= 0; o[k_] = np.interp(ax[k_], np.abs(p[:, 0]), p[:, 1])
         return o
     er = np.isin(np.where(use, kv, -1), np.r_[up, lo]); nr = use & ~er & (ax > .0085) & (ax < xc + .0002) & (X[:, 2] > .146) & (np.abs(X[:, 1] - y0) < .012); bad = nr & below & (X[:, 1] > rimy(lo) - .0006); X[bad, 1] = rimy(lo)[bad] - .0006; b2 = nr & ~below & (X[:, 1] < rimy(up) + .0006); X[b2, 1] = rimy(up)[b2] + .0006; rec[:, :3] = np.where(use[:, None], X, rec[:, :3]); Q[kv[use]] = X[use]; print('가장자리를 넘은 점', int(bad.sum()), int(b2.sum()))      # 고르게 편 가장자리 안쪽으로 비어져 나온 점
     s = np.where(below, np.maximum(rimy(lo) - X[:, 1], 0), np.minimum(rimy(up) - X[:, 1], 0)); s = np.where(np.isin(np.where(use, kv, -1), np.r_[up, lo]), 0., s)
-    tu, tl = (.5 * (1 - np.sqrt(1 - np.clip((ax - a_) / (xc - a_), 0, 1) ** p_)) for a_, p_ in zip(RND, (2, 2.4))); w = np.where(below, (1 - tl) + tl * ss(s, 0, .0004 + .009 * ss(ax, .010, xc)), tu * (1 - ss(-s, 0, .0004 + .009 * ss(ax, .010, xc))))      # 벌린 테두리가 둥근 달걀꼴: 입꼬리 반반에서 타원처럼 갈라짐
+    tu, tl = (k_ * (1 - np.sqrt(1 - np.clip((ax - a_) / (xc - a_), 0, 1) ** p_)) for a_, p_, k_ in zip(RND, (2.4, 2.1), (KC, 1 - KC)))
+    # 벌린 둘레가 꼭 매끈한 꼴이 되게: 크게 벌린 각에서 앞에서 본 높이를 먼저 정하고 (아래는 길쭉한 타원, 위는 옆만 둥글게) 가장자리 점마다 그 높이가 되는 턱 몫을 거꾸로 셈
+    th_, hy, hz = .75, hinge[1], hinge[2]; rot = lambda q: hy + np.cos(th_) * (q[:, 1] - hy) - np.sin(th_) * (q[:, 2] - hz); cq = Q[ends].mean(0)[None]; yk = float(cq[0, 1] + KC * (rot(cq)[0] - cq[0, 1]))
+    def solve(e, des, a0):
+        q = Q[e]; a = np.abs(q[:, 0]); o_ = np.argsort(a); wv_ = np.clip((des(a) - q[:, 1]) / (rot(q) - q[:, 1]), 0, 1); g_ = np.linspace(0, xc, 120); wg = np.interp(g_, a[o_], np.convolve(np.pad(wv_[o_], 3, 'edge'), np.ones(7) / 7, 'valid')); wg[-1] = KC; return np.interp(ax, g_, np.where(g_ < a0, wg, wg))
+    mid = np.abs(Q[lo][:, 0]) < .004; yb_ = float(rot(Q[lo][mid]).mean()); wl_ = solve(lo, lambda a: yk + (yb_ - yk) * (1 - np.clip(a / xc, 0, 1) ** 1.75) ** .58, 0); tl = 1 - wl_ * ss(ax, .0010, .0040) - (1 - ss(ax, .0010, .0040))
+    au_ = .0050; yu_ = float(np.interp(au_, *(lambda q: (np.abs(q[:, 0])[np.argsort(np.abs(q[:, 0]))], q[np.argsort(np.abs(q[:, 0])), 1]))(Q[up]))); tu = np.minimum(solve(up, lambda a: yk + (yu_ - yk) * np.sqrt(1 - np.clip((a - au_) / (xc - au_), 0, 1) ** 1.9), 0), KC) * ss(ax, au_, au_ + .003)
+    if os.environ.get('DBG'): print('둘레', yk, yb_, yu_, [(round(a * 1e3, 1), round(b * 1e3, 1), round(c * 1e3, 1)) for a, b, c in Q[lo]])
+    w = np.where(below, (1 - tl) + tl * ss(s, 0, .0004 + .009 * ss(ax, .010, xc)), tu * (1 - ss(-s, 0, .0004 + .009 * ss(ax, .010, xc))))      # 벌린 테두리가 둥근 달걀꼴: 입꼬리 반반에서 타원처럼 갈라짐
     w *= 1 - ss(ax, xc - .002, xc + .032); w *= 1 - ss(y0 - X[:, 1], .018, .064); w *= ss(X[:, 2], .098, .144); near = use & (X[:, 1] < y0 + .03) & (X[:, 2] > .096); w = np.where(near, w, 0)
     er_ = Q[np.r_[up, lo]]; hk = np.zeros(nv); q_ = np.nonzero(use & (ax < xc + .02) & (np.abs(X[:, 1] - y0) < .02) & (X[:, 2] > .13))[0]; hk[q_] = 1 - ss(np.sqrt(((X[q_][:, None] - er_[None]) ** 2).sum(2)).min(1), .0015, .0120)
     for i in np.nonzero(use & ((w > 0) | (oldw > 0) | (hk > 0)))[0]:
@@ -253,21 +264,32 @@ def make(rec, T, z, m, xs, L, y0, H, J, C=(.0235, -.0018), hinge=(0, .182, .112)
     rec[:, 13:17], rec[:, 17:21] = bi, bw
     import persian_coat as PC; Y, z = paint(X, T, z, m, below, use, y0, PC.snap); X = np.where(use[:, None], Y, X); rec[:, :3] = np.where(use[:, None], X, rec[:, :3]); Q[kv[use]] = X[use]
     X0 = X.copy(); pw, sd_, h_, ax_ = plump(X, Q[up], below); pw = pw * use; pr_ = np.maximum(pw, sd_) * use; cap = lambda v: np.where(v > ZTOP - .0025, ZTOP - .0025 * np.exp(-(v - ZTOP + .0025) / .0025), v); dz_ = np.maximum(cap(X[:, 2] + PLUMP * pw + SIDEP * sd_ * use) - X[:, 2], 0); pw = dz_ / PLUMP; X = X + np.stack([0 * pw, 0 * pw, PLUMP * pw], 1); n_ = PC.EL._vnormals(X, T) - PC.EL._vnormals(X0, T); k = use & (pw > .01); rec[k, 3:6] += n_[k]; rec[k, 3:6] /= np.linalg.norm(rec[k, 3:6], axis=1, keepdims=True); rec[:, :3] = np.where(use[:, None], X, rec[:, :3]); Q[kv[use]] = X[use]; ax = np.abs(X[:, 0])
-    t_ = (y0 - X[:, 1]) * 1e3; k = np.maximum(.95 * np.minimum(cw * 1.6, 1), .85 * use * (below | (t_ > 8)) * (1 - ss(ax, .016, .026)) * (X[:, 2] > .128) * ss(t_, 8, 12) * (1 - ss(t_, 24, 34))); o = np.stack([X[:, 0] * 32, .10 - .30 * ss(t_, 2, 9) + .22 * ss(t_, 11, 18), np.ones(nv)], 1); o /= np.linalg.norm(o, axis=1, keepdims=True); rec[:, 3:6] = rec[:, 3:6] * (1 - k[:, None]) + o * k[:, None]; rec[:, 3:6] /= np.maximum(np.linalg.norm(rec[:, 3:6], axis=1, keepdims=True), 1e-9)
+    t_ = (y0 - X[:, 1]) * 1e3; k = np.maximum(.95 * np.minimum(cw * 1.6, 1), .85 * use * (below | (t_ > 8)) * (1 - ss(ax, .016, .026)) * (X[:, 2] > .128) * ss(t_, 8, 12) * (1 - ss(t_, 24, 34))); o = np.stack([X[:, 0] * 32, .50 - .10 * ss(t_, 2, 9) + .22 * ss(t_, 11, 18), np.ones(nv)], 1); o /= np.linalg.norm(o, axis=1, keepdims=True); rec[:, 3:6] = rec[:, 3:6] * (1 - k[:, None]) + o * k[:, None]; rec[:, 3:6] /= np.maximum(np.linalg.norm(rec[:, 3:6], axis=1, keepdims=True), 1e-9)
     # 입술 가장자리 털은 0 에서 시작해 금세 길어짐 (맨살 겹도 털 길이만큼 떠 있어, 길면 겉살과 입 안 사이가 벌어져 바깥이 비침)
     i_ = np.nonzero(use & (ax < xc + .03) & (X[:, 2] > .12) & (np.abs(X[:, 1] - y0) < .04))[0]; e = Q[np.array(up + lo) if isinstance(up, list) else np.r_[up, lo]]; d = np.sqrt(((X[i_][:, None] - e[None]) ** 2).sum(2)).min(1); rec[i_, 11] = np.minimum(rec[i_, 11], .0002 - .0002 * ss(ax[i_], .0105, .0130) + (FURK + 3.0 * (~below[i_]) * ss(ax[i_], .0105, .0140)) * d); k = use & ~below & (ax > .0105) & (ax < xc + .004) & (X[:, 2] > .14) & (X[:, 1] < rimy(up) + .006); rec[k, 8:11] = rec[k, 8:11] * .4 + np.array([0, -.9, .1])      # 입꼬리 쪽 윗털은 아래로 흘러 갈린 자리를 덮음
     rec[i_, 11] = np.maximum(rec[i_, 11], np.minimum(PFUR, 1.3 * np.maximum(d - .0020, 0)) * ss(pw[i_], .15, .6))      # 부푼 자리의 털도 도톰하게 (갈린 가장자리에서는 그대로 짧게)
     ns_ = np.stack([np.sign(X[:, 0]) * (.10 + 34 * np.maximum(ax_ - .0110, -.006)), np.clip(np.where(below, .05, (h_ - .0045) / .0110), -.14, .70), np.ones(nv)], 1); ns_ /= np.linalg.norm(ns_, axis=1, keepdims=True); kn = (.80 * np.minimum(pr_ * 1.8, 1) * ss(ax_, .0060, .0120) * use)[:, None]; rec[:, 3:6] = rec[:, 3:6] * (1 - kn) + ns_ * kn; rec[:, 3:6] /= np.maximum(np.linalg.norm(rec[:, 3:6], axis=1, keepdims=True), 1e-9)      # 긴 쿠션의 둥근 법선: 위는 밝고 아래 가장자리는 살짝 그늘
+    # 입가의 살: 비스듬히 보면 먼 쪽 입 안 벽이 그대로 얼굴 윤곽이 되던 것 → 입술 테 바깥 살을 도톰하게, 테는 안쪽으로 말림
+    X1 = X.copy(); dr = np.full(nv, 9.)
+    for e_, k_ in ((up, ~below), (lo, below)): q_ = np.nonzero(use & k_ & (ax < .034) & (X[:, 2] > .12) & (np.abs(X[:, 1] - y0) < .03))[0]; dr[q_] = np.sqrt(((X[q_][:, None] - Q[e_][None]) ** 2).sum(2)).min(1)
+    isr = np.isin(np.where(use, kv, -1), np.r_[up, lo]); bp = (1 - ss(t_, 2, 9) * below) * ss(dr, .0004, .0024) * (1 - ss(dr, .0045, .0110)) * ss(ax, .0060, .0115) * (1 - ss(ax, .0220, .0300)) * use * ~isr
+    # 입 옆과 턱 살을 한 덩이로 고르게 (주름진 띠가 안 생기게)
+    kx_ = kv[use]; Xq = np.zeros((nn, 3)); Xq[kx_] = X[use]; mk_ = np.zeros(nn); mk_[kx_] = (below * ss(dr, .0006, .0030) * (1 - ss(dr, .018, .026)) * ss(ax, .002, .008) * (1 - ss(ax, .024, .032)))[use]; ed_ = np.concatenate([NK[:, [0, 1]], NK[:, [1, 2]], NK[:, [2, 0]]]); ed_ = np.r_[ed_, ed_[:, ::-1]]; cn = np.bincount(ed_[:, 0], minlength=nn)
+    for it_ in range(36): av = np.stack([np.bincount(ed_[:, 0], Xq[ed_[:, 1], i], minlength=nn) for i in range(3)], 1) / np.maximum(cn, 1)[:, None]; Xq += (.55 if it_ % 2 == 0 else -.50) * mk_[:, None] * (av - Xq)
+    X[use] = Xq[kx_]; X[:, 2] += np.where(below, FLESH[0], FLESH[1]) * bp; X[:, 0] += np.sign(X[:, 0]) * FLESH[2] * bp; X[:, 2] -= FLESH[3] * isr * ss(ax, .0060, .0115); ax = np.abs(X[:, 0]); fm = np.zeros(nv); fm[use] = mk_[kx_]; rec[:, 11] = np.maximum(rec[:, 11], fm * np.minimum(.0085, 1.7 * np.maximum(dr - .0008, 0)) * (dr < 1)); rec[:, 8:11] = rec[:, 8:11] * (1 - .6 * fm[:, None]) + .6 * fm[:, None] * np.stack([X[:, 0] * 30, np.full(nv, -.85), np.full(nv, -.15)], 1)
+    vn = PC.EL._vnormals(X, T); on_ = np.stack([X[:, 0] * 26, np.full(nv, .55), np.ones(nv)], 1); on_ /= np.linalg.norm(on_, axis=1, keepdims=True); vn = .2 * vn + .8 * on_; vn /= np.linalg.norm(vn, axis=1, keepdims=True); rec[:, 3:6] = np.where(fm[:, None] > .02, rec[:, 3:6] * (1 - fm[:, None]) + vn * fm[:, None], rec[:, 3:6])
+    n_ = PC.EL._vnormals(X, T) - PC.EL._vnormals(X1, T); k = use & (bp > .01) & (fm < .02); rec[k, 3:6] += n_[k]; rec[k, 3:6] /= np.linalg.norm(rec[k, 3:6], axis=1, keepdims=True); rec[:, :3] = np.where(use[:, None], X, rec[:, :3]); Q[kv[use]] = X[use]; ax = np.abs(X[:, 0])
+    jf = .0110 * ss(t_, 3, 9) * (1 - .5 * ss(t_, 16, 30)) * (1 - ss(ax, .020, .032)) * (below & use) * (X[:, 2] > .120); jk = ss(jf, .0005, .006)[:, None] * .4; rec[:, 11] = np.maximum(rec[:, 11], jf); rec[:, 8:11] = rec[:, 8:11] * (1 - jk) + jk * np.stack([X[:, 0] * 14, np.full(nv, -.95), np.full(nv, -.25)], 1)      # 턱 밑 털: 좁아진 입 밑으로 맨살 턱이 각져 보이지 않게
     # 입 안 주머니
     u = np.linspace(1, -1, COLS); ed = lambda e, x: np.stack([np.interp(-x, -Q[e][np.argsort(-Q[e][:, 0]), 0], Q[e][np.argsort(-Q[e][:, 0]), i]) for i in range(3)], 1)
     PN = np.zeros(nn); PN[kv[use]] = PLUMP * pw[use]; pe = lambda e, x: np.interp(-x, -Q[e][np.argsort(-Q[e][:, 0]), 0], PN[e][np.argsort(-Q[e][:, 0])])      # 볼을 부풀린 만큼 (입 안 깊은 벽은 안 따라 나오게 — 혀 옆을 가림)
     gx = u * xc * .97; Eu, El = ed(up, gx), ed(lo, gx); Pu, Pl = pe(up, gx), pe(lo, gx); cs = np.sqrt(np.clip(1 - u ** 2, 0, 1)); rows = []
     #      뒤로, 위로, 좁히기, 턱 몫, 구역
-    for bk, hi, nar, wj, src in ((.0030, .0006, .96, 0, 0), (.0100, .0030, .90, 0, 0), (.0210, .0034, .80, 0, 0), (DEPTH, .0006, .70, .35, 2), (DEPTH, -.0042, .70, .65, 2), (.0210, -.0078, .80, 1, 1), (.0100, -.0066, .90, 1, 1), (.0030, -.0014, .96, 1, 1)):
+    for bk, hi, nar, wj, src in ((.0030, .0006, .96, 0, 0), (.0100, .0030, .90, 0, 0), (.0210, .0034, .80, 0, 0), (DEPTH, .0006, .70, .35, 2), (DEPTH, -.0092, .76, 1, 2), (.0210, -.0098, .80, 1, 1), (.0100, -.0074, .87, 1, 1), (.0030, -.0014, .96, 1, 1)):
         E = Eu if src == 0 else El if src == 1 else (Eu + El) / 2; p = E.copy(); p[:, 0] *= 1 - (1 - nar) * cs; zb = E[:, 2] - (Pu if src == 0 else Pl if src == 1 else (Pu + Pl) / 2) * ss(bk, .0025, .0120) - bk * (.06 + .94 * cs); p[:, 2] = zb; p[:, 1] = E[:, 1] + hi * (.04 + .96 * cs)
         ik = ss(np.abs(u), .40, .70); p[:, 0] -= np.sign(gx) * (INS + .10 * bk) * ik; p[:, 2] -= .8 * INS * ik      # 볼 쪽은 얼굴 겉이 옆을 봄: 입 안 벽을 안쪽으로 들여 다문 입의 갈린 선으로 비치지 않게
         if src != 0 and bk > .005: f = ss(cs, 0, .8); p[:, 1] = p[:, 1] * (1 - f) + np.minimum(p[:, 1], y0 - .0042 + hi * .6) * f
-        k = .5 * (1 - ss(np.sqrt(np.clip((xc - np.abs(gx)) / .0100, 0, 1)), 0, 1)); wv = wj * (1 - 2 * k) + k; rows.append((p, wv))
+        k = .5 * (1 - ss(np.sqrt(np.clip((xc - np.abs(gx)) / .0100, 0, 1)), 0, 1)); wv = wj * (1 - 2 * k) + 2 * KC * k; rows.append((p, wv))
     G = np.array([a for a, _ in rows]); W = np.array([b for _, b in rows]); nr = len(G); base = len(rec); tri = []; zn = []
     Gi = base + np.arange(nr * COLS).reshape(nr, COLS)
     for a in range(nr - 1):
@@ -295,7 +317,7 @@ def make(rec, T, z, m, xs, L, y0, H, J, C=(.0235, -.0018), hinge=(0, .182, .112)
     def mk(P, N, W, fur=.0): q = np.zeros((len(P), rec.shape[1])); q[:, :3] = P; q[:, 3:6] = N; q[:, 6:8] = P[:, :2] / .05 + .3; q[:, 8:11] = [0, -.9, 0]; q[:, 11] = fur; q[:, 13] = H; q[:, 14] = J; q[:, 17] = 1 - W; q[:, 18] = W; return q
     nt0 = len(T); rec = np.concatenate([rec, mk(Pn, N, Wn)]); T = np.concatenate([T, tri]); z = np.r_[z, zn]
     # 이빨
-    for jaw, x, ln, rd in ((0, .0098, .0060, .0016), (1, .0080, .0038, .0013)):
+    for jaw, x, ln, rd in ((0, .0086, .0052, .0014), (1, .0066, .0032, .0011)):
         for sg in (1, -1):
             e = ed(lo if jaw else up, np.array([sg * x]))[0]; b = e + [0, -.0014 if jaw else .0016, -.0078 if jaw else -.0066]; dr = np.array([0, 1 if jaw else -1, -.10 if jaw else -.16]); dr /= np.linalg.norm(dr); p = []; nn_ = []
             for t, k in ((0, 1), (.45, .86), (.78, .64), (.94, .36)):
@@ -312,6 +334,6 @@ def make(rec, T, z, m, xs, L, y0, H, J, C=(.0235, -.0018), hinge=(0, .182, .112)
     # 안 쓰는 점 빼고 구역 차례로
     o = np.argsort(z, kind='stable'); T, z = T[o], z[o]; us = np.unique(T); mp = np.full(len(rec), -1); mp[us] = np.arange(len(us)); rec, T = rec[us], mp[T]; drop = np.r_[drop, np.zeros(max(0, len(mp) - len(drop)))][us]; i_ = np.nonzero(drop > 2e-5)[0]; m['lipDrop'] = dict(i=i_.tolist(), d=[round(float(v), 6) for v in drop[i_]], a=DROP[1]); li = mp[np.array(m['lids']['i'])]; assert (li >= 0).all(); m['lids']['i'] = li.tolist(); m['zones'] = np.bincount(z, minlength=len(m['zones'])).tolist()
     m['zoneShade'] = [[6, 0, .96] if e[0] == 6 else [7, 0, 1.] if e[0] == 7 else e for e in m['zoneShade']]
-    m['joints'][J]['r'] = list(map(float, hinge)); m['mouth'] = [0., float(y0), .1584]; m['mouthS'] = [.0005, .0003, .0133]; m['mouthLow'] = [0., float(y0) - .0062, .1560]; m['mouthLowS'] = [.0005, .0003, .004]; m['mouthWall'] = .02; m['mouthBag'] = 1; m['tongueArch'] = .0055
-    m['tongue'], m['tongueS'] = [0., float(y0) - .0052, .1490], [.0108, .0019, .0225]
+    m['joints'][J]['r'] = list(map(float, hinge)); m['mouth'] = [0., float(y0), .1584]; m['mouthS'] = [.0005, .0003, .0133]; m['mouthLow'] = [0., float(y0) - .0062, .1560]; m['mouthLowS'] = [.0005, .0003, .004]; m['mouthWall'] = .02; m['mouthBag'] = 1; m['tongueArch'] = .0095
+    m['tongue'], m['tongueS'] = [0., float(y0) - .0052, .1522], [.0084, .0019, .0188]
     return rec, T
