@@ -79,7 +79,8 @@ struct FaceDemoView: View {
                     // 0.14.102 털 겹 덜기 견줌: coat-cut-<종 모양>_<나이 일>_<턱>_<감음> — 왼쪽 전(모든 삼각형 18겹), 오른쪽 지금. 셈한 시간도 적음
                     let v = nm.dropFirst(9).split(separator: "_").map(String.init)
                     guard v.count == 4 || v.count == 5, let age = Float(v[1]), let jaw = Float(v[2]), let lid = Float(v[3]), let b = Breeds.all.first(where: { $0.model == v[0] }) else { FaceDemoView.say("FACEDEMO 못 읽음 \(nm)"); return }
-                    for (i, on) in [false, true].enumerated() where v.count == 4 || (v[4] == "1") == on {
+                    for (i, on) in [false, true].enumerated() where v.count == 4 || (v[4] != "0") == on {
+                        if v.count == 5 { ShellCut.tryv = Int(v[4]) ?? 1 }
                         ShellCut.on = on
                         guard let d = DogData.fresh(b), let c = d.clips["stand"], let sk = DogSkin(d) else { continue }
                         var p = d.sample(c, 0.1)
@@ -94,7 +95,7 @@ struct FaceDemoView: View {
                         holder.addChild(sk.entity)
                         holder.orientation = Q.rx(0.05) * Q.ry(0.35)
                         holder.scale = SIMD3<Float>(repeating: 2.0)
-                        holder.position = SIMD3<Float>(i == 0 ? -0.26 : 0.26, 0, 0.02)
+                        holder.position = SIMD3<Float>(v.count == 5 ? 0 : (i == 0 ? -0.26 : 0.26), 0, 0.02)
                         root.addChild(holder)
                         try? await Task.sleep(nanoseconds: 1_500_000_000)
                         FurTime.clear()

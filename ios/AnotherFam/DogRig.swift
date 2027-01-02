@@ -630,6 +630,7 @@ struct ShellCut: Sendable {
     static let long: Float = 0.004, short: Float = 0.0004, bare: Float = 0.000001
     /// 끄면 전처럼 모든 삼각형을 모든 겹에 (견줌 그림·시험만)
     nonisolated(unsafe) static var on = true
+    nonisolated(unsafe) static var tryv = 1
     var order: [Int32] = []          // 놓는 차례 → 몸 그물 점
     var lev: [UInt8] = []            // 그 점의 단계 (큰 것부터)
     var count = [0, 0, 0, 0]         // 단계 s 이상인 점 수
@@ -647,7 +648,8 @@ struct ShellCut: Sendable {
             if ShellCut.on {
                 let m: Float = max(fur[Int(t[i * 3])], fur[Int(t[i * 3 + 1])], fur[Int(t[i * 3 + 2])])
                 tl[i] = m <= ShellCut.bare ? 0 : (m < ShellCut.short ? 1 : (m < ShellCut.long ? 2 : 3))
-                if mouth.contains(i) { tl[i] = 0 }                       // 입 안은 털 겹에서 전에도 안 보이게 그렸음 (DogSkin.mouthMat)
+                if mouth.contains(i) { tl[i] = ShellCut.tryv == 2 ? 3 : 0 }
+                if ShellCut.tryv == 4 { tl[i] = 3 }                       // 입 안은 털 겹에서 전에도 안 보이게 그렸음 (DogSkin.mouthMat)
             }
             for k in 0..<3 { let v = Int(t[i * 3 + k]); vl[v] = max(vl[v], tl[i]) }
         }
@@ -661,8 +663,9 @@ struct ShellCut: Sendable {
         triLev = tl
     }
     /// 겹 k 를 그리는지 · 그 겹의 점 수
-    func draws(_ k: Int) -> Bool { ShellCut.need[k] <= 3 || !cut }
-    func need(_ k: Int) -> Int { cut ? ShellCut.need[k] : 0 }
+    private var v = ShellCut.tryv
+    func draws(_ k: Int) -> Bool { ShellCut.need[k] <= 3 || !cut || v == 3 }
+    func need(_ k: Int) -> Int { cut ? min(3, ShellCut.need[k]) : 0 }
     func verts(_ k: Int) -> Int { draws(k) ? count[need(k)] : 0 }
 }
 

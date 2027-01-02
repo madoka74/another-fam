@@ -12,7 +12,7 @@ on:
 concurrency: { group: 'screens-${{ github.ref }}', cancel-in-progress: false }
 jobs:
   screens:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -75,8 +75,8 @@ jobs:
                 # (0.14.91: 장마다 화면 프로그램을 보아, 죽기 전에 찍은 것은 남기고 죽은 뒤 것은 버림 — 한 장이라도 있으면 다시 켜 찍지 않음)
                 faces|lid-*|coat-*|cats-*)
                   rm -f "$OUT/$n"~*.png; GOT=0
-                  for k in 1 2 3 4; do
-                    sleep $([ $k = 1 ] && echo 45 || echo 30)
+                  for k in 1 2; do
+                    sleep $([ $k = 1 ] && echo 50 || echo 30)
                     xcrun simctl io "$UDID" screenshot "$OUT/$n~$k.png" > /dev/null 2>&1 || true
                     if [ "$B0" != "$(bb || true)" ]; then rm -f "$OUT/$n~$k.png"; break; fi
                     if [ -s "$OUT/$n~$k.png" ]; then GOT=$((GOT + 1)); echo "찍음 $n~$k $(date +%T)"; fi
