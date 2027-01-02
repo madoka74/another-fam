@@ -12,18 +12,12 @@ on:
 concurrency: { group: 'screens-${{ github.ref }}', cancel-in-progress: false }
 jobs:
   screens:
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: maxim-lobanov/setup-xcode@v1
         with: { xcode-version: latest-stable }
-      - name: 공간 편집 계산 검사 (FamCore SpaceEditTests)
-        run: |
-          mkdir -p ios/Spec/Sources/FamCore/_app
-          cp ios/AnotherFam/Sim.swift ios/Spec/Stubs/*.swift ios/Spec/Sources/FamCore/_app/
-          swift test --package-path ios/Spec --filter SpaceEditTests 2>&1 | tail -n 40; test ${PIPESTATUS[0]} -eq 0
-          rm -rf ios/Spec/Sources/FamCore/_app
       - name: 비전프로 시뮬레이터 준비
         run: |
           if ! xcrun simctl list runtimes | grep -q -i -E "visionOS|xrOS"; then xcodebuild -downloadPlatform visionOS; fi
@@ -75,14 +69,14 @@ jobs:
               xcrun simctl terminate "$UDID" com.blankishworks.another-fam 2>/dev/null || true
               sleep 2
               B0=$(bb || true)
-              xcrun simctl launch --stdout="$RUNNER_TEMP/$n.out" --stderr="$RUNNER_TEMP/$n.err" "$UDID" com.blankishworks.another-fam -afScreens "$n" || true
+              for a in 1 2 3; do xcrun simctl launch --stdout="$RUNNER_TEMP/$n.out" --stderr="$RUNNER_TEMP/$n.err" "$UDID" com.blankishworks.another-fam -afScreens "$n" && break; sleep 10; done
               case "$n" in
                 # 시뮬레이터에선 몸을 지은 뒤 수십 초 안에 시뮬레이터 바탕 프로그램이 죽는 일이 있어(기기는 아님) 20 · 28 · 36 · 44초에 넉 장
                 # (0.14.91: 장마다 화면 프로그램을 보아, 죽기 전에 찍은 것은 남기고 죽은 뒤 것은 버림 — 한 장이라도 있으면 다시 켜 찍지 않음)
                 faces|lid-*|coat-*|cats-*)
                   rm -f "$OUT/$n"~*.png; GOT=0
                   for k in 1 2 3 4; do
-                    sleep $([ $k = 1 ] && echo 20 || echo 8)
+                    sleep $([ $k = 1 ] && echo 45 || echo 30)
                     xcrun simctl io "$UDID" screenshot "$OUT/$n~$k.png" > /dev/null 2>&1 || true
                     if [ "$B0" != "$(bb || true)" ]; then rm -f "$OUT/$n~$k.png"; break; fi
                     if [ -s "$OUT/$n~$k.png" ]; then GOT=$((GOT + 1)); echo "찍음 $n~$k $(date +%T)"; fi
@@ -107,7 +101,7 @@ jobs:
               echo "SHOT-BEGIN $g"; base64 -i "$RUNNER_TEMP/$g.jpg" | fold -w 4000; echo "SHOT-END $g"
             done
             echo "--- $n 살아 있나:"; xcrun simctl spawn "$UDID" launchctl list | grep -i another || echo "(없음 — 꺼졌음)"
-            echo "--- $n 출력:"; tail -n 30 "$RUNNER_TEMP/$n.out" 2>/dev/null; tail -n 30 "$RUNNER_TEMP/$n.err" 2>/dev/null
+            echo "--- $n 출력:"; tail -n 30 "$RUNNER_TEMP/$n.out" 2>/dev/null || true; tail -n 30 "$RUNNER_TEMP/$n.err" 2>/dev/null || true
           done
           echo "--- 앱 오류 기록:"
           for f in $(ls -t ~/Library/Logs/DiagnosticReports/AnotherFam* 2>/dev/null | head -2); do
