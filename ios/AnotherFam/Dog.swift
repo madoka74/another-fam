@@ -1700,7 +1700,10 @@ final class Dog {
         let pn = anim.posture
         if ["down", "rest", "side", "curl", "belly", "loaf"].contains(pn) || anim.current.hasPrefix("sleep") {
             let fl = s.room.floorAt(pos.x, pos.z) ?? (s.room.floorY ?? pos.y)
-            if yc > fl + 0.004 { sy += 0.013 * g }
+            // 0.15.1 (형선님 1/2 '쿤스 … 잘 때 몸이 떠'): 올리는 높이를 그 종이 실제로 눌리는 깊이(groundSquash)에서 셈. 1.3cm 은 모든 종이 2.5cm 눌리던 때의
+            // 값이라, 털이 짧아 0.3~0.6cm 만 눌리는 닥스훈트·샴·벵갈·페르시안은 방석·매트 위에서 오히려 1cm 가까이 떴음
+            let press: Float = min(0.013, max(0, anim.D.groundSquash - 0.010))
+            if yc > fl + 0.004 { sy += press * g }
         }
         return (sy + riseNeed, tilt)
     }

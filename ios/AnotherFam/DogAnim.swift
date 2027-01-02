@@ -461,7 +461,11 @@ final class DogAnimator {
     }
     private func restPaws(_ p: inout Pose, _ dt: Float) {
         // 0.14.40c 앉기도 (닥스 앉기 뒷발이 바닥 위 1~2cm). 자세 동작 그 자체일 때만 — 앉은 채 발을 드는 동작(세수·긁기·손)은 건드리지 않음
-        let on = !airborne && !inTransition && !oneShot && cur.name == posture && DogAnimator.lyingPostures.contains(posture)
+        // 0.15.1 엎드려 자기(sleep_rest)도: 쉬기와 같은 몸인데 이름이 달라 빠져, 자는 동안만 발이 바닥에서 떠 있었음
+        // (붙드는 동작 hold 라 oneShot 이 켜져 있음)
+        let napping: Bool = posture == "rest" && cur.name == "sleep_rest"
+        let settledDown: Bool = !oneShot && cur.name == posture && DogAnimator.lyingPostures.contains(posture)
+        let on = !airborne && !inTransition && (settledDown || napping)
         if !on && pawDrop.allSatisfy({ abs($0) < 1e-4 }) { return }
         let (R, T, S) = D.fkAll(p, growth)
         var offs = [SIMD3<Float>](repeating: .zero, count: 4), tips = offs
